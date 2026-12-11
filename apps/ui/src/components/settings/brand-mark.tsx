@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils"
 const BRAND_NAMES: Record<string, string> = {
   claude: "Claude Code",
   codex: "Codex",
+  antigravity: "Antigravity",
   cursor: "Cursor",
   "grok-cli": "Grok CLI",
   grok_cli: "Grok CLI",

@@ -13,7 +13,7 @@
   );
   --response-accent: color-mix(in oklab, var(--primary) 70%, transparent);
   /* Line height in one place: the list markers centre on half of it. */
-  --response-leading: 1.65;
+  --response-leading: 1.5;
   line-height: var(--response-leading);
   /* A little air between words and letters; the UI font sets them close. */
   word-spacing: 0.06em;
@@ -27,7 +27,7 @@
   letter-spacing: normal;
 }
 .message-response p {
-  margin: 0.75em 0;
+  margin: 0.55em 0;
 }
 /* A line that introduces a list ("Zum Stand:") sits with it. */
 .message-response p:has(+ :is(ul, ol)) {
@@ -96,13 +96,13 @@
    tight rhythm. The markers are drawn, so they line up with the first line
    at any text size. Task lists keep their checkboxes (index.css). */
 .message-response :is(ul, ol) {
-  margin: 0.6em 0;
+  margin: 0.45em 0;
   padding-inline-start: 0;
   list-style: none;
 }
 .message-response li {
   position: relative;
-  margin: 0.35em 0;
+  margin: 0.2em 0;
   padding-block: 0;
   padding-inline-start: 1.3em;
   /* On the item itself, so no inherited disc or circle shows beside it. */

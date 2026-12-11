@@ -109,6 +109,22 @@ export function resolveCursorBinary(
   return verifiedAmbiguousShim()
 }
 
+async function firstExistingCandidateAsync(
+  directories: ReadonlyArray<string>,
+  names: ReadonlyArray<string>
+): Promise<string | null> {
+  const candidates: string[] = []
+  for (const directory of directories) {
+    for (const name of names) {
+      candidates.push(path.join(directory, name))
+    }
+  }
+  if (candidates.length === 0) return null
+  const checks = await Promise.all(candidates.map(isRegularFileAsync))
+  const firstIdx = checks.indexOf(true)
+  return firstIdx === -1 ? null : candidates[firstIdx]!
+}
+
 export async function resolveCursorBinaryAsync(
   configuredPath?: string | null
 ): Promise<ResolvedCursorBinary | null> {
@@ -124,22 +140,21 @@ export async function resolveCursorBinaryAsync(
     return null
   }
 
-  for (const directory of cursorHomeDirectories()) {
-    for (const name of executableNames(CURSOR_BINARY_NAME)) {
-      const candidate = path.join(directory, name)
-      if (await isRegularFileAsync(candidate)) {
-        return { binaryPath: path.resolve(candidate), source: "cursor-home" }
-      }
-    }
+  const vendorNames = executableNames(CURSOR_BINARY_NAME)
+  const homeMatch = await firstExistingCandidateAsync(
+    cursorHomeDirectories(),
+    vendorNames
+  )
+  if (homeMatch) {
+    return { binaryPath: path.resolve(homeMatch), source: "cursor-home" }
   }
 
-  for (const directory of pathDirectories()) {
-    for (const name of executableNames(CURSOR_BINARY_NAME)) {
-      const candidate = path.join(directory, name)
-      if (await isRegularFileAsync(candidate)) {
-        return { binaryPath: path.resolve(candidate), source: "path" }
-      }
-    }
+  const pathMatch = await firstExistingCandidateAsync(
+    pathDirectories(),
+    vendorNames
+  )
+  if (pathMatch) {
+    return { binaryPath: path.resolve(pathMatch), source: "path" }
   }
 
   return verifiedAmbiguousShimAsync()
@@ -164,16 +179,14 @@ function verifiedAmbiguousShim(): ResolvedCursorBinary | null {
 }
 
 async function verifiedAmbiguousShimAsync(): Promise<ResolvedCursorBinary | null> {
-  for (const directory of pathDirectories()) {
-    for (const name of executableNames(AMBIGUOUS_BINARY_NAME)) {
-      const candidate = path.join(directory, name)
-      if (!(await isRegularFileAsync(candidate))) continue
-      return (await isVerifiedCursorShimAsync(candidate))
-        ? { binaryPath: path.resolve(candidate), source: "path-shim" }
-        : null
-    }
-  }
-  return null
+  const candidate = await firstExistingCandidateAsync(
+    pathDirectories(),
+    executableNames(AMBIGUOUS_BINARY_NAME)
+  )
+  if (!candidate) return null
+  return (await isVerifiedCursorShimAsync(candidate))
+    ? { binaryPath: path.resolve(candidate), source: "path-shim" }
+    : null
 }
 
 /**

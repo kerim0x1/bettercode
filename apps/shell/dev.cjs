@@ -66,26 +66,36 @@ try {
   if (err && err.code !== "ENOENT") console.warn("[dev] could not remove stale port file:", err.message);
 }
 
+function resolveElectronLauncher() {
+  const localBin = path.join(
+    repoRoot,
+    "node_modules",
+    ".bin",
+    process.platform === "win32" ? "electron.cmd" : "electron"
+  );
+  if (fs.existsSync(localBin)) {
+    return { command: localBin, args: ["."], label: localBin };
+  }
+  return { command: runnerCmd, args: ["electron", "."], label: runnerCmd };
+}
+
 async function waitAndStart() {
   ensureNodeNativeModules();
 
-  // Wait 3s for Vite to start
-  await new Promise(r => setTimeout(r, 3000));
-
-  // Check a wide range — OS assigns random high port with port:0
-  for (let attempt = 0; attempt < 60; attempt++) {
+  // Poll quickly for Vite's `.vite-port` file instead of sleeping unconditionally.
+  for (let attempt = 0; attempt < 300; attempt++) {
     // Check the port file first (ENOENT during startup is expected while we
     // wait for Vite to write it; any other error is worth surfacing).
     try {
       const port = parseInt(fs.readFileSync(portFile, "utf8").trim());
       if (port > 0) {
-        console.log(`[dev] Found Vite port ${port} from file, starting Electron via ${runnerCmd}...`);
-        spawn(runnerCmd, ["electron", "."], {
+        const launcher = resolveElectronLauncher();
+        console.log(`[dev] Found Vite port ${port} from file, starting Electron via ${launcher.label}...`);
+        spawn(launcher.command, launcher.args, {
           stdio: "inherit",
-          // `shell: true` is required on Windows so npx/bunx resolve their
-          // `.cmd` shims; on macOS/Linux they're real executables and the
-          // extra `/bin/sh -c` wrapper just adds another layer of quoting
-          // pain (cwd has spaces like `bettercode`).
+          // `shell: true` is required on Windows so `.cmd` shims resolve; on
+          // macOS/Linux they're real executables and the extra `/bin/sh -c`
+          // wrapper just adds quoting overhead.
           shell: process.platform === "win32",
           // `electron .` resolves the Electron entry from the workspace
           // root's package.json (`main: "apps/shell/main.cjs"`), so we
@@ -109,7 +119,7 @@ async function waitAndStart() {
       }
     }
 
-    await new Promise(r => setTimeout(r, 500));
+    await new Promise(r => setTimeout(r, 100));
   }
 
   console.error("[dev] Could not determine Vite port");

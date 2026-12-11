@@ -100,14 +100,17 @@ export function ThemeProvider({
     [storageKey]
   )
 
+  const isInitialMountRef = React.useRef(true)
+
   const applyTheme = React.useCallback(
-    (nextTheme: Theme) => {
+    (nextTheme: Theme, options?: { skipTransitionSuppression?: boolean }) => {
       const root = document.documentElement
       const resolvedTheme =
         nextTheme === "system" ? getSystemTheme() : nextTheme
-      const restoreTransitions = disableTransitionOnChange
-        ? disableTransitionsTemporarily()
-        : null
+      const restoreTransitions =
+        disableTransitionOnChange && !options?.skipTransitionSuppression
+          ? disableTransitionsTemporarily()
+          : null
 
       root.classList.remove("light", "dark")
       root.classList.add(resolvedTheme)
@@ -139,7 +142,12 @@ export function ThemeProvider({
   )
 
   React.useEffect(() => {
-    applyTheme(theme)
+    // Skip injecting the transition-suppression stylesheet (and its forced
+    // getComputedStyle reflow) on first mount: the document is already being
+    // painted for the first time, so there is nothing transitioning yet.
+    const skipTransitionSuppression = isInitialMountRef.current
+    isInitialMountRef.current = false
+    applyTheme(theme, { skipTransitionSuppression })
 
     if (theme !== "system") {
       return undefined

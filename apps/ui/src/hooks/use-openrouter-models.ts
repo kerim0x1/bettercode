@@ -33,9 +33,28 @@ export function useOpenRouterModelsSync(
       try {
         const result = await listOpenRouterModels()
         if (!activeRef.current) return
-        setModels(result.data && result.data.length > 0 ? result.data : null)
+        const next = result.data && result.data.length > 0 ? result.data : null
+        setModels((prev) => {
+          if (prev === next) return prev
+          if (
+            prev &&
+            next &&
+            prev.length === next.length &&
+            prev.every(
+              (entry, idx) =>
+                entry.id === next[idx]?.id &&
+                entry.name === next[idx]?.name &&
+                entry.contextLength === next[idx]?.contextLength
+            )
+          ) {
+            return prev
+          }
+          return next
+        })
       } catch {
-        if (activeRef.current) setModels(null)
+        if (activeRef.current) {
+          setModels((prev) => (prev === null ? prev : null))
+        }
       }
     },
     // The backend cache holds 6h; this cadence only bounds how long an
@@ -70,7 +89,14 @@ export function useOpenRouterCustomModelsSync(
                 typeof item === "string" && item.trim().length > 0
             )
           : []
-        if (!disposed) setCustomModels(list)
+        if (!disposed) {
+          setCustomModels((prev) =>
+            prev.length === list.length &&
+            prev.every((item, idx) => item === list[idx])
+              ? prev
+              : list
+          )
+        }
       } catch {
         // Keep last-known state — a settings blip must not empty the picker.
       }

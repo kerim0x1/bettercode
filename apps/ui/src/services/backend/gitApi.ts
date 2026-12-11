@@ -55,6 +55,30 @@ function normalizeGitDiffResponse(
 
 const done = (): void => undefined
 
+function emitGitMutated(
+  cwd: string,
+  kind:
+    | "init"
+    | "stage"
+    | "unstage"
+    | "discard"
+    | "checkout"
+    | "push"
+    | "pull"
+    | "fetch"
+    | "stash"
+    | "hunk"
+    | "worktree",
+  status?: GitStatus
+): void {
+  if (typeof window === "undefined") return
+  window.dispatchEvent(
+    new CustomEvent("betterc0de:git-mutated", {
+      detail: { cwd, kind, ...(status ? { status } : {}) },
+    })
+  )
+}
+
 export const gitUserProfile = (
   cwd?: string | null
 ): Promise<GitUserProfile> => {
@@ -94,6 +118,9 @@ export const gitPush = (
   invokeContract("gitPush", {
     body: { cwd, ...opts },
     silentStatuses: [400, 401, 404, 409],
+  }).then((result) => {
+    emitGitMutated(cwd, "push")
+    return result
   })
 
 export const gitFetch = (cwd: string): Promise<{ status: GitStatus }> =>
@@ -101,19 +128,28 @@ export const gitFetch = (cwd: string): Promise<{ status: GitStatus }> =>
     body: { cwd },
     timeoutMs: 100_000,
     silentStatuses: [400, 401, 404, 502],
+  }).then((result) => {
+    emitGitMutated(cwd, "fetch", result.status)
+    return result
   })
 
 export const gitPull = (cwd: string): Promise<Record<string, unknown>> =>
   invokeContract("gitPull", {
     body: { cwd },
     silentStatuses: [400, 401, 404, 409],
+  }).then((result) => {
+    emitGitMutated(cwd, "pull")
+    return result
   })
 
 export const gitDiscard = (
   cwd: string,
   path: string
 ): Promise<Record<string, unknown>> =>
-  invokeContract("gitDiscard", { body: { cwd, path } })
+  invokeContract("gitDiscard", { body: { cwd, path } }).then((result) => {
+    emitGitMutated(cwd, "discard")
+    return result
+  })
 
 export const openInEditor = (path: string, editor: string): Promise<void> =>
   invokeContract("gitOpenEditor", { body: { path, editor } }).then(done)
@@ -126,7 +162,10 @@ export const getOpenTargets = (
   })
 
 export const gitInit = (cwd: string): Promise<Record<string, unknown>> =>
-  invokeContract("gitInit", { body: { cwd } })
+  invokeContract("gitInit", { body: { cwd } }).then((result) => {
+    emitGitMutated(cwd, "init")
+    return result
+  })
 
 export const isGitRepo = (cwd: string): Promise<boolean> =>
   invokeContract("gitIsRepo", { body: { cwd } }).then(
@@ -171,16 +210,24 @@ export const gitAddRemote = (
   invokeContract("gitRemoteAdd", { body: { cwd, name, url } }).then(done)
 
 export const gitStage = (cwd: string, paths: string[]): Promise<void> =>
-  invokeContract("gitStage", { body: { cwd, paths } }).then(done)
+  invokeContract("gitStage", { body: { cwd, paths } }).then(() => {
+    emitGitMutated(cwd, "stage")
+  })
 
 export const gitUnstage = (cwd: string, paths: string[]): Promise<void> =>
-  invokeContract("gitUnstage", { body: { cwd, paths } }).then(done)
+  invokeContract("gitUnstage", { body: { cwd, paths } }).then(() => {
+    emitGitMutated(cwd, "unstage")
+  })
 
 export const gitStageAll = (cwd: string): Promise<void> =>
-  invokeContract("gitStageAll", { body: { cwd } }).then(done)
+  invokeContract("gitStageAll", { body: { cwd } }).then(() => {
+    emitGitMutated(cwd, "stage")
+  })
 
 export const gitUnstageAll = (cwd: string): Promise<void> =>
-  invokeContract("gitUnstageAll", { body: { cwd } }).then(done)
+  invokeContract("gitUnstageAll", { body: { cwd } }).then(() => {
+    emitGitMutated(cwd, "unstage")
+  })
 
 export const gitApplyHunk = (
   input: GitHunkActionInput
@@ -190,6 +237,9 @@ export const gitApplyHunk = (
       ...input,
       operationId: input.operationId ?? crypto.randomUUID(),
     },
+  }).then((result) => {
+    if (result.applied) emitGitMutated(input.cwd, "hunk")
+    return result
   })
 
 export const gitLog = (
@@ -217,7 +267,9 @@ export const gitCheckoutBranch = (
 ): Promise<void> =>
   invokeContract("gitCheckout", {
     body: { cwd, branch, create: create ?? false },
-  }).then(done)
+  }).then(() => {
+    emitGitMutated(cwd, "checkout")
+  })
 
 export const gitListBranches = (
   cwd: string
@@ -225,10 +277,14 @@ export const gitListBranches = (
   invokeContract("gitBranches", { body: { cwd } })
 
 export const gitStash = (cwd: string, message?: string): Promise<void> =>
-  invokeContract("gitStash", { body: { cwd, message } }).then(done)
+  invokeContract("gitStash", { body: { cwd, message } }).then(() => {
+    emitGitMutated(cwd, "stash")
+  })
 
 export const gitStashPop = (cwd: string): Promise<void> =>
-  invokeContract("gitStashPop", { body: { cwd } }).then(done)
+  invokeContract("gitStashPop", { body: { cwd } }).then(() => {
+    emitGitMutated(cwd, "stash")
+  })
 
 export const gitListWorktrees = (cwd: string): Promise<GitWorktreeInfo[]> =>
   invokeContract("gitWorktrees", { body: { cwd } })
@@ -241,6 +297,9 @@ export const gitCreateWorktree = (
 ): Promise<GitWorktreeCreateResult> =>
   invokeContract("gitWorktreeCreate", {
     body: { cwd, worktreePath, branch, baseBranch },
+  }).then((result) => {
+    emitGitMutated(cwd, "worktree")
+    return result
   })
 
 export const gitRemoveWorktree = (
@@ -250,7 +309,9 @@ export const gitRemoveWorktree = (
 ): Promise<void> =>
   invokeContract("gitWorktreeRemove", {
     body: { cwd, worktreePath, ...opts },
-  }).then(done)
+  }).then(() => {
+    emitGitMutated(cwd, "worktree")
+  })
 
 export const gitPruneWorktrees = (cwd: string): Promise<void> =>
   invokeContract("gitWorktreePrune", { body: { cwd } }).then(done)

@@ -1,5 +1,8 @@
+import fs from "node:fs"
+import path from "node:path"
 import { resolveExecutableOnPath } from "../security/executablePath"
 import { gitRun } from "./git/process"
+import { locateGitWorktreeDir } from "./git/status"
 import { runCommand } from "./provider-usage/command"
 
 /**
@@ -110,31 +113,147 @@ export interface GitHubRemote {
   slug: string
 }
 
+const REMOTE_CACHE_TTL_MS = 60_000
+const REMOTE_CACHE_CAPACITY = 256
+const READ_ONLY_GIT_OPTS = { env: { GIT_OPTIONAL_LOCKS: "0" } } as const
+
+const remoteCache = new Map<
+  string,
+  {
+    configFingerprint: string | null
+    expiresAt: number
+    value?: GitHubRemote | null
+    pending?: Promise<GitHubRemote | null>
+  }
+>()
+
+function normalizeRemoteCacheKey(cwd: string): string {
+  const resolved = path.resolve(cwd)
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved
+}
+
+async function readGitConfigFingerprint(cwd: string): Promise<{
+  isRepo: boolean
+  fingerprint: string | null
+}> {
+  if (
+    process.env.GIT_DIR ||
+    process.env.GIT_COMMON_DIR ||
+    process.env.GIT_CONFIG ||
+    process.env.GIT_CONFIG_GLOBAL
+  ) {
+    return { isRepo: true, fingerprint: null }
+  }
+  const worktree = await locateGitWorktreeDir(cwd)
+  if (!worktree) {
+    // Also tolerate a bare repository passed directly as cwd.
+    const headStat = await fs.promises
+      .stat(path.join(path.resolve(cwd), "HEAD"))
+      .catch(() => null)
+    const configPath = path.join(path.resolve(cwd), "config")
+    const configStat = headStat?.isFile()
+      ? await fs.promises.stat(configPath, { bigint: true }).catch(() => null)
+      : null
+    if (!configStat) return { isRepo: false, fingerprint: null }
+    return {
+      isRepo: true,
+      fingerprint: `${configPath}:${configStat.dev}:${configStat.ino}:${configStat.size}:${configStat.mtimeNs}`,
+    }
+  }
+  const configPath = path.join(worktree.commonDir, "config")
+  const configStat = await fs.promises
+    .stat(configPath, { bigint: true })
+    .catch(() => null)
+  return {
+    isRepo: true,
+    fingerprint: configStat
+      ? `${configPath}:${configStat.dev}:${configStat.ino}:${configStat.size}:${configStat.mtimeNs}`
+      : `${configPath}:missing`,
+  }
+}
+
+export function invalidateGitHubRemoteCache(cwd?: string | null): void {
+  if (!cwd) {
+    remoteCache.clear()
+    return
+  }
+  remoteCache.delete(normalizeRemoteCacheKey(cwd))
+}
+
 /**
  * The repository's GitHub remote: `origin` when it points at GitHub, else
  * the first remote that does; null without one.
  */
 export async function githubRemote(cwd: string): Promise<GitHubRemote | null> {
-  let stdout: string
-  try {
-    ;({ stdout } = await gitRun(cwd, [
-      "config",
-      "--get-regexp",
-      "^remote\\..*\\.url$",
-    ]))
-  } catch {
-    // No remote at all, or not a repository.
-    return null
+  const { isRepo, fingerprint } = await readGitConfigFingerprint(cwd)
+  if (!isRepo) return null
+
+  const key = normalizeRemoteCacheKey(cwd)
+  const now = Date.now()
+  const existing = remoteCache.get(key)
+  if (
+    fingerprint !== null &&
+    existing &&
+    existing.configFingerprint === fingerprint
+  ) {
+    if (existing.pending) return await existing.pending
+    if (existing.expiresAt > now && existing.value !== undefined) {
+      return existing.value
+    }
   }
-  const remotes = stdout
-    .split(/\r?\n/)
-    .map((line) => /^remote\.(.+)\.url\s+(.+)$/.exec(line.trim()))
-    .filter((match): match is RegExpExecArray => match !== null)
-    .map((match) => ({ name: match[1]!, slug: parseGitHubSlug(match[2]!) }))
-    .filter((remote): remote is GitHubRemote => Boolean(remote.slug))
-  return (
-    remotes.find((remote) => remote.name === "origin") ?? remotes[0] ?? null
-  )
+
+  const probe = (async (): Promise<GitHubRemote | null> => {
+    let stdout: string
+    try {
+      ;({ stdout } = await gitRun(
+        cwd,
+        ["config", "--get-regexp", "^remote\\..*\\.url$"],
+        READ_ONLY_GIT_OPTS
+      ))
+    } catch {
+      // No remote at all, or not a repository.
+      return null
+    }
+    const remotes = stdout
+      .split(/\r?\n/)
+      .map((line) => /^remote\.(.+)\.url\s+(.+)$/.exec(line.trim()))
+      .filter((match): match is RegExpExecArray => match !== null)
+      .map((match) => ({ name: match[1]!, slug: parseGitHubSlug(match[2]!) }))
+      .filter((remote): remote is GitHubRemote => Boolean(remote.slug))
+    return (
+      remotes.find((remote) => remote.name === "origin") ?? remotes[0] ?? null
+    )
+  })()
+
+  if (fingerprint !== null) {
+    if (!remoteCache.has(key) && remoteCache.size >= REMOTE_CACHE_CAPACITY) {
+      const oldest = remoteCache.keys().next().value
+      if (oldest !== undefined) remoteCache.delete(oldest)
+    }
+    const entry = {
+      configFingerprint: fingerprint,
+      expiresAt: 0,
+      pending: probe as Promise<GitHubRemote | null> | undefined,
+      value: undefined as GitHubRemote | null | undefined,
+    }
+    remoteCache.set(key, entry)
+    try {
+      const value = await probe
+      if (remoteCache.get(key) === entry) {
+        entry.value = value
+        entry.expiresAt = Date.now() + REMOTE_CACHE_TTL_MS
+        entry.pending = undefined
+      }
+      return value
+    } catch (error) {
+      if (remoteCache.get(key) === entry) {
+        remoteCache.delete(key)
+      }
+      throw error
+    }
+  }
+
+  return await probe
 }
 
 async function githubSlug(cwd: string): Promise<string | null> {

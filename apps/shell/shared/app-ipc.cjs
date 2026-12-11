@@ -17,6 +17,7 @@ const { registerHandler } = require("./trusted-ipc.cjs")
 const { getBackendConnection } = require("./backend-endpoint.cjs")
 const { isAllowedExternalUrl } = require("./urlPolicy.cjs")
 const { normalizeHumanShellCapabilityScope } = require("./shell-capability-scope.cjs")
+const { createDevServerScanner } = require("./dev-server-scan.cjs")
 
 // Extensions the OS auto-executes via `shell.openPath` — explicitly refused
 // to prevent a compromised renderer from triggering code execution via file
@@ -381,6 +382,30 @@ function registerAppIpcHandlers(deps) {
     return result
   })
 
+  // Canvas asks for the web servers running on this computer. BetterC0de's
+  // own backend and the page asking (the dev UI when run from source) are
+  // left out. The scanner is made on first use: registration does no work.
+  let devServerScanner = null
+  registerHandler(IpcChannel.DevServersList, async (event, input) => {
+    const projectPath = input?.projectPath ?? null
+    if (projectPath !== null && (typeof projectPath !== "string" || !path.isAbsolute(projectPath))) {
+      throw new TypeError("projectPath must be an absolute path or null.")
+    }
+    const excludePorts = []
+    const backendPort = getBackendConnection()?.port
+    if (backendPort) excludePorts.push(backendPort)
+    try {
+      const own = new URL(event.sender.getURL())
+      if (own.protocol === "http:" || own.protocol === "https:") {
+        excludePorts.push(Number(own.port || (own.protocol === "https:" ? 443 : 80)))
+      }
+    } catch {
+      // A page without a URL has no port to leave out.
+    }
+    devServerScanner ??= createDevServerScanner()
+    return devServerScanner.list({ projectPath, excludePorts })
+  })
+
   registerHandler(IpcChannel.ClipboardWriteText, (_event, text) => {
     if (typeof text !== "string") throw new TypeError("Clipboard text must be a string.")
     if (text.length > CLIPBOARD_TEXT_MAX_CHARS) {
@@ -436,16 +461,23 @@ function registerAppIpcHandlers(deps) {
     if (!scope) {
       throw new Error("Invalid shell capability scope.")
     }
-    // The decision is made here, from what this process observed: an approved
-    // hook command, or real input to the requesting window moments ago. The
-    // hooks are read from the backend (hooks.json), so that answer is looked
-    // up first; unreadable hooks approve nothing.
-    const approvedHookCommand =
-      scope.operation === "run" && (await isApprovedHookCommand(scope.command)) === true
-    if (!isShellCapabilityAuthorized(event, scope, {
-      isApprovedHookCommand: () => approvedHookCommand,
-      inputTracker: getUserInputTracker(),
-    })) {
+    // The decision is made here, from what this process observed: real input
+    // to the requesting window moments ago (O(1) in-memory), or an approved
+    // hook command read from the backend (only fetched when no recent input).
+    const inputTracker = getUserInputTracker()
+    let authorized = isShellCapabilityAuthorized(event, scope, {
+      isApprovedHookCommand: () => false,
+      inputTracker,
+    })
+    if (!authorized && scope.operation === "run") {
+      const approvedHookCommand =
+        (await isApprovedHookCommand(scope.command)) === true
+      authorized = isShellCapabilityAuthorized(event, scope, {
+        isApprovedHookCommand: () => approvedHookCommand,
+        inputTracker,
+      })
+    }
+    if (!authorized) {
       throw new Error(
         "This command needs a recent click or key press in BetterC0de. Automatic hooks run without one once their command is approved (save the hook again).",
       )

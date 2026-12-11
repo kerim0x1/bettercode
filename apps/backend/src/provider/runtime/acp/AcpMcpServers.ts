@@ -7,6 +7,7 @@ import {
 } from "../../../services/workspace"
 import { logger } from "../../../observability/logger"
 import { decryptSecret, isEncrypted } from "../../../settings/crypto"
+import { CHAT_BRIDGE_SERVER } from "../../../services/chat-bridge/contracts"
 
 /**
  * ACP's MCP wire types. These mirror the protocol's generated schema:
@@ -55,7 +56,8 @@ export type PortableMcpServer =
     }
 
 export type PortableMcpServerResolver = (
-  cwd: string
+  cwd: string,
+  threadId?: string
 ) => Promise<ReadonlyArray<PortableMcpServer>>
 
 interface ImportedRuntimeMcpServer {
@@ -249,6 +251,11 @@ export async function resolvePortableMcpServers(
   }
 
   return [...byId.values()]
+    .filter(
+      (server) =>
+        normalizeServerKey(server.id) !== CHAT_BRIDGE_SERVER &&
+        normalizeServerKey(server.name) !== CHAT_BRIDGE_SERVER
+    )
     .sort((left, right) =>
       left.name.localeCompare(right.name, undefined, {
         sensitivity: "base",

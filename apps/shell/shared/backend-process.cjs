@@ -150,7 +150,11 @@ function verifyBackendHealth(port, { signal } = {}) {
         finish(error)
         return
       }
-      retryTimer = setTimeout(tryOnce, intervalMs)
+      const delayMs =
+        attempts <= 3
+          ? Math.min(intervalMs, 25 * Math.pow(2, attempts - 1))
+          : intervalMs
+      retryTimer = setTimeout(tryOnce, delayMs)
       retryTimer.unref?.()
     }
 
@@ -687,7 +691,9 @@ function createBackendProcess(deps) {
     // var. The SDK's own `require.resolve` returns a path inside `app.asar` —
     // valid for `fs.statSync`, but `child_process.spawn` bypasses asar mapping
     // and the OS fails ENOENT trying to exec a binary out of a virtual archive.
-    const claudeCodeBinaryPath = resolveClaudeCodeBinaryPath()
+    const claudeCodeBinaryPath = deps.resolveClaudeCodeBinaryPathAsync
+      ? await deps.resolveClaudeCodeBinaryPathAsync()
+      : resolveClaudeCodeBinaryPath()
     const codexCliBinaryPath =
       process.platform === "darwin" && !process.env.BETTERC0DE_CODEX_CLI_PATH
         ? resolveCliBinary("codex")

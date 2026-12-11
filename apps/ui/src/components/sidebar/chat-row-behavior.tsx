@@ -1,10 +1,12 @@
 import {
   useCallback,
   useEffect,
+  useRef,
   useState,
   type DragEvent,
   type KeyboardEvent,
   type MouseEvent,
+  type PointerEvent,
 } from "react"
 import { AlarmClockIcon, PencilLineIcon } from "lucide-react"
 import { create } from "zustand"
@@ -85,6 +87,33 @@ export function useChatRowBehavior({
   )
   // The row's action menu, controlled so a right click can open it.
   const [menuOpen, setMenuOpen] = useState(false)
+  // The row's details card (a HoverCard). It never shows over the action
+  // menu: opening the menu closes it, and it stays away after the menu
+  // closes (when focus returns to the row's menu button) until the pointer
+  // moves over the row again.
+  const [cardOpen, setCardOpen] = useState(false)
+  const cardHeld = useRef(false)
+  const changeMenuOpen = useCallback((next: boolean) => {
+    cardHeld.current = true
+    if (next) setCardOpen(false)
+    setMenuOpen(next)
+  }, [])
+  const onCardOpenChange = useCallback((next: boolean) => {
+    setCardOpen(next && !cardHeld.current)
+  }, [])
+  const onPointerMove = useCallback(
+    (event: PointerEvent<HTMLElement>) => {
+      // Moves over the menu's portal bubble here too; only the row counts.
+      if (
+        cardHeld.current &&
+        !menuOpen &&
+        event.currentTarget.contains(event.target as Node)
+      ) {
+        cardHeld.current = false
+      }
+    },
+    [menuOpen]
+  )
 
   const open = useCallback(() => {
     useChatSelectionStore.getState().clear()
@@ -139,17 +168,20 @@ export function useChatRowBehavior({
         (event.shiftKey && event.key === "F10")
       ) {
         event.preventDefault()
-        setMenuOpen(true)
+        changeMenuOpen(true)
       }
     },
-    [open, selectRange, threadId]
+    [changeMenuOpen, open, selectRange, threadId]
   )
 
-  const onContextMenu = useCallback((event: MouseEvent<HTMLElement>) => {
-    if (!event.currentTarget.contains(event.target as Node)) return
-    event.preventDefault()
-    setMenuOpen(true)
-  }, [])
+  const onContextMenu = useCallback(
+    (event: MouseEvent<HTMLElement>) => {
+      if (!event.currentTarget.contains(event.target as Node)) return
+      event.preventDefault()
+      changeMenuOpen(true)
+    },
+    [changeMenuOpen]
+  )
 
   const onDragStart = useCallback(
     (event: DragEvent<HTMLElement>) => {
@@ -180,10 +212,54 @@ export function useChatRowBehavior({
     [threadId, title]
   )
 
+  const hoverPrefetchTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const cancelHoverPrefetch = useCallback(() => {
+    if (hoverPrefetchTimer.current !== null) {
+      clearTimeout(hoverPrefetchTimer.current)
+      hoverPrefetchTimer.current = null
+    }
+  }, [])
+  useEffect(() => cancelHoverPrefetch, [cancelHoverPrefetch])
+
+  const onPointerEnter = useCallback(() => {
+    cancelHoverPrefetch()
+    hoverPrefetchTimer.current = setTimeout(() => {
+      hoverPrefetchTimer.current = null
+      useChatStore.getState().prefetchThread(threadId)
+    }, 60)
+  }, [cancelHoverPrefetch, threadId])
+
+  const onPointerLeave = useCallback(() => {
+    cancelHoverPrefetch()
+  }, [cancelHoverPrefetch])
+
+  const onPointerDown = useCallback(
+    (event: PointerEvent<HTMLElement>) => {
+      // Primary press: begin hydrating immediately (80-150ms before click fires)
+      // so the transcript & activities are already in RAM on release.
+      if (
+        event.button !== 0 ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey
+      ) {
+        return
+      }
+      cancelHoverPrefetch()
+      useChatStore.getState().prefetchThread(threadId)
+    },
+    [cancelHoverPrefetch, threadId]
+  )
+
   return {
     selected,
     menuOpen,
-    setMenuOpen,
+    setMenuOpen: changeMenuOpen,
+    /** Spread on the row's `HoverCard`. */
+    hoverCard: {
+      open: cardOpen && !menuOpen,
+      onOpenChange: onCardOpenChange,
+    },
     rowProps: {
       role: "option" as const,
       "aria-selected": selected,
@@ -194,6 +270,10 @@ export function useChatRowBehavior({
       onKeyDown,
       onContextMenu,
       onDragStart,
+      onPointerMove,
+      onPointerEnter,
+      onPointerLeave,
+      onPointerDown,
     },
   }
 }

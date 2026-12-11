@@ -503,9 +503,11 @@ describe("orchestration panel", () => {
         { modelId: "test-grok" },
       ],
     })
-    expect(document.querySelector('[role="status"]')?.textContent).toContain(
-      "2 models selected for delegation."
+    // The headline counts the delegates; the status line stays empty.
+    expect(document.body.textContent).toContain(
+      "Claude model leads 2 delegates"
     )
+    expect(document.querySelector('[role="status"]')?.textContent).toBe("")
     expect(
       document.querySelectorAll('[data-slot="dropdown-menu-content"]')
     ).toHaveLength(1)
@@ -564,6 +566,35 @@ describe("orchestration panel", () => {
       expect(state.setThreadSetting).not.toHaveBeenCalled()
     }
   )
+
+  it("starts with one delegate when switched on, not the whole catalog", async () => {
+    const many: UiProvider = {
+      ...codex,
+      models: Array.from({ length: 6 }, (_, index) => ({
+        ...codex.models[0]!,
+        id: `model-${index + 1}`,
+        name: `Model ${index + 1}`,
+      })),
+    }
+    await render({ providers: [claude, many, grok] })
+    await open()
+    await click(named("Enable orchestration"))
+    const selection = useOrchestrationDraft.getState().selection
+    expect(selection).toMatchObject({ enabled: true, providers: ["codex"] })
+    expect(selection.enabled && selection.models).toEqual([
+      expect.objectContaining({
+        providerKind: "codex",
+        providerInstanceId: "work",
+        modelId: "model-1",
+      }),
+    ])
+    // Its group opens, so the chosen model and the rest are in view.
+    expect(named("OpenAI subagent models").getAttribute("aria-expanded")).toBe(
+      "true"
+    )
+    expect(named("Model 1").getAttribute("aria-checked")).toBe("true")
+    expect(named("Model 2").getAttribute("aria-checked")).toBe("false")
+  })
 
   it("explains unavailable catalogs and prevents enabling an empty pool", async () => {
     await render({ providers: [claude] })

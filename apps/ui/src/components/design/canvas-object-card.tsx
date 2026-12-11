@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
@@ -10,11 +11,13 @@ import {
   FlagIcon,
   GlobeIcon,
   ImageOffIcon,
+  LockIcon,
   PauseIcon,
   RotateCwIcon,
 } from "lucide-react"
 import {
   resizeObject,
+  textFont,
   type CanvasEmbedObject,
   type CanvasFrameObject,
   type CanvasImageObject,
@@ -35,6 +38,8 @@ import {
   ALIGN_CLASS,
   DIAMOND_CLIP,
   FILL_SURFACE,
+  FONT_CLASS,
+  FRAME_SURFACE,
   ON_SOLID,
   SHAPE_RADIUS,
   SOLID,
@@ -47,11 +52,17 @@ import { hasElectronApi } from "@/services/ipc-facade"
 export interface CanvasObjectCardProps {
   object: CanvasObject
   selected: boolean
+  /**
+   * Picked along with other things. It keeps its outline but not its resize
+   * handle: one corner among many would read as resizing the lot.
+   */
+  grouped?: boolean
   /** True while the caret is in this object's words. */
   editing: boolean
   panActive: boolean
   zoom: number
-  onSelect: (id: string) => void
+  /** `additive` is a Shift+press, which adds or takes away instead. */
+  onSelect: (id: string, additive: boolean) => void
   onEdit: (id: string | null) => void
   onChange: (object: CanvasObject) => void
   onMoveStart: (event: ReactPointerEvent, origin: CanvasPoint) => void
@@ -124,18 +135,32 @@ export function CanvasObjectCard(props: CanvasObjectCardProps) {
           )
         )
           return
-        onSelect(object.id)
-        if (editing) return
+        onSelect(object.id, event.shiftKey)
+        if (editing || object.locked) return
         event.preventDefault()
         props.onMoveStart(event, { x: object.x, y: object.y })
       }}
       onDoubleClick={(event) => {
+        if (object.locked) return
         if (event.target instanceof Element && event.target.closest("button,a"))
           return
         onEdit(object.id)
       }}
     >
       <ObjectBody {...props} />
+
+      {object.locked && (
+        <span
+          aria-label="Locked"
+          title="Locked"
+          className={cn(
+            "pointer-events-none absolute top-1.5 right-1.5 flex size-5 items-center justify-center rounded-md bg-background/80 text-muted-foreground opacity-0 ring-1 ring-border/60 transition-opacity duration-150",
+            selected ? "opacity-100" : "group-hover:opacity-100"
+          )}
+        >
+          <LockIcon className="size-3" strokeWidth={1.75} />
+        </span>
+      )}
 
       {selected && (
         <span
@@ -145,18 +170,24 @@ export function CanvasObjectCard(props: CanvasObjectCardProps) {
         />
       )}
 
-      <div
-        data-object-resize
-        onPointerDown={beginResize}
-        onPointerMove={duringResize}
-        onPointerUp={endResize}
-        onPointerCancel={endResize}
-        aria-hidden="true"
-        className={cn(
-          "absolute -right-1 -bottom-1 size-4 cursor-nwse-resize touch-none rounded-sm bg-primary opacity-0 ring-2 ring-background transition-opacity duration-150",
-          selected ? "opacity-100" : "group-hover:opacity-70"
-        )}
-      />
+      {!object.locked && (
+        <div
+          data-object-resize
+          onPointerDown={beginResize}
+          onPointerMove={duringResize}
+          onPointerUp={endResize}
+          onPointerCancel={endResize}
+          aria-hidden="true"
+          className={cn(
+            "absolute -right-1 -bottom-1 size-4 cursor-nwse-resize touch-none rounded-sm bg-primary opacity-0 ring-2 ring-background transition-opacity duration-150",
+            props.grouped
+              ? "pointer-events-none"
+              : selected
+                ? "opacity-100"
+                : "group-hover:opacity-70"
+          )}
+        />
+      )}
     </div>
   )
 }
@@ -204,15 +235,43 @@ function typography(style: {
   bold: boolean
   italic: boolean
   mono: boolean
+  serif?: boolean
+  underline?: boolean
+  strike?: boolean
 }): string {
   return cn(
     TEXT_SIZE_CLASS[style.size],
     ALIGN_CLASS[style.align],
     TEXT_COLOR[style.color],
+    FONT_CLASS[textFont({ mono: style.mono, serif: Boolean(style.serif) })],
     style.bold && "font-semibold",
     style.italic && "italic",
-    style.mono && "font-mono"
+    // One property holds both lines, so both are set in one class.
+    style.underline && style.strike
+      ? "[text-decoration-line:underline_line-through]"
+      : style.underline
+        ? "underline underline-offset-[0.15em]"
+        : style.strike && "line-through"
   )
+}
+
+/**
+ * While typing, a text grows to hold its words instead of hiding the last
+ * lines; it never shrinks on its own, so a box drawn larger stays so.
+ */
+function useGrowToFit(
+  ref: React.RefObject<HTMLTextAreaElement | HTMLInputElement | null>,
+  object: CanvasTextObject,
+  editing: boolean,
+  onChange: (object: CanvasObject) => void
+) {
+  useLayoutEffect(() => {
+    const node = ref.current
+    if (!editing || !node) return
+    const needed = node.scrollHeight
+    if (needed > node.clientHeight + 1 && needed > object.height)
+      onChange(resizeObject(object, { width: object.width, height: needed }))
+  }, [ref, object, editing, onChange])
 }
 
 function TextBody({
@@ -222,6 +281,7 @@ function TextBody({
   onEdit,
 }: CanvasObjectCardProps & { object: CanvasTextObject }) {
   const ref = useEditFocus(editing)
+  useGrowToFit(ref, object, editing, onChange)
   return (
     <textarea
       ref={ref as React.RefObject<HTMLTextAreaElement>}
@@ -451,23 +511,30 @@ function FrameBody({
   const ref = useEditFocus(editing)
   return (
     <div className="size-full">
-      <input
-        ref={ref as React.RefObject<HTMLInputElement>}
-        value={object.title}
-        readOnly={!editing}
-        aria-label="Frame name"
-        onChange={(event) => onChange({ ...object, title: event.target.value })}
-        onBlur={() => onEdit(null)}
-        onKeyDown={(event) => {
-          if (event.key === "Escape" || event.key === "Enter") {
-            event.stopPropagation()
-            onEdit(null)
+      {/* The name sits above the frame like a section label and is where
+          a frame is most easily grabbed. */}
+      <div className="absolute -top-7 left-0 flex h-6 max-w-full items-center">
+        <input
+          ref={ref as React.RefObject<HTMLInputElement>}
+          value={object.title}
+          readOnly={!editing}
+          placeholder="Frame"
+          aria-label="Frame name"
+          onChange={(event) =>
+            onChange({ ...object, title: event.target.value })
           }
-        }}
-        style={{ pointerEvents: editing ? "auto" : "none" }}
-        className="absolute -top-6 left-0 max-w-full truncate rounded bg-transparent text-[12px] text-muted-foreground outline-none focus:bg-card focus:px-1 focus:text-foreground"
-      />
-      <div className="size-full rounded-lg bg-white ring-1 ring-border/50" />
+          onBlur={() => onEdit(null)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" || event.key === "Enter") {
+              event.stopPropagation()
+              onEdit(null)
+            }
+          }}
+          style={{ pointerEvents: editing ? "auto" : "none" }}
+          className="[field-sizing:content] h-6 max-w-full min-w-10 truncate rounded-md bg-transparent px-1 text-[12px] font-medium text-muted-foreground outline-none placeholder:text-muted-foreground/50 focus:bg-card focus:text-foreground focus:ring-1 focus:ring-ring"
+        />
+      </div>
+      <div className={cn("size-full rounded-xl", FRAME_SURFACE[object.fill])} />
     </div>
   )
 }

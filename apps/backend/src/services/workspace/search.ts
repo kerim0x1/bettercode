@@ -455,6 +455,34 @@ export function translateNestedGitignore(
   return out
 }
 
+const WORKSPACE_WALK_CONCURRENCY = 8
+const WORKSPACE_STAT_CONCURRENCY = 16
+const caseInsensitiveCollator = new Intl.Collator(undefined, {
+  sensitivity: "base",
+})
+const exactCollator = new Intl.Collator()
+
+async function runWithConcurrency<T>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T) => Promise<void>,
+  shouldStop?: () => boolean
+): Promise<void> {
+  if (items.length === 0) return
+  let nextIndex = 0
+  const workers = Math.min(concurrency, items.length)
+  await Promise.all(
+    Array.from({ length: workers }, async () => {
+      while (nextIndex < items.length) {
+        if (shouldStop?.()) return
+        const item = items[nextIndex]!
+        nextIndex += 1
+        await worker(item)
+      }
+    })
+  )
+}
+
 class WalkIgnore {
   /**
    * Root rules (baseline, root `.gitignore`, watcher ignores) plus every
@@ -478,8 +506,18 @@ class WalkIgnore {
   }
 
   /** Call when the walk enters `dirAbs` (`relDir` root-relative, "" for root). */
-  async enter(dirAbs: string, relDir: string): Promise<void> {
-    if (!relDir || this.nestedFiles >= NESTED_GITIGNORE_MAX_FILES) return
+  async enter(
+    dirAbs: string,
+    relDir: string,
+    hasGitignore?: boolean
+  ): Promise<void> {
+    if (
+      hasGitignore === false ||
+      !relDir ||
+      this.nestedFiles >= NESTED_GITIGNORE_MAX_FILES
+    ) {
+      return
+    }
     if (this.nestedBytes >= NESTED_GITIGNORE_MAX_TOTAL_BYTES) return
     const ignorePath = path.join(dirAbs, ".gitignore")
     let stat: import("node:fs").Stats
@@ -602,7 +640,8 @@ export async function searchEntriesDetailed(
     } catch {
       return
     }
-    await matcher.enter(dir, relDir)
+    const hasGitignore = entries.some((entry) => entry.name === ".gitignore")
+    if (hasGitignore) await matcher.enter(dir, relDir, true)
     for (const entry of entries) {
       const stoppedInLoop = stopReason()
       if (stoppedInLoop) {
@@ -612,19 +651,20 @@ export async function searchEntriesDetailed(
       visitedEntries += 1
       // ignore.ignores wants paths relative to the ignore root with forward
       // slashes and a trailing `/` for directories.
-      const abs = path.join(dir, entry.name)
-      const relPath = path.relative(root, abs).replace(/\\/g, "/")
+      const relPath = relDir ? `${relDir}/${entry.name}` : entry.name
       if (!relPath) continue
-      const relForMatcher = entry.isDirectory() ? `${relPath}/` : relPath
+      const isDirectory = entry.isDirectory()
+      const relForMatcher = isDirectory ? `${relPath}/` : relPath
       if (matcher.ignores(relForMatcher)) continue
       if (!needle || entry.name.toLowerCase().includes(needle)) {
         results.push({
           path: relPath,
           name: entry.name,
-          is_dir: entry.isDirectory(),
+          is_dir: isDirectory,
         })
       }
-      if (entry.isDirectory()) await walk(abs, relPath, depth + 1)
+      if (isDirectory)
+        await walk(path.join(dir, entry.name), relPath, depth + 1)
     }
   }
 
@@ -744,11 +784,12 @@ async function searchContentWithinBudget(
     } catch {
       return
     }
-    await matcher.enter(dir, relDir)
+    const hasGitignore = entries.some((entry) => entry.name === ".gitignore")
+    if (hasGitignore) await matcher.enter(dir, relDir, true)
 
     entries.sort((a, b) => {
       if (a.isDirectory() !== b.isDirectory()) return a.isDirectory() ? -1 : 1
-      return a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
+      return caseInsensitiveCollator.compare(a.name, b.name)
     })
 
     for (const entry of entries) {
@@ -757,19 +798,20 @@ async function searchContentWithinBudget(
         truncatedReason ??= stoppedInLoop
         return
       }
-      const abs = path.join(dir, entry.name)
-      const relPath = path.relative(root, abs).replace(/\\/g, "/")
+      const relPath = relDir ? `${relDir}/${entry.name}` : entry.name
       if (!relPath) continue
-      const relForMatcher = entry.isDirectory() ? `${relPath}/` : relPath
+      const isDirectory = entry.isDirectory()
+      const relForMatcher = isDirectory ? `${relPath}/` : relPath
       if (matcher.ignores(relForMatcher)) continue
 
-      if (entry.isDirectory()) {
-        await walk(abs, relPath, depth + 1)
+      if (isDirectory) {
+        await walk(path.join(dir, entry.name), relPath, depth + 1)
         continue
       }
       if (!entry.isFile() || shouldSkipContentSearchFile(entry.name)) continue
       if (!pathFilter(relPath, entry.name)) continue
 
+      const abs = path.join(dir, entry.name)
       const fileMatches = await searchFileContent(
         abs,
         searchNeedle,
@@ -834,34 +876,48 @@ export async function quickOpenFiles(
     } catch {
       return
     }
-    await matcher.enter(dir, relDir)
+    const hasGitignore = entries.some((entry) => entry.name === ".gitignore")
+    if (hasGitignore) await matcher.enter(dir, relDir, true)
 
     entries.sort((a, b) => {
       if (a.isDirectory() !== b.isDirectory()) return a.isDirectory() ? -1 : 1
-      return a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
+      return caseInsensitiveCollator.compare(a.name, b.name)
     })
 
+    const subDirs: Array<{ abs: string; relPath: string }> = []
+    const pendingFiles: Array<{ relPath: string; name: string }> = []
     for (const entry of entries) {
       if (scannedFiles >= QUICK_OPEN_MAX_SCANNED_FILES) return
-      const abs = path.join(dir, entry.name)
-      const relPath = path.relative(root, abs).replace(/\\/g, "/")
+      const relPath = relDir ? `${relDir}/${entry.name}` : entry.name
       if (!relPath) continue
-      const relForMatcher = entry.isDirectory() ? `${relPath}/` : relPath
+      const isDirectory = entry.isDirectory()
+      const relForMatcher = isDirectory ? `${relPath}/` : relPath
       if (matcher.ignores(relForMatcher)) continue
 
-      if (entry.isDirectory()) {
-        await walk(abs, relPath, depth + 1)
+      if (isDirectory) {
+        subDirs.push({ abs: path.join(dir, entry.name), relPath })
         continue
       }
       if (!entry.isFile() || shouldSkipContentSearchFile(entry.name)) continue
       if (!pathFilter(relPath, entry.name)) continue
+      pendingFiles.push({ relPath, name: entry.name })
+    }
 
+    await runWithConcurrency(
+      subDirs,
+      WORKSPACE_WALK_CONCURRENCY,
+      (sub) => walk(sub.abs, sub.relPath, depth + 1),
+      () => scannedFiles >= QUICK_OPEN_MAX_SCANNED_FILES
+    )
+
+    for (const file of pendingFiles) {
+      if (scannedFiles >= QUICK_OPEN_MAX_SCANNED_FILES) return
       scannedFiles += 1
-      const score = scoreQuickOpenPath(relPath, needle)
+      const score = scoreQuickOpenPath(file.relPath, needle)
       if (score === null) continue
       candidates.push({
-        path: relPath,
-        name: entry.name,
+        path: file.relPath,
+        name: file.name,
         score,
       })
     }
@@ -871,7 +927,7 @@ export async function quickOpenFiles(
   return candidates
     .sort((a, b) => {
       if (b.score !== a.score) return b.score - a.score
-      return a.path.localeCompare(b.path, undefined, { sensitivity: "base" })
+      return caseInsensitiveCollator.compare(a.path, b.path)
     })
     .slice(0, limit)
     .map(({ score: _score, ...file }) => file)
@@ -904,12 +960,17 @@ export async function workspaceMap(
     } catch {
       return
     }
-    await matcher.enter(dir, relDir)
+    const hasGitignore = entries.some((entry) => entry.name === ".gitignore")
+    if (hasGitignore) await matcher.enter(dir, relDir, true)
 
     entries.sort((a, b) => {
       if (a.isDirectory() !== b.isDirectory()) return a.isDirectory() ? -1 : 1
-      return a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
+      return caseInsensitiveCollator.compare(a.name, b.name)
     })
+
+    const subDirs: Array<{ abs: string; relPath: string }> = []
+    const pendingFiles: Array<{ abs: string; relPath: string; name: string }> =
+      []
 
     for (const entry of entries) {
       if (files.length >= maxFiles) {
@@ -917,71 +978,103 @@ export async function workspaceMap(
         return
       }
 
-      const abs = path.join(dir, entry.name)
-      const relPath = path.relative(root, abs).replace(/\\/g, "/")
+      const relPath = relDir ? `${relDir}/${entry.name}` : entry.name
       if (!relPath) continue
-      const relForMatcher = entry.isDirectory() ? `${relPath}/` : relPath
+      const isDirectory = entry.isDirectory()
+      const relForMatcher = isDirectory ? `${relPath}/` : relPath
       if (matcher.ignores(relForMatcher)) continue
 
-      if (entry.isDirectory()) {
-        await walk(abs, relPath, depth + 1)
+      if (isDirectory) {
+        subDirs.push({ abs: path.join(dir, entry.name), relPath })
         continue
       }
       if (!entry.isFile() || shouldSkipContentSearchFile(entry.name)) continue
-
-      let stat: import("node:fs").Stats
-      try {
-        stat = await fs.stat(abs)
-      } catch {
-        continue
-      }
-      if (!stat.isFile()) continue
-
-      const ext = normalizedExtension(entry.name)
-      const kind = workspaceMapFileKind(entry.name)
-      const isCodeFile = kind === "source"
-      const directory = normalizedDirectory(relPath)
-      const file: WorkspaceMapFile = {
-        path: relPath,
+      pendingFiles.push({
+        abs: path.join(dir, entry.name),
+        relPath,
         name: entry.name,
-        directory,
-        extension: ext,
-        sizeBytes: stat.size,
-        kind,
-      }
-      files.push(file)
-      totalBytes += stat.size
-      if (isCodeFile) codeFiles += 1
-
-      const topDir = topLevelDirectory(relPath)
-      const dirStat =
-        directories.get(topDir) ??
-        ({
-          path: topDir,
-          name: topDir || rootName,
-          fileCount: 0,
-          codeFileCount: 0,
-          totalBytes: 0,
-        } satisfies WorkspaceMapDirectory)
-      dirStat.fileCount += 1
-      dirStat.totalBytes += stat.size
-      if (isCodeFile) dirStat.codeFileCount += 1
-      directories.set(topDir, dirStat)
-
-      const extStat =
-        extensions.get(ext) ??
-        ({
-          extension: ext,
-          label: extensionLabel(ext),
-          fileCount: 0,
-          codeFileCount: 0,
-          totalBytes: 0,
-        } satisfies WorkspaceMapExtension)
-      extStat.fileCount += 1
-      extStat.totalBytes += stat.size
-      if (isCodeFile) extStat.codeFileCount += 1
-      extensions.set(ext, extStat)
+      })
     }
+
+    await runWithConcurrency(
+      subDirs,
+      WORKSPACE_WALK_CONCURRENCY,
+      (sub) => walk(sub.abs, sub.relPath, depth + 1),
+      () => files.length >= maxFiles
+    )
+
+    if (files.length >= maxFiles) {
+      if (pendingFiles.length > 0) truncated = true
+      return
+    }
+
+    await runWithConcurrency(
+      pendingFiles,
+      WORKSPACE_STAT_CONCURRENCY,
+      async (candidate) => {
+        if (files.length >= maxFiles) {
+          truncated = true
+          return
+        }
+        let stat: import("node:fs").Stats
+        try {
+          stat = await fs.stat(candidate.abs)
+        } catch {
+          return
+        }
+        if (!stat.isFile()) return
+        if (files.length >= maxFiles) {
+          truncated = true
+          return
+        }
+
+        const ext = normalizedExtension(candidate.name)
+        const kind = workspaceMapFileKind(candidate.name)
+        const isCodeFile = kind === "source"
+        const directory = normalizedDirectory(candidate.relPath)
+        const file: WorkspaceMapFile = {
+          path: candidate.relPath,
+          name: candidate.name,
+          directory,
+          extension: ext,
+          sizeBytes: stat.size,
+          kind,
+        }
+        files.push(file)
+        totalBytes += stat.size
+        if (isCodeFile) codeFiles += 1
+
+        const topDir = topLevelDirectory(candidate.relPath)
+        const dirStat =
+          directories.get(topDir) ??
+          ({
+            path: topDir,
+            name: topDir || rootName,
+            fileCount: 0,
+            codeFileCount: 0,
+            totalBytes: 0,
+          } satisfies WorkspaceMapDirectory)
+        dirStat.fileCount += 1
+        dirStat.totalBytes += stat.size
+        if (isCodeFile) dirStat.codeFileCount += 1
+        directories.set(topDir, dirStat)
+
+        const extStat =
+          extensions.get(ext) ??
+          ({
+            extension: ext,
+            label: extensionLabel(ext),
+            fileCount: 0,
+            codeFileCount: 0,
+            totalBytes: 0,
+          } satisfies WorkspaceMapExtension)
+        extStat.fileCount += 1
+        extStat.totalBytes += stat.size
+        if (isCodeFile) extStat.codeFileCount += 1
+        extensions.set(ext, extStat)
+      },
+      () => files.length >= maxFiles
+    )
   }
 
   await walk(root, "", 0)
@@ -995,16 +1088,14 @@ export async function workspaceMap(
     truncated,
     files: files
       .slice()
-      .sort((a, b) =>
-        a.path.localeCompare(b.path, undefined, { sensitivity: "base" })
-      ),
+      .sort((a, b) => caseInsensitiveCollator.compare(a.path, b.path)),
     topDirectories: Array.from(directories.values())
       .sort((a, b) => {
         if (b.codeFileCount !== a.codeFileCount) {
           return b.codeFileCount - a.codeFileCount
         }
         if (b.fileCount !== a.fileCount) return b.fileCount - a.fileCount
-        return a.path.localeCompare(b.path, undefined, { sensitivity: "base" })
+        return caseInsensitiveCollator.compare(a.path, b.path)
       })
       .slice(0, 24),
     extensions: Array.from(extensions.values())
@@ -1013,7 +1104,7 @@ export async function workspaceMap(
           return b.codeFileCount - a.codeFileCount
         }
         if (b.fileCount !== a.fileCount) return b.fileCount - a.fileCount
-        return a.extension.localeCompare(b.extension)
+        return exactCollator.compare(a.extension, b.extension)
       })
       .slice(0, 18),
     importantFiles: files
@@ -1024,9 +1115,7 @@ export async function workspaceMap(
       )
       .sort((a, b) => {
         if (b.score !== a.score) return b.score - a.score
-        return a.file.path.localeCompare(b.file.path, undefined, {
-          sensitivity: "base",
-        })
+        return caseInsensitiveCollator.compare(a.file.path, b.file.path)
       })
       .slice(0, 14)
       .map((entry) => entry.file),

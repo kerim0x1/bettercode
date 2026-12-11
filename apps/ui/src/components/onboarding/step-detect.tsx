@@ -44,6 +44,19 @@ export function DetectStep() {
         />
 
         <CliCard
+          name="Antigravity CLI"
+          icon={
+            <img
+              src={assetUrl("icons/providers/antigravity.svg")}
+              alt=""
+              className="size-5 dark:invert"
+            />
+          }
+          status={cliStatus?.antigravity}
+          scanning={scanning}
+        />
+
+        <CliCard
           name="Grok CLI"
           icon={
             <img

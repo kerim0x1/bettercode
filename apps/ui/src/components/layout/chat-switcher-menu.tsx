@@ -8,7 +8,19 @@ import {
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { ChatSwitcherEntry } from "./chat-switcher-entry"
-import { useChatStore } from "@/lib/chat-store"
+import { useChatStore, type ChatThread } from "@/lib/chat-store"
+
+const EMPTY_THREADS: ChatThread[] = []
+const EMPTY_SETTINGS: ReturnType<
+  typeof useChatStore.getState
+>["settingsByThread"] = {}
+const EMPTY_STREAMING: ReturnType<
+  typeof useChatStore.getState
+>["streamingByThread"] = {}
+const EMPTY_HISTORY: ReturnType<typeof buildChatHistory> = {
+  project: [],
+  elsewhere: [],
+}
 import {
   buildChatHistory,
   chatTabLabel,
@@ -68,34 +80,57 @@ export function ChatSwitcherMenu({
   projectPath,
 }: TabProps & { projectPath?: string | null }) {
   const [open, setOpen] = useState(false)
-  const threads = useChatStore((state) => state.threads)
-  const settingsByThread = useChatStore((state) => state.settingsByThread)
-  const streamingByThread = useChatStore((state) => state.streamingByThread)
+  const activeTab = composerTabs.find((tab) => tab.id === activeComposerTab)
+  // Subscribe only to the active tab's derived label while closed; full lists
+  // and history sorting only run while the popover is actually open.
+  const activeLabel = useChatStore((state) => {
+    if (!activeTab) return "Chat"
+    const thread = activeTab.threadId
+      ? state.threads.find((t) => t.id === activeTab.threadId)
+      : undefined
+    return chatTabLabel(activeTab, thread)
+  })
+  const threads = useChatStore((state) =>
+    open ? state.threads : EMPTY_THREADS
+  )
+  const settingsByThread = useChatStore((state) =>
+    open ? state.settingsByThread : EMPTY_SETTINGS
+  )
+  const streamingByThread = useChatStore((state) =>
+    open ? state.streamingByThread : EMPTY_STREAMING
+  )
   const threadById = (id: string | null) =>
     id ? threads.find((thread) => thread.id === id) : undefined
   // Listed by relevance, not by the order the tabs were opened: the chat the
   // user is in first, then the most recently active ones.
-  const orderedTabs = orderOpenChats(composerTabs, {
-    activeTabId: activeComposerTab,
-    threadById,
-  })
+  const orderedTabs = useMemo(
+    () =>
+      open
+        ? orderOpenChats(composerTabs, {
+            activeTabId: activeComposerTab,
+            threadById: (id) =>
+              id ? threads.find((thread) => thread.id === id) : undefined,
+          })
+        : [],
+    [open, composerTabs, activeComposerTab, threads]
+  )
 
-  const activeTab = composerTabs.find((tab) => tab.id === activeComposerTab)
-  const activeLabel = activeTab
-    ? chatTabLabel(activeTab, threadById(activeTab.threadId))
-    : "Chat"
   const isInSplit = (tabId: string) => !!splitTabIds?.includes(tabId)
 
   const history = useMemo(
     () =>
-      buildChatHistory({
-        threads,
-        openThreadIds: new Set(
-          composerTabs.flatMap((tab) => (tab.threadId ? [tab.threadId] : []))
-        ),
-        projectPath,
-      }),
-    [threads, composerTabs, projectPath]
+      open
+        ? buildChatHistory({
+            threads,
+            openThreadIds: new Set(
+              composerTabs.flatMap((tab) =>
+                tab.threadId ? [tab.threadId] : []
+              )
+            ),
+            projectPath,
+          })
+        : EMPTY_HISTORY,
+    [open, threads, composerTabs, projectPath]
   )
 
   const activateTab = (tab: TabProps["composerTabs"][number]) => {

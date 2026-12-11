@@ -21,7 +21,10 @@ import {
   acquireCheckpointRecoveryMutationLease,
   recoveryWorkspacesForThread,
 } from "../checkpoint-recovery-fence"
-import { resolveTurnSystemInstruction } from "../effective-rules"
+import {
+  mergeEffectiveRulesIntoSystemInstruction,
+  resolveTurnSystemInstruction,
+} from "../effective-rules"
 import { ensureScratchWorkspace } from "../scratchWorkspace"
 import type { WorkspaceRecoveryLease } from "../workspace-recovery-gate"
 import { resolveChatWorkspaceRoot } from "../workspace/authorization"
@@ -43,7 +46,7 @@ import { providerHistoryForDispatch } from "./history"
 import { previousTurnInterruptionContext } from "./interruption-context"
 import { prepareProviderHandoff } from "./provider-handoff"
 import {
-  buildPreparedTurnInstruction,
+  buildPreparedTurnInstructionWithRules,
   runMessageSendHooks,
 } from "./turn-preparation"
 import { threadGoals } from "./goal-registry"
@@ -363,18 +366,23 @@ export async function dispatchChatTurn(
         const prepared = body.prepare_turn === true
         if (!goalHooks && options.messageHooks !== false)
           await runMessageSendHooks(state, body)
-        const baseSystemInstruction =
+        const preparedInstruction =
           prepared && !body.system_instruction?.trim()
-            ? await buildPreparedTurnInstruction(state, body)
-            : body.system_instruction
-        const effectiveSystemInstruction = await resolveTurnSystemInstruction(
-          state,
-          {
-            workspaceRoot: body.project_path,
-            targetPath: body.rule_target_path,
-            systemInstruction: baseSystemInstruction,
-          }
-        )
+            ? await buildPreparedTurnInstructionWithRules(state, body)
+            : null
+        const baseSystemInstruction =
+          preparedInstruction?.systemInstruction ?? body.system_instruction
+        const effectiveSystemInstruction =
+          preparedInstruction?.effectiveRulesResolution
+            ? mergeEffectiveRulesIntoSystemInstruction(
+                baseSystemInstruction,
+                preparedInstruction.effectiveRulesResolution
+              )
+            : await resolveTurnSystemInstruction(state, {
+                workspaceRoot: body.project_path,
+                targetPath: body.rule_target_path,
+                systemInstruction: baseSystemInstruction,
+              })
         let sharedToken: symbol | undefined
         let tokenTransferred = false
         let providerAdmissionStarted = false
@@ -461,9 +469,15 @@ export async function dispatchChatTurn(
             provider_instance_id:
               hubProviderInstanceId ?? body.provider_instance_id,
           })
-          const providerMessage = interruptionContext
+          const providerMessageBase = interruptionContext
             ? `${interruptionContext}\n\n${orchestrated.message}`
             : orchestrated.message
+          const providerMessage = state.chatBridge
+            ? state.chatBridge.prepareForTurn(
+                body.thread_id,
+                providerMessageBase
+              )
+            : providerMessageBase
           goalHooks?.guard()
           state.orchestrator.assertDispatchAllowed(body.thread_id)
           // Hub and legacy providers share the admission, permission,

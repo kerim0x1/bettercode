@@ -9,6 +9,11 @@
  * OpenAI, Grok, OpenRouter, LM Studio, and Google.
  */
 
+import {
+  isChatBridgeReadToolName,
+  isChatBridgeWriteToolName,
+} from "../services/chat-bridge/contracts"
+
 export type PermissionLevel =
   | "read-only"
   | "ask-on-edit"
@@ -98,6 +103,8 @@ export function classifyTool(
   if (!name) return "unknown"
 
   const folded = name.toLowerCase()
+  if (isChatBridgeReadToolName(folded)) return "read"
+  if (isChatBridgeWriteToolName(folded)) return "write"
   if (READ_TOOLS.has(name) || READ_TOOLS.has(folded)) return "read"
   if (EGRESS_TOOLS.has(name) || EGRESS_TOOLS.has(folded)) return "egress"
   if (WRITE_TOOLS.has(name) || WRITE_TOOLS.has(folded)) return "write"

@@ -41,6 +41,11 @@ export function migrateLegacyDbIfNeeded(targetDbPath: string): void {
   let releaseFailed = false
   let releaseError: unknown
   try {
+    // Steady-state fast path: when the target database is already a valid
+    // non-empty SQLite file with no pending migration marker/lock and no
+    // missing settings-key companion to repair, skip creating an fsync'd
+    // migration lock file and running a full-database `PRAGMA quick_check`.
+    if (canSkipLegacyMigrationFastPath(targetDbPath)) return
     fs.mkdirSync(path.dirname(targetDbPath), { recursive: true })
     releaseMigrationLock = acquireMigrationLock(targetDbPath)
     const runMigration = (): void => {
@@ -833,6 +838,52 @@ function isSqliteCorruptionError(error: unknown): boolean {
     code === "SQLITE_NOTADB" ||
     code === "SQLITE_FORMAT"
   )
+}
+
+function canSkipLegacyMigrationFastPath(targetDbPath: string): boolean {
+  const targetDir = path.dirname(targetDbPath)
+  if (
+    fs.existsSync(path.join(targetDir, MIGRATION_MARKER_FILENAME)) ||
+    fs.existsSync(path.join(targetDir, ".betterc0de-legacy-migration.lock"))
+  ) {
+    return false
+  }
+
+  let entry: fs.Stats
+  try {
+    entry = fs.lstatSync(targetDbPath)
+  } catch (error) {
+    if (isMissingFileError(error)) return false
+    throw error
+  }
+  if (!entry.isFile() || entry.isSymbolicLink() || entry.size < 4096) {
+    return false
+  }
+
+  const targetSettings = path.join(targetDir, "settings.json")
+  const targetKey = path.join(targetDir, "settings-key.bin")
+  if (fs.existsSync(targetSettings) && !fs.existsSync(targetKey)) {
+    return false
+  }
+
+  let db: Database.Database | null = null
+  try {
+    db = new Database(targetDbPath, { readonly: true, fileMustExist: true })
+    const row = db
+      .prepare(
+        `SELECT 1
+         FROM sqlite_master
+         WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+         LIMIT 1`
+      )
+      .get()
+    return row !== undefined
+  } catch (error) {
+    if (isSqliteCorruptionError(error)) return false
+    throw error
+  } finally {
+    db?.close()
+  }
 }
 
 function inspectDatabase(targetDbPath: string): DatabaseInspection {

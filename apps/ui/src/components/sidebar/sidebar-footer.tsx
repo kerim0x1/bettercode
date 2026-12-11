@@ -35,6 +35,12 @@ import {
   useAppearanceStore,
 } from "@/lib/appearance-store"
 import { getElectronApi } from "@/services/ipc-facade"
+import {
+  COMPOSER_STYLES,
+  ComposerStylePreview,
+  setComposerStyle,
+  useComposerStyle,
+} from "@/components/chat/composer-style"
 
 /**
  * Persistent bottom row of the left sidebar.
@@ -42,11 +48,14 @@ import { getElectronApi } from "@/services/ipc-facade"
  * Contents (left → right):
  *  - User avatar + name (sourced from the local git config; falls back
  *    to the GitHub avatar URL when the user has a `github.user` config).
- *  - Agent/Editor/Canvas switch (`SidebarModeSwitch`), one click per mode.
+ *  - Agent/Editor/Canvas switch (`SidebarModeSwitch`), one click per mode,
+ *    only where the app has no title bar of its own (browser, remote): the
+ *    desktop app shows the switch in the middle of its title bar instead.
  *    If no workspace is attached, Editor opens the shared system browser in
  *    editor-open-folder mode.
  *  - Appearance menu: Simple/Extended UI toggle, sound effects toggle,
- *    theme picker, and a link out to full appearance settings.
+ *    theme picker, the chat input style (Simple or Detailed composer), and
+ *    a link out to full appearance settings.
  *  - Usage and Limits buttons, which open those pages in the main area.
  *  - Gear button for full settings.
  */
@@ -78,10 +87,14 @@ export function SidebarFooter({
   setSettingsOpen: (open: boolean) => void
 }) {
   const canOpenWindow = Boolean(getElectronApi()?.windowOpenWith)
+  // The frameless desktop window draws its own title bar, which carries the
+  // mode switch (see `Titlebar`).
+  const titlebarHasModeSwitch = Boolean(getElectronApi()?.windowMinimize)
   const windowHint = canOpenWindow
     ? "Right-click to open in a new window"
     : undefined
   const activeTemplate = useAppearanceStore((s) => s.template)
+  const composerStyle = useComposerStyle()
   const displayName = gitUserName.trim() || gitHubUser.trim() || "User"
   const nameParts = displayName.split(/\s+/).filter(Boolean)
   const firstInitial = nameParts[0]?.charAt(0) || "U"
@@ -145,18 +158,19 @@ export function SidebarFooter({
         </div>
       </div>
 
-      {/* The same mode switcher stays available on every surface. */}
-      <SidebarModeSwitch
-        mode={appMode}
-        onSelect={(mode) => {
-          if (mode === "editor") openEditorMode()
-          else if (mode === "design") openDesignMode()
-          else setAppMode("agent")
-        }}
-        onOpenWindow={canOpenWindow ? openModeWindow : undefined}
-        windowHint={windowHint}
-        className="@max-[262px]:mr-auto"
-      />
+      {!titlebarHasModeSwitch && (
+        <SidebarModeSwitch
+          mode={appMode}
+          onSelect={(mode) => {
+            if (mode === "editor") openEditorMode()
+            else if (mode === "design") openDesignMode()
+            else setAppMode("agent")
+          }}
+          onOpenWindow={canOpenWindow ? openModeWindow : undefined}
+          windowHint={windowHint}
+          className="@max-[262px]:mr-auto"
+        />
+      )}
 
       {/* Appearance */}
       <SimpleDropdown
@@ -252,6 +266,35 @@ export function SidebarFooter({
               </div>
               <span className={cn("flex-1 text-xs", isActive && "font-medium")}>
                 {tmpl.name}
+              </span>
+              {isActive && (
+                <CheckIcon className="size-3.5 shrink-0 text-primary" />
+              )}
+            </SimpleDropdownItem>
+          )
+        })}
+        <SimpleDropdownSeparator />
+        {/* Same rows as the themes: a picture of each composer, its name and
+            the check. */}
+        <SimpleDropdownLabel>Input style</SimpleDropdownLabel>
+        {COMPOSER_STYLES.map((option) => {
+          const isActive = composerStyle === option.id
+          return (
+            <SimpleDropdownItem
+              key={option.id}
+              onClick={() => setComposerStyle(option.id)}
+              active={isActive}
+              aria-pressed={isActive}
+              className="my-0.5 gap-2.5 px-2 py-1.5"
+            >
+              <div
+                className="h-5 w-9 shrink-0 overflow-hidden border border-border/40 ring-1 ring-foreground/5 ring-inset"
+                style={{ borderRadius: "var(--radius-sm)" }}
+              >
+                <ComposerStylePreview style={option.id} />
+              </div>
+              <span className={cn("flex-1 text-xs", isActive && "font-medium")}>
+                {option.label}
               </span>
               {isActive && (
                 <CheckIcon className="size-3.5 shrink-0 text-primary" />

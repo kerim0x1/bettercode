@@ -5,7 +5,10 @@ import {
   terminalRead,
   terminalWrite,
 } from "@/services/backend/workspaceApi"
-import { detectDevServerProject, type PackageManager } from "@/lib/dev-server-project"
+import {
+  detectDevServerProject,
+  type PackageManager,
+} from "@/lib/dev-server-project"
 export type { PackageManager } from "@/lib/dev-server-project"
 
 /**
@@ -212,7 +215,9 @@ async function poll(projectPath: string) {
       exitCode: code,
       managed: false,
       error:
-        code !== null && code !== 0 ? `Dev server exited with code ${code}` : null,
+        code !== null && code !== 0
+          ? `Dev server exited with code ${code}`
+          : null,
     })
     return
   }
@@ -256,38 +261,45 @@ function detect(projectPath: string): Promise<void> {
   const entry = getEntry(projectPath)
   if (entry.detected) return Promise.resolve()
   if (entry.detection) return entry.detection
-  entry.detection = Promise.resolve().then(async () => {
-    if (entry.state.status !== "running" && entry.state.status !== "starting") {
-      patchState(projectPath, { status: "detecting", error: null })
-    }
-    try {
-      const project = await detectDevServerProject(projectPath)
-      entry.detected = true
-      patchState(projectPath, {
-        ...project,
-        status: entry.state.status === "detecting" ? "idle" : entry.state.status,
-      })
-    } catch (error) {
-      if (entry.state.status === "detecting") {
-        patchState(projectPath, {
-          status: "error",
-          scriptName: null,
-          error: error instanceof Error ? error.message : "Failed to inspect the project.",
-        })
+  entry.detection = Promise.resolve()
+    .then(async () => {
+      if (
+        entry.state.status !== "running" &&
+        entry.state.status !== "starting"
+      ) {
+        patchState(projectPath, { status: "detecting", error: null })
       }
-    }
-  }).finally(() => {
-    entry.detection = null
-  })
+      try {
+        const project = await detectDevServerProject(projectPath)
+        entry.detected = true
+        patchState(projectPath, {
+          ...project,
+          status:
+            entry.state.status === "detecting" ? "idle" : entry.state.status,
+        })
+      } catch (error) {
+        if (entry.state.status === "detecting") {
+          patchState(projectPath, {
+            status: "error",
+            scriptName: null,
+            error:
+              error instanceof Error
+                ? error.message
+                : "Failed to inspect the project.",
+          })
+        }
+      }
+    })
+    .finally(() => {
+      entry.detection = null
+    })
   return entry.detection
 }
 
 async function start(projectPath: string) {
   const entry = getEntry(projectPath)
   await detect(projectPath)
-  if (
-    (entry.state.status === "starting" || entry.state.status === "running")
-  ) {
+  if (entry.state.status === "starting" || entry.state.status === "running") {
     return
   }
   const { scriptName, packageManager } = entry.state
@@ -377,6 +389,34 @@ async function probe(projectPath: string, url: string) {
   }
 }
 
+/**
+ * Connect to a server the desktop shell found running in this project (see
+ * `useRunningDevServers`). It already answered over HTTP there, so there is
+ * no renderer probe, which a page CSP could block.
+ */
+function adopt(projectPath: string, url: string) {
+  const entry = getEntry(projectPath)
+  if (entry.state.status !== "idle" && entry.state.status !== "stopped") return
+  patchState(projectPath, {
+    status: "running",
+    url,
+    managed: false,
+    error: null,
+  })
+}
+
+/** Let go of a server we did not start once it no longer runs. */
+function release(projectPath: string, url: string) {
+  const entry = getEntry(projectPath)
+  if (
+    entry.state.status === "running" &&
+    !entry.state.managed &&
+    entry.state.url === url
+  ) {
+    patchState(projectPath, { status: "idle", url: null })
+  }
+}
+
 let unloadCleanupRegistered = false
 function registerUnloadCleanup() {
   if (unloadCleanupRegistered) return
@@ -411,6 +451,10 @@ export interface UseDevServerResult extends DevServerState {
   restart: () => Promise<void>
   /** Probe a URL for an externally started server (idle/stopped only). */
   probe: (url: string) => Promise<void>
+  /** Use a server found running in the project (idle/stopped only). */
+  adopt: (url: string) => void
+  /** Drop a server we did not start, once it is gone. */
+  release: (url: string) => void
 }
 
 export function useDevServer(projectPath: string | null): UseDevServerResult {
@@ -444,6 +488,18 @@ export function useDevServer(projectPath: string | null): UseDevServerResult {
     probe: useCallback(
       (url: string) =>
         projectPath ? probe(projectPath, url) : Promise.resolve(),
+      [projectPath]
+    ),
+    adopt: useCallback(
+      (url: string) => {
+        if (projectPath) adopt(projectPath, url)
+      },
+      [projectPath]
+    ),
+    release: useCallback(
+      (url: string) => {
+        if (projectPath) release(projectPath, url)
+      },
       [projectPath]
     ),
   }

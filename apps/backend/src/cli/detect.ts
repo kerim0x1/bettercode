@@ -213,12 +213,19 @@ function isSafeBareBinaryName(value: string): boolean {
 async function uniqueExecutablePathsAsync(
   values: Array<string | null | undefined>
 ): Promise<string[]> {
+  const nonEmpty = values.filter((v): v is string => Boolean(v))
+  if (nonEmpty.length === 0) return []
+  const resolved = await Promise.all(
+    nonEmpty.map(async (value) =>
+      (await isExecutableAsync(value))
+        ? await canonicalExecutablePathAsync(value)
+        : null
+    )
+  )
   const out: string[] = []
   const seen = new Set<string>()
-  for (const value of values) {
-    if (!value || !(await isExecutableAsync(value))) continue
-    const executablePath = await canonicalExecutablePathAsync(value)
-    if (seen.has(executablePath)) continue
+  for (const executablePath of resolved) {
+    if (!executablePath || seen.has(executablePath)) continue
     seen.add(executablePath)
     out.push(executablePath)
   }
@@ -250,10 +257,16 @@ interface VersionCacheEntry {
   size: number
 }
 
-const versionCacheFile = path.join(
-  createServerConfig().dataDir,
-  "cli-version-cache.json"
-)
+let resolvedVersionCacheFile: string | null = null
+function getVersionCacheFile(): string {
+  if (!resolvedVersionCacheFile) {
+    resolvedVersionCacheFile = path.join(
+      createServerConfig().dataDir,
+      "cli-version-cache.json"
+    )
+  }
+  return resolvedVersionCacheFile
+}
 let versionCacheState: Record<string, VersionCacheEntry> | null = null
 let versionCacheLoad: Promise<Record<string, VersionCacheEntry>> | null = null
 // Writes are serialized so two concurrent probes cannot interleave partial
@@ -265,7 +278,7 @@ function loadVersionCache(): Promise<Record<string, VersionCacheEntry>> {
   if (versionCacheState) return Promise.resolve(versionCacheState)
   if (versionCacheLoad) return versionCacheLoad
   versionCacheLoad = fs.promises
-    .readFile(versionCacheFile, "utf8")
+    .readFile(getVersionCacheFile(), "utf8")
     .then((raw) => {
       const parsed: unknown = JSON.parse(raw)
       return parsed && typeof parsed === "object" && !Array.isArray(parsed)
@@ -284,6 +297,7 @@ function loadVersionCache(): Promise<Record<string, VersionCacheEntry>> {
 function saveVersionCache(): Promise<void> {
   const state = versionCacheState
   if (!state) return Promise.resolve()
+  const cacheFile = getVersionCacheFile()
   versionCacheWrite = versionCacheWrite
     .then(async () => {
       // Prune entries whose binary is gone (uninstalls, temp dirs from tests)
@@ -297,15 +311,46 @@ function saveVersionCache(): Promise<void> {
           }
         })
       )
-      await fs.promises.mkdir(path.dirname(versionCacheFile), {
+      await fs.promises.mkdir(path.dirname(cacheFile), {
         recursive: true,
       })
-      await fs.promises.writeFile(versionCacheFile, JSON.stringify(state))
+      await fs.promises.writeFile(cacheFile, JSON.stringify(state))
     })
     .catch(() => {
       /* best-effort cache */
     })
   return versionCacheWrite
+}
+
+const CREDENTIAL_PROBE_CACHE_TTL_MS = 15_000
+const credentialProbeCache = new Map<
+  string,
+  { readonly value: boolean; readonly ts: number }
+>()
+const credentialProbeInFlight = new Map<string, Promise<boolean>>()
+
+async function cachedCredentialStoreProbe(
+  key: string,
+  probe: () => Promise<boolean>
+): Promise<boolean> {
+  const cached = credentialProbeCache.get(key)
+  if (cached && Date.now() - cached.ts < CREDENTIAL_PROBE_CACHE_TTL_MS) {
+    return cached.value
+  }
+  const inFlight = credentialProbeInFlight.get(key)
+  if (inFlight) return inFlight
+  const promise = probe()
+    .then((value) => {
+      credentialProbeCache.set(key, { value, ts: Date.now() })
+      return value
+    })
+    .finally(() => {
+      if (credentialProbeInFlight.get(key) === promise) {
+        credentialProbeInFlight.delete(key)
+      }
+    })
+  credentialProbeInFlight.set(key, promise)
+  return promise
 }
 
 export async function isClaudeCliAuthenticatedAsync(): Promise<boolean> {
@@ -316,34 +361,41 @@ export async function isClaudeCliAuthenticatedAsync(): Promise<boolean> {
     return true
   }
   const claudeDir = path.join(HOME, ".claude")
-  for (const name of ["credentials.json", "auth.json", ".credentials.json"]) {
-    try {
-      await fs.promises.access(path.join(claudeDir, name))
-      return true
-    } catch {
-      // Try the next file, then the platform credential store.
-    }
-  }
+  const credentialFiles = await Promise.all(
+    ["credentials.json", "auth.json", ".credentials.json"].map((name) =>
+      fs.promises
+        .access(path.join(claudeDir, name))
+        .then(() => true)
+        .catch(() => false)
+    )
+  )
+  if (credentialFiles.some(Boolean)) return true
 
   if (process.platform === "darwin") {
-    const probe = await runProbe(
-      "security",
-      ["find-generic-password", "-s", "Claude Code-credentials", "-w"],
-      2_000
-    )
-    return probe.status === 0 && probe.stdout.trim().length > 0
+    return cachedCredentialStoreProbe("claude:darwin", async () => {
+      const probe = await runProbe(
+        "security",
+        ["find-generic-password", "-s", "Claude Code-credentials", "-w"],
+        2_000
+      )
+      return probe.status === 0 && probe.stdout.trim().length > 0
+    })
   }
   if (process.platform === "linux") {
-    const probe = await runProbe(
-      "secret-tool",
-      ["lookup", "service", "Claude Code-credentials"],
-      2_000
-    )
-    return probe.status === 0 && probe.stdout.trim().length > 0
+    return cachedCredentialStoreProbe("claude:linux", async () => {
+      const probe = await runProbe(
+        "secret-tool",
+        ["lookup", "service", "Claude Code-credentials"],
+        2_000
+      )
+      return probe.status === 0 && probe.stdout.trim().length > 0
+    })
   }
   if (process.platform === "win32") {
-    const probe = await runProbe("cmdkey", ["/list"], 2_000)
-    return probe.status === 0 && /Claude Code-credentials/i.test(probe.stdout)
+    return cachedCredentialStoreProbe("claude:win32", async () => {
+      const probe = await runProbe("cmdkey", ["/list"], 2_000)
+      return probe.status === 0 && /Claude Code-credentials/i.test(probe.stdout)
+    })
   }
   return false
 }
@@ -356,18 +408,20 @@ export async function isCodexCliAuthenticatedAsync(): Promise<boolean> {
     // On macOS Codex may keep the credential exclusively in Keychain.
   }
   if (process.platform !== "darwin") return false
-  const probes = await Promise.all(
-    ["codex-credentials", "OpenAI Codex"].map((service) =>
-      runProbe(
-        "security",
-        ["find-generic-password", "-s", service, "-w"],
-        2_000
+  return cachedCredentialStoreProbe("codex:darwin", async () => {
+    const probes = await Promise.all(
+      ["codex-credentials", "OpenAI Codex"].map((service) =>
+        runProbe(
+          "security",
+          ["find-generic-password", "-s", service, "-w"],
+          2_000
+        )
       )
     )
-  )
-  return probes.some(
-    (probe) => probe.status === 0 && probe.stdout.trim().length > 0
-  )
+    return probes.some(
+      (probe) => probe.status === 0 && probe.stdout.trim().length > 0
+    )
+  })
 }
 
 /** Version order of two candidates; one without a readable version is lowest. */
@@ -595,21 +649,27 @@ async function resolveConfiguredBinaryCandidateAsync(
 
 async function resolveBinaryAsync(bin: string): Promise<string | null> {
   if (!isSafeBareBinaryName(bin)) return null
-  const [pathLookup, loginShell, knownPath] = await Promise.all([
+  const [pathLookup, knownPath] = await Promise.all([
     tryPathLookupAsync(bin),
-    tryLoginShellAsync(bin),
     tryKnownPathsAsync(bin),
   ])
-  return pathLookup ?? loginShell ?? knownPath
+  if (pathLookup ?? knownPath) return pathLookup ?? knownPath
+  // Only spawn an interactive login shell when PATH and known install paths
+  // missed and the desktop shell hasn't already imported the login PATH.
+  if (IS_WIN || process.env.BETTERC0DE_LOGIN_SHELL_PATH) return null
+  return await tryLoginShellAsync(bin)
 }
 
 async function resolveBinaryCandidatesAsync(bin: string): Promise<string[]> {
   if (!isSafeBareBinaryName(bin)) return []
-  const [pathLookup, loginShell, knownPaths] = await Promise.all([
+  const [pathLookup, knownPaths] = await Promise.all([
     tryPathLookupAsync(bin),
-    tryLoginShellAsync(bin),
     knownPathsForAsync(bin),
   ])
+  const loginShell =
+    !IS_WIN && !process.env.BETTERC0DE_LOGIN_SHELL_PATH && !pathLookup
+      ? await tryLoginShellAsync(bin)
+      : null
   return await uniqueExecutablePathsAsync([
     pathLookup,
     loginShell,
@@ -619,24 +679,83 @@ async function resolveBinaryCandidatesAsync(bin: string): Promise<string[]> {
 
 async function tryKnownPathsAsync(bin: string): Promise<string | null> {
   if (!isSafeBareBinaryName(bin)) return null
-  for (const candidate of await knownPathsForAsync(bin)) {
-    if (await isExecutableAsync(candidate)) {
-      return await canonicalExecutablePathAsync(candidate)
+  const candidates = await knownPathsForAsync(bin)
+  if (candidates.length === 0) return null
+  const checks = await Promise.all(candidates.map(isExecutableAsync))
+  const firstIdx = checks.indexOf(true)
+  if (firstIdx === -1) return null
+  return await canonicalExecutablePathAsync(candidates[firstIdx]!)
+}
+
+function pathLookupCandidates(bin: string): string[] {
+  const pathValue = process.env.PATH ?? process.env.Path ?? ""
+  if (!pathValue) return []
+  const seenDirs = new Set<string>()
+  const dirs: string[] = []
+  for (const raw of pathValue.split(path.delimiter)) {
+    const entry = raw
+      .trim()
+      .replace(/^"(.*)"$/, "$1")
+      .trim()
+    if (!entry || !path.isAbsolute(entry)) continue
+    const key = IS_WIN ? entry.toLowerCase() : entry
+    if (seenDirs.has(key)) continue
+    seenDirs.add(key)
+    dirs.push(entry)
+    if (dirs.length >= 512) break
+  }
+  if (dirs.length === 0) return []
+  let fileNames: string[]
+  if (IS_WIN) {
+    const rawExt = (
+      process.env.PATHEXT ??
+      process.env.PathExt ??
+      ".COM;.EXE;.BAT;.CMD"
+    )
+      .split(";")
+      .map((ext) => ext.trim().toLowerCase())
+      .filter((ext) => /^\.[a-z0-9]+$/.test(ext))
+    const hasExt = Boolean(path.extname(bin))
+    const uniqueNames = new Set<string>()
+    if (hasExt) {
+      uniqueNames.add(bin)
+    } else {
+      for (const ext of rawExt) uniqueNames.add(`${bin}${ext}`)
+      // Match Windows `where` behavior for extensionless symlinks on PATH.
+      uniqueNames.add(bin)
+    }
+    fileNames = [...uniqueNames]
+  } else {
+    fileNames = [bin]
+  }
+  const candidates: string[] = []
+  for (const dir of dirs) {
+    for (const fileName of fileNames) {
+      candidates.push(path.join(dir, fileName))
     }
   }
-  return null
+  return candidates
+}
+
+async function isRegularExecutableAsync(candidate: string): Promise<boolean> {
+  try {
+    const stat = await fs.promises.stat(candidate)
+    if (!stat.isFile()) return false
+    if (!IS_WIN) await fs.promises.access(candidate, fs.constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
 }
 
 async function tryPathLookupAsync(bin: string): Promise<string | null> {
   if (!isSafeBareBinaryName(bin)) return null
-  const result = await runProbe(IS_WIN ? "where" : "which", [bin], 2_000)
-  if (result.status !== 0) return null
-  const candidate = result.stdout
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .find(Boolean)
-  if (!candidate || !(await isExecutableAsync(candidate))) return null
-  return await canonicalExecutablePathAsync(candidate)
+  const candidates = pathLookupCandidates(bin)
+  if (candidates.length === 0) return null
+  const checks = await Promise.all(candidates.map(isRegularExecutableAsync))
+  const firstIdx = checks.indexOf(true)
+  if (firstIdx === -1) return null
+  return await canonicalExecutablePathAsync(candidates[firstIdx]!)
 }
 
 async function tryLoginShellAsync(bin: string): Promise<string | null> {
@@ -915,6 +1034,8 @@ export function __resetCliDetectionCachesForTests(): void {
   cache.clear()
   asyncCache.clear()
   asyncVersionCache.clear()
+  credentialProbeCache.clear()
+  credentialProbeInFlight.clear()
 }
 
 /** Awaits any in-flight persistent cache write. */

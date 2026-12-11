@@ -3,7 +3,11 @@ import { CheckIcon, XIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
-import { useChatStore, useThreadActivities } from "@/lib/chat-store"
+import {
+  useChatStore,
+  useThreadActivities,
+  useThreadMessages,
+} from "@/lib/chat-store"
 import { respondToUserInput } from "@/services/backend/chatApi"
 import { sendChatMessage } from "@/lib/chat/send-message"
 import { resolveProviderTarget } from "@/lib/resolve-provider-target"
@@ -79,7 +83,7 @@ export function PendingQuestionsPanel({
   permissionLevel: string
   contextWindow?: string | null
 }) {
-  const threads = useChatStore((s) => s.threads)
+  const messages = useThreadMessages(threadId)
   const activities = useThreadActivities(threadId)
   const [currentStep, setCurrentStep] = useState(0)
   const [answers, setAnswers] = useState<
@@ -87,11 +91,17 @@ export function PendingQuestionsPanel({
   >({})
   const [dismissedBatchId, setDismissedBatchId] = useState<string | null>(null)
 
+  useEffect(() => {
+    setDismissedBatchId(null)
+  }, [threadId])
+
   // Find unanswered questions from the last assistant message
-  const thread = threads.find((t) => t.id === threadId)
-  const lastAssistant = thread?.messages
-    ?.filter((m) => m.role === "assistant")
-    .pop()
+  const lastAssistant = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i]?.role === "assistant") return messages[i]
+    }
+    return undefined
+  }, [messages])
   const assistantQuestions = useMemo(
     () =>
       (lastAssistant?.questions?.filter((q) => !q.answer) ?? [])
@@ -258,7 +268,10 @@ export function PendingQuestionsPanel({
               thinkingMode
             ),
             chatMode,
-            thread?.projectPath || null,
+            useChatStore
+              .getState()
+              .threads.find((candidate) => candidate.id === threadId)
+              ?.projectPath || null,
             specialMode,
             permissionLevel,
             target.openaiTransport,

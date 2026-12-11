@@ -62,6 +62,8 @@ export interface ThreadStreamState {
       actual thinking duration onto the finalized assistant message. */
   reasoningStartedAt: number | null
   reasoningEndedAt: number | null
+  /** Wall-clock start of the current working turn (ms), drives the live working timer. */
+  turnStartedAt: number | null
   /**
    * When the agent last did something other than think: the turn started,
    * answer text arrived, a tool started or finished. A reasoning block that
@@ -94,6 +96,7 @@ export const emptyStreamState: ThreadStreamState = {
   reasoningSegments: [],
   reasoningStartedAt: null,
   reasoningEndedAt: null,
+  turnStartedAt: null,
   lastBoundaryAt: null,
   streamingModelId: null,
   streamingTools: [],
@@ -231,6 +234,11 @@ export interface ChatState {
   autonomyByThread: Record<string, ThreadAutonomy>
   // Actions
   setActiveThread: (id: string | null) => void
+  /**
+   * Warms a thread's initial message page and activity log in the background
+   * (e.g. on sidebar hover or pointerdown) without changing `activeThreadId`.
+   */
+  prefetchThread: (threadId: string) => void
   /**
    * Loads the newest page of a thread's transcript. `force` re-reads that
    * page and merges it into what is already loaded. Pages are read light:

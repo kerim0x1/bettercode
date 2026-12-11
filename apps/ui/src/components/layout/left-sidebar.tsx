@@ -1,4 +1,11 @@
-import { lazy, memo, Suspense, useState, type CSSProperties } from "react"
+import {
+  lazy,
+  memo,
+  Suspense,
+  useCallback,
+  useState,
+  type CSSProperties,
+} from "react"
 import {
   ArchiveIcon,
   ExternalLinkIcon,
@@ -27,11 +34,6 @@ import {
 } from "@/components/ui/tooltip"
 import { Separator } from "@/components/ui/separator"
 import { SidebarQuickActions } from "@/components/sidebar/quick-actions"
-import { EditorWorkspaceNavigation } from "@/components/sidebar/editor-workspace-navigation"
-import {
-  EditorModeSidebarContent,
-  EditorModeSidebarEmptyState,
-} from "@/components/sidebar/editor-mode-sidebar-content"
 import { SidebarChatsListHeader } from "@/components/sidebar/chats-list-header"
 import { SidebarThreadList } from "@/components/sidebar/thread-list"
 import { SidebarTaskList } from "@/components/sidebar/thread-task-list"
@@ -54,7 +56,6 @@ import type { EditorSidebarView } from "@/lib/preferences-store"
 import type { UiProvider } from "@/lib/provider-types"
 import { openAutomationsPage } from "@/lib/automations-page"
 import type { AppearanceState } from "@/lib/appearance-store"
-import { SnoozeCustomDialog } from "@/components/sidebar/snooze-dialog"
 import { useChatListShortcuts } from "@/hooks/use-chat-list-shortcuts"
 import {
   openArchivedChats,
@@ -65,6 +66,26 @@ import {
 const ArchivedChatsDialog = lazy(() =>
   import("@/components/sidebar/archived-chats-dialog").then((module) => ({
     default: module.ArchivedChatsDialog,
+  }))
+)
+const SnoozeCustomDialog = lazy(() =>
+  import("@/components/sidebar/snooze-dialog").then((module) => ({
+    default: module.SnoozeCustomDialog,
+  }))
+)
+const EditorWorkspaceNavigation = lazy(() =>
+  import("@/components/sidebar/editor-workspace-navigation").then((module) => ({
+    default: module.EditorWorkspaceNavigation,
+  }))
+)
+const EditorModeSidebarContent = lazy(() =>
+  import("@/components/sidebar/editor-mode-sidebar-content").then((module) => ({
+    default: module.EditorModeSidebarContent,
+  }))
+)
+const EditorModeSidebarEmptyState = lazy(() =>
+  import("@/components/sidebar/editor-mode-sidebar-content").then((module) => ({
+    default: module.EditorModeSidebarEmptyState,
   }))
 )
 
@@ -204,10 +225,10 @@ function LeftSidebarImpl({
   // lists; the sidebar is mounted once per window in every mode.
   useChatListShortcuts()
   const archivedChatsOpen = useChatListDialogsStore((s) => s.archivedOpen)
-  const openNewThread = () => {
+  const openNewThread = useCallback(() => {
     setNewThreadModalPath("")
     setNewThreadModalOpen(true)
-  }
+  }, [setNewThreadModalPath, setNewThreadModalOpen])
 
   return (
     <aside
@@ -251,11 +272,33 @@ function LeftSidebarImpl({
             SIDEBAR_REFERENCE_VIEWPORT /
             Math.max(1, window.innerWidth) /
             contentScale
+          let rafId = 0
+          let pendingWidth: number | null = null
+          const flushWidth = () => {
+            rafId = 0
+            if (pendingWidth !== null) {
+              const width = pendingWidth
+              pendingWidth = null
+              setSidebarWidth(width)
+            }
+          }
           const onMove = (ev: MouseEvent) => {
             const next = startW + (ev.clientX - startX) * deltaScale
-            setSidebarWidth(clampLeftSidebarWidth(next))
+            pendingWidth = clampLeftSidebarWidth(next)
+            if (!rafId) {
+              rafId = window.requestAnimationFrame(flushWidth)
+            }
           }
           const onUp = () => {
+            if (rafId) {
+              window.cancelAnimationFrame(rafId)
+              rafId = 0
+            }
+            if (pendingWidth !== null) {
+              const width = pendingWidth
+              pendingWidth = null
+              setSidebarWidth(width)
+            }
             window.removeEventListener("mousemove", onMove)
             window.removeEventListener("mouseup", onUp)
           }
@@ -397,39 +440,44 @@ function LeftSidebarImpl({
           this wrapper, skipping both blocks caused SidebarQuickActions +
           SidebarFooter to collapse together at the top. */}
         {workspaceSidebar && (
-          <EditorWorkspaceNavigation
-            projectPath={editorProjectPath}
-            projectName={activeThread?.projectName}
-            view={editorSidebarView}
-            onViewChange={(view) => {
-              if (view === "diff") setDiffViewOpen(true)
-              else setEditorSidebarView(view)
-            }}
-            onOpenFolder={() => {
-              setSystemBrowserIntent("editor-open-folder")
-              setSystemBrowserOpen(true)
-            }}
-          />
+          <Suspense fallback={null}>
+            <EditorWorkspaceNavigation
+              projectPath={editorProjectPath}
+              projectName={activeThread?.projectName}
+              view={editorSidebarView}
+              onViewChange={(view) => {
+                if (view === "diff") setDiffViewOpen(true)
+                else setEditorSidebarView(view)
+              }}
+              onOpenFolder={() => {
+                setSystemBrowserIntent("editor-open-folder")
+                setSystemBrowserOpen(true)
+              }}
+            />
+          </Suspense>
         )}
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
           {/* Files, search, Git and Diff follow the active workspace in both workbenches. */}
-          {workspaceSidebar &&
-            (editorProjectPath ? (
-              <EditorModeSidebarContent
-                projectPath={editorProjectPath}
-                projectName={activeThread?.projectName}
-                view={editorSidebarView}
-                providers={providers}
-              />
-            ) : (
-              <EditorModeSidebarEmptyState
-                onOpenFolder={() => {
-                  setSystemBrowserIntent("editor-open-folder")
-                  setSystemBrowserOpen(true)
-                }}
-                onSearchProjects={() => setChatSearch(" ")}
-              />
-            ))}
+          {workspaceSidebar && (
+            <Suspense fallback={null}>
+              {editorProjectPath ? (
+                <EditorModeSidebarContent
+                  projectPath={editorProjectPath}
+                  projectName={activeThread?.projectName}
+                  view={editorSidebarView}
+                  providers={providers}
+                />
+              ) : (
+                <EditorModeSidebarEmptyState
+                  onOpenFolder={() => {
+                    setSystemBrowserIntent("editor-open-folder")
+                    setSystemBrowserOpen(true)
+                  }}
+                  onSearchProjects={() => setChatSearch(" ")}
+                />
+              )}
+            </Suspense>
+          )}
 
           {/* Chat list — hidden in editor mode. Three switchable layouts:
             the flat feed as task cards or compact rows, or the
@@ -501,6 +549,7 @@ function LeftSidebarImpl({
 
         {appMode === "agent" && (
           <SidebarProviderUpdatePill
+            cwd={activeThread?.projectPath ?? null}
             onOpenProviderSettings={() => {
               setSettingsTab("models")
               setSettingsOpen(true)
@@ -529,13 +578,25 @@ function LeftSidebarImpl({
 
       {/* The chat lists' dialogs (portaled), here so Settings and every mode
           can open them. */}
-      <SnoozeCustomDialog />
+      <SnoozeCustomDialogSlot />
       {archivedChatsOpen ? (
         <Suspense fallback={null}>
           <ArchivedChatsDialog />
         </Suspense>
       ) : null}
     </aside>
+  )
+}
+
+function SnoozeCustomDialogSlot() {
+  const hasSnoozeTarget = useChatListDialogsStore(
+    (state) => state.snoozeThreadIds !== null
+  )
+  if (!hasSnoozeTarget) return null
+  return (
+    <Suspense fallback={null}>
+      <SnoozeCustomDialog />
+    </Suspense>
   )
 }
 

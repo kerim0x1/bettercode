@@ -66,7 +66,9 @@ export async function resolveProviderTarget(
     providerKind === "claude" ||
     providerKind === "anthropic_cli" ||
     providerKind === "grok_cli" ||
-    providerKind === "grok-cli"
+    providerKind === "grok-cli" ||
+    providerKind === "antigravity" ||
+    providerKind === "agy"
   )
     return { providerKind, openaiTransport, providerInstanceId }
 

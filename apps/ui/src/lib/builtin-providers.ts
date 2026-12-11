@@ -50,6 +50,18 @@ export const builtinProviders: UiProvider[] = [
     providerInstanceId: "cursor",
     models: [],
   },
+  // Antigravity CLI — Google's local `agy` binary driven over native ACP
+  // (`agy acp`). Models and per-model Thinking Level options arrive from the
+  // CLI's ACP session and cached account snapshots at runtime.
+  {
+    id: "antigravity",
+    name: "Antigravity",
+    logo: assetUrl("icons/providers/antigravity.svg"),
+    invertDark: true,
+    providerKind: "antigravity",
+    providerInstanceId: "antigravity",
+    models: [],
+  },
   // Grok CLI — xAI's local `grok` binary (Grok Build) driven over ACP
   // (`grok agent stdio`). providerKind "grok_cli" is distinct from the
   // "grok" xAI API-key provider below. Its inventory comes from ACP and
@@ -102,7 +114,7 @@ export const builtinProviders: UiProvider[] = [
   // Grok (xAI API)
   {
     id: "grok",
-    name: "Grok",
+    name: "Grok API",
     logo: assetUrl("icons/providers/grok.svg"),
     invertDark: true,
     // The backend lists this API account's language models and capabilities.

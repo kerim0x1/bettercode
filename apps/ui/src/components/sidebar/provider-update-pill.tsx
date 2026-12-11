@@ -7,7 +7,10 @@ import {
   XIcon,
 } from "lucide-react"
 import type { ProviderUpdateSidebarPillView } from "@/lib/provider-update-notification"
-import { createProviderUpdateSession, reduceProviderUpdateSession } from "@/lib/provider-update-session"
+import {
+  createProviderUpdateSession,
+  reduceProviderUpdateSession,
+} from "@/lib/provider-update-session"
 import { useProviderInstances } from "@/hooks/use-provider-instances"
 import {
   Tooltip,
@@ -30,12 +33,18 @@ const PILL_PROGRESS_STYLES = {
 } as const
 
 export function SidebarProviderUpdatePill({
+  cwd,
   onOpenProviderSettings,
 }: {
+  cwd?: string | null
   onOpenProviderSettings: () => void
 }) {
-  const { instances } = useProviderInstances()
-  const [session, dispatch] = useReducer(reduceProviderUpdateSession, instances, createProviderUpdateSession)
+  const { instances } = useProviderInstances(cwd)
+  const [session, dispatch] = useReducer(
+    reduceProviderUpdateSession,
+    instances,
+    createProviderUpdateSession
+  )
   const view = session.notice
   useEffect(() => {
     dispatch({ type: "snapshot", providers: instances })

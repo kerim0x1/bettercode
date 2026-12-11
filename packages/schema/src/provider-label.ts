@@ -6,6 +6,10 @@ type ProviderLabelInput = {
 }
 
 const providerLabels: Record<string, string> = {
+  agy: "Antigravity",
+  agycli: "Antigravity",
+  antigravity: "Antigravity",
+  antigravitycli: "Antigravity",
   anthropic: "Anthropic",
   anthropiccli: "Claude CLI",
   betterc0de: "BetterC0de",
@@ -55,6 +59,8 @@ function inferProviderKind(providerInstanceId: string | undefined) {
   if (key.includes("codex")) return "codex"
   if (key.includes("claude") || key.includes("anthropic")) return "claude"
   if (key.includes("cursor")) return "cursor"
+  if (key.includes("antigravity") || key === "agy" || key.startsWith("agy"))
+    return "antigravity"
   if (key.includes("betterc0de") || key.includes("bettercode"))
     return "betterc0de"
   if (key.includes("BetterC0de")) return "betterc0de"

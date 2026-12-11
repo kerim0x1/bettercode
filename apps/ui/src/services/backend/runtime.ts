@@ -738,6 +738,12 @@ export async function openWorkspace(workspacePath: string): Promise<string> {
     ({ path, method, body }) => invoke<unknown>(path, { method, body }),
     { body: { workspacePath } }
   )
+  void import("@/lib/projects-store")
+    .then(({ invalidateProjectsCache }) => invalidateProjectsCache())
+    .catch(() => {})
+  void import("@/lib/workspace-git-store")
+    .then(({ prefetchWorkspaceGit }) => prefetchWorkspaceGit(result.path))
+    .catch(() => {})
   return result.path
 }
 

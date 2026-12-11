@@ -75,6 +75,29 @@ const PROVIDER_CATALOG = [
     ],
   },
   {
+    // CLI-backed: spawns Google's `agy` binary (Antigravity CLI) over ACP.
+    // Backend runtime adapter: provider/runtime/antigravity/AntigravityAcpAdapter.ts.
+    id: "antigravity",
+    name: "Antigravity",
+    description:
+      "Google's local `agy` binary — uses your Antigravity CLI login (Google Account, Gemini Enterprise, or GEMINI_API_KEY).",
+    docsUrl: "https://antigravity.google/docs/cli/reference",
+    defaultModels: [],
+    authMethods: [
+      {
+        type: "cli",
+        label: "Antigravity CLI",
+        command: "agy",
+        versionArgs: ["--version"],
+        installHint:
+          process.platform === "win32"
+            ? "irm https://antigravity.google/cli/install.ps1 | iex"
+            : "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+        loginCommand: "agy login",
+      },
+    ],
+  },
+  {
     // CLI-backed: spawns xAI's `grok` binary (Grok Build) over ACP.
     // Distinct from the "grok" API-key entry below.
     // Backend runtime adapter: provider/runtime/grok-cli/GrokAcpAdapter.ts.

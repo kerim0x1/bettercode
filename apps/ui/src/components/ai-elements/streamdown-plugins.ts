@@ -1,30 +1,28 @@
 import { useEffect, useState } from "react"
 import { cjk } from "@streamdown/cjk"
-import { mermaid } from "@streamdown/mermaid"
 
 /**
  * Streamdown plugin set, with the heavy renderers loaded lazily.
  *
- * Two plugins carry libraries most sessions never need before the first frame:
- * `@streamdown/code` pulls shiki (~290 bundled TextMate grammars) and
- * `@streamdown/math` pulls katex (~250 KB). Importing either statically put all
- * of it on the launch critical path for every user, including one who never
- * opens a chat containing code or a formula.
+ * Three plugins carry libraries most sessions never need before the first frame:
+ * `@streamdown/code` pulls shiki (~290 bundled TextMate grammars),
+ * `@streamdown/math` pulls katex (~250 KB), and `@streamdown/mermaid` pulls
+ * mermaid's wrapper + diagram glue (~800 KB). Importing any of them statically
+ * put all of it on the launch critical path for every user, including one who
+ * never opens a chat containing code, math, or a diagram.
  *
  * Loading them after mount costs nothing visible: until they resolve, code
- * fences render as plain preformatted text and formulas as their source — the
- * same progressive behaviour the code block itself already has, where raw
- * tokens show until the highlighter is ready.
+ * fences and diagrams render as plain preformatted text and formulas as their
+ * source — the same progressive behaviour the code block itself already has.
  *
- * `cjk` and `mermaid` stay eager: cjk is small, and mermaid's expensive
- * dependencies (cytoscape, the diagram renderers) already resolve to their own
- * async chunks inside the plugin.
+ * `cjk` stays eager because it is small and affects prose typography directly.
  */
-const BASE_PLUGINS = { cjk, mermaid }
+const BASE_PLUGINS = { cjk }
 
 type StreamdownPlugins = typeof BASE_PLUGINS & {
   code?: Awaited<typeof import("@streamdown/code")>["code"]
   math?: Awaited<typeof import("@streamdown/math")>["math"]
+  mermaid?: Awaited<typeof import("@streamdown/mermaid")>["mermaid"]
 }
 
 /**
@@ -39,14 +37,18 @@ const listeners = new Set<(plugins: StreamdownPlugins) => void>()
 function loadDeferredPlugins(): void {
   if (loadPromise) return
   // `allSettled`, not `all`: a failed highlighter must not also cost the reader
-  // their formulas, and vice versa. Both are enhancements over readable text.
+  // their formulas or diagrams, and vice versa.
   loadPromise = Promise.allSettled([
     import("@streamdown/code"),
     import("@streamdown/math"),
-  ]).then(([codeResult, mathResult]) => {
+    import("@streamdown/mermaid"),
+  ]).then(([codeResult, mathResult, mermaidResult]) => {
     const next: StreamdownPlugins = { ...BASE_PLUGINS }
     if (codeResult.status === "fulfilled") next.code = codeResult.value.code
     if (mathResult.status === "fulfilled") next.math = mathResult.value.math
+    if (mermaidResult.status === "fulfilled") {
+      next.mermaid = mermaidResult.value.mermaid
+    }
     resolvedPlugins = next
     for (const listener of listeners) listener(resolvedPlugins)
   })

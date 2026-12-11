@@ -13,6 +13,10 @@ import {
   resolveCursorBinaryAsync,
   type ResolvedCursorBinary,
 } from "../provider/runtime/cursor/CursorBinaryResolution"
+import {
+  probeAntigravityProviderStatusAsync,
+  type AntigravityProviderStatusProbe,
+} from "../provider/runtime/antigravity/AntigravityProviderStatus"
 
 /**
  * The read-only slice of the direct-API adapter registry this probe reports
@@ -39,6 +43,7 @@ export interface CliStatusSnapshot {
     readonly codex: CliStatus
     readonly "grok-cli": CliStatus
     readonly cursor: CliStatus
+    readonly antigravity: CliStatus
   }
   readonly adapters: Readonly<
     Record<string, { readonly configured: boolean; readonly name: string }>
@@ -50,6 +55,9 @@ export interface CliStatusReaderDependencies {
   readonly detectCodex: (refresh: boolean) => Promise<CliStatus>
   readonly probeGrok: () => Promise<GrokProviderStatusProbe>
   readonly resolveCursor: () => Promise<ResolvedCursorBinary | null>
+  readonly probeAntigravity: (
+    refresh: boolean
+  ) => Promise<AntigravityProviderStatusProbe>
   readonly now: () => number
   readonly ttlMs: number
   readonly deadlineMs: number
@@ -89,6 +97,8 @@ export function createCliStatusReader(
       }),
     probeGrok: () => probeGrokProviderStatusAsync({ env: process.env }),
     resolveCursor: () => resolveCursorBinaryAsync(null),
+    probeAntigravity: (refresh) =>
+      probeAntigravityProviderStatusAsync({ env: process.env, refresh }),
     now: Date.now,
     ttlMs: CLI_STATUS_CACHE_TTL_MS,
     deadlineMs: CLI_STATUS_DEADLINE_MS,
@@ -146,12 +156,14 @@ async function probeCliStatus(
   dependencies: CliStatusReaderDependencies,
   refresh: boolean
 ): Promise<CliStatusSnapshot> {
-  const [claude, codex, grokProbe, cursorBinary] = await Promise.all([
-    dependencies.detectClaude(refresh),
-    dependencies.detectCodex(refresh),
-    dependencies.probeGrok(),
-    dependencies.resolveCursor(),
-  ])
+  const [claude, codex, grokProbe, cursorBinary, antigravityProbe] =
+    await Promise.all([
+      dependencies.detectClaude(refresh),
+      dependencies.detectCodex(refresh),
+      dependencies.probeGrok(),
+      dependencies.resolveCursor(),
+      dependencies.probeAntigravity(refresh),
+    ])
   const grokCli: CliStatus = {
     installed: grokProbe.installed,
     version: grokProbe.version,
@@ -170,15 +182,26 @@ async function probeCliStatus(
     authenticated: false,
     authType: null,
   }
+  const antigravity: CliStatus = {
+    installed: antigravityProbe.installed,
+    version: antigravityProbe.version,
+    binaryPath: antigravityProbe.binaryPath ?? "",
+    authenticated: antigravityProbe.auth.status === "authenticated",
+    authType:
+      antigravityProbe.auth.status === "authenticated"
+        ? (antigravityProbe.auth.type ?? "cli")
+        : null,
+  }
 
   return {
     claude,
     codex,
-    cli: { claude, codex, "grok-cli": grokCli, cursor },
+    cli: { claude, codex, "grok-cli": grokCli, cursor, antigravity },
     adapters: snapshotAdapterConfiguration(registry, {
       anthropic_cli: claude,
       codex,
       "grok-cli": grokCli,
+      antigravity,
     }),
   }
 }

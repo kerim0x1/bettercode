@@ -1,6 +1,7 @@
 import type { ChatFolder, SnoozedChat } from "@betterc0de/schema"
 import { useChatStore } from "@/lib/chat-store"
 import {
+  addChatFolder,
   chatPlacements,
   placeChatsInFolder,
   removeChatFolder,
@@ -247,6 +248,58 @@ export function moveChatsToFolder(
     },
     { toast: !reorderOnly && options.toast !== false }
   )
+}
+
+/**
+ * Creates a folder and moves `threadIds` into it in a single atomic settings
+ * write, avoiding a back-to-back lock collision with `settings.json.lock`.
+ */
+export function createChatFolderWithChats(
+  folder: { id: string; name: string },
+  threadIds: readonly string[],
+  options: ChatListActionOptions = {}
+): void {
+  const ids = unique(threadIds)
+  const settings = useSettingsStore.getState()
+  const previousFolders = settings.chatFolders
+  const previousPins = settings.pinnedThreadIds
+  const withFolder = addChatFolder(previousFolders, folder)
+  if (withFolder === previousFolders) return
+  const nextFolders =
+    ids.length > 0
+      ? placeChatsInFolder(withFolder, ids, { folderId: folder.id })
+      : withFolder
+  const filed = new Set(
+    nextFolders.find((entry) => entry.id === folder.id)?.thread_ids ?? []
+  )
+  const nextPins = unpinIds(
+    previousPins,
+    ids.filter((id) => filed.has(id))
+  )
+  const patch: ListSettingsPatch = { chat_folders: nextFolders }
+  if (nextPins !== previousPins) patch.pinned_thread_ids = nextPins
+  saveListSettings(patch)
+
+  if (ids.length > 0) {
+    const placements = chatPlacements(previousFolders, ids)
+    record(
+      `Moved ${chatListLabel(ids)} to “${folder.name}”`,
+      () => {
+        const current = useSettingsStore.getState()
+        const undo: ListSettingsPatch = {}
+        const folders = restoreChatPlacements(current.chatFolders, placements)
+        if (folders !== current.chatFolders) undo.chat_folders = folders
+        const pins = restorePinnedChats(
+          current.pinnedThreadIds,
+          ids,
+          previousPins
+        )
+        if (pins !== current.pinnedThreadIds) undo.pinned_thread_ids = pins
+        saveListSettings(undo)
+      },
+      { toast: options.toast !== false }
+    )
+  }
 }
 
 /** Removes a folder; its chats go back to the list. Undo brings it back. */

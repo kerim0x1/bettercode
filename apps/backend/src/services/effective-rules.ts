@@ -131,13 +131,18 @@ export async function resolveEffectiveRules(
 ): Promise<WorkspaceEffectiveRulesResult> {
   const candidates: RuleCandidate[] = []
   const seenKeys = new Set<string>()
-  const target = input.workspaceRoot
-    ? await resolveTarget(input.workspaceRoot, input.targetPath)
-    : null
+  const globalFiles = input.globalRuleFiles ?? []
+  const [target, globalReads] = await Promise.all([
+    input.workspaceRoot
+      ? resolveTarget(input.workspaceRoot, input.targetPath)
+      : Promise.resolve(null),
+    Promise.all(globalFiles.map((filePath) => readRuleFile(filePath))),
+  ])
 
-  for (const filePath of input.globalRuleFiles ?? []) {
-    const read = await readRuleFile(filePath)
+  for (let i = 0; i < globalFiles.length; i += 1) {
+    const read = globalReads[i]
     if (!read) continue
+    const filePath = globalFiles[i]!
     addCandidate(candidates, seenKeys, {
       key: canonicalPathKey(filePath),
       sourcePath: filePath,
@@ -168,13 +173,58 @@ export async function resolveEffectiveRules(
 
   if (target) {
     const chain = ruleDirectoryChain(target.root, target.targetDirectory)
-    for (const [index, directory] of chain.entries()) {
-      const scopePath = relativeWorkspacePath(target.root, directory)
-      const definitions =
-        index === 0 ? PROJECT_RULE_FILES : DIRECTORY_RULE_FILES
-      for (const definition of definitions) {
-        const absolutePath = path.join(directory, definition.relativePath)
-        const read = await readRuleFile(absolutePath)
+    const [chainResults, configuredInstructions] = await Promise.all([
+      Promise.all(
+        chain.map(async (directory, index) => {
+          const scopePath = relativeWorkspacePath(target.root, directory)
+          const definitions =
+            index === 0 ? PROJECT_RULE_FILES : DIRECTORY_RULE_FILES
+          const targetDirs = TARGET_RULE_DIRECTORIES.filter(
+            (definition) =>
+              index === 0 || definition.relativePath === ".betterc0de/rules"
+          )
+          const [directReads, targetDirFileLists] = await Promise.all([
+            Promise.all(
+              definitions.map(async (definition) => {
+                const absolutePath = path.join(
+                  directory,
+                  definition.relativePath
+                )
+                const read = await readRuleFile(absolutePath)
+                return { definition, absolutePath, read }
+              })
+            ),
+            Promise.all(
+              targetDirs.map(async (definition) => {
+                const ruleFiles = await listTargetRuleFiles(
+                  path.join(directory, definition.relativePath),
+                  definition.accepts
+                )
+                const reads = await Promise.all(
+                  ruleFiles.map(async (absolutePath) => ({
+                    absolutePath,
+                    read: await readRuleFile(absolutePath),
+                  }))
+                )
+                return { definition, reads }
+              })
+            ),
+          ])
+          return { index, scopePath, directReads, targetDirFileLists }
+        })
+      ),
+      (dependencies.listInstructions ?? listProjectInstructions)(
+        target.root
+      ).catch(() => []),
+    ])
+
+    for (const {
+      index,
+      scopePath,
+      directReads,
+      targetDirFileLists,
+    } of chainResults) {
+      for (const { definition, absolutePath, read } of directReads) {
         if (!read) continue
         addCandidate(candidates, seenKeys, {
           key: canonicalPathKey(absolutePath),
@@ -187,17 +237,8 @@ export async function resolveEffectiveRules(
           ...read,
         })
       }
-
-      for (const definition of TARGET_RULE_DIRECTORIES) {
-        if (index > 0 && definition.relativePath !== ".betterc0de/rules") {
-          continue
-        }
-        const ruleFiles = await listTargetRuleFiles(
-          path.join(directory, definition.relativePath),
-          definition.accepts
-        )
-        for (const absolutePath of ruleFiles) {
-          const read = await readRuleFile(absolutePath)
+      for (const { definition, reads } of targetDirFileLists) {
+        for (const { absolutePath, read } of reads) {
           if (!read) continue
           addCandidate(candidates, seenKeys, {
             key: canonicalPathKey(absolutePath),
@@ -213,9 +254,6 @@ export async function resolveEffectiveRules(
       }
     }
 
-    const configuredInstructions = await (
-      dependencies.listInstructions ?? listProjectInstructions
-    )(target.root).catch(() => [])
     for (const instruction of configuredInstructions) {
       const sourcePath = instruction.sourcePath.trim()
       if (!sourcePath) continue
@@ -319,10 +357,12 @@ export async function resolveTurnSystemInstruction(
     readonly workspaceRoot?: string | null
     readonly targetPath?: string | null
     readonly systemInstruction?: string | null
+    readonly preResolvedRules?: WorkspaceEffectiveRulesResult | null
   }
 ): Promise<string | null> {
   try {
-    const resolution = await resolveAppEffectiveRules(state, input)
+    const resolution =
+      input.preResolvedRules ?? (await resolveAppEffectiveRules(state, input))
     return mergeEffectiveRulesIntoSystemInstruction(
       input.systemInstruction,
       resolution

@@ -230,7 +230,6 @@ const { broadcast } = require("./shared/broadcast.cjs")
 // dependencies explicitly; nothing below runs at require time.
 const { registerAppIpcHandlers } = require("./shared/app-ipc.cjs")
 const { createAppWindows } = require("./shared/app-windows.cjs")
-const { createUpdateChecker } = require("./shared/update-check.cjs")
 const {
   areRendererDevToolsAllowed: areRendererDevToolsAllowedFor,
   createPreviewGuestSenderValidator,
@@ -240,9 +239,6 @@ const {
   isDevToolsShortcut,
 } = require("./shared/web-contents-policy.cjs")
 const { createWindowStateStore } = require("./shared/window-state.cjs")
-const { describeStartupFailure, projectLinks } = require("./shared/startup-failure.cjs")
-const { createPreviewRequestFeed } = require("./preview-request-capture.cjs")
-const { createPreviewPartitionJanitor } = require("./shared/preview-partitions.cjs")
 const {
   PREVIEW_GUEST_GATE_CHANNEL,
   createPreviewGuestGate,
@@ -253,7 +249,6 @@ const {
   resolveClaudeCodeBinaryPath,
   resolveClaudeCodeBinaryPathAsync,
 } = require("./shared/claude-binary-path.cjs")
-const { createBackendDevReloader } = require("./backend-dev-reloader.cjs")
 const {
   beginCliProcessShutdown,
   resumeCliProcessAdmissions,
@@ -407,10 +402,12 @@ function getBackendProcess() {
     resolveRuntimeHome: resolveBetterC0deRuntimeHome,
     resolveDevNodeExecPath,
     resolveClaudeCodeBinaryPath,
+    resolveClaudeCodeBinaryPathAsync,
     resolveCliBinary,
     getRendererSecurityPolicy,
     isTrustedRendererRequest,
-    createBackendDevReloader,
+    createBackendDevReloader: (...args) =>
+      require("./backend-dev-reloader.cjs").createBackendDevReloader(...args),
   })
   return backendProcess
 }
@@ -574,7 +571,7 @@ function getPreviewGuestGate() {
 // ── Preview request feed and partitions ──────────────────────────────────
 let previewRequestFeed = null
 function getPreviewRequestFeed() {
-  previewRequestFeed ??= createPreviewRequestFeed({
+  previewRequestFeed ??= require("./preview-request-capture.cjs").createPreviewRequestFeed({
     // A guest's requests go only to the app window hosting it.
     resolveOwner: (guestId) => {
       const { webContents } = require("electron")
@@ -589,7 +586,7 @@ function getPreviewRequestFeed() {
 
 let previewPartitionJanitor = null
 function getPreviewPartitionJanitor() {
-  previewPartitionJanitor ??= createPreviewPartitionJanitor({
+  previewPartitionJanitor ??= require("./shared/preview-partitions.cjs").createPreviewPartitionJanitor({
     partitions: new Map(
       [PREVIEW_SESSION_PARTITION, CANVAS_PREVIEW_PARTITION].map((partition) => [
         partition,
@@ -662,7 +659,7 @@ registerAppIpcHandlers({
 // shared/update-check.cjs.
 let updateChecker = null
 function getUpdateChecker() {
-  updateChecker ??= createUpdateChecker({
+  updateChecker ??= require("./shared/update-check.cjs").createUpdateChecker({
     app,
     dialog,
     shell,
@@ -775,6 +772,7 @@ app.whenReady().then(async () => {
     }
     void reportAppCrash(err)
     console.error("[electron] Failed to start:", err)
+    const { describeStartupFailure, projectLinks } = require("./shared/startup-failure.cjs")
     let links
     try {
       links = projectLinks(require(path.join(app.getAppPath(), "package.json")))

@@ -3,6 +3,7 @@ import type { ProviderAdapter } from "../provider/adapter"
 import type { ProviderAdapterRegistry } from "../provider/registry"
 import type { CliStatus } from "../cli/detect"
 import type { GrokProviderStatusProbe } from "../provider/runtime/grok-cli/GrokProviderStatus"
+import type { AntigravityProviderStatusProbe } from "../provider/runtime/antigravity/AntigravityProviderStatus"
 import type { ResolvedCursorBinary } from "../provider/runtime/cursor/CursorBinaryResolution"
 import {
   CliStatusDeadlineError,
@@ -141,13 +142,10 @@ function makeDependencies(
   overrides: Partial<CliStatusReaderDependencies> = {}
 ): CliStatusReaderDependencies {
   return {
-    detectClaude: vi.fn(async () =>
-      cliStatus({ binaryPath: "/bin/claude" })
-    ),
-    detectCodex: vi.fn(async () =>
-      cliStatus({ binaryPath: "/bin/codex" })
-    ),
+    detectClaude: vi.fn(async () => cliStatus({ binaryPath: "/bin/claude" })),
+    detectCodex: vi.fn(async () => cliStatus({ binaryPath: "/bin/codex" })),
     probeGrok: vi.fn(async () => grokStatus()),
+    probeAntigravity: vi.fn(async () => antigravityStatus()),
     resolveCursor: vi.fn(async () => cursorBinary()),
     now: Date.now,
     ttlMs: 30_000,
@@ -199,5 +197,21 @@ function grokStatus(): GrokProviderStatusProbe {
     version: "1.2.3",
     status: "ready",
     auth: { status: "authenticated", type: "oauth" },
+  }
+}
+
+function antigravityStatus(): AntigravityProviderStatusProbe {
+  return {
+    installed: true,
+    configured: true,
+    binaryPath: "/bin/agy",
+    version: "1.5.28",
+    status: "ready",
+    auth: {
+      status: "authenticated",
+      type: "oauth",
+      label: "Google OAuth",
+      email: "user@example.com",
+    },
   }
 }

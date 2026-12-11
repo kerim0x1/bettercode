@@ -11,8 +11,7 @@ import {
   orchestratorContextAuthorSchema,
   orchestratorContextShareSchema,
 } from "@betterc0de/schema"
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js"
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { OrchestratorService } from "./service"
 
 export const ORCHESTRATOR_SERVER = "betterc0de_orchestrator"
@@ -174,12 +173,19 @@ export class OrchestratorMcpHarness {
       abort()
       response.destroy()
     }, 45_000)
-    const server = this.createServer(scope, controller.signal)
-    const transport = new StreamableHTTPServerTransport({
-      sessionIdGenerator: undefined,
-      enableJsonResponse: true,
-    })
+    let server: McpServer | null = null
     try {
+      const [{ McpServer: McpServerCtor }, { StreamableHTTPServerTransport }] =
+        await Promise.all([
+          import("@modelcontextprotocol/sdk/server/mcp.js"),
+          import("@modelcontextprotocol/sdk/server/streamableHttp.js"),
+        ])
+      controller.signal.throwIfAborted()
+      server = this.createServer(McpServerCtor, scope, controller.signal)
+      const transport = new StreamableHTTPServerTransport({
+        sessionIdGenerator: undefined,
+        enableJsonResponse: true,
+      })
       let bytes = 0
       const chunks: Buffer[] = []
       for await (const chunk of request) {
@@ -211,15 +217,16 @@ export class OrchestratorMcpHarness {
       this.requests.delete(controller)
       request.off("aborted", abort)
       response.off("close", abort)
-      await server.close()
+      await server?.close()
     }
   }
 
   private createServer(
+    McpServerCtor: typeof import("@modelcontextprotocol/sdk/server/mcp.js").McpServer,
     scope: z.infer<typeof scopeSchema>,
     signal: AbortSignal
   ): McpServer {
-    const server = new McpServer({
+    const server = new McpServerCtor({
       name: ORCHESTRATOR_SERVER,
       version: "1.0.0",
     })

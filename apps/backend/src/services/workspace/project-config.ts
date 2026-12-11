@@ -199,6 +199,72 @@ export function normalizeProjectTuiConfig(
   return { ...nested, ...rest }
 }
 
+type ProjectConfigEntry = {
+  sourcePath: string
+  absoluteSourcePath?: string
+  config: unknown
+  workspaceControlled: boolean
+}
+
+interface ProjectConfigCacheEntry {
+  readonly expiresAt: number
+  readonly envSignature: string
+  readonly watchTokens: ReadonlyArray<{
+    readonly path: string
+    readonly token: string
+  }>
+  readonly configs: ReadonlyArray<ProjectConfigEntry>
+}
+
+const PROJECT_CONFIG_CACHE_TTL_MS = 1_500
+const PROJECT_CONFIG_CACHE_MAX_ENTRIES = 64
+const projectConfigCache = new Map<string, ProjectConfigCacheEntry>()
+const projectConfigInFlight = new Map<string, Promise<ProjectConfigEntry[]>>()
+
+function projectConfigEnvSignature(): string {
+  const parts: string[] = []
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value === undefined) continue
+    const upper = key.toUpperCase()
+    if (
+      upper.startsWith("BETTERC0DE_") ||
+      upper === "XDG_CONFIG_HOME" ||
+      upper === "APPDATA" ||
+      upper === "LOCALAPPDATA" ||
+      upper === "HOME" ||
+      upper === "USERPROFILE"
+    ) {
+      parts.push(`${key}=${value}`)
+    }
+  }
+  parts.sort()
+  return parts.join("\0")
+}
+
+async function statToken(targetPath: string): Promise<string> {
+  try {
+    const stat = await fs.stat(targetPath)
+    return `${stat.isDirectory() ? "d" : "f"}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`
+  } catch {
+    return "missing"
+  }
+}
+
+async function isProjectConfigCacheEntryFresh(
+  entry: ProjectConfigCacheEntry,
+  envSignature: string
+): Promise<boolean> {
+  if (Date.now() > entry.expiresAt) return false
+  if (entry.envSignature !== envSignature) return false
+  const current = await Promise.all(
+    entry.watchTokens.map((item) => statToken(item.path))
+  )
+  for (let i = 0; i < current.length; i += 1) {
+    if (current[i] !== entry.watchTokens[i]!.token) return false
+  }
+  return true
+}
+
 /**
  * `workspaceControlled` marks config that came out of the opened repository
  * (`betterc0de.json`, `.betterc0de/**`, ancestor files up to the git root) as
@@ -210,21 +276,51 @@ export function normalizeProjectTuiConfig(
 export async function readBetterC0deProjectConfigs(
   workspaceRoot: string,
   options: { strict?: boolean } = {}
-): Promise<
-  Array<{
-    sourcePath: string
-    absoluteSourcePath?: string
-    config: unknown
-    workspaceControlled: boolean
-  }>
-> {
-  const configs: Array<{
-    sourcePath: string
-    absoluteSourcePath?: string
-    config: unknown
-    workspaceControlled: boolean
-  }> = []
+): Promise<ProjectConfigEntry[]> {
+  const strict = options.strict === true
+  const resolvedRoot = path.resolve(workspaceRoot)
+  const envSignature = projectConfigEnvSignature()
+  const cacheKey = `${strict ? "1" : "0"}:${process.platform === "win32" ? resolvedRoot.toLowerCase() : resolvedRoot}`
+
+  const cached = projectConfigCache.get(cacheKey)
+  if (cached && (await isProjectConfigCacheEntryFresh(cached, envSignature))) {
+    return cached.configs.map((entry) => ({ ...entry }))
+  }
+
+  const inFlightKey = `${cacheKey}:${envSignature}`
+  const pending = projectConfigInFlight.get(inFlightKey)
+  if (pending) {
+    const shared = await pending
+    return shared.map((entry) => ({ ...entry }))
+  }
+
+  const run = readBetterC0deProjectConfigsUncached(
+    workspaceRoot,
+    options,
+    envSignature,
+    cacheKey
+  )
+  projectConfigInFlight.set(inFlightKey, run)
+  try {
+    const result = await run
+    return result.map((entry) => ({ ...entry }))
+  } finally {
+    if (projectConfigInFlight.get(inFlightKey) === run) {
+      projectConfigInFlight.delete(inFlightKey)
+    }
+  }
+}
+
+async function readBetterC0deProjectConfigsUncached(
+  workspaceRoot: string,
+  options: { strict?: boolean },
+  envSignature: string,
+  cacheKey: string
+): Promise<ProjectConfigEntry[]> {
+  const configs: ProjectConfigEntry[] = []
   const seenFiles = new Set<string>()
+  const watchPaths = new Set<string>()
+  let hasFileVariableSubstitution = false
   let loadedFileCount = 0
   let loadedBytes = 0
 
@@ -232,25 +328,53 @@ export async function readBetterC0deProjectConfigs(
     source: BetterC0deConfigFileSource
   ): Promise<void> {
     const requestedPath = path.resolve(source.absolutePath)
-    const absolutePath = platformCanonicalAbsolutePath(requestedPath)
-    const sourcePath = formatBetterC0deDirectoryFileSourcePath(
-      workspaceRoot,
-      absolutePath
-    )
-    const pathKey = platformAbsolutePathKey(absolutePath)
-    if (seenFiles.has(pathKey)) return
+    watchPaths.add(path.dirname(requestedPath))
 
-    let substituted: string
+    let read: { text: string; bytesRead: number }
     try {
       if (loadedFileCount >= PROJECT_CONFIG_MAX_FILES) {
         throw Object.assign(new Error("project config file limit exceeded"), {
           code: "EFBIG",
         })
       }
-      const read = await readBoundedUtf8File(
+      read = await readBoundedUtf8File(
         requestedPath,
         PROJECT_CONFIG_MAX_FILE_BYTES
       )
+    } catch (error) {
+      const missingOptionalSource =
+        (error as NodeJS.ErrnoException).code === "ENOENT" &&
+        source.requiredInStrictMode !== true
+      if (options.strict && !missingOptionalSource) {
+        const fallbackAbsolute = platformCanonicalAbsolutePath(requestedPath)
+        const fallbackSourcePath = formatBetterC0deDirectoryFileSourcePath(
+          workspaceRoot,
+          fallbackAbsolute
+        )
+        throw invalidProjectPolicy(
+          fallbackSourcePath,
+          source.requiredInStrictMode === true
+            ? "explicit config source could not be read"
+            : "config source could not be read"
+        )
+      }
+      return
+    }
+
+    // Only canonicalize files that actually exist on disk; avoids dozens of
+    // synchronous `fs.realpathSync.native` syscalls for absent candidate files.
+    const absolutePath = platformCanonicalAbsolutePath(requestedPath)
+    const sourcePath = formatBetterC0deDirectoryFileSourcePath(
+      workspaceRoot,
+      absolutePath
+    )
+    const pathKey =
+      process.platform === "win32" ? absolutePath.toLowerCase() : absolutePath
+    if (seenFiles.has(pathKey)) return
+    watchPaths.add(absolutePath)
+
+    let substituted: string
+    try {
       if (loadedBytes + read.bytesRead > PROJECT_CONFIG_MAX_TOTAL_BYTES) {
         throw Object.assign(
           new Error("aggregate project config byte limit exceeded"),
@@ -259,6 +383,7 @@ export async function readBetterC0deProjectConfigs(
       }
       loadedFileCount += 1
       loadedBytes += read.bytesRead
+      if (read.text.includes("{file:")) hasFileVariableSubstitution = true
       substituted = await substituteBetterC0deConfigVariables(
         workspaceRoot,
         sourcePath,
@@ -547,6 +672,26 @@ export async function readBetterC0deProjectConfigs(
       workspaceControlled: false,
     })
   }
+  if (!hasFileVariableSubstitution) {
+    if (managedPreferences?.absolutePath) {
+      watchPaths.add(managedPreferences.absolutePath)
+    }
+    const watchList = [...watchPaths]
+    const tokens = await Promise.all(watchList.map(statToken))
+    if (projectConfigCache.size >= PROJECT_CONFIG_CACHE_MAX_ENTRIES) {
+      const oldest = projectConfigCache.keys().next().value
+      if (oldest !== undefined) projectConfigCache.delete(oldest)
+    }
+    projectConfigCache.set(cacheKey, {
+      expiresAt: Date.now() + PROJECT_CONFIG_CACHE_TTL_MS,
+      envSignature,
+      watchTokens: watchList.map((watchPath, index) => ({
+        path: watchPath,
+        token: tokens[index]!,
+      })),
+      configs: configs.map((entry) => ({ ...entry })),
+    })
+  }
   return configs
 }
 
@@ -565,22 +710,30 @@ export async function readBetterC0deProjectTuiConfigs(
     source: BetterC0deConfigFileSource
   ): Promise<void> {
     const requestedPath = path.resolve(source.absolutePath)
+
+    let read: { text: string; bytesRead: number }
+    try {
+      if (loadedFileCount >= PROJECT_TUI_CONFIG_MAX_FILES) return
+      read = await readBoundedUtf8File(
+        requestedPath,
+        PROJECT_TUI_CONFIG_MAX_FILE_BYTES
+      )
+    } catch {
+      return
+    }
+
     const absolutePath = platformCanonicalAbsolutePath(requestedPath)
     const sourcePath = formatBetterC0deDirectoryFileSourcePath(
       workspaceRoot,
       absolutePath
     )
-    const pathKey = platformAbsolutePathKey(absolutePath)
+    const pathKey =
+      process.platform === "win32" ? absolutePath.toLowerCase() : absolutePath
     if (seenFiles.has(pathKey)) return
     seenFiles.add(pathKey)
 
     let substituted: string
     try {
-      if (loadedFileCount >= PROJECT_TUI_CONFIG_MAX_FILES) return
-      const read = await readBoundedUtf8File(
-        requestedPath,
-        PROJECT_TUI_CONFIG_MAX_FILE_BYTES
-      )
       if (loadedBytes + read.bytesRead > PROJECT_TUI_CONFIG_MAX_TOTAL_BYTES) {
         return
       }

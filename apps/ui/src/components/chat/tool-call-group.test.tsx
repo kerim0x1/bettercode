@@ -4,7 +4,10 @@ import {
   ToolCallGroup,
   type ToolCallGroupWorkEntry,
 } from "@/components/chat/tool-call-group"
-import type { ToolCallData } from "@/components/chat/tool-call-item"
+import {
+  ToolCallItem,
+  type ToolCallData,
+} from "@/components/chat/tool-call-item"
 
 /**
  * A long run produces dozens of rows of the same action, which pushes the
@@ -39,7 +42,9 @@ function grokRead(id: string, file: string): ToolCallData {
     output: {
       toolCallId: id,
       rawOutput: { type: "ReadFile", FileContent: { content: "1→export {}" } },
-      content: [{ type: "content", content: { type: "text", text: "1→export {}" } }],
+      content: [
+        { type: "content", content: { type: "text", text: "1→export {}" } },
+      ],
     },
     state: "output-available",
   }
@@ -60,39 +65,94 @@ function foldMarkers(html: string): string[] {
 }
 
 describe("ToolCallGroup folding", () => {
-  it.each([['grok_cli', 'grok.svg'], ['claude', 'claude.svg'], ['codex', 'openai.svg']])("uses the %s provider logo for completed activity", (providerKind, logo) => {
-    const html = renderToStaticMarkup(<ToolCallGroup tools={[{ ...bash("done", "pwd"), providerKind }]} />)
-    expect(html).toContain(`/providers/${logo}`)
-    expect(html).not.toContain("lucide-wrench")
-  })
+  it.each([
+    ["grok_cli", "grok.svg"],
+    ["claude", "claude.svg"],
+    ["codex", "openai.svg"],
+  ])(
+    "uses the %s provider logo for completed activity",
+    (providerKind, logo) => {
+      const html = renderToStaticMarkup(
+        <ToolCallGroup tools={[{ ...bash("done", "pwd"), providerKind }]} />
+      )
+      expect(html).toContain(`/providers/${logo}`)
+      expect(html).not.toContain("lucide-wrench")
+    }
+  )
   it.each([
     { name: "Grep", input: { pattern: "auth" }, orb: "searching" },
     { name: "Edit", input: { file_path: "src/auth.ts" }, orb: "shaping" },
     { name: "Bash", input: { command: "npm test" }, orb: "working" },
-  ])("animates the current $name activity, not an earlier completed tool", ({ name, input, orb }) => {
-    const html = renderToStaticMarkup(<ToolCallGroup streaming tools={[
-      bash("complete", "npm install"),
-      { id: "active", name, input, state: "input-available" },
-    ]} />)
-    expect(html).toContain(`data-agent-orb="${orb}"`)
-  })
+  ])(
+    "animates the current $name activity, not an earlier completed tool",
+    ({ name, input, orb }) => {
+      const html = renderToStaticMarkup(
+        <ToolCallGroup
+          streaming
+          tools={[
+            bash("complete", "npm install"),
+            { id: "active", name, input, state: "input-available" },
+          ]}
+        />
+      )
+      expect(html).toContain(`data-agent-orb="${orb}"`)
+    }
+  )
 
   it("stops the activity animation after tool completion even while the turn streams", () => {
-    const html = renderToStaticMarkup(<ToolCallGroup streaming tools={[bash("complete", "npm test")]} />)
+    const html = renderToStaticMarkup(
+      <ToolCallGroup streaming tools={[bash("complete", "npm test")]} />
+    )
     expect(html).not.toContain("data-agent-orb")
     expect(html).toContain("1 step")
   })
 
   it("shows failed tool output instead of only a generic failure label", () => {
-    const html = render([{ ...bash("failed", "npm test"), state: "output-error", error: "Tool failed", output: { error: { message: "Permission denied\nCheck workspace trust." } } }])
+    const html = render([
+      {
+        ...bash("failed", "npm test"),
+        state: "output-error",
+        error: "Tool failed",
+        output: {
+          error: { message: "Permission denied\nCheck workspace trust." },
+        },
+      },
+    ])
     expect(html).toContain("Permission denied")
     expect(html).toContain("Check workspace trust.")
     expect(html).toContain("Copy error details")
     expect(html).toContain("<details>")
     expect(html).not.toContain("No further error details")
   })
+  it("keeps a failed step closed until it is opened", () => {
+    const html = renderToStaticMarkup(
+      <ToolCallItem
+        tc={{
+          ...bash("failed", "npm test"),
+          state: "output-error",
+          error: "Tool failed",
+          output: { error: { message: "Permission denied" } },
+        }}
+      />
+    )
+    expect(html).not.toContain("Copy error details")
+    expect(html).toContain('aria-expanded="false"')
+  })
   it("keeps runtime failure details visible at narrow widths", () => {
-    const html = render([], [{ id: "error", label: "Connection to provider failed", detail: "The provider is retrying this request.", diagnostics: "Type: transport_error", tone: "error", kind: "runtime.error", createdAt: "2026-09-14T12:00:00Z" }])
+    const html = render(
+      [],
+      [
+        {
+          id: "error",
+          label: "Connection to provider failed",
+          detail: "The provider is retrying this request.",
+          diagnostics: "Type: transport_error",
+          tone: "error",
+          kind: "runtime.error",
+          createdAt: "2026-09-14T12:00:00Z",
+        },
+      ]
+    )
     expect(html).toContain("The provider is retrying this request.")
     expect(html).toContain("Type: transport_error")
     expect(html).not.toContain("sm:inline")
@@ -122,7 +182,9 @@ describe("ToolCallGroup folding", () => {
       bash("d", "ls"),
     ])
     expect(foldMarkers(html)).toEqual(["×4"])
-    expect(html).toContain("Ran command ×4 · npm test, git status, npm run lint, +1")
+    expect(html).toContain(
+      "Ran command ×4 · npm test, git status, npm run lint, +1"
+    )
   })
 
   it("folds each action run separately instead of merging across them", () => {
@@ -141,12 +203,18 @@ describe("ToolCallGroup folding", () => {
   })
 
   it("folds the identical hook rows that several plugins produce per turn", () => {
-    const hook = (id: string, label: string, detail?: string): ToolCallGroupWorkEntry => ({
+    const hook = (
+      id: string,
+      label: string,
+      detail?: string
+    ): ToolCallGroupWorkEntry => ({
       id,
       label,
       ...(detail ? { detail } : {}),
       tone: "info",
-      kind: label.startsWith("Hook started") ? "hook.started" : "hook.completed",
+      kind: label.startsWith("Hook started")
+        ? "hook.started"
+        : "hook.completed",
       createdAt: "2026-09-17T01:30:28.988Z",
     })
     const html = render(
@@ -174,7 +242,10 @@ describe("ToolCallGroup folding", () => {
       kind: "hook.completed",
       createdAt: "2026-09-17T01:30:29.000Z",
     }
-    const html = render([], [failed, { ...failed, id: "g" }, { ...failed, id: "h" }])
+    const html = render(
+      [],
+      [failed, { ...failed, id: "g" }, { ...failed, id: "h" }]
+    )
     expect(foldMarkers(html)).toEqual([])
   })
 
@@ -195,8 +266,12 @@ describe("ToolCallGroup ACP rows", () => {
     const html = render([grokRead("r", "C:\\repo\\apps\\ui\\src\\a.tsx")])
     expect(html).toContain("Read file")
     expect(html).toContain(">a.tsx<")
-    expect(html).toContain('aria-label="Open C:/repo/apps/ui/src/a.tsx in editor"')
-    expect(html).toContain("1→export {}")
+    expect(html).toContain(
+      'aria-label="Open C:/repo/apps/ui/src/a.tsx in editor"'
+    )
+    expect(html).toContain(">1</span>")
+    expect(html).toContain("export {}")
+    expect(html).toContain(">tsx<")
     // The result envelope is not the result.
     expect(html).not.toContain("FileContent")
     expect(html).not.toContain("toolCallId")
@@ -209,8 +284,20 @@ describe("ToolCallGroup ACP rows", () => {
         name: "grep",
         title: "readFile",
         kind: "search",
-        input: { variant: "Grep", pattern: "readFile", path: null, glob: "apps/ui/src/**/*.ts" },
-        output: { content: [{ type: "content", content: { type: "text", text: "found 0 matches" } }] },
+        input: {
+          variant: "Grep",
+          pattern: "readFile",
+          path: null,
+          glob: "apps/ui/src/**/*.ts",
+        },
+        output: {
+          content: [
+            {
+              type: "content",
+              content: { type: "text", text: "found 0 matches" },
+            },
+          ],
+        },
         state: "output-available",
       },
     ])
@@ -250,8 +337,16 @@ describe("ToolCallGroup ACP rows", () => {
         name: "list_dir",
         title: "List `C:\\repo\\apps\\shell`",
         kind: "other",
-        input: { variant: "ListDir", target_directory: "C:\\repo\\apps\\shell" },
-        output: { rawOutput: { type: "ListDir", Content: { content: "- shell/\n  - main.cjs" } } },
+        input: {
+          variant: "ListDir",
+          target_directory: "C:\\repo\\apps\\shell",
+        },
+        output: {
+          rawOutput: {
+            type: "ListDir",
+            Content: { content: "- shell/\n  - main.cjs" },
+          },
+        },
         state: "output-available",
       },
     ])

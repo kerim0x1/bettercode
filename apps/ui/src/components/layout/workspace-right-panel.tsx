@@ -13,7 +13,6 @@ import {
 } from "lucide-react"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { ClipboardIcon, LayoutAlignRightIcon } from "@hugeicons/core-free-icons"
-import { motion } from "motion/react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import {
@@ -32,13 +31,9 @@ import {
 import { OpenTargetIcon } from "@/components/icons/open-target-icons"
 import { useOpenTargets } from "@/hooks/use-open-targets"
 import { MessageResponse } from "@/components/ai-elements/message"
-import { DiffPanel } from "@/components/diff-panel"
 import { ErrorBoundary } from "@/components/error-boundary"
-import { GitPanel } from "@/components/git-panel"
-import { ProjectFileTree } from "@/components/file-tree/project-file-tree"
 import { WorkspaceStatusBar } from "@/components/layout/workspace-status-bar"
 import { WorkspaceOverviewCard } from "@/components/layout/workspace-overview-card"
-import { BrowserTabStrip } from "@/components/browser-preview/browser-tab-strip"
 import { useChatStore } from "@/lib/chat-store"
 import { usePlanStreamingState } from "@/hooks/use-chat-streaming-state"
 import { openInEditor } from "@/services/backend/gitApi"
@@ -49,6 +44,26 @@ import type { WorkspaceTab } from "@/lib/preferences-store"
 const BrowserWorkspace = lazy(() =>
   import("@/components/browser-preview/browser-workspace").then((module) => ({
     default: module.BrowserWorkspace,
+  }))
+)
+const BrowserTabStrip = lazy(() =>
+  import("@/components/browser-preview/browser-tab-strip").then((module) => ({
+    default: module.BrowserTabStrip,
+  }))
+)
+const DiffPanel = lazy(() =>
+  import("@/components/diff-panel").then((module) => ({
+    default: module.DiffPanel,
+  }))
+)
+const GitPanel = lazy(() =>
+  import("@/components/git-panel").then((module) => ({
+    default: module.GitPanel,
+  }))
+)
+const ProjectFileTree = lazy(() =>
+  import("@/components/file-tree/project-file-tree").then((module) => ({
+    default: module.ProjectFileTree,
   }))
 )
 
@@ -255,23 +270,20 @@ export const WorkspaceRightPanel = React.memo(function WorkspaceRightPanel({
     workspaceViews[0]
 
   return (
-    <motion.aside
-      initial={false}
-      animate={{
+    <aside
+      style={{
         width: rightSidebarOpen ? rightSidebarWidth : 0,
         marginLeft: rightSidebarOpen ? 0 : -8,
         opacity: rightSidebarOpen ? 1 : 0,
-        x: rightSidebarOpen ? 0 : 8,
+        transform: rightSidebarOpen ? "translateX(0px)" : "translateX(8px)",
       }}
-      transition={
-        isResizingRight
-          ? { duration: 0 }
-          : rightSidebarOpen
-            ? { type: "spring", duration: 0.3, bounce: 0 }
-            : { duration: 0.16, ease: [0.4, 0, 1, 1] }
-      }
       className={cn(
         "relative flex min-w-0 shrink-0 flex-col overflow-hidden rounded-xl border bg-sidebar shadow-[0_18px_50px_-32px_rgba(0,0,0,0.9)]",
+        isResizingRight
+          ? "transition-none"
+          : rightSidebarOpen
+            ? "transition-[width,margin-left,opacity,transform] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+            : "transition-[width,margin-left,opacity,transform] duration-150 ease-in motion-reduce:transition-none",
         rightSidebarOpen
           ? "border-border/40"
           : "pointer-events-none border-transparent"
@@ -297,7 +309,9 @@ export const WorkspaceRightPanel = React.memo(function WorkspaceRightPanel({
         {/* The browser's tabs take the header's left side, where "Open in"
             sits for the project views. */}
         {browserView ? (
-          <BrowserTabStrip />
+          <Suspense fallback={null}>
+            <BrowserTabStrip />
+          </Suspense>
         ) : (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -424,6 +438,7 @@ export const WorkspaceRightPanel = React.memo(function WorkspaceRightPanel({
               projectPath={projectPath}
               threadId={activeThread?.id ?? null}
               isWorktree={!!activeThread?.worktreePath}
+              active={rightSidebarOpen}
               setWorkspaceTab={setWorkspaceTab}
             />
           </ErrorBoundary>
@@ -564,55 +579,70 @@ export const WorkspaceRightPanel = React.memo(function WorkspaceRightPanel({
           </div>
         )}
 
-        {hasFolder && workspaceTab === "files" && projectPath && (
-          <div className="h-full">
-            <div className="h-full overflow-y-auto p-2">
-              <ProjectFileTree
-                projectPath={projectPath}
-                defaultOpen
-                onFileSelect={(relPath) => {
-                  // searchEntries returns paths RELATIVE to projectPath —
-                  // FileEditorModal calls readFile(filePath) directly with
-                  // no cwd context, so we MUST prepend the project root or
-                  // the backend 404s against its own process cwd. Same fix
-                  // as editor-mode-sidebar-content.tsx.
-                  const alreadyAbs =
-                    /^[A-Za-z]:[\\/]/.test(relPath) ||
-                    relPath.startsWith("/") ||
-                    relPath.startsWith("\\\\")
-                  if (alreadyAbs) {
-                    setEditingFile(relPath)
-                    return
-                  }
-                  const root = projectPath ?? ""
-                  const sep = root.includes("\\") ? "\\" : "/"
-                  const base = root.replace(/[\\/]+$/, "")
-                  setEditingFile(`${base}${sep}${relPath}`)
-                }}
-              />
+        {rightSidebarOpen &&
+          hasFolder &&
+          workspaceTab === "files" &&
+          projectPath && (
+            <div className="h-full">
+              <div className="h-full overflow-y-auto p-2">
+                <Suspense fallback={null}>
+                  <ProjectFileTree
+                    projectPath={projectPath}
+                    defaultOpen
+                    onFileSelect={(relPath) => {
+                      // searchEntries returns paths RELATIVE to projectPath —
+                      // FileEditorModal calls readFile(filePath) directly with
+                      // no cwd context, so we MUST prepend the project root or
+                      // the backend 404s against its own process cwd. Same fix
+                      // as editor-mode-sidebar-content.tsx.
+                      const alreadyAbs =
+                        /^[A-Za-z]:[\\/]/.test(relPath) ||
+                        relPath.startsWith("/") ||
+                        relPath.startsWith("\\\\")
+                      if (alreadyAbs) {
+                        setEditingFile(relPath)
+                        return
+                      }
+                      const root = projectPath ?? ""
+                      const sep = root.includes("\\") ? "\\" : "/"
+                      const base = root.replace(/[\\/]+$/, "")
+                      setEditingFile(`${base}${sep}${relPath}`)
+                    }}
+                  />
+                </Suspense>
+              </div>
             </div>
-          </div>
-        )}
+          )}
 
-        {hasFolder && workspaceTab === "git" && projectPath && (
-          <div className="h-full">
-            <div className="h-full min-h-0">
-              <ErrorBoundary label="Git">
-                <GitPanel cwd={projectPath} appMode="agent" />
-              </ErrorBoundary>
+        {rightSidebarOpen &&
+          hasFolder &&
+          workspaceTab === "git" &&
+          projectPath && (
+            <div className="h-full">
+              <div className="h-full min-h-0">
+                <ErrorBoundary label="Git">
+                  <Suspense fallback={null}>
+                    <GitPanel cwd={projectPath} appMode="agent" />
+                  </Suspense>
+                </ErrorBoundary>
+              </div>
             </div>
-          </div>
-        )}
+          )}
 
-        {hasFolder && workspaceTab === "diff" && projectPath && (
-          <div className="flex h-full flex-col">
-            <DiffPanel
-              open={true}
-              onClose={() => setWorkspaceTab("overview")}
-              cwd={projectPath}
-            />
-          </div>
-        )}
+        {rightSidebarOpen &&
+          hasFolder &&
+          workspaceTab === "diff" &&
+          projectPath && (
+            <div className="flex h-full flex-col">
+              <Suspense fallback={null}>
+                <DiffPanel
+                  open={rightSidebarOpen}
+                  onClose={() => setWorkspaceTab("overview")}
+                  cwd={projectPath}
+                />
+              </Suspense>
+            </div>
+          )}
         {browserMounted && (
           <div
             className={cn("h-full min-h-0", !showBrowser && "hidden")}
@@ -648,8 +678,9 @@ export const WorkspaceRightPanel = React.memo(function WorkspaceRightPanel({
           projectName={activeThread.projectName}
           projectPath={projectPath}
           isWorktree={!!activeThread.worktreePath}
+          active={rightSidebarOpen}
         />
       )}
-    </motion.aside>
+    </aside>
   )
 })

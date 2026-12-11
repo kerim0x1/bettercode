@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { DownloadIcon, ImageIcon, PaperclipIcon } from "lucide-react"
 import {
   readBrowserElementAttachment,
@@ -135,15 +135,38 @@ export function MessageAttachments({
   source?: FullMessageSource | null
 }) {
   const [preview, setPreview] = useState<AttachmentPreview | null>(null)
+  const containerRef = useRef<HTMLDivElement>(null)
   const dataPending = attachments.some(attachmentDataOmitted)
-  const fullData = useFullMessagePayload(source, dataPending)
+  const [nearViewport, setNearViewport] = useState(
+    () => typeof IntersectionObserver === "undefined"
+  )
+  useEffect(() => {
+    if (!dataPending || nearViewport) return
+    const element = containerRef.current
+    if (!element || typeof IntersectionObserver === "undefined") {
+      setNearViewport(true)
+      return
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setNearViewport(true)
+          observer.disconnect()
+        }
+      },
+      { rootMargin: "400px 0px" }
+    )
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [dataPending, nearViewport])
+  const fullData = useFullMessagePayload(source, dataPending && nearViewport)
   if (attachments.length === 0) return null
 
   // No bottom margin: MessageContent is a flex column with its own gap, and
   // stacking a margin on top of it pushed the user's text a full line below
   // the chips.
   return (
-    <div className="flex flex-wrap gap-2">
+    <div ref={containerRef} className="flex flex-wrap gap-2">
       {attachments.map((attachment, index) => {
         const element = readBrowserElementAttachment(attachment)
         if (element)

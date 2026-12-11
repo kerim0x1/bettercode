@@ -52,28 +52,31 @@ async function listFilesRecursive(dir, extension, depth = 0, prefix = "") {
     return []
   }
 
+  const parts = await Promise.all(
+    entries.map(async (entry) => {
+      const relative = prefix ? path.join(prefix, entry.name) : entry.name
+      if (entry.isDirectory()) {
+        return listFilesRecursive(
+          path.join(dir, entry.name),
+          extension,
+          depth + 1,
+          relative
+        )
+      }
+      if (
+        entry.isFile() &&
+        (!extension || entry.name.toLowerCase().endsWith(extension))
+      ) {
+        return [relative]
+      }
+      return []
+    })
+  )
   const files = []
-  for (const entry of entries) {
-    if (files.length >= MAX_DISCOVERED_FILES) break
-    const relative = prefix ? path.join(prefix, entry.name) : entry.name
-    if (entry.isDirectory()) {
-      files.push(
-        ...(
-          await listFilesRecursive(
-            path.join(dir, entry.name),
-            extension,
-            depth + 1,
-            relative
-          )
-        ).slice(0, MAX_DISCOVERED_FILES - files.length)
-      )
-      continue
-    }
-    if (
-      entry.isFile() &&
-      (!extension || entry.name.toLowerCase().endsWith(extension))
-    ) {
-      files.push(relative)
+  for (const part of parts) {
+    for (const file of part) {
+      files.push(file)
+      if (files.length >= MAX_DISCOVERED_FILES) return files
     }
   }
   return files
@@ -126,14 +129,40 @@ function slug(value) {
     .replace(/^-+|-+$/g, "")
 }
 
+const FRONTMATTER_PREFIX_BYTES = 8 * 1024
+
 async function readFrontmatter(file) {
   let content
+  let handle = null
   try {
-    content = (
-      await readBoundedRegularFileAsync(file, MAX_DISCOVERY_FILE_BYTES)
-    ).toString("utf8")
+    const stat = await fsp.lstat(file)
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_DISCOVERY_FILE_BYTES) {
+      return {}
+    }
+    const readLen = Math.min(stat.size, FRONTMATTER_PREFIX_BYTES)
+    if (readLen < 4) return {}
+    handle = await fsp.open(file, "r")
+    const buffer = Buffer.allocUnsafe(readLen)
+    const { bytesRead } = await handle.read(buffer, 0, readLen, 0)
+    content = buffer.subarray(0, bytesRead).toString("utf8")
+    if (!content.startsWith("---")) return {}
+    if (
+      bytesRead === FRONTMATTER_PREFIX_BYTES &&
+      stat.size > FRONTMATTER_PREFIX_BYTES &&
+      content.search(/\r?\n---(?:\r?\n|$)/) < 0
+    ) {
+      await handle.close()
+      handle = null
+      content = (
+        await readBoundedRegularFileAsync(file, MAX_DISCOVERY_FILE_BYTES)
+      ).toString("utf8")
+    }
   } catch {
     return {}
+  } finally {
+    if (handle) {
+      await handle.close().catch(() => undefined)
+    }
   }
   if (!content.startsWith("---")) return {}
   const end = content.search(/\r?\n---(?:\r?\n|$)/)
@@ -605,8 +634,9 @@ async function readJsonCached(file) {
   let stat
   try {
     stat = await fsp.stat(file)
-  } catch {
+  } catch (err) {
     parsedJsonCache.delete(file)
+    if (err && (err.code === "ENOENT" || err.code === "ENOTDIR")) return null
     return readJsonAsync(file)
   }
   const identity = `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.ino}`
@@ -621,99 +651,9 @@ async function readJsonCached(file) {
   return value
 }
 
-async function mergeJsonMcpFile(target, file, source, scope, configSources, skipped) {
-  const parsed = await readJsonCached(file)
-  if (!parsed || typeof parsed !== "object") return
-  configSources.push(file)
-  mergeMcpObject(
-    target,
-    parsed.mcpServers || parsed.mcp_servers || parsed,
-    source,
-    file,
-    scope,
-    skipped
-  )
-}
-
-async function mergeClaudeCredentials(target, file, configSources) {
-  const parsed = await readJsonAsync(file)
-  if (!parsed || typeof parsed !== "object") return
-  configSources.push(file)
-  const servers = parsed.mcpServers
-  if (!servers || typeof servers !== "object" || Array.isArray(servers)) return
-  for (const [name, raw] of Object.entries(servers)) {
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue
-    const key = name.toLowerCase()
-    const existing = target.get(key)
-    const url =
-      typeof raw.serverUrl === "string" && raw.serverUrl.trim()
-        ? raw.serverUrl.trim()
-        : null
-    if (!existing && !url) continue
-    target.set(key, {
-      ...(existing || {
-        id: name,
-        name: titleize(name),
-        source: "claude",
-        type: "oauth",
-        args: [],
-        env: {},
-        enabled: true,
-        scope: "user",
-        sourcePath: file,
-      }),
-      ...(url ? { url } : {}),
-      authenticated:
-        typeof raw.accessToken === "string" && raw.accessToken.length > 0,
-    })
-  }
-}
-
-async function mergeClaudeLocalProjectMcp(
-  target,
-  file,
-  cwd,
-  configSources,
-  skipped
-) {
-  const parsed = await readJsonCached(file)
-  const projects =
-    parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? parsed.projects
-      : null
-  if (!projects || typeof projects !== "object" || Array.isArray(projects)) {
-    return
-  }
-  const normalizedCwd = normalizedPathIdentity(cwd)
-  const entry = Object.entries(projects).find(
-    ([projectPath]) => normalizedPathIdentity(projectPath) === normalizedCwd
-  )?.[1]
-  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return
-  configSources.push(file)
-  mergeMcpObject(
-    target,
-    entry.mcpServers,
-    "claude",
-    file,
-    "local",
-    skipped
-  )
-}
-
 function normalizedPathIdentity(value) {
   const normalized = path.normalize(path.resolve(String(value || "")))
   return process.platform === "win32" ? normalized.toLowerCase() : normalized
-}
-
-async function existingFiles(files) {
-  const present = await mapInOrder(files, async (file) => {
-    try {
-      return (await fsp.stat(file)).isFile()
-    } catch {
-      return false
-    }
-  })
-  return files.filter((_file, index) => present[index])
 }
 
 async function pathExists(target) {
@@ -755,47 +695,111 @@ async function scanClaude(options = {}) {
     "user",
     skippedMcpServers
   )
-  // Sequential on purpose: later sources override earlier ones by name.
-  for (const file of [
+  // Read all independent config JSONs in parallel, then merge in exact
+  // precedence order so later sources still override earlier ones by name.
+  const userJsonFiles = [
     path.join(homeDir, ".claude.json"),
     path.join(claudeDir, ".mcp.json"),
-  ]) {
-    await mergeJsonMcpFile(
+  ]
+  const projectJsonFiles =
+    cwd && projectDir
+      ? [
+          path.join(cwd, ".mcp.json"),
+          path.join(projectDir, "settings.json"),
+          path.join(projectDir, "settings.local.json"),
+        ]
+      : []
+  const credentialsFile = path.join(claudeDir, "credentials.json")
+  const [userJsons, credentialsJson, projectJsons] = await Promise.all([
+    Promise.all(userJsonFiles.map((file) => readJsonCached(file))),
+    readJsonAsync(credentialsFile),
+    Promise.all(projectJsonFiles.map((file) => readJsonCached(file))),
+  ])
+  for (let i = 0; i < userJsonFiles.length; i += 1) {
+    const parsed = userJsons[i]
+    if (!parsed || typeof parsed !== "object") continue
+    const file = userJsonFiles[i]
+    configSources.push(file)
+    mergeMcpObject(
       mcpByName,
-      file,
+      parsed.mcpServers || parsed.mcp_servers || parsed,
       "claude",
+      file,
       "user",
-      configSources,
       skippedMcpServers
     )
   }
-  await mergeClaudeCredentials(
-    mcpByName,
-    path.join(claudeDir, "credentials.json"),
-    configSources
-  )
+  if (credentialsJson && typeof credentialsJson === "object") {
+    configSources.push(credentialsFile)
+    const servers = credentialsJson.mcpServers
+    if (servers && typeof servers === "object" && !Array.isArray(servers)) {
+      for (const [name, raw] of Object.entries(servers)) {
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue
+        const key = name.toLowerCase()
+        const existing = mcpByName.get(key)
+        const url =
+          typeof raw.serverUrl === "string" && raw.serverUrl.trim()
+            ? raw.serverUrl.trim()
+            : null
+        if (!existing && !url) continue
+        mcpByName.set(key, {
+          ...(existing || {
+            id: name,
+            name: titleize(name),
+            source: "claude",
+            type: "oauth",
+            args: [],
+            env: {},
+            enabled: true,
+            scope: "user",
+            sourcePath: credentialsFile,
+          }),
+          ...(url ? { url } : {}),
+          authenticated:
+            typeof raw.accessToken === "string" && raw.accessToken.length > 0,
+        })
+      }
+    }
+  }
   if (cwd && projectDir) {
-    for (const file of [
-      path.join(cwd, ".mcp.json"),
-      path.join(projectDir, "settings.json"),
-      path.join(projectDir, "settings.local.json"),
-    ]) {
-      await mergeJsonMcpFile(
+    for (let i = 0; i < projectJsonFiles.length; i += 1) {
+      const parsed = projectJsons[i]
+      if (!parsed || typeof parsed !== "object") continue
+      const file = projectJsonFiles[i]
+      configSources.push(file)
+      mergeMcpObject(
         mcpByName,
-        file,
+        parsed.mcpServers || parsed.mcp_servers || parsed,
         "claude",
+        file,
         "project",
-        configSources,
         skippedMcpServers
       )
     }
-    await mergeClaudeLocalProjectMcp(
-      mcpByName,
-      path.join(homeDir, ".claude.json"),
-      cwd,
-      configSources,
-      skippedMcpServers
-    )
+    const homeClaudeJson = userJsons[0]
+    const projects =
+      homeClaudeJson &&
+      typeof homeClaudeJson === "object" &&
+      !Array.isArray(homeClaudeJson)
+        ? homeClaudeJson.projects
+        : null
+    if (projects && typeof projects === "object" && !Array.isArray(projects)) {
+      const normalizedCwd = normalizedPathIdentity(cwd)
+      const entry = Object.entries(projects).find(
+        ([projectPath]) => normalizedPathIdentity(projectPath) === normalizedCwd
+      )?.[1]
+      if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+        configSources.push(userJsonFiles[0])
+        mergeMcpObject(
+          mcpByName,
+          entry.mcpServers,
+          "claude",
+          userJsonFiles[0],
+          "local",
+          skippedMcpServers
+        )
+      }
+    }
   }
 
   const [
@@ -947,21 +951,28 @@ async function scanCodex(options = {}) {
   let model = null
   const features = {}
 
-  for (const { file, scope } of [
+  const tomlEntries = [
     { file: path.join(codexDir, "config.toml"), scope: "user" },
     ...projectDirectories.map((directory) => ({
       file: path.join(directory, ".codex", "config.toml"),
       scope: "project",
     })),
-  ]) {
-    let parsed
-    try {
-      parsed = parseTomlConfig(
-        (await readBoundedRegularFileAsync(file, MAX_DISCOVERY_FILE_BYTES)).toString("utf8")
-      )
-    } catch {
-      continue
-    }
+  ]
+  const parsedTomls = await Promise.all(
+    tomlEntries.map(async ({ file, scope }) => {
+      try {
+        const raw = (
+          await readBoundedRegularFileAsync(file, MAX_DISCOVERY_FILE_BYTES)
+        ).toString("utf8")
+        return { file, scope, parsed: parseTomlConfig(raw) }
+      } catch {
+        return null
+      }
+    })
+  )
+  for (const item of parsedTomls) {
+    if (!item) continue
+    const { file, scope, parsed } = item
     configSources.push(file)
     mergeMcpObject(
       mcpByName,
@@ -1033,7 +1044,7 @@ async function scanCodex(options = {}) {
     agents: mergeByLogicalName([userAgents, projectAgents]),
     commands: [],
     skippedMcpServers,
-    configSources: await existingFiles(configSources),
+    configSources,
     ...(model ? { model } : {}),
     ...(Object.keys(features).length > 0 ? { features } : {}),
   }

@@ -90,7 +90,12 @@ import {
 const log = createLogger("settings-providers")
 
 type ProviderInstancesMap = Record<string, ProviderInstanceConfig>
-type ProviderInstanceDriver = "codex" | "claude" | "cursor" | "betterc0de"
+type ProviderInstanceDriver =
+  | "codex"
+  | "claude"
+  | "antigravity"
+  | "cursor"
+  | "betterc0de"
 type KeyStatus = "idle" | "checking" | "valid" | "invalid" | "unverified"
 
 /** What a CLI card knows about its CLI: install, sign-in and version. */
@@ -1073,6 +1078,11 @@ const INSTANCE_DRIVERS: ReadonlyArray<{
     driver: "claude",
     label: "Claude Code",
     hint: "Another account, home or binary",
+  },
+  {
+    driver: "antigravity",
+    label: "Antigravity",
+    hint: "Google Antigravity CLI (`agy`) binary",
   },
   { driver: "cursor", label: "Cursor", hint: "Another binary or ACP endpoint" },
   {
@@ -2179,6 +2189,8 @@ function defaultBinaryPath(driver: string): string {
   switch (driver) {
     case "claude":
       return "claude"
+    case "antigravity":
+      return "agy"
     case "cursor":
       return "agent"
     case "betterc0de":
@@ -2194,6 +2206,8 @@ function providerDriverLabel(driver: string | ProviderInstanceDriver): string {
   switch (normalizeDriver(driver)) {
     case "claude":
       return "Claude"
+    case "antigravity":
+      return "Antigravity"
     case "cursor":
       return "Cursor"
     case "betterc0de":
@@ -2257,6 +2271,7 @@ function isDefaultInstance(instanceId: string): boolean {
   return (
     instanceId === "codex" ||
     instanceId === "claude" ||
+    instanceId === "antigravity" ||
     instanceId === "cursor" ||
     instanceId === "betterc0de" ||
     instanceId === "BetterC0de"
@@ -2266,8 +2281,9 @@ function isDefaultInstance(instanceId: string): boolean {
 function instanceSortRank(instanceId: string): number {
   if (instanceId === "codex") return 0
   if (instanceId === "claude") return 1
-  if (instanceId === "cursor") return 2
-  if (instanceId === "betterc0de") return 3
-  if (instanceId === "BetterC0de") return 4
+  if (instanceId === "antigravity") return 2
+  if (instanceId === "cursor") return 3
+  if (instanceId === "betterc0de") return 4
+  if (instanceId === "BetterC0de") return 5
   return 10
 }

@@ -24,14 +24,20 @@ import {
   BrainIcon,
   ZapIcon,
   LayersIcon,
+  RocketIcon,
 } from "lucide-react"
 import { ProviderIcon } from "@/components/provider-icon"
 import { ThinkingEffortSlider } from "@/components/chat/thinking-effort-slider"
 import { cn } from "@/lib/utils"
 import {
   getModelThinkingOptions,
+  modelUltrafastOption,
   supportsModelFastMode,
 } from "@/lib/model-capabilities"
+import {
+  setComposerUltrafastMode,
+  useComposerUltrafastMode,
+} from "@/lib/composer-speed"
 import {
   resolveDefaultProvider,
   resolveProviderModelSwitchSelection,
@@ -76,6 +82,11 @@ export function ComposerInlineModelTrigger(props: ComposerFooterProps) {
   const fastModeSupported =
     Boolean(selectedModel) &&
     supportsModelFastMode(currentProvider, selectedModel)
+  // Codex models with OpenAI's Ultrafast tier; it keeps Fast mode on.
+  const ultrafastSupported =
+    Boolean(selectedModel) &&
+    modelUltrafastOption(currentProvider, selectedModel) !== null
+  const ultrafastMode = useComposerUltrafastMode(threadId, currentProvider?.id)
 
   // Recent / favourites list: prefer the user's favourites; fall back to the
   // current provider's first few models so the menu is never empty.
@@ -283,6 +294,40 @@ export function ComposerInlineModelTrigger(props: ComposerFooterProps) {
               </span>
             </DropdownMenuItem>
           </>
+        )}
+
+        {ultrafastSupported && (
+          <DropdownMenuItem
+            onSelect={(event) => {
+              event.preventDefault()
+              if (!ultrafastMode) setFastMode(true)
+              setComposerUltrafastMode(
+                threadId,
+                currentProvider?.id,
+                !ultrafastMode
+              )
+            }}
+            className="gap-2"
+          >
+            <RocketIcon
+              className={cn(
+                "size-3.5",
+                ultrafastMode ? "text-amber-400" : "text-muted-foreground"
+              )}
+              strokeWidth={2}
+            />
+            <span className="flex-1 text-sm">Ultrafast</span>
+            <span
+              className={cn(
+                "rounded-full border px-2 py-0.5 text-[10px] font-medium",
+                ultrafastMode
+                  ? "border-amber-400/40 bg-amber-400/10 text-amber-400"
+                  : "border-border/60 bg-muted/40 text-muted-foreground"
+              )}
+            >
+              {ultrafastMode ? "On" : "Off"}
+            </span>
+          </DropdownMenuItem>
         )}
         <ComposerCompareHint compare={compare} />
       </DropdownMenuContent>

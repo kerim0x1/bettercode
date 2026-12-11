@@ -12,14 +12,8 @@ import {
 } from "@betterc0de/schema"
 import fs from "node:fs"
 import path from "node:path"
-import {
-  boundDisplayDiff,
-  type DisplayDiffResult,
-} from "./diff"
-import {
-  gitRun,
-  isMissingRevisionError,
-} from "./process"
+import { boundDisplayDiff, type DisplayDiffResult } from "./diff"
+import { gitRun, isMissingRevisionError } from "./process"
 import {
   validateCheckpointRef,
   RESTORE_SAFETY_REFS_PREFIX,
@@ -29,10 +23,7 @@ import {
   hasHeadCommit,
   resolveHeadCommit,
 } from "./refs"
-import {
-  invalidateStatusCache,
-  isRepo,
-} from "./status"
+import { invalidateStatusCache, isRepo } from "./status"
 
 const CHECKPOINT_GIT_TIMEOUT_MS = 120_000
 
@@ -128,7 +119,9 @@ async function captureWorktreeSnapshotToRef(
         "commit.gpgSign=false",
         "commit-tree",
         treeOid,
-        ...(options.restoreTargetCommit ? ["-p", options.restoreTargetCommit] : []),
+        ...(options.restoreTargetCommit
+          ? ["-p", options.restoreTargetCommit]
+          : []),
         "-m",
         `betterc0de checkpoint ref=${checkpointRef}`,
       ],
@@ -171,6 +164,8 @@ function checkpointEnvironment(tempIndexPath: string): NodeJS.ProcessEnv {
     // option is false, so the copy is written whole and the gitdir stays
     // untouched. The user's real index is never written through this env.
     ["core.splitIndex", "false"],
+    // Suppress multi-line embedded-repo hints on stderr during checkpoint staging.
+    ["advice.addEmbeddedRepo", "false"],
   ]
   if (process.platform === "win32") {
     // Git for Windows otherwise rejects generated Unity/npm paths that
@@ -208,6 +203,88 @@ function isSurvivorError(error: unknown): boolean {
   )
 }
 
+const SKIPPABLE_CHECKPOINT_ADD_ERROR_PATTERNS: ReadonlyArray<RegExp> = [
+  /does not have a commit checked out/i,
+  /permission denied/i,
+  /unable to index file/i,
+  /unable to stat/i,
+  /cannot stat/i,
+  /filename too long/i,
+  /invalid path/i,
+  /short read/i,
+  /open\([^)]*\):/i,
+]
+
+function isSkippableCheckpointAddError(error: unknown): {
+  readonly skippable: boolean
+  readonly skippedCount: number
+} {
+  if (!error || typeof error !== "object") {
+    return { skippable: false, skippedCount: 0 }
+  }
+  const gitError = error as {
+    readonly exitCode?: unknown
+    readonly killed?: unknown
+    readonly survivor?: unknown
+    readonly stderr?: unknown
+    readonly message?: unknown
+  }
+  if (
+    gitError.killed === true ||
+    gitError.survivor === true ||
+    gitError.exitCode !== 1
+  ) {
+    return { skippable: false, skippedCount: 0 }
+  }
+  const rawStderr =
+    typeof gitError.stderr === "string" && gitError.stderr.trim()
+      ? gitError.stderr
+      : typeof gitError.message === "string"
+        ? gitError.message
+        : ""
+  const lines = rawStderr
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+  const errorLines: string[] = []
+  for (const line of lines) {
+    if (/^fatal:/i.test(line)) {
+      return { skippable: false, skippedCount: 0 }
+    }
+    if (/^error:/i.test(line)) {
+      errorLines.push(line)
+    }
+  }
+  if (errorLines.length === 0) {
+    return { skippable: false, skippedCount: 0 }
+  }
+  const allSkippable = errorLines.every((line) =>
+    SKIPPABLE_CHECKPOINT_ADD_ERROR_PATTERNS.some((pattern) =>
+      pattern.test(line)
+    )
+  )
+  return {
+    skippable: allSkippable,
+    skippedCount: allSkippable ? errorLines.length : 0,
+  }
+}
+
+async function stageWorktreeIntoTemporaryIndex(
+  cwd: string,
+  gitOptions: { env: NodeJS.ProcessEnv; timeoutMs: number }
+): Promise<void> {
+  try {
+    await gitRun(cwd, ["add", "-A", "--ignore-errors", "--", "."], gitOptions)
+  } catch (error) {
+    const result = isSkippableCheckpointAddError(error)
+    if (!result.skippable) throw error
+    logger.warn(
+      { cwd, skippedEntries: result.skippedCount },
+      "git checkpoint skipped unstageable worktree entries"
+    )
+  }
+}
+
 /**
  * Bring `tempIndexPath` to the worktree state and return its tree oid.
  * `alreadySeeded` skips seeding for an index a previous snapshot prepared.
@@ -233,7 +310,7 @@ async function writeWorktreeTree(
     }
   }
   if (!options.alreadySeeded) await seedFromHead()
-  await gitRun(cwd, ["add", "-A", "--", "."], gitOptions)
+  await stageWorktreeIntoTemporaryIndex(cwd, gitOptions)
   const { stdout: treeStdout } = await gitRun(cwd, ["write-tree"], gitOptions)
   const treeOid = treeStdout.trim()
   if (!treeOid) throw new Error("git write-tree returned an empty tree oid")
@@ -366,7 +443,10 @@ export async function restoreCheckpoint(
   // otherwise accumulate one commit per restore forever.
   await pruneRestoreSafetyRefs(input.cwd).catch((error) => {
     logger.warn(
-      { cwd: input.cwd, err: error instanceof Error ? error.message : String(error) },
+      {
+        cwd: input.cwd,
+        err: error instanceof Error ? error.message : String(error),
+      },
       "checkpoint restore: could not prune old pre-restore safety refs"
     )
   })
@@ -398,11 +478,10 @@ export async function restoreCheckpoint(
   const verifiedSafetyRef = validateRestoreSafetyRef(safetyRef)
   let keepTemporaryIndex = false
   try {
-    await captureWorktreeSnapshotToRef(
-      input.cwd,
-      verifiedSafetyRef,
-      { ...(previewIndexReady ? { reuseIndexPath: tempIndexPath } : {}), restoreTargetCommit: commitOid }
-    )
+    await captureWorktreeSnapshotToRef(input.cwd, verifiedSafetyRef, {
+      ...(previewIndexReady ? { reuseIndexPath: tempIndexPath } : {}),
+      restoreTargetCommit: commitOid,
+    })
     const { stdout } = await gitRun(input.cwd, [
       "rev-parse",
       "--verify",
@@ -499,11 +578,20 @@ export async function undoCheckpointRestore(input: {
 
   let restoreTarget: string
   try {
-    const { stdout } = await gitRun(input.cwd, ["rev-parse", "--verify", "--quiet", `${commitOid}^`])
+    const { stdout } = await gitRun(input.cwd, [
+      "rev-parse",
+      "--verify",
+      "--quiet",
+      `${commitOid}^`,
+    ])
     restoreTarget = stdout.trim()
   } catch (error) {
     if (!isMissingRevisionError(error)) throw error
-    throw new HttpError(409, "This older restore has no deletion manifest. Recover files from its safety ref manually.", "checkpoint_restore_manifest_missing")
+    throw new HttpError(
+      409,
+      "This older restore has no deletion manifest. Recover files from its safety ref manually.",
+      "checkpoint_restore_manifest_missing"
+    )
   }
   await restoreSnapshotWorktree(input.cwd, commitOid, restoreTarget)
   await invalidateStatusCache(input.cwd)
@@ -521,43 +609,89 @@ async function restoreSnapshotWorktree(
   currentSnapshot: string
 ): Promise<void> {
   const tempIndexPath = await allocateRestoreIndexPath(cwd)
-  const gitOptions = { env: checkpointEnvironment(tempIndexPath), timeoutMs: CHECKPOINT_GIT_TIMEOUT_MS }
+  const gitOptions = {
+    env: checkpointEnvironment(tempIndexPath),
+    timeoutMs: CHECKPOINT_GIT_TIMEOUT_MS,
+  }
   let keepTemporaryIndex = false
   try {
     await gitRun(cwd, ["read-tree", currentSnapshot], gitOptions)
     // Git restore can overwrite files absent from the manifest, including
     // ignored data. Refuse all such collisions and directory/file changes.
-    const { stdout: unprotected } = await gitRun(cwd, [
-      "ls-files", "--others", "--directory", "--full-name", "-z",
-    ], gitOptions)
+    const { stdout: unprotected } = await gitRun(
+      cwd,
+      ["ls-files", "--others", "--directory", "--full-name", "-z"],
+      gitOptions
+    )
     if (unprotected) {
       const { stdout: target } = await gitRun(cwd, [
-        "ls-tree", "-r", "--name-only", "--full-name", "-z", targetCommit, "--", ".",
+        "ls-tree",
+        "-r",
+        "--name-only",
+        "--full-name",
+        "-z",
+        targetCommit,
+        "--",
+        ".",
       ])
-      const key = (file: string) => process.platform === "win32" ? file.toLowerCase() : file
+      const key = (file: string) =>
+        process.platform === "win32" ? file.toLowerCase() : file
       const targetPaths = new Set(target.split("\0").filter(Boolean).map(key))
       const targetDirectories = new Set<string>()
       for (const file of targetPaths) {
-        for (let parent = path.posix.dirname(file); parent !== "."; parent = path.posix.dirname(parent)) {
+        for (
+          let parent = path.posix.dirname(file);
+          parent !== ".";
+          parent = path.posix.dirname(parent)
+        ) {
           targetDirectories.add(parent)
         }
       }
       for (const file of unprotected.split("\0").filter(Boolean)) {
         const unprotectedPath = key(file.replace(/\/$/, ""))
-        let collision = targetPaths.has(unprotectedPath) || targetDirectories.has(unprotectedPath)
-        for (let parent = path.posix.dirname(unprotectedPath); !collision && parent !== "."; parent = path.posix.dirname(parent)) {
+        let collision =
+          targetPaths.has(unprotectedPath) ||
+          targetDirectories.has(unprotectedPath)
+        for (
+          let parent = path.posix.dirname(unprotectedPath);
+          !collision && parent !== ".";
+          parent = path.posix.dirname(parent)
+        ) {
           collision = targetPaths.has(parent)
         }
         if (collision) {
-          throw new HttpError(409, "Checkpoint restore would overwrite a file absent from its deletion manifest. Move it out of the way before retrying.", "checkpoint_restore_unprotected_path")
+          throw new HttpError(
+            409,
+            "Checkpoint restore would overwrite a file absent from its deletion manifest. Move it out of the way before retrying.",
+            "checkpoint_restore_unprotected_path"
+          )
         }
       }
     }
-    await gitRun(cwd, ["restore", "--source", targetCommit, "--worktree", "--staged", "--", "."], gitOptions)
+    await gitRun(
+      cwd,
+      [
+        "restore",
+        "--source",
+        targetCommit,
+        "--worktree",
+        "--staged",
+        "--",
+        ".",
+      ],
+      gitOptions
+    )
     if (await hasHeadCommit(cwd)) {
       await gitRun(cwd, ["reset", "--quiet", "--", "."])
     } else {
-      await gitRun(cwd, ["restore", "--source", targetCommit, "--staged", "--", "."])
+      await gitRun(cwd, [
+        "restore",
+        "--source",
+        targetCommit,
+        "--staged",
+        "--",
+        ".",
+      ])
     }
   } catch (error) {
     keepTemporaryIndex = isSurvivorError(error)
@@ -659,13 +793,10 @@ export function parseCheckpointNumstatSummary(
   for (const record of output.split("\0")) {
     if (!record) continue
     const firstTab = record.indexOf("\t")
-    const secondTab =
-      firstTab >= 0 ? record.indexOf("\t", firstTab + 1) : -1
+    const secondTab = firstTab >= 0 ? record.indexOf("\t", firstTab + 1) : -1
     if (firstTab < 0 || secondTab < 0) continue
     const additions = parseNumstatCount(record.slice(0, firstTab))
-    const deletions = parseNumstatCount(
-      record.slice(firstTab + 1, secondTab)
-    )
+    const deletions = parseNumstatCount(record.slice(firstTab + 1, secondTab))
     const filePath = record.slice(secondTab + 1)
     if (!filePath) continue
     totalFiles += 1
@@ -679,19 +810,14 @@ export function parseCheckpointNumstatSummary(
     const nextSummaryBytes =
       Buffer.byteLength(serializedSummary, "utf8") +
       (summaries.length > 0 ? 1 : 0)
-    if (
-      summaryBytes + nextSummaryBytes >
-      CHECKPOINT_DIFF_SUMMARY_MAX_BYTES
-    ) {
+    if (summaryBytes + nextSummaryBytes > CHECKPOINT_DIFF_SUMMARY_MAX_BYTES) {
       continue
     }
     summaries.push(summary)
     summaryBytes += nextSummaryBytes
   }
   return {
-    files: summaries.sort((left, right) =>
-      left.path.localeCompare(right.path)
-    ),
+    files: summaries.sort((left, right) => left.path.localeCompare(right.path)),
     totalFiles,
     filesTruncated: totalFiles > summaries.length,
   }

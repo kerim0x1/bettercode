@@ -363,7 +363,7 @@ describe("chat-store", () => {
       expect(state.activeThreadId).toBe(forkId)
       expect(fork.title).toBe(`${source.title} (fork)`)
       expect(fork.projectPath).toBe("/repo")
-      expect(fork.parentThreadId).toBe(sourceId)
+      expect(fork.parentThreadId).toBeNull()
       expect(fork.codexThreadId).toBeNull()
       expect(fork.messages.map((message) => message.content)).toEqual(
         source.messages.map((message) => message.content)
@@ -381,7 +381,7 @@ describe("chat-store", () => {
       expect(saveThreadDb).toHaveBeenCalledWith(
         expect.objectContaining({
           id: forkId,
-          parentThreadId: sourceId,
+          parentThreadId: null,
           codexThreadId: null,
           messages: expect.any(Array),
         })

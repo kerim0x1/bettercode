@@ -92,6 +92,7 @@ export class CheckpointTurnSlotStore {
       ON CONFLICT(thread_id) DO UPDATE SET
         next_slot = excluded.next_slot,
         updated_at = excluded.updated_at
+      WHERE checkpoint_turn_slots.next_slot <> excluded.next_slot
     `)
     this.threadExistsStmt = db.prepare(`
       SELECT 1
@@ -194,6 +195,7 @@ export class CheckpointTurnSlotStore {
       ON CONFLICT(thread_id) DO UPDATE SET
         next_slot = excluded.next_slot,
         updated_at = excluded.updated_at
+      WHERE checkpoint_turn_slots.next_slot <> excluded.next_slot
     `)
     this.deleteOrphanSlotsStmt = db.prepare(`
       DELETE FROM checkpoint_turn_slots
@@ -227,7 +229,9 @@ export class CheckpointTurnSlotStore {
         // Each slot owns two distinct numeric Git refs. Reject before the
         // durable allocator advances if JavaScript would round them together.
         if (!Number.isSafeInteger(slot * 2 + 1)) {
-          throw new Error("Checkpoint turn slot exceeds the safe integer range.")
+          throw new Error(
+            "Checkpoint turn slot exceeds the safe integer range."
+          )
         }
         this.upsertNextSlotStmt.run(
           threadId,
@@ -266,19 +270,13 @@ export class CheckpointTurnSlotStore {
     )
     this.recordAdmissionTransaction = db.transaction(
       (input: RecordCheckpointTurnAdmissionInput): void => {
-        if (
-          !Number.isSafeInteger(input.turnCount) ||
-          input.turnCount <= 0
-        ) {
+        if (!Number.isSafeInteger(input.turnCount) || input.turnCount <= 0) {
           throw new Error("Checkpoint admission turnCount must be positive.")
         }
         const allocator = this.selectNextSlotStmt.get(input.threadId) as
           | { next_slot: number }
           | undefined
-        if (
-          !allocator ||
-          Math.trunc(allocator.next_slot) < input.turnCount
-        ) {
+        if (!allocator || Math.trunc(allocator.next_slot) < input.turnCount) {
           throw new Error(
             `Checkpoint turn ${input.turnCount} for thread '${input.threadId}' was not durably allocated.`
           )
@@ -381,11 +379,7 @@ export class CheckpointTurnSlotStore {
     this.completeAdmissionTransaction(input)
   }
 
-  markAdmissionFailed(
-    threadId: string,
-    turnKey: string,
-    error: unknown
-  ): void {
+  markAdmissionFailed(threadId: string, turnKey: string, error: unknown): void {
     const result = this.markAdmissionFailedStmt.run(
       boundedAdmissionError(error),
       new Date().toISOString(),

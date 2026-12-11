@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import type { Db } from "../persistence/db"
 import type { ProviderSessionBindingStore } from "../provider/runtime/ProviderSessionBindingStore"
+import type { ProviderKind } from "../provider/runtime/contracts"
 
 export type ChatDispatchStatus =
   | "pending"
@@ -66,7 +67,9 @@ export class ChatDispatchConflictError extends Error {
   readonly code = "dispatch_id_conflict"
 
   constructor(readonly dispatchId: string) {
-    super(`Dispatch id '${dispatchId}' is already bound to a different request.`)
+    super(
+      `Dispatch id '${dispatchId}' is already bound to a different request.`
+    )
     this.name = "ChatDispatchConflictError"
   }
 }
@@ -439,7 +442,9 @@ export class ChatDispatchStore {
           "pending"
         )
       }
-      if (!providerInstanceMatches(existing, input.providerInstanceId ?? null)) {
+      if (
+        !providerInstanceMatches(existing, input.providerInstanceId ?? null)
+      ) {
         throw new ChatDispatchTransitionError(
           input.dispatchId,
           existing.status,
@@ -597,10 +602,7 @@ export class ChatDispatchStore {
       if (existing.status === "completed") {
         if (
           existing.providerTurnId !== input.providerTurnId ||
-          !providerInstanceMatches(
-            existing,
-            input.providerInstanceId ?? null
-          )
+          !providerInstanceMatches(existing, input.providerInstanceId ?? null)
         ) {
           throw new ChatDispatchTransitionError(
             input.dispatchId,
@@ -620,10 +622,7 @@ export class ChatDispatchStore {
       if (
         existing.status === "uncertain" &&
         (existing.providerTurnId !== input.providerTurnId ||
-          !providerInstanceMatches(
-            existing,
-            input.providerInstanceId ?? null
-          ))
+          !providerInstanceMatches(existing, input.providerInstanceId ?? null))
       ) {
         throw new ChatDispatchTransitionError(
           input.dispatchId,
@@ -699,7 +698,9 @@ export class ChatDispatchStore {
   private require(dispatchId: string): ChatDispatchRecord {
     const record = this.get(dispatchId)
     if (!record) {
-      throw new Error(`Dispatch '${dispatchId}' disappeared during a transaction.`)
+      throw new Error(
+        `Dispatch '${dispatchId}' disappeared during a transaction.`
+      )
     }
     return record
   }
@@ -735,11 +736,7 @@ export function mergeChatDispatchMetadata(
   delete next.dispatchFailed
   delete next.dispatchStatus
   next.dispatchStatus = status
-  if (
-    status === "failed" ||
-    status === "uncertain" ||
-    status === "reverted"
-  ) {
+  if (status === "failed" || status === "uncertain" || status === "reverted") {
     next.dispatchFailed = true
   }
   return next
@@ -753,14 +750,10 @@ export function recoverChatDispatchesAfterRestart(
   for (const record of records) {
     const binding = record.providerInstanceId
       ? bindings.get(record.threadId, record.providerInstanceId)
-      : bindings
-          .list()
-          .filter(
-            (candidate) =>
-              candidate.threadId === record.threadId &&
-              candidate.providerKind === record.providerKind
-          )
-          .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0]
+      : bindings.getLatestForThreadProvider(
+          record.threadId,
+          record.providerKind as ProviderKind
+        )
     if (binding) {
       bindings.rotateGeneration(record.threadId, binding.providerInstanceId)
     }
@@ -842,7 +835,11 @@ function canonicalJsonValue(
   value: unknown,
   seen: Set<object> = new Set()
 ): unknown {
-  if (value === null || typeof value === "string" || typeof value === "boolean") {
+  if (
+    value === null ||
+    typeof value === "string" ||
+    typeof value === "boolean"
+  ) {
     return value
   }
   if (typeof value === "number") return Number.isFinite(value) ? value : null
@@ -855,7 +852,8 @@ function canonicalJsonValue(
   }
   if (typeof value === "object") {
     const object = value as Record<string, unknown>
-    if (seen.has(object)) throw new TypeError("Cannot fingerprint cyclic input.")
+    if (seen.has(object))
+      throw new TypeError("Cannot fingerprint cyclic input.")
     seen.add(object)
     const result: Record<string, unknown> = {}
     for (const key of Object.keys(object).sort()) {

@@ -3,6 +3,11 @@ import { CheckIcon, CircleAlertIcon, CopyIcon } from "lucide-react"
 import { copyText } from "@/lib/clipboard"
 import "./execution-failure.css"
 
+/**
+ * A failed step, compact: icon, title and the first line of the error on
+ * one row, the full error behind "Details". Copy puts all of it, with its
+ * context, on the clipboard.
+ */
 export function ExecutionFailure({
   title,
   message,
@@ -19,7 +24,10 @@ export function ExecutionFailure({
     <div className="execution-failure">
       <div className="execution-failure-heading">
         <CircleAlertIcon aria-hidden="true" />
-        <strong>{title}</strong>
+        <span className="execution-failure-text">
+          <strong>{title}</strong>
+          <span className="execution-failure-message">{message}</span>
+        </span>
         <button
           type="button"
           title={copied ? "Copied" : "Copy error details"}
@@ -44,7 +52,6 @@ export function ExecutionFailure({
           {copied ? <CheckIcon /> : <CopyIcon />}
         </button>
       </div>
-      <p>{message}</p>
       {details && (
         <details>
           <summary>Details</summary>

@@ -113,8 +113,17 @@ export function probeCursorProviderStatus(input: {
   if (inFlight) return inFlight
   const promise = probeCursorProviderStatusUncached({ ...input, env })
     .then((result) => {
-      // Busy probes and failed cleanup must be retried by the next status poll.
-      if (result.status === "error") {
+      // Transient failures (busy probes, timeouts, output limits, failed
+      // cleanup) must be retried by the next status poll. Deterministic
+      // outcomes — authenticated, warning, explicitly unauthenticated, or
+      // binary not installed — cache for STATUS_CACHE_TTL_MS (bypassed on
+      // explicit `refresh: true`) so repeated polls do not re-spawn `agent
+      // about` every time.
+      const isTransientError =
+        result.status === "error" &&
+        result.installed &&
+        result.auth.status !== "unauthenticated"
+      if (isTransientError) {
         statusCache.delete(key)
         return result
       }

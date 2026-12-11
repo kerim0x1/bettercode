@@ -1,81 +1,59 @@
-import { useCallback, useEffect, useRef, useState } from "react"
-import { gitStatus, isGitRepo } from "@/services/backend/gitApi"
-import { useVisibilityInterval } from "@/hooks/use-visibility-interval"
+import { useCallback, useEffect, useRef } from "react"
+import { useWorkspaceGit } from "@/lib/workspace-git-store"
 
-type BranchResult =
-  | { status: "ready"; branch: string }
-  | { status: "loading" | "not-repo" | "unavailable" }
+type BranchStatus = "ready" | "loading" | "not-repo" | "unavailable"
 
-// Chats can share a checkout. Coalesce simultaneous reads without retaining
-// stale branches after a checkout or an authorization change.
-const pending = new Map<string, Promise<BranchResult>>()
-
-function readBranch(path: string): Promise<BranchResult> {
-  const existing = pending.get(path)
-  if (existing) return existing
-  const request = (async (): Promise<BranchResult> => {
-    try {
-      if (!(await isGitRepo(path))) return { status: "not-repo" }
-      const { branch } = await gitStatus(path)
-      return branch?.trim()
-        ? { status: "ready", branch: branch.trim() }
-        : { status: "unavailable" }
-    } catch {
-      return { status: "unavailable" }
-    }
-  })().finally(() => pending.delete(path))
-  pending.set(path, request)
-  return request
-}
-
+/**
+ * Live Git branch label for a workspace path (used by Design canvas project
+ * frames). Backed by the shared workspace git store so multiple cards pointing
+ * at the same checkout share one poller and stay in sync on branch switches.
+ */
 export function useWorkspaceBranch(path: string | null, refreshKey: string) {
-  const [snapshot, setSnapshot] = useState<{
-    path: string
-    result: BranchResult
-  } | null>(null)
-  const refreshRef = useRef<() => void>(() => {})
-  const refresh = useCallback(() => refreshRef.current(), [])
+  const {
+    isRepo,
+    status: gitStatus,
+    error,
+    loading,
+    refresh: refreshGit,
+  } = useWorkspaceGit(path, { enabled: Boolean(path) })
+  const prevRefreshKeyRef = useRef(refreshKey)
 
   useEffect(() => {
-    let active = true
-    let busy = false
-    const load = () => {
-      if (!path || busy || document.visibilityState !== "visible") return
-      busy = true
-      void readBranch(path).then((result) => {
-        busy = false
-        if (active) setSnapshot({ path, result })
-      })
-    }
-    refreshRef.current = load
-    load()
-    window.addEventListener("focus", load)
-    return () => {
-      active = false
-      refreshRef.current = () => {}
-      window.removeEventListener("focus", load)
-    }
-  }, [path, refreshKey])
+    if (prevRefreshKeyRef.current === refreshKey) return
+    prevRefreshKeyRef.current = refreshKey
+    if (path) void refreshGit({ force: false })
+  }, [path, refreshKey, refreshGit])
 
-  useVisibilityInterval(refresh, 15_000, {
-    enabled:
-      Boolean(path) &&
-      !(snapshot?.path === path && snapshot?.result.status === "unavailable"),
-    runOnVisible: true,
-  })
+  const refresh = useCallback(() => {
+    if (path) void refreshGit({ force: true })
+  }, [path, refreshGit])
 
-  const result: BranchResult =
-    snapshot?.path === path ? snapshot.result : { status: "loading" }
+  let status: BranchStatus
+  let branch = ""
+  if (!path) {
+    status = "loading"
+  } else if (isRepo === false) {
+    status = "not-repo"
+  } else if (isRepo === true && gitStatus?.branch?.trim()) {
+    status = "ready"
+    branch = gitStatus.branch.trim()
+  } else if (error || (isRepo === true && !loading)) {
+    status = "unavailable"
+  } else {
+    status = "loading"
+  }
+
   const label = !path
     ? "No folder"
-    : result.status === "ready"
-      ? result.branch === "HEAD (no branch)"
+    : status === "ready"
+      ? branch === "HEAD (no branch)"
         ? "Detached HEAD"
-        : result.branch
-      : result.status === "not-repo"
+        : branch
+      : status === "not-repo"
         ? "No Git repository"
-        : result.status === "unavailable"
+        : status === "unavailable"
           ? "Branch unavailable"
           : "Loading branch…"
-  return { label, status: result.status, refresh }
+
+  return { label, status, refresh }
 }

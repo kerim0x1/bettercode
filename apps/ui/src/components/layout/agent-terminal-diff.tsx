@@ -1,6 +1,52 @@
+import { lazy, Suspense, useEffect, useState } from "react"
 import { ErrorBoundary } from "@/components/error-boundary"
-import { TerminalPanel } from "@/components/terminal-panel"
-import { DiffPanel } from "@/components/diff-panel"
+
+const TerminalPanel = lazy(() =>
+  import("@/components/terminal-panel").then((module) => ({
+    default: module.TerminalPanel,
+  }))
+)
+const DiffPanel = lazy(() =>
+  import("@/components/diff-panel").then((module) => ({
+    default: module.DiffPanel,
+  }))
+)
+
+/**
+ * The agent-mode terminal under the chats, scoped to the active thread's
+ * folder. It mounts on first open and then stays mounted while hidden, so
+ * its sessions survive toggling it (title bar of the chat, Ctrl+J).
+ */
+export function AgentTerminal({
+  threadId,
+  projectPath,
+  open,
+  onClose,
+}: {
+  threadId?: string | null
+  projectPath: string | null | undefined
+  open: boolean
+  onClose: () => void
+}) {
+  const [mounted, setMounted] = useState(open)
+  useEffect(() => {
+    if (open) setMounted(true)
+  }, [open])
+  if (!mounted) return null
+  return (
+    <ErrorBoundary label="Terminal">
+      <Suspense fallback={null}>
+        <TerminalPanel
+          threadId={threadId}
+          open={open}
+          onClose={onClose}
+          cwd={projectPath || undefined}
+          mode="agent"
+        />
+      </Suspense>
+    </ErrorBoundary>
+  )
+}
 
 /**
  * Agent-mode bottom panels: the in-chat Terminal and the Diff viewer.
@@ -29,20 +75,21 @@ export function AgentTerminalDiff({
 }) {
   return (
     <>
-      <ErrorBoundary label="Terminal">
-        <TerminalPanel
-          threadId={threadId}
-          open={terminalOpen}
-          onClose={() => setTerminalOpen(false)}
-          cwd={projectPath || undefined}
-          mode="agent"
-        />
-      </ErrorBoundary>
-      <DiffPanel
-        open={diffOpen}
-        onClose={() => setDiffOpen(false)}
-        cwd={projectPath || undefined}
+      <AgentTerminal
+        threadId={threadId}
+        projectPath={projectPath}
+        open={terminalOpen}
+        onClose={() => setTerminalOpen(false)}
       />
+      {diffOpen && (
+        <Suspense fallback={null}>
+          <DiffPanel
+            open={diffOpen}
+            onClose={() => setDiffOpen(false)}
+            cwd={projectPath || undefined}
+          />
+        </Suspense>
+      )}
     </>
   )
 }

@@ -198,6 +198,49 @@ function safeEntryPath(pluginDir, entry) {
  * junction. Bounded by a node count so a maliciously huge tree can't DOS
  * the install path. Exported for tests.
  */
+async function assertPluginTreeHasNoSymlinksAsync(
+  root,
+  { maxNodes = 10_000, maxBytes = MAX_PLUGIN_TREE_BYTES } = {},
+) {
+  let visited = 0
+  let totalBytes = 0
+  /** @type {string[]} */
+  const stack = [root]
+  while (stack.length > 0) {
+    const cur = stack.pop()
+    if (++visited > maxNodes) {
+      throw new Error(
+        `Plugin source contains more than ${maxNodes} entries — refusing install`,
+      )
+    }
+    let st
+    try {
+      st = await fs.promises.lstat(cur)
+    } catch (err) {
+      throw new Error(`Cannot stat ${cur}: ${err && err.message ? err.message : err}`)
+    }
+    if (st.isSymbolicLink()) {
+      throw new Error(`Plugin source contains a symlink/junction at ${cur} — refusing install`)
+    }
+    if (st.isDirectory()) {
+      let entries
+      try {
+        entries = await fs.promises.readdir(cur)
+      } catch (err) {
+        throw new Error(`Cannot read directory ${cur}: ${err && err.message ? err.message : err}`)
+      }
+      for (const entry of entries) stack.push(path.join(cur, entry))
+    } else if (st.isFile()) {
+      totalBytes += st.size
+      if (totalBytes > maxBytes) {
+        throw new Error(`Plugin source exceeds ${maxBytes} bytes`)
+      }
+    } else {
+      throw new Error(`Plugin source contains a non-file entry at ${cur}`)
+    }
+  }
+}
+
 function assertPluginTreeHasNoSymlinks(
   root,
   { maxNodes = 10_000, maxBytes = MAX_PLUGIN_TREE_BYTES } = {},
@@ -357,13 +400,42 @@ class PluginManager extends EventEmitter {
   /** Configure the same OS-protected key used by backend settings. */
   setEncryptionKey(base64Key) {
     this._settingsKey = settingsKey(base64Key)
+    this._invalidateCache()
     if (!this._settingsKey) return
     this._ensureDir()
     for (const entry of fs.readdirSync(this.pluginsDir, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue
       try {
-        const config = this._readConfig(entry.name)
-        this._writeConfig(entry.name, config)
+        const configPath = this._configPath(entry.name)
+        if (!fs.existsSync(configPath)) continue
+        const rawConfig = readJson(configPath, null, {
+          strict: true,
+          maxBytes: MAX_PLUGIN_CONFIG_BYTES,
+        })
+        if (!rawConfig || typeof rawConfig !== "object" || Array.isArray(rawConfig)) {
+          continue
+        }
+        const manifest = this._readManifest(entry.name, { strict: true })
+        const secretKeys = secretConfigKeys(manifest)
+        if (secretKeys.size === 0) continue
+        const values =
+          rawConfig.values && typeof rawConfig.values === "object" && !Array.isArray(rawConfig.values)
+            ? rawConfig.values
+            : null
+        if (!values) continue
+        const hasPlaintextSecret = [...secretKeys].some((field) => {
+          const val = values[field]
+          return typeof val === "string" && val.length > 0 && !val.startsWith(SECRET_PREFIX)
+        })
+        if (!hasPlaintextSecret) continue
+        const config = transformPluginConfig(
+          rawConfig,
+          manifest,
+          this._settingsKey,
+          "decrypt",
+        )
+        this._writeConfigFile(configPath, config, manifest)
+        this._invalidateCache(entry.name)
       } catch (error) {
         // A malformed plugin should not prevent migration of the remaining set.
         console.warn(
@@ -431,7 +503,7 @@ class PluginManager extends EventEmitter {
   }
 
   /** Read plugin config from disk */
-  _readConfig(pluginId) {
+  _readConfig(pluginId, preloadedManifest) {
     const p = this._configPath(pluginId)
     const stored = readJson(p, null, {
       strict: true,
@@ -440,7 +512,7 @@ class PluginManager extends EventEmitter {
     if (stored === null) return { enabled: true, values: {} }
     return transformPluginConfig(
       stored,
-      this._readManifest(pluginId, { strict: true }),
+      preloadedManifest ?? this._readManifest(pluginId, { strict: true }),
       this._settingsKey,
       "decrypt",
     )
@@ -851,7 +923,7 @@ class PluginManager extends EventEmitter {
 
   async _loadPluginUnlocked(pluginId) {
     const dir = safePluginPath(this.pluginsDir, pluginId)
-    assertPluginTreeHasNoSymlinks(dir)
+    await assertPluginTreeHasNoSymlinksAsync(dir)
     const manifestPath = path.join(dir, "manifest.json")
     const manifest = readJson(manifestPath, null, {
       strict: true,
@@ -864,10 +936,10 @@ class PluginManager extends EventEmitter {
       throw new Error(`Plugin directory ${pluginId} contains id ${manifest.id}`)
     }
     const entryPath = safeEntryPath(dir, manifest.entry)
-    const entryStat = fs.lstatSync(entryPath)
+    const entryStat = await fs.promises.lstat(entryPath)
     if (!entryStat.isFile() || entryStat.isSymbolicLink())
       throw new Error(`Entry ${manifest.entry} not found for ${pluginId}`)
-    const persistedConfig = this._readConfig(pluginId)
+    const persistedConfig = this._readConfig(pluginId, manifest)
     if (persistedConfig.enabled === false) {
       await this._unloadPluginUnlocked(pluginId)
       throw new Error(`Plugin ${pluginId} is disabled`)
@@ -937,14 +1009,10 @@ class PluginManager extends EventEmitter {
 
   /** Load all enabled plugins */
   async loadAllEnabled() {
-    const list = this.listPlugins()
-    for (const p of list) {
-      if (p.enabled) {
-        try {
-          await this.loadPlugin(p.manifest.id)
-        } catch {}
-      }
-    }
+    const enabled = this.listPlugins().filter((p) => p.enabled)
+    await Promise.allSettled(
+      enabled.map((p) => this.loadPlugin(p.manifest.id)),
+    )
   }
 
   /** Send a method call to a plugin */

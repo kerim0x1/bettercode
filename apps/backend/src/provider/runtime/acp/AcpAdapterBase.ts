@@ -104,6 +104,8 @@ const CAPABILITIES: ProviderCapabilities = {
 /** `raw.source` for native-event logging and projected events. */
 export type AcpNativeLogSource = "acp.jsonrpc" | `acp.${string}.extension`
 
+import { CHAT_BRIDGE_SERVER } from "../../../services/chat-bridge/contracts"
+
 export interface AcpAdapterOptions<
   TSettings extends AcpRuntimeSettings = AcpRuntimeSettings,
 > {
@@ -124,6 +126,7 @@ export interface AcpAdapterOptions<
   readonly runtimeFactory?: AcpRuntimeFactory<TSettings>
   readonly resolveMcpServers?: AcpMcpServerResolver
   readonly resolveOrchestratorServer?: import("../../../services/orchestrator/mcp").OrchestratorServerResolver
+  readonly resolveChatBridgeServer?: import("../../../services/chat-bridge/contracts").ChatBridgeServerResolver
 }
 
 export type AcpRuntimeFactory<
@@ -268,6 +271,10 @@ export interface AcpProviderProfile<
         readonly error: (intent: string, compatibleMode: string) => Error
       }
     | { readonly behaviour: "keep-native" }
+  /** Mode ids accepted when an approval/read-only intent is requested (defaults to `["ask"]`). */
+  readonly approvalModeAliases?: ReadonlyArray<string>
+  /** Mode ids preferred when `auto-accept-edits` (`allow-edits`) is requested. */
+  readonly autoAcceptEditsModeAliases?: ReadonlyArray<string>
 }
 
 /**
@@ -281,6 +288,7 @@ const MAX_RETAINED_ACP_PROMPT_CHARS = 2_000
 interface SessionContext {
   permissionRuntimeMode: string | null
   readonly orchestrationConfig: string
+  readonly chatBridgeConfig: string
   session: ProviderSession
   readonly runtime: AcpRuntime
   readonly pendingApprovals: Map<string, PendingApproval>
@@ -505,25 +513,46 @@ export class AcpAdapterBase<
 
     const cwd = normalizeCwd(input.cwd)
     const resumeSessionId = readAcpResumeSessionId(input.resumeCursor)
-    const configuredServers = (await this.resolveSessionMcpServers(cwd)).filter(
-      (server) => server.name !== "betterc0de_orchestrator"
+    const [rawConfiguredServers, teamServer, chatBridgeServer] =
+      await Promise.all([
+        this.resolveSessionMcpServers(cwd),
+        this.options.resolveOrchestratorServer?.(cwd, key) ??
+          Promise.resolve(null),
+        this.options.resolveChatBridgeServer?.(cwd, key) ??
+          Promise.resolve(null),
+      ])
+    const configuredServers = rawConfiguredServers.filter(
+      (server) =>
+        server.name !== "betterc0de_orchestrator" &&
+        server.name !== CHAT_BRIDGE_SERVER
     )
     this.assertStartupActive(startup)
-    const teamServer = await this.options.resolveOrchestratorServer?.(cwd, key)
-    this.assertStartupActive(startup)
-    const mcpServers: ReadonlyArray<AcpMcpServer> = teamServer
-      ? [
-          ...configuredServers,
-          {
-            name: "betterc0de_orchestrator",
-            type: "http",
-            url: teamServer.url,
-            headers: Object.entries(teamServer.headers).map(
-              ([name, value]) => ({ name, value })
-            ),
-          },
-        ]
-      : configuredServers
+    const internalServers: AcpMcpServer[] = []
+    if (chatBridgeServer) {
+      internalServers.push({
+        name: CHAT_BRIDGE_SERVER,
+        type: "http",
+        url: chatBridgeServer.url,
+        headers: Object.entries(chatBridgeServer.headers).map(
+          ([name, value]) => ({ name, value })
+        ),
+      })
+    }
+    if (teamServer) {
+      internalServers.push({
+        name: "betterc0de_orchestrator",
+        type: "http",
+        url: teamServer.url,
+        headers: Object.entries(teamServer.headers).map(([name, value]) => ({
+          name,
+          value,
+        })),
+      })
+    }
+    const mcpServers: ReadonlyArray<AcpMcpServer> =
+      internalServers.length > 0
+        ? [...internalServers, ...configuredServers]
+        : configuredServers
     const runtime = await this.createRuntime(
       cwd,
       resumeSessionId,
@@ -752,6 +781,7 @@ export class AcpAdapterBase<
     context = {
       permissionRuntimeMode: runtimeMode,
       orchestrationConfig: JSON.stringify(teamServer ?? null),
+      chatBridgeConfig: JSON.stringify(chatBridgeServer ?? null),
       session,
       runtime,
       pendingApprovals,
@@ -803,11 +833,27 @@ export class AcpAdapterBase<
     cwd?: string | null
   }): Promise<boolean> {
     const context = this.sessions.get(input.threadId)
-    if (!context || !this.options.resolveOrchestratorServer) return false
-    const server = input.cwd
-      ? await this.options.resolveOrchestratorServer(input.cwd, input.threadId)
-      : null
-    return context.orchestrationConfig !== JSON.stringify(server ?? null)
+    if (!context) return false
+    if (this.options.resolveOrchestratorServer) {
+      const server = input.cwd
+        ? await this.options.resolveOrchestratorServer(
+            input.cwd,
+            input.threadId
+          )
+        : null
+      if (context.orchestrationConfig !== JSON.stringify(server ?? null)) {
+        return true
+      }
+    }
+    if (this.options.resolveChatBridgeServer) {
+      const bridge = input.cwd
+        ? await this.options.resolveChatBridgeServer(input.cwd, input.threadId)
+        : null
+      if (context.chatBridgeConfig !== JSON.stringify(bridge ?? null)) {
+        return true
+      }
+    }
+    return false
   }
 
   async sendTurn(input: ProviderSendTurnInput): Promise<void> {
@@ -938,6 +984,13 @@ export class AcpAdapterBase<
       }
       context.activeTurnId = null
       this.updateSession(context, { status: "ready", activeTurnId: null })
+      const turnUsage =
+        result &&
+        typeof result.usage === "object" &&
+        result.usage !== null &&
+        !Array.isArray(result.usage)
+          ? result.usage
+          : undefined
       this.emitEvent({
         ...this.eventBase(key),
         turnId,
@@ -948,6 +1001,7 @@ export class AcpAdapterBase<
               ? "cancelled"
               : "completed",
           stopReason: readTrimmed(result, "stopReason") ?? null,
+          ...(turnUsage ? { usage: turnUsage } : {}),
           ...(input.dispatchTurnId
             ? { dispatchTurnId: input.dispatchTurnId }
             : {}),
@@ -1244,6 +1298,31 @@ export class AcpAdapterBase<
           },
         })
         return
+      case "usage.updated": {
+        this.logNative(threadId, "session/update", event.raw, "acp.jsonrpc")
+        const usedTokens = Math.max(0, Math.round(event.used))
+        const maxTokens =
+          typeof event.size === "number" && event.size > 0
+            ? Math.round(event.size)
+            : undefined
+        this.emitEvent({
+          ...this.eventBase(threadId),
+          turnId: context.activeTurnId ?? undefined,
+          raw: {
+            source: "acp.jsonrpc",
+            method: "session/update",
+            payload: event.raw,
+          },
+          type: "thread.token-usage.updated",
+          payload: {
+            usage: {
+              usedTokens,
+              ...(maxTokens ? { maxTokens } : {}),
+            },
+          },
+        })
+        return
+      }
     }
   }
 
@@ -1497,11 +1576,16 @@ export class AcpAdapterBase<
       } else {
         await input.runtime.setModel(model)
       }
+      const currentOptions = input.runtime.getConfigOptions()
       const updates = resolveAcpConfigUpdates(
-        input.runtime.getConfigOptions(),
+        currentOptions,
         input.modelSelection.options
       )
       for (const update of updates) {
+        const current = input.runtime
+          .getConfigOptions()
+          .find((option) => option.id === update.configId)
+        if (current && current.currentValue === update.value) continue
         await input.runtime.setConfigOption(update.configId, update.value)
       }
     }
@@ -1537,6 +1621,8 @@ export class AcpAdapterBase<
                 : runtimeMode === "security"
                   ? "security"
                   : null
+    const approvalAliases =
+      this.profile.approvalModeAliases ?? ACP_APPROVAL_MODE_ALIASES
     if (safeIntent) {
       const mode = modeState
         ? safeIntent === "plan"
@@ -1549,14 +1635,8 @@ export class AcpAdapterBase<
                 modeState.availableModes,
                 ACP_SECURITY_MODE_ALIASES
               ) ??
-              findModeByExactAliases(
-                modeState.availableModes,
-                ACP_APPROVAL_MODE_ALIASES
-              ))
-            : findModeByExactAliases(
-                modeState.availableModes,
-                ACP_APPROVAL_MODE_ALIASES
-              )
+              findModeByExactAliases(modeState.availableModes, approvalAliases))
+            : findModeByExactAliases(modeState.availableModes, approvalAliases)
         : undefined
       if (mode) return mode.id
       if (this.profile.missingSafeMode.behaviour === "keep-native") {
@@ -1579,6 +1659,16 @@ export class AcpAdapterBase<
       )
     }
     if (!modeState) return undefined
+    if (
+      runtimeMode === "auto-accept-edits" &&
+      this.profile.autoAcceptEditsModeAliases?.length
+    ) {
+      const autoAccept = findModeByExactAliases(
+        modeState.availableModes,
+        this.profile.autoAcceptEditsModeAliases
+      )
+      if (autoAccept) return autoAccept.id
+    }
     return (
       findModeByAliases(modeState.availableModes, ACP_IMPLEMENT_MODE_ALIASES)
         ?.id ??
@@ -1714,8 +1804,9 @@ function canonicalItemTypeFromAcpToolKind(kind: string | undefined): string {
     case "move":
       return "file_change"
     case "search":
-    case "fetch":
       return "web_search"
+    case "fetch":
+      return "web_fetch"
     default:
       return "dynamic_tool_call"
   }

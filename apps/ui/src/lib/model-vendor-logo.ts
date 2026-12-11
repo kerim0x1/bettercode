@@ -74,6 +74,7 @@ const MODEL_VENDORS: ReadonlyArray<{
 
 /** Providers whose model list spans several makers. */
 const MULTI_VENDOR_PROVIDER_KINDS: ReadonlySet<string> = new Set([
+  "antigravity",
   "cursor",
   "openrouter",
 ])

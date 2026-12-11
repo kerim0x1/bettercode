@@ -144,11 +144,15 @@ export function useComposerTabs() {
       const tabs = composerTabsRef.current
       const existing = tabs.find((t) => t.threadId === threadId)
       if (existing) {
-        setActiveComposerTab(existing.id)
+        if (activeComposerTabRef.current !== existing.id) {
+          setActiveComposerTab(existing.id)
+        }
         setSplitTabIds((ids) =>
           ids && !ids.includes(existing.id) ? null : ids
         )
-        useChatStore.getState().setActiveThread(threadId)
+        if (useChatStore.getState().activeThreadId !== threadId) {
+          useChatStore.getState().setActiveThread(threadId)
+        }
         return
       }
 
@@ -163,7 +167,9 @@ export function useComposerTabs() {
             t.id === activeTab.id ? { ...t, threadId, label: fallbackLabel } : t
           )
         )
-        useChatStore.getState().setActiveThread(threadId)
+        if (useChatStore.getState().activeThreadId !== threadId) {
+          useChatStore.getState().setActiveThread(threadId)
+        }
         return
       }
 
@@ -175,7 +181,9 @@ export function useComposerTabs() {
             t.id === activeTabId ? { ...t, threadId, label: fallbackLabel } : t
           )
         )
-        useChatStore.getState().setActiveThread(threadId)
+        if (useChatStore.getState().activeThreadId !== threadId) {
+          useChatStore.getState().setActiveThread(threadId)
+        }
         return
       }
 
@@ -187,7 +195,9 @@ export function useComposerTabs() {
       setComposerTabs((prev) => [...prev, newTab])
       setActiveComposerTab(newTab.id)
       setSplitTabIds(null)
-      useChatStore.getState().setActiveThread(threadId)
+      if (useChatStore.getState().activeThreadId !== threadId) {
+        useChatStore.getState().setActiveThread(threadId)
+      }
     },
     [setActiveComposerTab, setComposerTabs]
   )
@@ -397,13 +407,22 @@ export function useComposerTabs() {
       openThreadInTab(activeThreadId)
       return
     }
-    setComposerTabs((prev) =>
-      prev.map((t) => {
-        if (t.id !== activeComposerTab) return t
-        if (t.threadId) return t
+    if (!activeThreadId) return
+    const current = composerTabsRef.current
+    const active = current.find((t) => t.id === activeComposerTab)
+    // Skip when the active tab is already bound — avoids allocating a fresh
+    // `composerTabs` array and re-rendering the entire AppShell + Titlebar on
+    // every thread switch in Agent mode.
+    if (!active || active.threadId) return
+    setComposerTabs((prev) => {
+      let changed = false
+      const next = prev.map((t) => {
+        if (t.id !== activeComposerTab || t.threadId) return t
+        changed = true
         return { ...t, threadId: activeThreadId }
       })
-    )
+      return changed ? next : prev
+    })
   }, [
     activeThreadId,
     activeComposerTab,

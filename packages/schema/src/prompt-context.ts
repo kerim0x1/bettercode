@@ -100,6 +100,16 @@ export function skillScopeProviderKey(
   // NOT "grok" — the hub CLI provider is distinct from the xAI API adapter.
   // (providerScopeKey already folds "grok_cli" to "grok-cli".)
   if (key === "grok-cli" || compactKey === "grokcli") return "grok-cli"
+  if (
+    key === "antigravity" ||
+    key === "antigravity-cli" ||
+    key === "agy" ||
+    key === "agy-cli" ||
+    compactKey === "antigravitycli" ||
+    compactKey === "agycli"
+  ) {
+    return "antigravity"
+  }
   return key
 }
 

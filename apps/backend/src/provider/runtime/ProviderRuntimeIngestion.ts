@@ -94,6 +94,7 @@ type ProviderRuntimeLifecycleKind =
   | "openrouter"
   | "grok"
   | "grok_cli"
+  | "antigravity"
   | "google"
   | "lmstudio"
 
@@ -465,6 +466,15 @@ interface BufferedAssistantTranscript {
   readonly threadId: string
   readonly turnId: string
   readonly createdAt: string
+  /** Wall-clock start of the turn (ms), used to compute durable working time. */
+  turnStartedAtMs: number
+  /** Accumulated wall-clock thinking/reasoning duration across all segments (ms). */
+  reasoningDurationMs: number
+  reasoningSegmentStartedAtMs: number | null
+  reasoningSegmentEndedAtMs: number | null
+  /** Timestamp (ms) of the last non-thinking boundary (turn start, tool, text). */
+  lastBoundaryAtMs: number | null
+  usage?: Record<string, unknown>
   projectionSequence: number
   lastAppliedProjectionSequence: number
   persistedProjectionSequence: number
@@ -536,6 +546,8 @@ export class ProviderRuntimeIngestion {
   private readonly evictedAssistantTranscriptKeys = new Set<string>()
   private readonly evictedAssistantTurnByThread = new Map<string, string>()
   private readonly activeTurnByThread = new Map<string, string>()
+  /** Wall-clock start timestamps of active turns, keyed by `threadId:turnId`. */
+  private readonly turnStartedAtByKey = new Map<string, number>()
   private readonly assistantTranscriptMaxBytes: number
   private readonly bufferedAssistantTranscriptsMaxBytes: number
   private readonly assistantTranscriptRetryBaseMs: number
@@ -1502,6 +1514,12 @@ export class ProviderRuntimeIngestion {
       payloadTurnId
     ) {
       this.activeTurnByThread.set(event.thread_id, payloadTurnId)
+      const startedKey = assistantTranscriptKey(event.thread_id, payloadTurnId)
+      this.turnStartedAtByKey.set(startedKey, eventTimestampMs(payload))
+      if (this.turnStartedAtByKey.size > 512) {
+        const oldest = this.turnStartedAtByKey.keys().next().value
+        if (oldest !== undefined) this.turnStartedAtByKey.delete(oldest)
+      }
       return true
     }
 
@@ -1536,6 +1554,9 @@ export class ProviderRuntimeIngestion {
           flushImmediately
         )
       }
+      const nowMs = eventTimestampMs(payload)
+      sealTranscriptReasoningSegment(transcript, nowMs)
+      transcript.lastBoundaryAtMs = nowMs
       this.updateAssistantTranscriptText(
         transcript,
         "content",
@@ -1581,6 +1602,12 @@ export class ProviderRuntimeIngestion {
           flushImmediately
         )
       }
+      const nowMs = eventTimestampMs(payload)
+      if (transcript.reasoningSegmentStartedAtMs === null) {
+        transcript.reasoningSegmentStartedAtMs =
+          transcript.lastBoundaryAtMs ?? nowMs
+      }
+      transcript.reasoningSegmentEndedAtMs = nowMs
       this.updateAssistantTranscriptText(
         transcript,
         "reasoning",
@@ -1616,6 +1643,9 @@ export class ProviderRuntimeIngestion {
           flushImmediately
         )
       }
+      const nowMs = eventTimestampMs(payload)
+      sealTranscriptReasoningSegment(transcript, nowMs)
+      transcript.lastBoundaryAtMs = nowMs
       this.updateAssistantTranscriptTool(transcript, event.event_type, payload)
       transcript.assistantTextBoundaryPending = true
       this.markAssistantTranscriptEventApplied(transcript, projectionSequence)
@@ -1664,6 +1694,27 @@ export class ProviderRuntimeIngestion {
     let persisted = true
     if (transcript) {
       if (projectionSequence > transcript.lastAppliedProjectionSequence) {
+        const nowMs = eventTimestampMs(payload)
+        sealTranscriptReasoningSegment(transcript, nowMs)
+        const wallDurationMs = Math.max(0, nowMs - transcript.turnStartedAtMs)
+        const payloadUsage = asRecord(payload.usage)
+        const providerDurationMs =
+          readFinitePositiveNumber(payloadUsage.durationMs) ??
+          readFinitePositiveNumber(payloadUsage.duration_ms) ??
+          readFinitePositiveNumber(payload.durationMs) ??
+          readFinitePositiveNumber(payload.duration_ms)
+        const effectiveDurationMs =
+          wallDurationMs > 0 ? wallDurationMs : providerDurationMs
+        const mergedUsage: Record<string, unknown> = {
+          ...(transcript.usage ?? {}),
+          ...(Object.keys(payloadUsage).length > 0 ? payloadUsage : {}),
+          ...(effectiveDurationMs !== undefined
+            ? { durationMs: effectiveDurationMs }
+            : {}),
+        }
+        if (Object.keys(mergedUsage).length > 0) {
+          transcript.usage = mergedUsage
+        }
         transcript.status =
           readString(payload, "status", "state") ??
           terminalTurnStatus(event.event_type)
@@ -1672,6 +1723,7 @@ export class ProviderRuntimeIngestion {
       }
       persisted = this.flushAssistantTranscript(key, true)
     }
+    this.turnStartedAtByKey.delete(key)
     this.evictedAssistantTranscriptKeys.delete(key)
     if (this.evictedAssistantTurnByThread.get(event.thread_id) === turnId) {
       this.evictedAssistantTurnByThread.delete(event.thread_id)
@@ -1728,14 +1780,37 @@ export class ProviderRuntimeIngestion {
       Number.isSafeInteger(storedProjectionSequence)
         ? storedProjectionSequence
         : -1
+    const createdAt =
+      persisted?.created_at ??
+      readString(payload, "createdAt", "created_at", "timestamp") ??
+      new Date().toISOString()
+    const createdAtMs = Date.parse(createdAt)
+    const turnStartedAtMs =
+      this.turnStartedAtByKey.get(key) ??
+      (Number.isFinite(createdAtMs) ? createdAtMs : Date.now())
+    const persistedReasoningDurationMs =
+      typeof persistedExtra.reasoningDurationMs === "number" &&
+      Number.isFinite(persistedExtra.reasoningDurationMs) &&
+      persistedExtra.reasoningDurationMs >= 0
+        ? persistedExtra.reasoningDurationMs
+        : 0
+    const persistedUsage =
+      persistedExtra.usage &&
+      typeof persistedExtra.usage === "object" &&
+      !Array.isArray(persistedExtra.usage)
+        ? { ...(persistedExtra.usage as Record<string, unknown>) }
+        : undefined
     const transcript: BufferedAssistantTranscript = {
       recoverySnapshot,
       threadId: event.thread_id,
       turnId,
-      createdAt:
-        persisted?.created_at ??
-        readString(payload, "createdAt", "created_at", "timestamp") ??
-        new Date().toISOString(),
+      createdAt,
+      turnStartedAtMs,
+      reasoningDurationMs: persistedReasoningDurationMs,
+      reasoningSegmentStartedAtMs: null,
+      reasoningSegmentEndedAtMs: null,
+      lastBoundaryAtMs: turnStartedAtMs,
+      ...(persistedUsage ? { usage: persistedUsage } : {}),
       projectionSequence: persistedProjectionSequence,
       lastAppliedProjectionSequence: persistedProjectionSequence,
       persistedProjectionSequence,
@@ -2992,8 +3067,18 @@ function assistantTranscriptRequest(
           ? { assistantTextBoundaryPending: true }
           : {}),
         ...(transcript.reasoning ? { reasoning: transcript.reasoning } : {}),
+        ...(transcript.reasoning &&
+        totalTranscriptReasoningDurationMs(transcript) > 0
+          ? {
+              reasoningDurationMs:
+                totalTranscriptReasoningDurationMs(transcript),
+            }
+          : {}),
         ...(transcript.toolCalls.length > 0
           ? { toolCalls: transcript.toolCalls }
+          : {}),
+        ...(transcript.usage && Object.keys(transcript.usage).length > 0
+          ? { usage: transcript.usage }
           : {}),
         ...(transcript.providerKind
           ? { providerKind: transcript.providerKind }
@@ -3010,6 +3095,58 @@ function assistantTranscriptRequest(
 
 function assistantTranscriptKey(threadId: string, turnId: string): string {
   return `${encodeURIComponent(threadId)}:${encodeURIComponent(turnId)}`
+}
+
+function eventTimestampMs(payload: Record<string, unknown>): number {
+  const numericAt = payload.at
+  if (
+    typeof numericAt === "number" &&
+    Number.isFinite(numericAt) &&
+    numericAt > 0
+  ) {
+    return numericAt
+  }
+  const iso = readString(payload, "createdAt", "created_at", "timestamp")
+  if (iso) {
+    const parsed = Date.parse(iso)
+    if (Number.isFinite(parsed) && parsed > 0) return parsed
+  }
+  return Date.now()
+}
+
+function readFinitePositiveNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? value
+    : undefined
+}
+
+function sealTranscriptReasoningSegment(
+  transcript: BufferedAssistantTranscript,
+  boundaryMs: number
+): void {
+  if (transcript.reasoningSegmentStartedAtMs === null) return
+  const end = transcript.reasoningSegmentEndedAtMs ?? boundaryMs
+  transcript.reasoningDurationMs += Math.max(
+    0,
+    end - transcript.reasoningSegmentStartedAtMs
+  )
+  transcript.reasoningSegmentStartedAtMs = null
+  transcript.reasoningSegmentEndedAtMs = null
+}
+
+function totalTranscriptReasoningDurationMs(
+  transcript: BufferedAssistantTranscript
+): number {
+  const openMs =
+    transcript.reasoningSegmentStartedAtMs !== null &&
+    transcript.reasoningSegmentEndedAtMs !== null
+      ? Math.max(
+          0,
+          transcript.reasoningSegmentEndedAtMs -
+            transcript.reasoningSegmentStartedAtMs
+        )
+      : 0
+  return Math.round(transcript.reasoningDurationMs + openMs)
 }
 
 function positiveInteger(value: number | undefined, fallback: number): number {

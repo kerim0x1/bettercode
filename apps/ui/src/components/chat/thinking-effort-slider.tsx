@@ -50,6 +50,10 @@ export function thinkingOptionIndex(
  *
  * The level applies on release (or on an arrow key), not on every pixel of a
  * drag, so a drag across five stops is one preference write, not five.
+ *
+ * `compact` keeps that structure at a smaller scale for the composer's model
+ * panel: one header line (icon, level, model, reset) over a slimmer track,
+ * with every level named under its stop (a click on a name picks it).
  */
 export function ThinkingEffortSlider({
   options,
@@ -58,6 +62,7 @@ export function ThinkingEffortSlider({
   selectionKey,
   defaultMode = DEFAULT_THINKING_MODE,
   onSelect,
+  compact = false,
   className,
 }: {
   options: ReadonlyArray<ModelThinkingOption>
@@ -68,6 +73,7 @@ export function ThinkingEffortSlider({
   /** `null` disables the reset control. */
   defaultMode?: string | null
   onSelect: (mode: string | null) => void
+  compact?: boolean
   className?: string
 }) {
   // A stored mode this ladder does not offer reads as Off rather than as an
@@ -114,12 +120,36 @@ export function ThinkingEffortSlider({
     showMode(mode)
     if (!isThinkingModeOptionActive(thinkingMode, mode)) onSelect(mode)
   }
+  const resetButton = resetTarget && (
+    <Button
+      variant="ghost"
+      size="icon-xs"
+      type="button"
+      aria-label={`Reset to ${resetTarget.label}`}
+      title={`Reset to ${resetTarget.label}`}
+      disabled={!canReset}
+      onClick={() => commitMode(resetTarget.mode)}
+      className={cn(
+        "rounded-md text-muted-foreground motion-reduce:transition-none",
+        compact ? "size-6 shrink-0" : "justify-self-center"
+      )}
+    >
+      <RotateCcwIcon
+        aria-hidden="true"
+        className={compact ? "size-3" : "size-3.5"}
+        strokeWidth={1.5}
+      />
+    </Button>
+  )
 
   return (
     <div
       role="group"
       aria-label="Reasoning effort"
-      className={cn("w-[252px] max-w-[calc(100vw-2rem)] p-2.5", className)}
+      className={cn(
+        !compact && "w-[252px] max-w-[calc(100vw-2rem)] p-2.5",
+        className
+      )}
       // The menus around this control move focus with the arrow keys; the
       // slider needs them for itself.
       onKeyDown={(event) => {
@@ -138,105 +168,171 @@ export function ThinkingEffortSlider({
           event.stopPropagation()
       }}
     >
-      <div className="grid grid-cols-[28px_minmax(0,1fr)_28px] items-start gap-2">
-        <span className="flex size-7 items-center justify-center">
+      {compact ? (
+        <div className="flex items-center gap-2">
           <ReasoningLevelIcon
             options={options}
             mode={shown.mode}
-            className="size-6"
+            className="size-4"
           />
-        </span>
-        <div className="min-w-0 text-center">
-          <p
+          <span
             aria-live="polite"
             title={description}
             className={cn(
-              "truncate text-sm leading-[18px] font-semibold",
+              "shrink-0 text-[12.5px] leading-4 font-semibold",
               levelColor
             )}
           >
             {shown.label}
-          </p>
-          <p
+          </span>
+          <span
             title={modelName}
-            className="mt-0.5 truncate text-[11px] leading-4 text-muted-foreground"
+            className="min-w-0 flex-1 truncate text-[11px] leading-4 text-muted-foreground"
           >
             {modelName || "Reasoning effort"}
-          </p>
+          </span>
+          {resetButton}
         </div>
-        {resetTarget && (
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            type="button"
-            aria-label={`Reset to ${resetTarget.label}`}
-            title={`Reset to ${resetTarget.label}`}
-            disabled={!canReset}
-            onClick={() => commitMode(resetTarget.mode)}
-            className="justify-self-center rounded-md text-muted-foreground motion-reduce:transition-none"
-          >
-            <RotateCcwIcon
-              aria-hidden="true"
-              className="size-3.5"
-              strokeWidth={1.5}
+      ) : (
+        <div className="grid grid-cols-[28px_minmax(0,1fr)_28px] items-start gap-2">
+          <span className="flex size-7 items-center justify-center">
+            <ReasoningLevelIcon
+              options={options}
+              mode={shown.mode}
+              className="size-6"
             />
-          </Button>
-        )}
-      </div>
+          </span>
+          <div className="min-w-0 text-center">
+            <p
+              aria-live="polite"
+              title={description}
+              className={cn(
+                "truncate text-sm leading-[18px] font-semibold",
+                levelColor
+              )}
+            >
+              {shown.label}
+            </p>
+            <p
+              title={modelName}
+              className="mt-0.5 truncate text-[11px] leading-4 text-muted-foreground"
+            >
+              {modelName || "Reasoning effort"}
+            </p>
+          </div>
+          {resetButton}
+        </div>
+      )}
       <p id={descriptionId} className="sr-only">
         {description}
       </p>
 
       {options.length > 1 ? (
-        <SliderPrimitive.Root
-          data-slot="reasoning-slider"
-          aria-label="Reasoning effort"
-          aria-describedby={descriptionId}
-          min={0}
-          max={max}
-          step={1}
-          value={[shownIndex]}
-          onValueChange={([index]) => {
-            const next = options[index ?? 0]
-            if (next) showMode(next.mode)
-          }}
-          onValueCommit={([index]) => {
-            const next = options[index ?? 0]
-            if (next) commitMode(next.mode)
-          }}
-          onPointerCancel={() => showMode(thinkingMode)}
-          className={cn(
-            "relative mt-1.5 flex h-8 w-full touch-none items-center select-none",
-            levelColor
-          )}
-        >
-          <SliderPrimitive.Track className="relative h-6 grow overflow-hidden rounded-full bg-foreground/10">
-            <SliderPrimitive.Range className="absolute h-full rounded-full bg-current" />
-            {/* Match the stop centres to Radix's in-bounds 28px thumb. */}
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-y-0 right-3.5 left-3.5"
-            >
-              {options.map((option, index) => (
-                <span
-                  key={`${option.mode ?? "off"}:${index}`}
-                  data-slot={index > shownIndex ? "effort-stop" : undefined}
-                  className={cn(
-                    "absolute top-1/2 size-1 -translate-x-1/2 -translate-y-1/2 rounded-full",
-                    index < shownIndex ? "bg-background/50" : "bg-foreground/30"
-                  )}
-                  style={{ left: `${(index / max) * 100}%` }}
-                />
-              ))}
-            </div>
-          </SliderPrimitive.Track>
-          <SliderPrimitive.Thumb
+        <>
+          <SliderPrimitive.Root
+            data-slot="reasoning-slider"
             aria-label="Reasoning effort"
-            aria-valuetext={shown.label}
             aria-describedby={descriptionId}
-            className="block size-7 cursor-grab rounded-full border border-popover/10 bg-foreground shadow-sm outline-none hover:ring-4 hover:ring-ring/15 focus-visible:ring-4 focus-visible:ring-ring/40 active:cursor-grabbing motion-safe:transition-shadow motion-safe:duration-150"
-          />
-        </SliderPrimitive.Root>
+            min={0}
+            max={max}
+            step={1}
+            value={[shownIndex]}
+            onValueChange={([index]) => {
+              const next = options[index ?? 0]
+              if (next) showMode(next.mode)
+            }}
+            onValueCommit={([index]) => {
+              const next = options[index ?? 0]
+              if (next) commitMode(next.mode)
+            }}
+            onPointerCancel={() => showMode(thinkingMode)}
+            className={cn(
+              "relative flex w-full touch-none items-center select-none",
+              compact ? "mt-2.5 h-6" : "mt-1.5 h-8",
+              levelColor
+            )}
+          >
+            <SliderPrimitive.Track
+              className={cn(
+                "relative grow overflow-hidden rounded-full bg-foreground/10",
+                compact ? "h-4" : "h-6"
+              )}
+            >
+              <SliderPrimitive.Range className="absolute h-full rounded-full bg-current" />
+              {/* Match the stop centres to Radix's in-bounds thumb (28px,
+                20px when compact). */}
+              <div
+                aria-hidden="true"
+                className={cn(
+                  "pointer-events-none absolute inset-y-0",
+                  compact ? "right-2.5 left-2.5" : "right-3.5 left-3.5"
+                )}
+              >
+                {options.map((option, index) => (
+                  <span
+                    key={`${option.mode ?? "off"}:${index}`}
+                    data-slot={index > shownIndex ? "effort-stop" : undefined}
+                    className={cn(
+                      "absolute top-1/2 size-1 -translate-x-1/2 -translate-y-1/2 rounded-full",
+                      index < shownIndex
+                        ? "bg-background/50"
+                        : "bg-foreground/30"
+                    )}
+                    style={{ left: `${(index / max) * 100}%` }}
+                  />
+                ))}
+              </div>
+            </SliderPrimitive.Track>
+            <SliderPrimitive.Thumb
+              aria-label="Reasoning effort"
+              aria-valuetext={shown.label}
+              aria-describedby={descriptionId}
+              className={cn(
+                "block cursor-grab rounded-full bg-foreground shadow-sm outline-none hover:ring-4 hover:ring-ring/15 focus-visible:ring-4 focus-visible:ring-ring/40 active:cursor-grabbing motion-safe:transition-shadow motion-safe:duration-150",
+                compact
+                  ? "size-5 border-2 border-popover"
+                  : "size-7 border border-popover/10"
+              )}
+            />
+          </SliderPrimitive.Root>
+          {compact && (
+            // Each level named under its stop; the ends align to the edges so
+            // Off and the top level never overflow. The slider itself carries
+            // the accessible value, so the names are pointer shortcuts only.
+            <div aria-hidden="true" className="relative mt-1.5 h-3">
+              {options.map((option, index) => {
+                const edge =
+                  index === 0 ? "start" : index === max ? "end" : null
+                return (
+                  <button
+                    key={`${option.mode ?? "off"}:${index}`}
+                    type="button"
+                    tabIndex={-1}
+                    onClick={() => commitMode(option.mode)}
+                    className={cn(
+                      "absolute top-0 cursor-pointer text-[10px] leading-3 whitespace-nowrap transition-colors motion-reduce:transition-none",
+                      index === shownIndex
+                        ? cn("font-medium", levelColor)
+                        : "text-muted-foreground/70 hover:text-foreground"
+                    )}
+                    style={
+                      edge === "start"
+                        ? { left: 0 }
+                        : edge === "end"
+                          ? { right: 0 }
+                          : {
+                              left: `calc(10px + (100% - 20px) * ${index / max})`,
+                              transform: "translateX(-50%)",
+                            }
+                    }
+                  >
+                    {option.label}
+                  </button>
+                )
+              })}
+            </div>
+          )}
+        </>
       ) : (
         <p className="mt-2 text-center text-[10px] text-muted-foreground">
           One level available

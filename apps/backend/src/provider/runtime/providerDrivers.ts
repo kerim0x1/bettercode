@@ -118,6 +118,22 @@ export const PROVIDER_DRIVERS = [
     protocol: "acp",
     settingsKeys: ["binaryPath", "customModels"],
   },
+  {
+    driver: "antigravity",
+    providerKind: "antigravity",
+    aliases: [
+      "antigravity",
+      "antigravitycli",
+      "antigravityacp",
+      "agy",
+      "agycli",
+      "agyacp",
+    ],
+    defaultInstanceIds: ["antigravity"],
+    catalogId: "antigravity",
+    protocol: "acp",
+    settingsKeys: ["binaryPath", "customModels"],
+  },
 ] as const satisfies ReadonlyArray<ProviderDriverDescriptor>
 
 export type ProviderDriverName = (typeof PROVIDER_DRIVERS)[number]["driver"]

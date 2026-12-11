@@ -28,15 +28,37 @@ export function useRightSidebarResize({
       setIsResizingRight(true)
       const startX = e.clientX
       const startWidth = rightSidebarWidth
+      let rafId = 0
+      let pendingWidth: number | null = null
+
+      const flushWidth = () => {
+        rafId = 0
+        if (pendingWidth !== null) {
+          const width = pendingWidth
+          pendingWidth = null
+          setRightSidebarWidth(width)
+        }
+      }
 
       const handleMouseMove = (moveEvent: MouseEvent) => {
         const delta = startX - moveEvent.clientX
         const maxWidth = Math.max(500, Math.floor(window.innerWidth * 0.6))
-        const newWidth = Math.min(maxWidth, Math.max(280, startWidth + delta))
-        setRightSidebarWidth(newWidth)
+        pendingWidth = Math.min(maxWidth, Math.max(280, startWidth + delta))
+        if (!rafId) {
+          rafId = window.requestAnimationFrame(flushWidth)
+        }
       }
 
       const handleMouseUp = () => {
+        if (rafId) {
+          window.cancelAnimationFrame(rafId)
+          rafId = 0
+        }
+        if (pendingWidth !== null) {
+          const width = pendingWidth
+          pendingWidth = null
+          setRightSidebarWidth(width)
+        }
         setIsResizingRight(false)
         document.removeEventListener("mousemove", handleMouseMove)
         document.removeEventListener("mouseup", handleMouseUp)

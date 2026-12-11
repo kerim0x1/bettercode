@@ -113,4 +113,18 @@ describe("turn duration under an answer", () => {
       "Total time for this turn"
     )
   })
+
+  it("shows both Worked and Thought durations when reasoningDurationMs is persisted", () => {
+    const withThinking: ChatMessage[] = [
+      message("user", "2026-08-23T10:00:00.000Z", "solve it"),
+      {
+        ...message("assistant", "2026-08-23T10:00:12.000Z", "Solved."),
+        reasoningDurationMs: 4200,
+      },
+    ]
+    const html = renderTurn(withThinking, 1)
+    expect(html).toContain("Worked 12s")
+    expect(html).toContain("Thought 4.2s")
+    expect(html).toContain("lucide-brain")
+  })
 })

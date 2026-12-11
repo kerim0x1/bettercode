@@ -29,6 +29,8 @@ const IpcChannel = Object.freeze({
   OpenPath: "open-path",
   PickFolder: "pick-folder",
   OpenHtmlPreview: "preview:open-html",
+  // Web servers running on this computer, for the Canvas preview source.
+  DevServersList: "preview:list-dev-servers",
   // A window starts/stops receiving its preview guests' request feed
   // (IpcEvent.PreviewRequest). Nothing is captured while nobody subscribes.
   PreviewRequestSubscribe: "preview:request-subscribe",
@@ -160,6 +162,7 @@ const PreloadApi = Object.freeze({
     openPath: IpcChannel.OpenPath,
     pickFolder: IpcChannel.PickFolder,
     openHtmlPreview: IpcChannel.OpenHtmlPreview,
+    listDevServers: IpcChannel.DevServersList,
     writeClipboardText: IpcChannel.ClipboardWriteText,
     readClipboardText: IpcChannel.ClipboardReadText,
     confirmDialog: IpcChannel.ConfirmDialog,

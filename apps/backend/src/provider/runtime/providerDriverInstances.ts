@@ -17,6 +17,8 @@ import { CursorAcpAdapter } from "./cursor/CursorAcpAdapter"
 import { probeCursorProviderStatus } from "./cursor/CursorProviderStatus"
 import { GrokAcpAdapter } from "./grok-cli/GrokAcpAdapter"
 import { probeGrokProviderStatusAsync } from "./grok-cli/GrokProviderStatus"
+import { AntigravityAcpAdapter } from "./antigravity/AntigravityAcpAdapter"
+import { probeAntigravityProviderStatusAsync } from "./antigravity/AntigravityProviderStatus"
 import { BetterC0deCompatAdapter } from "./betterc0deCompat/BetterC0deCompatAdapter"
 import type { ProviderRuntimeInstance } from "./ProviderHubTypes"
 import type { ProviderInstanceManagerOptions } from "./ProviderInstanceManager"
@@ -86,6 +88,7 @@ const FACTORIES: {
         modelCacheDir: options.modelCacheDir,
         resolveCodeSearchServer: options.resolveCodeSearchServer,
         resolveOrchestratorServer: options.resolveOrchestratorServer,
+        resolveChatBridgeServer: options.resolveChatBridgeServer,
         providerInstanceId: config.instanceId,
         continuationKey,
         binaryPath,
@@ -155,6 +158,7 @@ const FACTORIES: {
         modelCacheDir: options.modelCacheDir,
         resolveCodeSearchServer: options.resolveCodeSearchServer,
         resolveOrchestratorServer: options.resolveOrchestratorServer,
+        resolveChatBridgeServer: options.resolveChatBridgeServer,
         resolveImageGenerationModel: options.resolveImageGenerationModel,
         imageGeneration: options.imageGeneration,
         providerInstanceId: config.instanceId,
@@ -329,6 +333,7 @@ const FACTORIES: {
           nativeEventLogger: options.nativeEventLogger,
           resolveMcpServers: options.resolveAcpMcpServers,
           resolveOrchestratorServer: options.resolveOrchestratorServer,
+          resolveChatBridgeServer: options.resolveChatBridgeServer,
         }),
       }
     },
@@ -451,6 +456,7 @@ const FACTORIES: {
           nativeEventLogger: options.nativeEventLogger,
           resolveMcpServers: options.resolveAcpMcpServers,
           resolveOrchestratorServer: options.resolveOrchestratorServer,
+          resolveChatBridgeServer: options.resolveChatBridgeServer,
         }),
       }
     },
@@ -470,6 +476,59 @@ const FACTORIES: {
           binaryPath:
             readConfigString(providers["grok-cli"], "binaryPath") || "",
           customModels: providers["grok-cli"]?.custom_models ?? [],
+        },
+      },
+    }),
+  },
+  antigravity: {
+    buildInstance: ({ config, base, environment, options }) => {
+      const configuredBinaryPath = readConfigString(config.config, "binaryPath")
+      const continuationKey = instanceContinuationKey(
+        "antigravity",
+        config.instanceId
+      )
+      const env = providerEnvironmentToProcessEnv(config.environment)
+      return {
+        ...base,
+        provider: "antigravity",
+        continuationKey,
+        version: null,
+        statusProbe: (probeOptions) =>
+          probeAntigravityProviderStatusAsync({
+            binaryPath: configuredBinaryPath,
+            env,
+            refresh: probeOptions?.refresh,
+          }),
+        adapter: new AntigravityAcpAdapter({
+          modelCacheDir: options.modelCacheDir,
+          providerInstanceId: config.instanceId,
+          continuationKey,
+          binaryPath: configuredBinaryPath,
+          environment,
+          customModels: readConfigStringArray(config.config, "customModels"),
+          clientInfo: options.clientInfo,
+          nativeEventLogger: options.nativeEventLogger,
+          resolveMcpServers: options.resolveAcpMcpServers,
+          resolveOrchestratorServer: options.resolveOrchestratorServer,
+          resolveChatBridgeServer: options.resolveChatBridgeServer,
+        }),
+      }
+    },
+    defaultInstances: (providers) => ({
+      antigravity: {
+        instanceId: "antigravity",
+        driver: "antigravity",
+        displayName: "Antigravity",
+        enabled: providers.antigravity?.enabled !== false,
+        environment: inheritedProviderEnvironment([
+          "GEMINI_API_KEY",
+          "GOOGLE_API_KEY",
+          "GOOGLE_APPLICATION_CREDENTIALS",
+        ]),
+        config: {
+          binaryPath:
+            readConfigString(providers.antigravity, "binaryPath") || "",
+          customModels: providers.antigravity?.custom_models ?? [],
         },
       },
     }),

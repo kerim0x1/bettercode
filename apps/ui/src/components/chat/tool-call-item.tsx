@@ -1,7 +1,10 @@
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
+import { create } from "zustand"
 import {
   CheckIcon,
   ChevronDownIcon,
+  CircleIcon,
+  CopyIcon,
   ExternalLinkIcon,
   Loader2Icon,
   MaximizeIcon,
@@ -11,7 +14,12 @@ import {
 import { cn } from "@/lib/utils"
 import { formatDuration } from "@/lib/format-duration"
 import { toolActionIcon } from "@/lib/tool-step-icon"
-import { getLanguage } from "@/lib/editor-store"
+import { copyText } from "@/lib/clipboard"
+import {
+  languageForPath,
+  planToolOutput,
+  type ToolOutputKind,
+} from "@/lib/tool-output-format"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -23,7 +31,15 @@ import { openSourceTarget } from "@/lib/source-opener"
 import { toolFailureText } from "@/lib/execution-diagnostics"
 import type { ToolFullOutputRef } from "@/lib/tool-full-output"
 import { ExecutionFailure } from "./execution-failure"
+import { ChatImageGallery } from "./chat-image-gallery"
+import {
+  CrossChatToolPreview,
+  useCrossChatToolHeaderDetail,
+} from "./cross-chat-tool-preview"
+import { LiveElapsedTime } from "./live-elapsed-time"
 import { ToolOutputNotice, useToolFullOutput } from "./tool-output-notice"
+import { ToolDiffBody, ToolOutputBody } from "./tool-output-view"
+import { extractImagesFromToolCall } from "@/lib/chat-images"
 
 export type ToolCallData = {
   id: string
@@ -68,14 +84,13 @@ export type ToolCallData = {
  *
  * The row shows the tool icon, a compact summary of the most relevant input
  * (file name / shell command / search pattern) and the completion state.
- * Clicking the row toggles an inline 200px-tall code preview; the maximize
- * button opens the full content in a fullscreen overlay for when the tool
- * wrote/returned a long file.
+ * Clicking the row opens its output inline (at most 280px tall, scrolling);
+ * Copy and Full view sit in the output's corner (`ToolOutputBody`).
  *
- * Edit / Patch tools render a semantic destructive/success diff; Write /
- * Read / Bash render the relevant raw
- * content. A streaming tool shows a pulsing caret and a spinner until its
- * output arrives. The per-row provider badge is off by default — the group
+ * A command shows as `$ command` and its output with the terminal colors it
+ * printed; Read and Write show the file's code highlighted in its language
+ * with line numbers; Edit and Patch show a highlighted diff. A streaming
+ * tool shows a pulsing caret and a spinner until its output arrives. The per-row provider badge is off by default — the group
  * header carries the provider label unless a turn mixes providers.
  */
 export function ToolCallItem({
@@ -120,7 +135,8 @@ export function ToolCallItem({
   // Only a file gets an editor link. A search scope or a listed directory is
   // context for the row, not something the editor can open.
   const filePath =
-    (action === "read" || action === "file_change") && description.path
+    (action === "read" || action === "file_change" || action === "image") &&
+    description.path
       ? description.path.replace(/\\/g, "/")
       : ""
   const directoryPath =
@@ -132,23 +148,46 @@ export function ToolCallItem({
   const scope = description.scope ? displayScope(description.scope) : ""
   const fileName = lastPathSegment(filePath || directoryPath)
   const displayName = description.summary
-  const displayDetail = description.detail ?? ""
+  const isChatBridgeTool = action === "chat_bridge"
+  const crossChatHeader = useCrossChatToolHeaderDetail({
+    toolName: isChatBridgeTool ? tc.name : "",
+    input: isChatBridgeTool ? tc.input : null,
+    output: isChatBridgeTool ? tc.output : null,
+  })
+  const displayDetail =
+    isChatBridgeTool && crossChatHeader.targetTitle
+      ? crossChatHeader.preview
+        ? `→ ${crossChatHeader.targetTitle} · ${crossChatHeader.preview}`
+        : `→ ${crossChatHeader.targetTitle}`
+      : (description.detail ?? "")
   const Icon = toolActionIcon(action, tc.name)
   const isError = tc.state === "output-error" || !!tc.error
   const isDone = !!tc.output || tc.state === "output-available" || isError
   const toolName = normalizedToolName
   const providerLabel = formatProviderActivityLabel(tc, "Tool")
+  const startedAtMs =
+    tc.startedAt && !isDone && streaming ? Date.parse(tc.startedAt) : Number.NaN
+  const hasLiveTimer = Number.isFinite(startedAtMs)
   const durationLabel =
     typeof tc.durationMs === "number"
       ? formatDuration(tc.durationMs)
-      : tc.startedAt && !tc.completedAt && streaming
+      : !hasLiveTimer && tc.startedAt && !tc.completedAt && streaming
         ? "running"
         : ""
 
+  const toolImages = useMemo(
+    () => extractImagesFromToolCall(tc, workspaceRoot, { streaming }),
+    [tc, workspaceRoot, streaming]
+  )
+  const structuredDiff = useMemo(
+    () => extractStructuredToolDiff(inp, tc.output),
+    [inp, tc.output]
+  )
+  const checklistItems = useMemo(() => extractChecklistItems(inp), [inp])
+
   // Determine what code to show. The classified action decides; the name
   // heuristics only cover tools the classifier files under "other".
-  const hasEditInput =
-    typeof inp?.old_string === "string" || typeof inp?.new_string === "string"
+  const hasEditInput = structuredDiff !== null
   const isEdit =
     action === "file_change"
       ? hasEditInput
@@ -165,16 +204,50 @@ export function ToolCallItem({
       (toolName.includes("read") || toolName.includes("cat")))
   const isBash =
     action === "command" || (action === "other" && isShellToolName(toolName))
-  const isSearch = action === "search"
-  const isGenericTool = !isWrite && !isEdit && !isRead && !isBash && !isSearch
+  const isSearch = action === "search" || action === "web_search"
+  const isRichSdkTool =
+    action === "web_search" ||
+    action === "web_fetch" ||
+    action === "image" ||
+    action === "agent" ||
+    action === "chat_bridge" ||
+    toolName.startsWith("mcp__") ||
+    checklistItems.length > 0 ||
+    toolImages.length > 0
+  const isGenericTool =
+    !isWrite && !isEdit && !isRead && !isBash && !isSearch && !isRichSdkTool
   const canShowPreview = !isGenericTool || showGenericOutput || isError
   const hasCodePreview =
     canShowPreview &&
-    !!(inp || tc.output !== undefined || tc.outputPreview || tc.error)
+    !!(
+      inp ||
+      tc.output !== undefined ||
+      tc.outputPreview ||
+      tc.error ||
+      checklistItems.length > 0 ||
+      toolImages.length > 0
+    )
 
   useEffect(() => {
     setExpanded(defaultExpanded)
   }, [defaultExpanded])
+
+  // One step open at a time: an open step closes when another one opens.
+  // Only open steps listen, so opening one re-renders two rows, not all.
+  useEffect(() => {
+    if (!expanded) return
+    return useOpenToolStep.subscribe((state) => {
+      if (state.openId !== null && state.openId !== tc.id) setExpanded(false)
+    })
+  }, [expanded, tc.id])
+  const toggleExpanded = () => {
+    if (!hasCodePreview) return
+    const next = !expanded
+    setExpanded(next)
+    const store = useOpenToolStep.getState()
+    if (next) store.setOpenId(tc.id)
+    else if (store.openId === tc.id) store.setOpenId(null)
+  }
 
   // Once requested, the whole output replaces the bounded copy.
   const outputText =
@@ -195,16 +268,28 @@ export function ToolCallItem({
     />
   )
   const codeContent = isWrite
-    ? String(inp?.content || inp?.contents || "")
+    ? String(
+        inp?.content ??
+          inp?.Content ??
+          inp?.contents ??
+          inp?.new_source ??
+          structuredDiff?.unifiedDiff ??
+          ""
+      ) || outputText
     : isEdit
-      ? String(inp?.new_string || "")
+      ? (structuredDiff?.newText ??
+        structuredDiff?.unifiedDiff ??
+        String(inp?.new_string || inp?.Replacement || ""))
       : isRead || isSearch
         ? outputText
         : isBash
           ? outputText || command
           : outputText || stringifyPreview(inp)
 
-  const oldContent = isEdit ? String(inp?.old_string || "") : ""
+  const oldContent = isEdit
+    ? (structuredDiff?.oldText ?? String(inp?.old_string || inp?.Target || ""))
+    : ""
+  const isUnifiedDiffOnly = Boolean(structuredDiff?.unifiedDiff) && !oldContent
   const failureText = toolFailureText(tc.error)
   const failureDetail =
     failureText && !/^tool failed\.?$/i.test(failureText)
@@ -213,7 +298,48 @@ export function ToolCallItem({
   const failureSummary =
     failureDetail?.split(/\r?\n/, 1)[0]?.slice(0, 240) ||
     "The tool reported a failure without an error message. Expand the step to inspect its input and output."
-  const lang = filePath ? getLanguage(filePath) : isBash ? "shell" : "plaintext"
+  const outputKind: ToolOutputKind = isWrite
+    ? "write"
+    : isRead
+      ? "read"
+      : isSearch
+        ? "search"
+        : isBash
+          ? "command"
+          : "other"
+  // A command shows itself above its output, so the output alone is planned.
+  const outputBody = isBash ? outputText : codeContent
+  const fullPlan = useMemo(
+    () =>
+      planToolOutput({
+        kind: outputKind,
+        text: outputBody,
+        filePath: isUnifiedDiffOnly ? "changes.diff" : filePath,
+        command,
+      }),
+    [outputKind, outputBody, isUnifiedDiffOnly, filePath, command]
+  )
+  // The inline view shows the start; the full view and Copy have it all.
+  const inlinePlan = useMemo(
+    () => ({
+      ...fullPlan,
+      text: clipLines(fullPlan.text, INLINE_OUTPUT_CHARS),
+    }),
+    [fullPlan]
+  )
+  const showDiff =
+    isEdit &&
+    !isUnifiedDiffOnly &&
+    (oldContent.length > 0 ||
+      (structuredDiff !== null && codeContent.length > 0))
+  const showInlineImageStrip =
+    toolImages.length > 0 && (action === "image" || expanded)
+  const diffLanguage = filePath ? languageForPath(filePath) : null
+  const languageLabel = showDiff ? diffLanguage : fullPlan.language
+  const copyValue = showDiff
+    ? codeContent
+    : fullPlan.copyText || (isBash ? command : "")
+  const outputCommand = isBash ? command : null
 
   return (
     <>
@@ -222,7 +348,7 @@ export function ToolCallItem({
         <div className="flex items-center gap-0.5">
           <button
             type="button"
-            onClick={() => hasCodePreview && setExpanded(!expanded)}
+            onClick={toggleExpanded}
             title={[providerLabel, filePath || displayDetail || pattern]
               .filter(Boolean)
               .join(" · ")}
@@ -280,11 +406,16 @@ export function ToolCallItem({
               </span>
             )}
             <div className="ml-auto flex shrink-0 items-center gap-1.5 pl-2">
-              {durationLabel && (
+              {hasLiveTimer ? (
+                <LiveElapsedTime
+                  startedAt={startedAtMs}
+                  className="hidden text-[10px] text-muted-foreground/60 sm:inline"
+                />
+              ) : durationLabel ? (
                 <span className="hidden text-[10px] text-muted-foreground/50 tabular-nums sm:inline">
                   {durationLabel}
                 </span>
-              )}
+              ) : null}
               {streaming && !isDone && (
                 <Loader2Icon className="size-3 animate-spin text-muted-foreground" />
               )}
@@ -321,7 +452,9 @@ export function ToolCallItem({
           )}
         </div>
 
-        {isError && (
+        {/* Closed like any other step; the row's red icon and name say it
+            failed, opening it shows why. */}
+        {isError && expanded && (
           <ExecutionFailure
             title="Tool failed"
             message={failureSummary}
@@ -336,58 +469,93 @@ export function ToolCallItem({
           />
         )}
 
-        {/* Inline code preview */}
-        {expanded && codeContent && (
-          <div className="relative mt-0.5 mb-1 ml-[22px] animate-in overflow-hidden rounded-md border border-border/30 bg-muted/15 duration-200 fade-in slide-in-from-top-1">
-            {/* Expand button */}
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation()
-                setFullscreen(true)
-              }}
-              className="absolute top-1.5 right-1.5 z-10 rounded-md bg-muted/80 p-1 text-muted-foreground transition-colors hover:text-foreground"
-            >
-              <MaximizeIcon className="size-3" />
-            </button>
-
-            {/* Edit diff view */}
-            {isEdit && oldContent && (
-              <div className="max-h-[200px] overflow-y-auto">
-                <pre className="px-3 py-2 font-mono text-[10px] leading-relaxed">
-                  {oldContent.split("\n").map((line, i) => (
-                    <div
-                      key={`old-${i}`}
-                      className="text-destructive/70 line-through"
-                    >{`- ${line}`}</div>
-                  ))}
-                  {codeContent.split("\n").map((line, i) => (
-                    <div
-                      key={`new-${i}`}
-                      className="text-success/80"
-                    >{`+ ${line}`}</div>
-                  ))}
-                </pre>
-              </div>
-            )}
-
-            {/* Write / Read / Bash content */}
-            {(!isEdit || !oldContent) && (
-              <>
-                <div className="max-h-[200px] overflow-y-auto">
-                  <pre className="px-3 py-2 font-mono text-[10px] leading-relaxed whitespace-pre-wrap text-foreground/80">
-                    {codeContent.slice(0, 5000)}
-                    {streaming && !isDone && (
-                      <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse bg-primary" />
-                    )}
-                  </pre>
-                </div>
-                {/* Outside the scroll box, so the action stays in view. */}
-                {outputNotice("border-t border-border/30 px-3 py-1.5")}
-              </>
-            )}
+        {/* Inline image preview for image generation / inspection / image file reads */}
+        {showInlineImageStrip && (
+          <div className="mt-1.5 mb-2 ml-[22px]">
+            <ChatImageGallery
+              images={toolImages}
+              workspaceRoot={workspaceRoot}
+              compact
+            />
           </div>
         )}
+
+        {/* Structured rich card for cross-chat bridge tools (no raw UUID JSON) */}
+        {expanded && isChatBridgeTool && !isError && (
+          <CrossChatToolPreview
+            toolName={tc.name}
+            input={tc.input}
+            output={tc.output}
+            streaming={streaming}
+            isDone={isDone}
+          />
+        )}
+
+        {/* Structured checklist preview for TodoWrite / update_steps */}
+        {expanded && checklistItems.length > 0 && (
+          <div className="mt-0.5 mb-1.5 ml-[22px] rounded-lg border border-border/50 bg-muted/20 px-3 py-2">
+            <ul className="flex flex-col gap-1 text-[11.5px]">
+              {checklistItems.map((item, index) => (
+                <li
+                  key={`${index}:${item.label}`}
+                  className="flex items-start gap-2 text-foreground/85"
+                >
+                  {item.status === "completed" ? (
+                    <CheckIcon className="mt-0.5 size-3.5 shrink-0 text-success" />
+                  ) : item.status === "in_progress" ? (
+                    <Loader2Icon className="mt-0.5 size-3.5 shrink-0 animate-spin text-primary motion-reduce:animate-none" />
+                  ) : (
+                    <CircleIcon className="mt-0.5 size-3 shrink-0 text-muted-foreground/50" />
+                  )}
+                  <span
+                    className={cn(
+                      "min-w-0 leading-snug",
+                      item.status === "completed" &&
+                        "text-muted-foreground line-through"
+                    )}
+                  >
+                    {item.label}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {/* Inline output */}
+        {expanded &&
+          codeContent &&
+          checklistItems.length === 0 &&
+          !isChatBridgeTool && (
+            <div className="group/output relative mt-0.5 mb-1.5 ml-[22px] animate-in overflow-hidden rounded-lg border border-border/50 bg-muted/20 duration-200 fade-in slide-in-from-top-1 motion-reduce:animate-none">
+              <ToolOutputActions
+                language={languageLabel}
+                copyValue={copyValue}
+                onExpand={() => setFullscreen(true)}
+              />
+              {showDiff ? (
+                <div className="max-h-[280px] overflow-y-auto">
+                  <ToolDiffBody
+                    oldText={oldContent}
+                    newText={codeContent}
+                    language={diffLanguage}
+                  />
+                </div>
+              ) : (
+                <>
+                  <div className="max-h-[280px] overflow-y-auto">
+                    <ToolOutputBody
+                      plan={inlinePlan}
+                      command={outputCommand}
+                      streaming={streaming && !isDone}
+                    />
+                  </div>
+                  {/* Outside the scroll box, so the action stays in view. */}
+                  {outputNotice("border-t border-border/40 px-3 py-1.5")}
+                </>
+              )}
+            </div>
+          )}
       </div>
 
       {/* Fullscreen Modal */}
@@ -407,9 +575,9 @@ export function ToolCallItem({
                 {filePath}
               </code>
             )}
-            {lang !== "plaintext" && (
+            {languageLabel && (
               <Badge variant="outline" className="text-[9px]">
-                {lang}
+                {languageLabel}
               </Badge>
             )}
             <div className="flex-1" />
@@ -450,33 +618,24 @@ export function ToolCallItem({
             className="min-h-0 flex-1 overflow-y-auto p-4"
             onClick={(e) => e.stopPropagation()}
           >
-            {isEdit && oldContent ? (
-              <pre className="font-mono text-xs leading-relaxed">
-                {oldContent.split("\n").map((line, i) => (
-                  <div
-                    key={`old-${i}`}
-                    className="bg-destructive/5 px-2 text-destructive/70"
-                  >{`- ${line}`}</div>
-                ))}
-                <div className="h-2" />
-                {codeContent.split("\n").map((line, i) => (
-                  <div
-                    key={`new-${i}`}
-                    className="bg-success/5 px-2 text-success/80"
-                  >{`+ ${line}`}</div>
-                ))}
-              </pre>
-            ) : (
-              <>
-                <pre className="font-mono text-xs leading-relaxed whitespace-pre-wrap">
-                  {codeContent}
-                  {streaming && !isDone && (
-                    <span className="ml-0.5 inline-block h-4 w-2 animate-pulse bg-primary" />
-                  )}
-                </pre>
-                {outputNotice("mt-3 text-xs")}
-              </>
-            )}
+            <div className="mx-auto max-w-[1200px] overflow-hidden rounded-lg border border-border/50 bg-muted/20">
+              {showDiff ? (
+                <ToolDiffBody
+                  oldText={oldContent}
+                  newText={codeContent}
+                  language={diffLanguage}
+                  size="full"
+                />
+              ) : (
+                <ToolOutputBody
+                  plan={fullPlan}
+                  command={outputCommand}
+                  streaming={streaming && !isDone}
+                  size="full"
+                />
+              )}
+            </div>
+            {!showDiff && outputNotice("mx-auto mt-3 max-w-[1200px] text-xs")}
           </div>
         </div>
       )}
@@ -541,6 +700,295 @@ function stringifyPreview(value: unknown): string {
   } catch {
     return String(value)
   }
+}
+
+interface StructuredToolDiff {
+  oldText: string
+  newText: string
+  unifiedDiff?: string
+}
+
+function asRecordObj(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null
+}
+
+/**
+ * Extracts structured old/new or unified diff previews across Claude
+ * (`Edit`, `MultiEdit`, `NotebookEdit`), Codex (`fileChange` `changes[]`),
+ * and Antigravity / ACP (`edit_file` `Target`/`Replacement`/`Edits`,
+ * ACP `content: [{ type: "diff", oldText, newText }]`).
+ */
+export function extractStructuredToolDiff(
+  inp: Record<string, unknown> | null,
+  output: unknown
+): StructuredToolDiff | null {
+  if (inp) {
+    if (
+      typeof inp.old_string === "string" ||
+      typeof inp.new_string === "string"
+    ) {
+      return {
+        oldText: typeof inp.old_string === "string" ? inp.old_string : "",
+        newText: typeof inp.new_string === "string" ? inp.new_string : "",
+      }
+    }
+    if (typeof inp.Target === "string" || typeof inp.Replacement === "string") {
+      return {
+        oldText: typeof inp.Target === "string" ? inp.Target : "",
+        newText: typeof inp.Replacement === "string" ? inp.Replacement : "",
+      }
+    }
+    const editList = Array.isArray(inp.edits)
+      ? inp.edits
+      : Array.isArray(inp.Edits)
+        ? inp.Edits
+        : null
+    if (editList && editList.length > 0) {
+      const oldParts: string[] = []
+      const newParts: string[] = []
+      for (const entry of editList) {
+        const rec = asRecordObj(entry)
+        if (!rec) continue
+        const oldVal = rec.old_string ?? rec.Target
+        const newVal = rec.new_string ?? rec.Replacement
+        if (typeof oldVal === "string") oldParts.push(oldVal)
+        if (typeof newVal === "string") newParts.push(newVal)
+      }
+      if (oldParts.length > 0 || newParts.length > 0) {
+        return {
+          oldText: oldParts.join("\n---\n"),
+          newText: newParts.join("\n---\n"),
+        }
+      }
+    }
+    if (typeof inp.patch === "string" && inp.patch.trim()) {
+      return { oldText: "", newText: "", unifiedDiff: inp.patch }
+    }
+    if (typeof inp.diff === "string" && inp.diff.trim()) {
+      return { oldText: "", newText: "", unifiedDiff: inp.diff }
+    }
+  }
+
+  // Codex fileChange `changes[]` (in input or output)
+  const outRec = asRecordObj(output)
+  const changes = Array.isArray(inp?.changes)
+    ? inp.changes
+    : Array.isArray(outRec?.changes)
+      ? outRec.changes
+      : null
+  if (changes && changes.length > 0) {
+    const oldParts: string[] = []
+    const newParts: string[] = []
+    const unifiedParts: string[] = []
+    for (const entry of changes) {
+      const rec = asRecordObj(entry)
+      if (!rec) continue
+      const diffStr =
+        typeof rec.diff === "string"
+          ? rec.diff
+          : typeof rec.patch === "string"
+            ? rec.patch
+            : null
+      if (diffStr && diffStr.trim()) {
+        const pathHeader =
+          typeof rec.path === "string"
+            ? `--- ${rec.path}\n+++ ${rec.path}\n`
+            : ""
+        unifiedParts.push(
+          diffStr.startsWith("---") || diffStr.startsWith("@@")
+            ? diffStr
+            : `${pathHeader}${diffStr}`
+        )
+        continue
+      }
+      const oldVal = rec.oldText ?? rec.old_text ?? rec.old_content ?? rec.old
+      const newVal = rec.newText ?? rec.new_text ?? rec.new_content ?? rec.new
+      if (typeof oldVal === "string" || typeof newVal === "string") {
+        if (typeof oldVal === "string") oldParts.push(oldVal)
+        if (typeof newVal === "string") newParts.push(newVal)
+      }
+    }
+    if (oldParts.length > 0 || newParts.length > 0) {
+      return {
+        oldText: oldParts.join("\n---\n"),
+        newText: newParts.join("\n---\n"),
+      }
+    }
+    if (unifiedParts.length > 0) {
+      return {
+        oldText: "",
+        newText: "",
+        unifiedDiff: unifiedParts.join("\n\n"),
+      }
+    }
+  }
+
+  // ACP `diffs[]` or `content: [{ type: "diff", path, oldText, newText }]`
+  const acpDiffs = Array.isArray(outRec?.diffs) ? outRec.diffs : null
+  if (acpDiffs && acpDiffs.length > 0) {
+    const oldParts: string[] = []
+    const newParts: string[] = []
+    for (const block of acpDiffs) {
+      const rec = asRecordObj(block)
+      if (!rec) continue
+      if (typeof rec.oldText === "string") oldParts.push(rec.oldText)
+      if (typeof rec.newText === "string") newParts.push(rec.newText)
+    }
+    if (oldParts.length > 0 || newParts.length > 0) {
+      return {
+        oldText: oldParts.join("\n---\n"),
+        newText: newParts.join("\n---\n"),
+      }
+    }
+  }
+  const acpContent = Array.isArray(outRec?.content) ? outRec.content : null
+  if (acpContent) {
+    const oldParts: string[] = []
+    const newParts: string[] = []
+    for (const block of acpContent) {
+      const rec = asRecordObj(block)
+      if (!rec || rec.type !== "diff") continue
+      if (typeof rec.oldText === "string") oldParts.push(rec.oldText)
+      if (typeof rec.newText === "string") newParts.push(rec.newText)
+    }
+    if (oldParts.length > 0 || newParts.length > 0) {
+      return {
+        oldText: oldParts.join("\n---\n"),
+        newText: newParts.join("\n---\n"),
+      }
+    }
+  }
+
+  return null
+}
+
+interface ChecklistEntry {
+  label: string
+  status: "completed" | "in_progress" | "pending"
+}
+
+export function extractChecklistItems(
+  inp: Record<string, unknown> | null
+): ChecklistEntry[] {
+  if (!inp) return []
+  const rawList = Array.isArray(inp.todos)
+    ? inp.todos
+    : Array.isArray(inp.steps)
+      ? inp.steps
+      : null
+  if (!rawList || rawList.length === 0) return []
+  const entries: ChecklistEntry[] = []
+  for (const item of rawList) {
+    const rec = asRecordObj(item)
+    if (!rec) continue
+    const label =
+      (typeof rec.content === "string" && rec.content.trim()) ||
+      (typeof rec.title === "string" && rec.title.trim()) ||
+      (typeof rec.step === "string" && rec.step.trim()) ||
+      (typeof rec.text === "string" && rec.text.trim()) ||
+      ""
+    if (!label) continue
+    const rawStatus =
+      typeof rec.status === "string" ? rec.status.toLowerCase() : ""
+    const status: ChecklistEntry["status"] =
+      rawStatus === "completed" || rawStatus === "done"
+        ? "completed"
+        : rawStatus === "in_progress" || rawStatus === "inprogress"
+          ? "in_progress"
+          : "pending"
+    entries.push({ label, status })
+  }
+  return entries
+}
+
+/** The one tool step whose output is open, across the whole transcript. */
+const useOpenToolStep = create<{
+  openId: string | null
+  setOpenId: (id: string | null) => void
+}>((set) => ({
+  openId: null,
+  setOpenId: (openId) => set({ openId }),
+}))
+
+/** The inline view shows about this many characters, cut at a line end. */
+const INLINE_OUTPUT_CHARS = 8000
+
+function clipLines(text: string, limit: number): string {
+  if (text.length <= limit) return text
+  const end = text.lastIndexOf("\n", limit)
+  return text.slice(0, end > 0 ? end : limit)
+}
+
+/**
+ * Language, Copy and full view for an expanded output, in its top corner.
+ * They show while the output is hovered or holds focus, and always where
+ * there is no hover.
+ */
+function ToolOutputActions({
+  language,
+  copyValue,
+  onExpand,
+}: {
+  language: string | null
+  copyValue: string
+  onExpand: () => void
+}) {
+  const [copied, setCopied] = useState(false)
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current)
+    },
+    []
+  )
+  const button =
+    "flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+  return (
+    <div className="absolute top-1.5 right-1.5 z-10 flex items-center gap-0.5 rounded-md border border-border/50 bg-popover/95 p-0.5 opacity-0 transition-opacity duration-150 group-hover/output:opacity-100 focus-within:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100">
+      {language ? (
+        <span className="px-1.5 font-mono text-[10px] text-muted-foreground">
+          {language}
+        </span>
+      ) : null}
+      {copyValue ? (
+        <button
+          type="button"
+          className={button}
+          aria-label={copied ? "Copied" : "Copy output"}
+          title="Copy"
+          onClick={(event) => {
+            event.stopPropagation()
+            void copyText(copyValue).then((ok) => {
+              if (!ok) return
+              setCopied(true)
+              if (timer.current) clearTimeout(timer.current)
+              timer.current = setTimeout(() => setCopied(false), 1500)
+            })
+          }}
+        >
+          {copied ? (
+            <CheckIcon className="size-3 text-success" />
+          ) : (
+            <CopyIcon className="size-3" />
+          )}
+        </button>
+      ) : null}
+      <button
+        type="button"
+        className={button}
+        aria-label="Open the full output"
+        title="Full view"
+        onClick={(event) => {
+          event.stopPropagation()
+          onExpand()
+        }}
+      >
+        <MaximizeIcon className="size-3" />
+      </button>
+    </div>
+  )
 }
 
 export { formatDuration } from "@/lib/format-duration"

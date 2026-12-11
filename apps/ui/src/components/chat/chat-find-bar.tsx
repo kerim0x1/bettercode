@@ -81,6 +81,8 @@ interface ChatFindBarProps {
    * message is still loading; an entry already mounted stays as it is.
    */
   revealEntry: (entryId: string) => void
+  /** Notifies the transcript when the find bar opens or closes so target indexing can be deferred while closed. */
+  onOpenChange?: (open: boolean) => void
 }
 
 /** The backend's answer for the part of the chat that is not loaded. */
@@ -107,6 +109,7 @@ export const ChatFindBar = memo(function ChatFindBar({
   threadId,
   targets,
   revealEntry,
+  onOpenChange,
 }: ChatFindBarProps) {
   const { scrollRef, stopScroll } = useStickToBottomContext()
   const [query, setQuery] = useState("")
@@ -127,6 +130,9 @@ export const ChatFindBar = memo(function ChatFindBar({
     barRef,
     inputRef
   )
+  useEffect(() => {
+    onOpenChange?.(open)
+  }, [onOpenChange, open])
   useEffect(() => {
     if (open) return
     navigationRef.current += 1

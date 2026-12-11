@@ -13,11 +13,20 @@ import { createLogger } from "@/lib/logger"
 import { RemoteAccessGate } from "@/components/remote/remote-access-gate"
 import { prefetchStreamdownCodePlugin } from "@/components/ai-elements/streamdown-plugins"
 import { initDesktopRuntimeConfig } from "@/services/backend/desktop-runtime-config"
+import { useAppearanceStore } from "@/lib/appearance-store"
+import { usePreferencesStore } from "@/lib/preferences-store"
 
 const log = createLogger("window")
 
 // Desktop: backend port and preview settings come from the shell over IPC.
 void initDesktopRuntimeConfig()
+
+// Hydrate localStorage-backed appearance and preference stores synchronously
+// before the first React render so ThemeProvider and AppShell mount with the
+// user's saved theme, layout, and mode on frame 0 instead of rendering defaults
+// and immediately re-rendering in a mount effect.
+useAppearanceStore.getState().load()
+usePreferencesStore.getState().load()
 
 // [SECURITY/OBSERVABILITY] Capture otherwise-silent async failures so they surface in the
 // error log store (and eventually in the copy-diagnostics button) instead of disappearing.

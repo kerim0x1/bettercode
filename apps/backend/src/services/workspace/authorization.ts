@@ -64,14 +64,20 @@ export async function openWorkspaceRoot(
   return { path: canonical }
 }
 
+const revisionStatements = new WeakMap<
+  WorkspaceRegistryState["db"],
+  { get(): unknown }
+>()
+
 function registryRevision(state: WorkspaceRegistryState): number | null {
-  return (
-    state.db
-      .prepare(
-        "SELECT version FROM backend_read_revisions WHERE name = 'workspaces'"
-      )
-      .get() as { version: number }
-  ).version
+  let stmt = revisionStatements.get(state.db)
+  if (!stmt) {
+    stmt = state.db.prepare(
+      "SELECT version FROM backend_read_revisions WHERE name = 'workspaces'"
+    )
+    revisionStatements.set(state.db, stmt)
+  }
+  return (stmt.get() as { version: number }).version
 }
 
 async function loadRegisteredRoots(
@@ -119,9 +125,9 @@ export async function resolveApprovedWorkspaceRoot(
   state: WorkspaceRegistryState,
   requestedRoot: string
 ): Promise<string> {
-  const requested = await fs
-    .realpath(path.resolve(requestedRoot))
-    .catch(() => null)
+  const resolvedRequested = path.resolve(requestedRoot)
+  const resolvedRequestedKey = canonicalWorkspaceKey(resolvedRequested)
+  const requested = await fs.realpath(resolvedRequested).catch(() => null)
   if (!requested)
     throw new HttpError(
       403,
@@ -151,10 +157,14 @@ export async function resolveApprovedWorkspaceRoot(
       for (const candidate of roots.get(canonicalWorkspaceKey(ancestor)) ??
         []) {
         // Cache membership only. A moved root/junction must be checked on every
-        // request, and a concurrent unregister invalidates this result.
-        const canonical = await fs
-          .realpath(path.resolve(candidate))
-          .catch(() => null)
+        // request, and a concurrent unregister invalidates this result. When the
+        // candidate resolves to the exact path just realpath'd for this request,
+        // reuse that fresh realpath instead of issuing an identical syscall.
+        const resolvedCandidate = path.resolve(candidate)
+        const canonical =
+          canonicalWorkspaceKey(resolvedCandidate) === resolvedRequestedKey
+            ? requested
+            : await fs.realpath(resolvedCandidate).catch(() => null)
         if (
           canonical &&
           canonicalWorkspaceKey(canonical) ===
@@ -217,6 +227,13 @@ export async function resolveChatWorkspaceRoot(
     requested
   )
   if (!boundRoot) return canonicalRequested
+
+  if (
+    canonicalWorkspaceKey(path.resolve(requested)) ===
+    canonicalWorkspaceKey(path.resolve(boundRoot))
+  ) {
+    return canonicalRequested
+  }
 
   const canonicalBound = await resolveApprovedWorkspaceRoot(state, boundRoot)
   if (

@@ -57,6 +57,16 @@ export function normalizeProviderDriverKind(driver: string): string {
     return "cursor"
   }
   if (
+    compactKey === "antigravity" ||
+    compactKey === "antigravitycli" ||
+    compactKey === "antigravityacp" ||
+    compactKey === "agy" ||
+    compactKey === "agycli" ||
+    compactKey === "agyacp"
+  ) {
+    return "antigravity"
+  }
+  if (
     compactKey === "betterc0de" ||
     compactKey === "bettercode" ||
     compactKey === "betterc0decli" ||
@@ -124,13 +134,17 @@ export function deriveProviderInstanceEntries(
   })
 }
 
-export function sortProviderInstanceEntries(entries: ReadonlyArray<ProviderInstanceEntry>): ReadonlyArray<ProviderInstanceEntry> {
+export function sortProviderInstanceEntries(
+  entries: ReadonlyArray<ProviderInstanceEntry>
+): ReadonlyArray<ProviderInstanceEntry> {
   const kinds = new Map<string, number>()
   for (const entry of entries) {
     if (!kinds.has(entry.driverKind)) kinds.set(entry.driverKind, kinds.size)
   }
-  return [...entries].sort((a, b) =>
-    kinds.get(a.driverKind)! - kinds.get(b.driverKind)! || Number(b.isDefault) - Number(a.isDefault),
+  return [...entries].sort(
+    (a, b) =>
+      kinds.get(a.driverKind)! - kinds.get(b.driverKind)! ||
+      Number(b.isDefault) - Number(a.isDefault)
   )
 }
 
@@ -190,6 +204,7 @@ function driverKindLabel(driverKind: string): string {
   if (driverKind === "codex") return "Codex"
   if (driverKind === "claude") return "Claude"
   if (driverKind === "cursor") return "Cursor"
+  if (driverKind === "antigravity") return "Antigravity"
   if (driverKind === "betterc0de") return "BetterC0de"
   if (driverKind === "BetterC0de") return "BetterC0de"
   return humanizeInstanceId(driverKind)

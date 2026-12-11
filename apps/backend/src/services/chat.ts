@@ -1,4 +1,3 @@
-import Anthropic from "@anthropic-ai/sdk"
 import {
   DEFAULT_COMMIT_MESSAGE_MODELS,
   DEFAULT_GIT_TEXT_GENERATION_MODEL,
@@ -6,7 +5,6 @@ import {
   modelSelectionSchema,
   type ModelSelection,
 } from "@betterc0de/schema"
-import OpenAI from "openai"
 import { HttpError } from "../errors"
 import { logger } from "../observability/logger"
 import type { Settings } from "../settings/schema"
@@ -346,6 +344,7 @@ export class ChatLlmHelpers {
       (!pool || pool.isReady("anthropic"))
     ) {
       try {
+        const { default: Anthropic } = await import("@anthropic-ai/sdk")
         const signal = AbortSignal.timeout(HELPER_MODEL_TIMEOUT_MS)
         const request = (apiKey: string) =>
           new Anthropic({
@@ -386,6 +385,7 @@ export class ChatLlmHelpers {
       (!pool || pool.isReady("openai"))
     ) {
       try {
+        const { default: OpenAI } = await import("openai")
         const signal = AbortSignal.timeout(HELPER_MODEL_TIMEOUT_MS)
         const request = (apiKey: string) =>
           new OpenAI({

@@ -1,3 +1,5 @@
+import { CHAT_BRIDGE_SYSTEM_HINT } from "../../../services/chat-bridge/contracts"
+
 export const CODEX_PLAN_MODE_DEVELOPER_INSTRUCTIONS = `<collaboration_mode># Plan Mode (Conversational)
 
 You work in 3 phases, and you should chat your way to a great plan before finalizing it. A great plan is detailed intent-wise and implementation-wise so that it can be handed to another engineer or agent to be implemented right away. It must be decision complete, where the implementer does not need to make any decisions.
@@ -126,6 +128,7 @@ export function buildCodexCollaborationMode(input: {
   readonly chatMode?: string | null
   readonly model?: string | null
   readonly effort?: string | null
+  readonly chatBridgeEnabled?: boolean
 }): {
   readonly mode: "plan" | "default"
   readonly settings: {
@@ -135,15 +138,22 @@ export function buildCodexCollaborationMode(input: {
   }
 } {
   const mode = input.chatMode === "plan" ? "plan" : "default"
+  const baseInstructions =
+    mode === "plan"
+      ? CODEX_PLAN_MODE_DEVELOPER_INSTRUCTIONS
+      : CODEX_DEFAULT_MODE_DEVELOPER_INSTRUCTIONS
+  const developerInstructions = input.chatBridgeEnabled
+    ? baseInstructions.replace(
+        /<\/collaboration_mode>$/,
+        `\n\n${CHAT_BRIDGE_SYSTEM_HINT}\n</collaboration_mode>`
+      )
+    : baseInstructions
   return {
     mode,
     settings: {
       ...(input.model ? { model: input.model } : {}),
       reasoning_effort: input.effort ?? "medium",
-      developer_instructions:
-        mode === "plan"
-          ? CODEX_PLAN_MODE_DEVELOPER_INSTRUCTIONS
-          : CODEX_DEFAULT_MODE_DEVELOPER_INSTRUCTIONS,
+      developer_instructions: developerInstructions,
     },
   }
 }

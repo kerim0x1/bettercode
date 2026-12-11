@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from "node:child_process"
+import { spawn } from "node:child_process"
 import fs from "node:fs"
 import { isSensitiveProviderFieldName } from "@betterc0de/schema"
 import {
@@ -6,6 +6,7 @@ import {
   isUnsafeChildEnvironmentKey,
   sanitizedChildEnvironment,
 } from "../../security/childEnvironment"
+import { resolveExecutableOnPath } from "../../security/executablePath"
 import {
   buildWindowsCmdArgs,
   requiresWindowsCmdWrapper,
@@ -80,9 +81,11 @@ interface LatestVersionCacheEntry {
 }
 
 const latestVersionCache = new Map<string, LatestVersionCacheEntry>()
+const latestVersionInFlight = new Map<string, Promise<string | null>>()
 
 export function clearLatestProviderVersionCacheForTests(): void {
   latestVersionCache.clear()
+  latestVersionInFlight.clear()
 }
 
 export const CODEX_MAINTENANCE_DEFINITION: PackageManagedProviderMaintenanceDefinition =
@@ -147,6 +150,15 @@ export function resolveProviderMaintenanceCapabilities(input: {
       GROK_CLI_MAINTENANCE_DEFINITION,
       input
     )
+  }
+  if (driver === "antigravity") {
+    return makeProviderMaintenanceCapabilities({
+      provider: "antigravity",
+      packageName: null,
+      updateExecutable: "agy",
+      updateArgs: ["update"],
+      updateLockKey: "antigravity-cli",
+    })
   }
   if (driver === "betterc0de") {
     return makeManualOnlyProviderMaintenanceCapabilities({
@@ -282,17 +294,29 @@ export function createProviderVersionAdvisory(input: {
 export async function resolveLatestProviderVersion(
   capabilities: ProviderMaintenanceCapabilities
 ): Promise<string | null> {
-  if (!capabilities.packageName) return null
-  const cached = latestVersionCache.get(capabilities.packageName)
+  const packageName = capabilities.packageName
+  if (!packageName) return null
+  const cached = latestVersionCache.get(packageName)
   const now = Date.now()
   if (cached && cached.expiresAt > now) return cached.version
+  const inFlight = latestVersionInFlight.get(packageName)
+  if (inFlight) return inFlight
 
-  const version = await fetchNpmLatestVersion(capabilities.packageName)
-  latestVersionCache.set(capabilities.packageName, {
-    expiresAt: now + LATEST_VERSION_CACHE_TTL_MS,
-    version,
-  })
-  return version
+  const promise = fetchNpmLatestVersion(packageName)
+    .then((version) => {
+      latestVersionCache.set(packageName, {
+        expiresAt: Date.now() + LATEST_VERSION_CACHE_TTL_MS,
+        version,
+      })
+      return version
+    })
+    .finally(() => {
+      if (latestVersionInFlight.get(packageName) === promise) {
+        latestVersionInFlight.delete(packageName)
+      }
+    })
+  latestVersionInFlight.set(packageName, promise)
+  return promise
 }
 
 export async function runProviderMaintenanceCommand(
@@ -555,30 +579,21 @@ function resolveCommandPath(
   if (hasPathSeparator(binaryPath)) {
     return fs.existsSync(binaryPath) ? realpathOrSelf(binaryPath) : binaryPath
   }
-  const isWin = (options.platform ?? process.platform) === "win32"
-  // Key on everything that can change the lookup result: name, platform
-  // override (tests), and the PATH the child would search.
-  const envPath = options.env
-    ? (options.env.PATH ?? options.env.Path ?? "")
-    : ""
-  const cacheKey = `${binaryPath}\0${options.platform ?? ""}\0${envPath}`
+  const platform = options.platform ?? process.platform
+  const env = options.env ?? process.env
+  const envPath = env.PATH ?? env.Path ?? ""
+  const envPathExt = env.PATHEXT ?? env.PathExt
+  const cacheKey = `${binaryPath}\0${platform}\0${envPath}\0${envPathExt ?? ""}`
   const hit = commandPathCache.get(cacheKey)
   if (hit && Date.now() - hit.ts < COMMAND_PATH_CACHE_TTL_MS) {
     return hit.resolved
   }
-  const command = isWin ? "where" : "which"
-  const result = spawnSync(command, [binaryPath], {
-    encoding: "utf8",
-    env: options.env ?? process.env,
-    timeout: 2_000,
+  const resolved = resolveExecutableOnPath(binaryPath, {
+    allowScripts: true,
+    pathValue: envPath,
+    pathExt: envPathExt,
+    platform,
   })
-  const resolved =
-    result.status !== 0
-      ? null
-      : (result.stdout
-          .split(/\r?\n/)
-          .map((line) => line.trim())
-          .find(Boolean) ?? null)
   const canonical = resolved ? realpathOrSelf(resolved) : null
   commandPathCache.set(cacheKey, { ts: Date.now(), resolved: canonical })
   return canonical
@@ -666,6 +681,16 @@ function normalizeDriver(driver: string): string {
     normalized === "grokbuild"
   ) {
     return "grok-cli"
+  }
+  if (
+    normalized === "antigravity" ||
+    normalized === "antigravitycli" ||
+    normalized === "antigravityacp" ||
+    normalized === "agy" ||
+    normalized === "agycli" ||
+    normalized === "agyacp"
+  ) {
+    return "antigravity"
   }
   if (
     normalized === "bettercode" ||

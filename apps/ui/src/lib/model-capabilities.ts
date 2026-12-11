@@ -300,6 +300,24 @@ export function supportsModelFastMode(
   return supportsModelBooleanOption(provider, modelId, "fastMode")
 }
 
+/**
+ * Codex models that report OpenAI's Ultrafast tier, with Codex's own
+ * description of it when the catalog has one.
+ */
+export function modelUltrafastOption(
+  provider: ProviderCapabilitySource | null | undefined,
+  modelId: string | null | undefined
+): { description?: string } | null {
+  const descriptor = getProviderModel(
+    provider,
+    modelId
+  )?.capabilities?.optionDescriptors?.find(
+    (option) => option.type === "boolean" && option.id === "ultrafastMode"
+  )
+  if (!descriptor) return null
+  return descriptor.description ? { description: descriptor.description } : {}
+}
+
 function getProviderKey(
   provider: ProviderCapabilitySource | null | undefined
 ): string {

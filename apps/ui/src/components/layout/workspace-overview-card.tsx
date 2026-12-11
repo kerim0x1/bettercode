@@ -15,7 +15,7 @@
  * workspace surfaces.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useMemo } from "react"
 import {
   ArrowUpRightIcon,
   ChevronDownIcon,
@@ -33,8 +33,7 @@ import {
 import { cn } from "@/lib/utils"
 import { useChatStore } from "@/lib/chat-store"
 import { attachmentDataOmitted } from "@/lib/chat/message-payloads"
-import { gitDiff, gitStatus, isGitRepo } from "@/services/backend/gitApi"
-import { useVisibilityInterval } from "@/hooks/use-visibility-interval"
+import { useWorkspaceGit } from "@/lib/workspace-git-store"
 import type { WorkspaceTab } from "@/lib/preferences-store"
 
 interface RepoGlance {
@@ -42,21 +41,6 @@ interface RepoGlance {
   upstream: string | null
   additions: number
   deletions: number
-}
-
-/** Sum +/− lines of a unified diff (ignoring the +++/--- file headers). */
-function countDiffTotals(text: string): {
-  additions: number
-  deletions: number
-} {
-  let additions = 0
-  let deletions = 0
-  for (const line of text.split("\n")) {
-    if (line.startsWith("+++") || line.startsWith("---")) continue
-    if (line.startsWith("+")) additions += 1
-    else if (line.startsWith("-")) deletions += 1
-  }
-  return { additions, deletions }
 }
 
 function SectionHeader({
@@ -136,44 +120,28 @@ export function WorkspaceOverviewCard({
   projectPath,
   threadId,
   isWorktree,
+  active = true,
   setWorkspaceTab,
 }: {
   projectPath: string
   threadId: string | null
   isWorktree: boolean
+  active?: boolean
   setWorkspaceTab: (tab: WorkspaceTab) => void
 }) {
-  const [repo, setRepo] = useState<RepoGlance | null>(null)
-
-  const load = useCallback(async () => {
-    try {
-      if (!(await isGitRepo(projectPath))) {
-        setRepo(null)
-        return
-      }
-      const [status, diff] = await Promise.all([
-        gitStatus(projectPath) as Promise<{
-          branch?: string | null
-          upstream?: string | null
-        }>,
-        gitDiff(projectPath) as Promise<{ diffText?: string }>,
-      ])
-      const totals = countDiffTotals(diff?.diffText ?? "")
-      setRepo({
-        branch: status?.branch ?? null,
-        upstream: status?.upstream ?? null,
-        additions: totals.additions,
-        deletions: totals.deletions,
-      })
-    } catch {
-      setRepo(null)
+  const { isRepo, status, diffStats } = useWorkspaceGit(projectPath, {
+    enabled: active,
+    includeDiffStats: true,
+  })
+  const repo: RepoGlance | null = useMemo(() => {
+    if (isRepo !== true || !status) return null
+    return {
+      branch: status.branch ?? null,
+      upstream: status.upstream ?? null,
+      additions: diffStats?.additions ?? 0,
+      deletions: diffStats?.deletions ?? 0,
     }
-  }, [projectPath])
-
-  useEffect(() => {
-    void load()
-  }, [load])
-  useVisibilityInterval(() => void load(), 8000, { runOnVisible: true })
+  }, [isRepo, status, diffStats])
 
   // "Sources" — everything the thread has touched or been given: message
   // attachments (images/files/links) plus files the assistant edited

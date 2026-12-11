@@ -8,6 +8,12 @@ import {
   buildWindowsCmdArgs,
   resolveComSpec,
 } from "../../../security/windowsCommandLine"
+import { resolveExecutableOnPath } from "../../../security/executablePath"
+import {
+  isClaudeSdkScriptPath,
+  readWindowsShimTarget,
+} from "../claude/claudeLaunch"
+import fs from "node:fs"
 import { trackChildProcessTree } from "../../../services/child-process-registry"
 import { logger } from "../../../observability/logger"
 import {
@@ -162,14 +168,30 @@ export class CodexRpcClient extends EventEmitter {
     if (this.child) return
     const { binaryPath, cwd, env, args } = this.options
     const isWindows = process.platform === "win32"
-    const directExe =
-      isWindows && path.isAbsolute(binaryPath) && /\.exe$/i.test(binaryPath)
-    const viaCmd = isWindows && !directExe
     const allArgs = ["app-server", ...(args ?? [])]
-    const spawnCommand = viaCmd ? resolveComSpec() : binaryPath
-    const spawnArgs = viaCmd
-      ? buildWindowsCmdArgs(binaryPath, allArgs)
-      : allArgs
+    let spawnCommand = binaryPath
+    let spawnArgs: string[] = allArgs
+    let viaCmd = false
+    if (isWindows) {
+      const directExe =
+        path.isAbsolute(binaryPath) && /\.exe$/i.test(binaryPath)
+      if (!directExe) {
+        // Unwrap npm/pnpm `.cmd` shims (`codex.cmd`) directly to `node.exe` +
+        // script or target `.exe`, eliminating the `cmd.exe /d /s /c` hop
+        // (~100-250ms per spawn) and leaving a cleaner child tree to terminate.
+        const unwrapped = /\.(?:cmd|bat)$/i.test(binaryPath)
+          ? await unwrapWindowsCmdShim(binaryPath)
+          : null
+        if (unwrapped) {
+          spawnCommand = unwrapped.command
+          spawnArgs = [...unwrapped.prefixArgs, ...allArgs]
+        } else {
+          viaCmd = true
+          spawnCommand = resolveComSpec()
+          spawnArgs = buildWindowsCmdArgs(binaryPath, allArgs)
+        }
+      }
+    }
     const child = spawn(spawnCommand, spawnArgs, {
       cwd,
       env: sanitizedChildEnvironment(env),
@@ -589,4 +611,51 @@ export class CodexRpcClient extends EventEmitter {
 function truncateForMessage(value: string, maxLength: number): string {
   if (value.length <= maxLength) return value
   return `${value.slice(0, maxLength - 3)}...`
+}
+
+const windowsShimCache = new Map<
+  string,
+  {
+    readonly expiresAt: number
+    readonly value: {
+      readonly command: string
+      readonly prefixArgs: ReadonlyArray<string>
+    } | null
+  }
+>()
+
+async function unwrapWindowsCmdShim(shimPath: string): Promise<{
+  readonly command: string
+  readonly prefixArgs: ReadonlyArray<string>
+} | null> {
+  const key = shimPath.toLowerCase()
+  const cached = windowsShimCache.get(key)
+  if (cached && Date.now() < cached.expiresAt) return cached.value
+
+  const target = await readWindowsShimTarget(shimPath)
+  let resolved: {
+    readonly command: string
+    readonly prefixArgs: ReadonlyArray<string>
+  } | null = null
+  if (target) {
+    if (!isClaudeSdkScriptPath(target)) {
+      if (/\.exe$/i.test(target)) {
+        resolved = { command: target, prefixArgs: [] }
+      }
+    } else {
+      const bundledNode = path.join(path.dirname(shimPath), "node.exe")
+      const nodeExe = fs.existsSync(bundledNode)
+        ? bundledNode
+        : resolveExecutableOnPath("node", { platform: "win32" })
+      if (nodeExe && /\.exe$/i.test(nodeExe)) {
+        resolved = { command: nodeExe, prefixArgs: [target] }
+      }
+    }
+  }
+  if (windowsShimCache.size >= 16) windowsShimCache.clear()
+  windowsShimCache.set(key, {
+    expiresAt: Date.now() + 15_000,
+    value: resolved,
+  })
+  return resolved
 }

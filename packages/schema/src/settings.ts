@@ -110,6 +110,12 @@ export const providerSettingsSchema = z.object({
     custom_models: [],
     hidden_models: [],
   }),
+  // Google Antigravity CLI (`agy acp`).
+  antigravity: providerConfigSchema.default({
+    enabled: true,
+    custom_models: [],
+    hidden_models: [],
+  }),
   openrouter: providerConfigSchema.default({
     enabled: true,
     custom_models: [],
@@ -321,7 +327,17 @@ const settingsObjectSchema = z
     deepgram_api_key: optionalSettingsString,
     voice_mic_device_id: optionalSettingsString,
     voice_language: optionalSettingsString,
+    // Speech to text: "local" runs a downloaded Whisper model on this
+    // device, "deepgram" streams the audio to Deepgram. Missing means local,
+    // unless a Deepgram key was set up before the local engine existed.
+    voice_engine: z.preprocess(
+      (value) => (value === null ? undefined : value),
+      z.enum(["local", "deepgram"]).optional()
+    ),
+    /** Hugging Face repository of the local speech model, e.g. `onnx-community/whisper-small`. */
+    voice_local_model: optionalSettingsString,
     jev_search_enabled: z.boolean().default(false),
+    cross_chat_enabled: z.boolean().default(true),
     orchestrator_enabled: z.boolean().default(false),
     orchestrator_team: orchestratorTeamSchema.nullable().default(null),
     jev_api_key: z.preprocess(

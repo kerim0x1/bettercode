@@ -1,20 +1,46 @@
-import type { CSSProperties } from "react"
+import { lazy, Suspense, type CSSProperties } from "react"
 import { FolderOpenIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { useChatStore, type ChatThread } from "@/lib/chat-store"
+import { useChatStore, type ThreadMeta } from "@/lib/chat-store"
 import { useThreadMessageCount } from "@/lib/chat/thread-derived"
 import { useConsoleLogStore } from "@/lib/console-log-store"
 import { resolveThreadRuntimePath } from "@/lib/thread-context"
 import { clampEditorChatPanelWidth } from "@/lib/editor-layout"
 import type { MainAreaProps } from "@/hooks/use-app-shell-bundles"
 import { Button } from "@/components/ui/button"
-import { EditorModeSplitView } from "@/components/layout/editor-mode-split-view"
-import { ChatWorkbenchPanel } from "@/components/layout/chat-workbench-panel"
-import { MultiAgentSwarmView } from "@/components/layout/multi-agent-swarm-view"
-import { ConsolePanel } from "@/components/layout/console-panel"
 import { ChatColumn } from "@/components/layout/chat-column"
 import { PaneGrid } from "@/components/layout/panes/pane-grid"
-import { DesignModeSurface } from "@/components/layout/design-mode-surface"
+
+const EditorModeSplitView = lazy(() =>
+  import("@/components/layout/editor-mode-split-view").then((module) => ({
+    default: module.EditorModeSplitView,
+  }))
+)
+const ChatWorkbenchPanel = lazy(() =>
+  import("@/components/layout/chat-workbench-panel").then((module) => ({
+    default: module.ChatWorkbenchPanel,
+  }))
+)
+const MultiAgentSwarmView = lazy(() =>
+  import("@/components/layout/multi-agent-swarm-view").then((module) => ({
+    default: module.MultiAgentSwarmView,
+  }))
+)
+const ConsolePanel = lazy(() =>
+  import("@/components/layout/console-panel").then((module) => ({
+    default: module.ConsolePanel,
+  }))
+)
+const AgentTerminal = lazy(() =>
+  import("@/components/layout/agent-terminal-diff").then((module) => ({
+    default: module.AgentTerminal,
+  }))
+)
+const DesignModeSurface = lazy(() =>
+  import("@/components/layout/design-mode-surface").then((module) => ({
+    default: module.DesignModeSurface,
+  }))
+)
 
 /**
  * The `<main>` content area: editor split-view in editor mode, then the
@@ -161,37 +187,39 @@ export function MainArea(props: MainAreaProps) {
     className?: string
     style?: CSSProperties
   }) => (
-    <ChatWorkbenchPanel
-      className={frame.className}
-      style={frame.style}
-      mode={appMode === "design" ? "design" : "editor"}
-      minimalChat={minimalChat}
-      activeThread={activeThread}
-      setConfirmAction={setConfirmAction}
-      tabs={{
-        composerTabs,
-        activeComposerTab,
-        setActiveComposerTab,
-        closeComposerTab,
-        splitTabIds,
-        splitMode,
-        maxSplit,
-        enterSplitMode,
-        exitSplitMode,
-        addTabToSplit,
-        removeTabFromSplit,
-        reorderTab,
-        addComposerTab,
-        addSplitColumn,
-        maxComposerTabs,
-      }}
-      activeTabIds={activeTabIds}
-      splitMode={Boolean(splitMode)}
-      insertIntoSplit={insertIntoSplit}
-      renderColumn={renderColumn}
-    >
-      {consolePanel}
-    </ChatWorkbenchPanel>
+    <Suspense fallback={null}>
+      <ChatWorkbenchPanel
+        className={frame.className}
+        style={frame.style}
+        mode={appMode === "design" ? "design" : "editor"}
+        minimalChat={minimalChat}
+        activeThread={activeThread}
+        setConfirmAction={setConfirmAction}
+        tabs={{
+          composerTabs,
+          activeComposerTab,
+          setActiveComposerTab,
+          closeComposerTab,
+          splitTabIds,
+          splitMode,
+          maxSplit,
+          enterSplitMode,
+          exitSplitMode,
+          addTabToSplit,
+          removeTabFromSplit,
+          reorderTab,
+          addComposerTab,
+          addSplitColumn,
+          maxComposerTabs,
+        }}
+        activeTabIds={activeTabIds}
+        splitMode={Boolean(splitMode)}
+        insertIntoSplit={insertIntoSplit}
+        renderColumn={renderColumn}
+      >
+        {consolePanel}
+      </ChatWorkbenchPanel>
+    </Suspense>
   )
 
   // Shared prop set for every pane's ChatColumn — passed as one object through
@@ -231,11 +259,13 @@ export function MainArea(props: MainAreaProps) {
   if (isDesignMode) {
     return (
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
-        <DesignModeSurface
-          providers={providers}
-          activeThreadId={activeThreadId}
-          renderChatPanel={renderChatWorkbenchPanel}
-        />
+        <Suspense fallback={null}>
+          <DesignModeSurface
+            providers={providers}
+            activeThreadId={activeThreadId}
+            renderChatPanel={renderChatWorkbenchPanel}
+          />
+        </Suspense>
         {appModals}
       </main>
     )
@@ -268,22 +298,24 @@ export function MainArea(props: MainAreaProps) {
       )}
     >
       {isEditorMode && (
-        <EditorModeSplitView
-          projectPath={editorProjectPath ?? ""}
-          handleInlineEdit={handleInlineEdit}
-          providers={providers}
-          selectedModel={selectedModel}
-          selectedProviderId={selectedProviderId}
-          thinkingMode={thinkingMode}
-          setSelectedModel={setSelectedModel}
-          setSelectedProviderId={setSelectedProviderId}
-          setContextWindow={setContextWindow}
-          setThinkingMode={setThinkingMode}
-          diffOpen={diffOpen}
-          setDiffOpen={setDiffOpen}
-          chatPanelWidth={editorChatPanelWidth}
-          setChatPanelWidth={setChatPanelWidth}
-        />
+        <Suspense fallback={null}>
+          <EditorModeSplitView
+            projectPath={editorProjectPath ?? ""}
+            handleInlineEdit={handleInlineEdit}
+            providers={providers}
+            selectedModel={selectedModel}
+            selectedProviderId={selectedProviderId}
+            thinkingMode={thinkingMode}
+            setSelectedModel={setSelectedModel}
+            setSelectedProviderId={setSelectedProviderId}
+            setContextWindow={setContextWindow}
+            setThinkingMode={setThinkingMode}
+            diffOpen={diffOpen}
+            setDiffOpen={setDiffOpen}
+            chatPanelWidth={editorChatPanelWidth}
+            setChatPanelWidth={setChatPanelWidth}
+          />
+        </Suspense>
       )}
 
       {/* ═══════ CHAT UI ═══════ */}
@@ -298,7 +330,9 @@ export function MainArea(props: MainAreaProps) {
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {/* Chat area — swarm grid or agent pane grid */}
           {swarmActive ? (
-            <MultiAgentSwarmView providers={providers} />
+            <Suspense fallback={null}>
+              <MultiAgentSwarmView providers={providers} />
+            </Suspense>
           ) : (
             <PaneGrid
               layout={paneLayout}
@@ -311,6 +345,20 @@ export function MainArea(props: MainAreaProps) {
               moveTabToPane={moveTabToPane}
               openThreadOnPane={openThreadOnPane}
             />
+          )}
+
+          {/* The panes' columns leave their inline panels off, so the
+              terminal sits once under the whole grid, in the active
+              thread's folder. */}
+          {appMode === "agent" && !swarmActive && (
+            <Suspense fallback={null}>
+              <AgentTerminal
+                threadId={activeThreadId}
+                projectPath={resolveThreadRuntimePath(activeThread)}
+                open={terminalOpen}
+                onClose={() => setTerminalOpen(false)}
+              />
+            </Suspense>
           )}
 
           {consolePanel}
@@ -338,7 +386,7 @@ function ConsolePanelSlot({
   consolePanelHeight: number
   setConsolePanelHeight: (height: number) => void
   setConsolePanelOpen: (open: boolean) => void
-  activeThread: ChatThread | null
+  activeThread: ThreadMeta | null
   selectedModel: string
 }) {
   const consoleLogs = useConsoleLogStore((s) => s.logs)
@@ -347,19 +395,21 @@ function ConsolePanelSlot({
   const setConsoleTab = useConsoleLogStore((s) => s.setTab)
   const messageCount = useThreadMessageCount(activeThread?.id ?? null)
   return (
-    <ConsolePanel
-      consolePanelHeight={consolePanelHeight}
-      setConsolePanelHeight={setConsolePanelHeight}
-      consolePanelOpen
-      setConsolePanelOpen={setConsolePanelOpen}
-      consoleTab={consoleTab}
-      setConsoleTab={setConsoleTab}
-      consoleLogs={consoleLogs}
-      setConsoleLogs={setConsoleLogs}
-      activeThread={activeThread}
-      selectedModel={selectedModel}
-      messageCount={messageCount}
-    />
+    <Suspense fallback={null}>
+      <ConsolePanel
+        consolePanelHeight={consolePanelHeight}
+        setConsolePanelHeight={setConsolePanelHeight}
+        consolePanelOpen
+        setConsolePanelOpen={setConsolePanelOpen}
+        consoleTab={consoleTab}
+        setConsoleTab={setConsoleTab}
+        consoleLogs={consoleLogs}
+        setConsoleLogs={setConsoleLogs}
+        activeThread={activeThread}
+        selectedModel={selectedModel}
+        messageCount={messageCount}
+      />
+    </Suspense>
   )
 }
 

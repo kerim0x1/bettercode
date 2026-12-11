@@ -1,7 +1,5 @@
 import { useRef, type KeyboardEvent, type MouseEvent } from "react"
-import { CodeIcon } from "lucide-react"
-import { HugeiconsIcon } from "@hugeicons/react"
-import { AiMagicIcon, ArtboardIcon } from "@hugeicons/core-free-icons"
+import { BotIcon, CodeXmlIcon, FrameIcon } from "lucide-react"
 import {
   Tooltip,
   TooltipContent,
@@ -11,8 +9,15 @@ import { cn } from "@/lib/utils"
 
 type AppMode = "agent" | "editor" | "design"
 
-/** Each mode's colour, worn by its icon while it is the active one. */
-const MODES: ReadonlyArray<{ id: AppMode; label: string; tint: string }> = [
+/**
+ * Each mode's colour, worn by its icon in the sidebar footer switch while it
+ * is the active one. The title bar's mode picker stays in theme colours.
+ */
+export const APP_MODES: ReadonlyArray<{
+  id: AppMode
+  label: string
+  tint: string
+}> = [
   { id: "agent", label: "Agent", tint: "text-violet-600 dark:text-violet-400" },
   { id: "editor", label: "Editor", tint: "text-sky-600 dark:text-sky-400" },
   { id: "design", label: "Canvas", tint: "text-rose-600 dark:text-rose-400" },
@@ -51,9 +56,9 @@ export function SidebarModeSwitch({
           : 0
     if (step === 0) return
     event.preventDefault()
-    const next = (index + step + MODES.length) % MODES.length
+    const next = (index + step + APP_MODES.length) % APP_MODES.length
     buttons.current[next]?.focus()
-    onSelect(MODES[next]!.id)
+    onSelect(APP_MODES[next]!.id)
   }
 
   return (
@@ -65,7 +70,7 @@ export function SidebarModeSwitch({
         className
       )}
     >
-      {MODES.map((entry, index) => {
+      {APP_MODES.map((entry, index) => {
         const active = entry.id === mode
         return (
           <Tooltip key={entry.id}>
@@ -129,14 +134,25 @@ export function SidebarModeSwitch({
   )
 }
 
-/** Agent is the AI sparkle, Editor the code brackets, Canvas the artboard. */
-function ModeIcon({ mode }: { mode: AppMode }) {
-  if (mode === "editor") return <CodeIcon className="size-3.5 shrink-0" />
+const MODE_ICONS = {
+  agent: BotIcon,
+  editor: CodeXmlIcon,
+  design: FrameIcon,
+} as const
+
+/**
+ * Lucide line icons at the title bar menus' size and stroke: the bot for
+ * Agent, `</>` for Editor, the frame tool for Canvas.
+ */
+export function ModeIcon({
+  mode,
+  className,
+}: {
+  mode: AppMode
+  className?: string
+}) {
+  const Icon = MODE_ICONS[mode]
   return (
-    <HugeiconsIcon
-      icon={mode === "design" ? ArtboardIcon : AiMagicIcon}
-      strokeWidth={2}
-      className="size-3.5 shrink-0"
-    />
+    <Icon aria-hidden="true" className={cn("size-3.5 shrink-0", className)} />
   )
 }

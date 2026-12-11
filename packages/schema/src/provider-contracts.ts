@@ -249,8 +249,8 @@ export interface CliStatus {
 
 /**
  * `GET /cli/status`. `cli` is keyed by provider id (`claude`, `codex`,
- * `grok-cli`, `cursor`); `claude` and `codex` are also at the top level for
- * older readers.
+ * `grok-cli`, `cursor`, `antigravity`); `claude` and `codex` are also at the
+ * top level for older readers.
  */
 export interface CliStatusResponse {
   claude: CliStatus

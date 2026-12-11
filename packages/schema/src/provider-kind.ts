@@ -17,6 +17,7 @@ export type CanonicalProviderKindAlias =
   | "anthropic_cli"
   | "cursor"
   | "grok_cli"
+  | "antigravity"
   | "betterc0de"
   | "openai"
   | "anthropic"
@@ -63,6 +64,13 @@ export function canonicalProviderKindAlias(
     case "grokacp":
     case "grokbuild":
       return "grok_cli"
+    case "antigravity":
+    case "antigravitycli":
+    case "antigravityacp":
+    case "agy":
+    case "agycli":
+    case "agyacp":
+      return "antigravity"
     case "betterc0de":
     case "bettercode":
     case "betterc0decli":

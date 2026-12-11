@@ -59,6 +59,64 @@ import {
   type EditorRevealFileEventDetail,
 } from "@/lib/editor-reveal-event"
 import { resolveFileTreeRevealTarget } from "@/lib/file-tree-reveal"
+import {
+  isPathInWorkspace,
+  normalizeWorkspaceGitKey,
+} from "@/lib/workspace-git-store"
+
+interface CachedProjectTreeState {
+  loader: ProjectFileTreeLoader
+  expandedPaths: Set<string>
+  lastLoadedAt: number
+  lastUsedAt: number
+}
+
+const MAX_CACHED_PROJECT_TREES = 8
+const TREE_REVALIDATE_MS = 2_000
+const FILE_CHANGE_REFRESH_DEBOUNCE_MS = 300
+
+const projectTreeCache = new Map<string, CachedProjectTreeState>()
+
+function getOrCreateCachedTree(projectPath: string): CachedProjectTreeState {
+  // Keep SSR/static-render isolated and side-effect free.
+  if (typeof window === "undefined" || !projectPath) {
+    return {
+      loader: new ProjectFileTreeLoader(projectPath),
+      expandedPaths: new Set<string>(),
+      lastLoadedAt: 0,
+      lastUsedAt: Date.now(),
+    }
+  }
+  const key = normalizeWorkspaceGitKey(projectPath) ?? projectPath
+  const existing = projectTreeCache.get(key)
+  if (existing) {
+    existing.lastUsedAt = Date.now()
+    return existing
+  }
+  const created: CachedProjectTreeState = {
+    loader: new ProjectFileTreeLoader(projectPath),
+    expandedPaths: new Set<string>(),
+    lastLoadedAt: 0,
+    lastUsedAt: Date.now(),
+  }
+  projectTreeCache.set(key, created)
+  if (projectTreeCache.size > MAX_CACHED_PROJECT_TREES) {
+    let oldestKey: string | null = null
+    let oldestTime = Infinity
+    for (const [candidateKey, entry] of projectTreeCache.entries()) {
+      if (candidateKey === key) continue
+      if (entry.lastUsedAt < oldestTime) {
+        oldestTime = entry.lastUsedAt
+        oldestKey = candidateKey
+      }
+    }
+    if (oldestKey) {
+      projectTreeCache.get(oldestKey)?.loader.cancel()
+      projectTreeCache.delete(oldestKey)
+    }
+  }
+  return created
+}
 
 function toProjectTreePath(
   projectPath: string,
@@ -140,10 +198,11 @@ export function ProjectFileTree({
   onFileSelect?: (path: string, options?: FileTreeOpenOptions) => void
 }) {
   const confirm = useConfirm()
-  const loader = useMemo(
-    () => new ProjectFileTreeLoader(projectPath),
+  const cachedTree = useMemo(
+    () => getOrCreateCachedTree(projectPath),
     [projectPath]
   )
+  const loader = cachedTree.loader
   const {
     entries,
     totalCount,
@@ -157,7 +216,9 @@ export function ProjectFileTree({
     loader.getSnapshot,
     loader.getSnapshot
   )
-  const expandedPathsRef = useRef<Set<string>>(new Set())
+  const expandedPathsRef = useRef<Set<string>>(
+    new Set(cachedTree.expandedPaths)
+  )
   const [internalOpen, setInternalOpen] = useState(() => {
     try {
       const saved = openStorageKey ? localStorage.getItem(openStorageKey) : null
@@ -204,7 +265,10 @@ export function ProjectFileTree({
     type: "file" | "folder"
   } | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
-  const [expandedPaths, setExpandedPaths] = useState<Set<string>>(new Set())
+  const [expandedPaths, setExpandedPaths] = useState<Set<string>>(
+    () => new Set(cachedTree.expandedPaths)
+  )
+  const expandedOwnerRef = useRef(projectPath)
   expandedPathsRef.current = expandedPaths
   const [revealedPath, setRevealedPath] = useState<string | null>(null)
   const moveInProgress = useRef(false)
@@ -502,21 +566,46 @@ export function ProjectFileTree({
     [confirm, projectPath, refreshTree, resolveTreeEntryPath]
   )
 
-  // Initial load
+  // Initial load — reuse cached tree & expanded folders at 0ms when returning
+  // to a recently opened project or right-panel tab, and silently revalidate
+  // in the background if stale.
   useEffect(() => {
-    const cleared = new Set<string>()
-    expandedPathsRef.current = cleared
-    setExpandedPaths(cleared)
-    if (projectPath) void loader.load("")
-    return loader.cancel
-  }, [projectPath, loader])
+    const restored = new Set(cachedTree.expandedPaths)
+    expandedOwnerRef.current = projectPath
+    expandedPathsRef.current = restored
+    setExpandedPaths(restored)
+    if (projectPath) {
+      const now = Date.now()
+      const alreadyLoaded = loader.getSnapshot().loaded
+      if (!alreadyLoaded) {
+        cachedTree.lastLoadedAt = now
+        void loader.load("")
+      } else if (now - cachedTree.lastLoadedAt >= TREE_REVALIDATE_MS) {
+        cachedTree.lastLoadedAt = now
+        void loader.refresh(
+          new Set(
+            [...restored].filter((directory) => directory !== projectPath)
+          )
+        )
+      }
+    }
+    return () => {
+      if (expandedOwnerRef.current === projectPath) {
+        cachedTree.expandedPaths = new Set(expandedPathsRef.current)
+      }
+      cachedTree.lastUsedAt = Date.now()
+      loader.cancel()
+    }
+  }, [projectPath, loader, cachedTree])
 
   useEffect(() => {
+    if (expandedOwnerRef.current !== projectPath) return
+    cachedTree.expandedPaths = new Set(expandedPaths)
     if (expandedPathsRef.current !== expandedPaths) return
     for (const directory of expandedPaths) {
       if (directory && directory !== projectPath) void loader.load(directory)
     }
-  }, [expandedPaths, loader, projectPath])
+  }, [expandedPaths, loader, projectPath, cachedTree])
 
   // Keep the active editor's parent folders expanded so the selection is
   // visible whenever the Explorer is open or gets mounted later.
@@ -542,25 +631,71 @@ export function ProjectFileTree({
     return () => clearTimeout(timer)
   }, [isStreaming, refreshTree])
 
-  // Instant refresh when AI writes files (tool_result hook).
+  // Debounced, path-boundary-safe refresh when AI writes files (tool_result hook).
+  // When only specific parent directories changed, refresh just those directories
+  // instead of re-listing every expanded folder in the workspace.
   useEffect(() => {
-    const projectRoot = projectPath.replace(/\\/g, "/").toLowerCase()
+    const workspaceKey = normalizeWorkspaceGitKey(projectPath)
+    if (!workspaceKey) return
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null
+    const dirtyDirs = new Set<string>()
+    let fullRefreshNeeded = false
+
     const onFileChanged = (event: Event) => {
-      const detail = (event as CustomEvent<{ path?: string }>).detail
-      const changed = (detail?.path || "").replace(/\\/g, "/").toLowerCase()
-      if (!changed || !changed.startsWith(projectRoot)) return
-      refreshTree()
+      const detail = (
+        event as CustomEvent<{
+          path?: string
+          projectPath?: string
+          relativePath?: string
+          source?: string
+        }>
+      ).detail
+      // Staging/unstaging inside DiffPanel does not create or delete files.
+      if (detail?.source === "diff-review") return
+      const candidatePath = detail?.path || detail?.projectPath || ""
+      if (!candidatePath || !isPathInWorkspace(workspaceKey, candidatePath)) {
+        return
+      }
+      const relative = detail?.path
+        ? workspaceRelativeEditorPath(projectPath, detail.path)
+        : null
+      if (relative) {
+        const slash = relative.lastIndexOf("/")
+        dirtyDirs.add(slash >= 0 ? relative.slice(0, slash) : "")
+      } else {
+        fullRefreshNeeded = true
+      }
+      if (debounceTimer !== null) clearTimeout(debounceTimer)
+      debounceTimer = setTimeout(() => {
+        debounceTimer = null
+        cachedTree.lastLoadedAt = Date.now()
+        if (fullRefreshNeeded || dirtyDirs.size === 0 || dirtyDirs.size > 4) {
+          fullRefreshNeeded = false
+          dirtyDirs.clear()
+          void refreshTree()
+          return
+        }
+        const targets = [...dirtyDirs]
+        dirtyDirs.clear()
+        for (const dir of targets) {
+          if (dir === "" || expandedPathsRef.current.has(dir)) {
+            void loader.load(dir, { refresh: true })
+          }
+        }
+      }, FILE_CHANGE_REFRESH_DEBOUNCE_MS)
     }
     window.addEventListener(
       "betterc0de:file-changed",
       onFileChanged as EventListener
     )
-    return () =>
+    return () => {
       window.removeEventListener(
         "betterc0de:file-changed",
         onFileChanged as EventListener
       )
-  }, [projectPath, refreshTree])
+      if (debounceTimer !== null) clearTimeout(debounceTimer)
+    }
+  }, [projectPath, refreshTree, loader, cachedTree])
 
   useEffect(() => {
     return () => {

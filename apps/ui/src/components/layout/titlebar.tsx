@@ -17,12 +17,9 @@ import {
 import { HugeiconsIcon } from "@hugeicons/react"
 import {
   BookOpen01Icon,
-  BotIcon,
   Bug01Icon,
-  CodeIcon as CodeHugeIcon,
   FolderOpenIcon,
   LayoutAlignLeftIcon,
-  PaintBoardIcon,
   Settings01Icon,
 } from "@hugeicons/core-free-icons"
 import { cn } from "@/lib/utils"
@@ -52,6 +49,8 @@ import { openAppWindow } from "@/lib/open-app-window"
 import { switchAppMode } from "@/lib/app-mode-switch"
 import type { AppMode } from "@/lib/preferences-store"
 import { pickFolder } from "@/services/backend/runtime"
+import { TitlebarModeSwitch } from "@/components/layout/titlebar-mode-switch"
+import { ModeIcon } from "@/components/sidebar/sidebar-mode-switch"
 import {
   isMacTitlebarPlatform,
   shouldRenderCustomWindowControls,
@@ -73,8 +72,8 @@ type ElectronApi = {
  * nothing — the native OS titlebar is used instead.
  *
  * Contains:
- *  - Left: sidebar toggle
- *  - Center: menu bar (Edit / File / View / Window / Help)
+ *  - Left: sidebar toggle, Agent / Editor / Canvas switch
+ *    (`TitlebarModeSwitch`), menu bar (Edit / File / View / Window / Help)
  *  - Right: current project name (read-only), window controls
  *
  * Menu behavior switches between the Radix `<DropdownMenu>` (extended UI)
@@ -170,7 +169,7 @@ function TitlebarImpl({
       icon: <LucideFileIcon className="size-3.5" />,
       items: [
         {
-          label: "New Thread",
+          label: "New Chat",
           icon: <SquarePenIcon className="size-3.5" />,
           shortcut: "Ctrl+N",
           action: () => {
@@ -326,35 +325,17 @@ function TitlebarImpl({
         { label: "---" },
         {
           label: "Agent Mode",
-          icon: (
-            <HugeiconsIcon
-              icon={BotIcon}
-              strokeWidth={2}
-              className="size-3.5"
-            />
-          ),
+          icon: <ModeIcon mode="agent" />,
           action: () => selectMode("agent"),
         },
         {
           label: "Editor Mode",
-          icon: (
-            <HugeiconsIcon
-              icon={CodeHugeIcon}
-              strokeWidth={2}
-              className="size-3.5"
-            />
-          ),
+          icon: <ModeIcon mode="editor" />,
           action: () => selectMode("editor"),
         },
         {
           label: "Canvas Mode",
-          icon: (
-            <HugeiconsIcon
-              icon={PaintBoardIcon}
-              strokeWidth={2}
-              className="size-3.5"
-            />
-          ),
+          icon: <ModeIcon mode="design" />,
           action: () => selectMode("design"),
         },
       ],
@@ -366,31 +347,13 @@ function TitlebarImpl({
             icon: <MonitorIcon className="size-3.5" />,
             items: (
               [
-                {
-                  mode: "editor",
-                  label: "New Editor Window",
-                  icon: CodeHugeIcon,
-                },
-                {
-                  mode: "design",
-                  label: "New Canvas Window",
-                  icon: PaintBoardIcon,
-                },
-                {
-                  mode: "agent",
-                  label: "New Agent Window",
-                  icon: BotIcon,
-                },
+                { mode: "editor", label: "New Editor Window" },
+                { mode: "design", label: "New Canvas Window" },
+                { mode: "agent", label: "New Agent Window" },
               ] as const
-            ).map(({ mode, label, icon }) => ({
+            ).map(({ mode, label }) => ({
               label,
-              icon: (
-                <HugeiconsIcon
-                  icon={icon}
-                  strokeWidth={2}
-                  className="size-3.5"
-                />
-              ),
+              icon: <ModeIcon mode={mode} />,
               action: () => {
                 void openAppWindow(mode, undefined, { windowOpenWith })
               },
@@ -446,29 +409,37 @@ function TitlebarImpl({
   ]
 
   return (
-    // Equal side columns keep the menus centred in the window whatever the
-    // toggle and window controls measure; free space stays draggable.
+    // The left group keeps its size and the project name gives way first
+    // when the window narrows; free space stays draggable.
     <div
       className={cn(
-        "grid h-10 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center bg-sidebar select-none",
+        "flex h-10 shrink-0 items-center overflow-hidden bg-sidebar select-none",
         isMac && "pl-20"
       )}
       style={{ WebkitAppRegion: "drag" } as React.CSSProperties}
     >
-      {/* Left: sidebar toggle */}
+      {/* Left: sidebar toggle, the Agent / Editor / Canvas switch, then the
+          menus. Render order: Edit → File → View → Window → Help; File sits
+          directly to the right of Edit per the UI spec. */}
       <div
-        className="flex h-full max-w-full items-center justify-self-start overflow-hidden"
+        className="flex h-full shrink-0 items-center gap-0.5"
         style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
       >
         <SidebarToggleButton />
-      </div>
-
-      {/* Center: menus. Render order: Edit → File → View → Window → Help;
-          File sits directly to the right of Edit per the UI spec. */}
-      <div
-        className="flex h-full items-center gap-0.5 px-3"
-        style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
-      >
+        <div className="mr-1.5">
+          <TitlebarModeSwitch
+            mode={appMode}
+            onSelect={selectMode}
+            onOpenWindow={
+              windowOpenWith
+                ? (event, mode) => {
+                    event.preventDefault()
+                    void openAppWindow(mode, undefined, { windowOpenWith })
+                  }
+                : undefined
+            }
+          />
+        </div>
         {(() => {
           const byLabel = Object.fromEntries(menus.map((m) => [m.label, m]))
           return ["Edit", "File", "View", "Window", "Help"]
@@ -480,7 +451,7 @@ function TitlebarImpl({
 
       {/* Right: project title, then window controls. macOS uses native
           traffic lights. */}
-      <div className="flex h-full min-w-0 items-center justify-end">
+      <div className="flex h-full min-w-0 flex-1 items-center justify-end">
         <span className="mr-3 min-w-0 truncate text-[11px] text-muted-foreground/50">
           {activeThreadProjectName || "BetterC0de"}
         </span>

@@ -4,6 +4,7 @@ import {
   effortForModel,
   normalizeCodexServiceTier,
   serviceTierForModel,
+  turnServiceTierForModel,
 } from "./CodexAdapter"
 import type { CodexNativeEvent } from "./CodexSessionRuntime"
 import { translateCodexEvent } from "./translator"
@@ -1282,6 +1283,43 @@ describe("normalizeCodexServiceTier (Fast Mode)", () => {
   })
 })
 
+describe("Ultrafast service tier", () => {
+  const fast = { id: "fastMode", label: "Fast Mode", type: "boolean" as const }
+  const ultrafast = {
+    id: "ultrafastMode",
+    label: "Ultrafast",
+    type: "boolean" as const,
+  }
+
+  it("sends Ultrafast only to models that report it", () => {
+    const both = { optionDescriptors: [fast, ultrafast] }
+    expect(serviceTierForModel(true, both, true)).toBe("ultrafast")
+    expect(serviceTierForModel(false, both, true)).toBe("ultrafast")
+    expect(serviceTierForModel(true, both, false)).toBe("fast")
+    expect(normalizeCodexServiceTier("ultrafast")).toBe("ultrafast")
+  })
+
+  it("falls back to Fast, never to an unsupported tier", () => {
+    expect(serviceTierForModel(true, { optionDescriptors: [fast] }, true)).toBe(
+      "fast"
+    )
+    expect(
+      serviceTierForModel(true, { optionDescriptors: [] }, true)
+    ).toBeUndefined()
+  })
+
+  it("asks Ultrafast models for standard speed outright", () => {
+    const both = { optionDescriptors: [fast, ultrafast] }
+    expect(turnServiceTierForModel(false, both, false)).toBe("default")
+    expect(turnServiceTierForModel(true, both, false)).toBe("fast")
+    expect(turnServiceTierForModel(true, both, true)).toBe("ultrafast")
+    // Older CLIs only know "fast" and "flex": standard stays implicit.
+    expect(
+      turnServiceTierForModel(false, { optionDescriptors: [fast] }, false)
+    ).toBeUndefined()
+  })
+})
+
 describe("effortForModel", () => {
   const capabilities = (options: string[], currentValue?: string) => ({
     optionDescriptors: [
@@ -1310,5 +1348,119 @@ describe("effortForModel", () => {
   it("omits effort when metadata is unavailable", () => {
     expect(effortForModel("high", "unknown-model")).toBeUndefined()
     expect(effortForModel(undefined, "unknown-model")).toBeUndefined()
+  })
+})
+
+describe("Codex image, web search, MCP, and collab agent tool items", () => {
+  it("translates imageGeneration, viewImage, webSearch, collabAgentToolCall, and mcpToolCall into canonical tool events", () => {
+    const imgStarted = translate({
+      kind: "notification",
+      method: "item/started",
+      params: {
+        item: {
+          id: "img-1",
+          type: "imageGeneration",
+          prompt: "neon logo",
+          savedPath: "assets/logo.png",
+        },
+      },
+    })
+    expect(imgStarted[0]).toMatchObject({
+      type: "tool.started",
+      toolId: "img-1",
+      toolName: "image_generation",
+      input: { prompt: "neon logo", savedPath: "assets/logo.png" },
+    })
+
+    const imgDone = translate({
+      kind: "notification",
+      method: "item/completed",
+      params: {
+        item: {
+          id: "img-1",
+          type: "imageGeneration",
+          status: "completed",
+          savedPath: "assets/logo.png",
+          revisedPrompt: "minimalist neon logo",
+          result: "A".repeat(60_000),
+        },
+      },
+    })
+    expect(imgDone[0]).toMatchObject({
+      type: "tool.completed",
+      toolId: "img-1",
+      toolName: "image_generation",
+      output: {
+        status: "completed",
+        savedPath: "assets/logo.png",
+        revisedPrompt: "minimalist neon logo",
+        imageOmitted: true,
+      },
+    })
+
+    const view = translate({
+      kind: "notification",
+      method: "item/started",
+      params: {
+        item: { id: "view-1", type: "viewImage", path: "assets/logo.png" },
+      },
+    })
+    expect(view[0]).toMatchObject({
+      type: "tool.started",
+      toolName: "view_image",
+      input: { path: "assets/logo.png" },
+    })
+
+    const web = translate({
+      kind: "notification",
+      method: "item/started",
+      params: {
+        item: { id: "web-1", type: "webSearch", query: "vite 6 perf" },
+      },
+    })
+    expect(web[0]).toMatchObject({
+      type: "tool.started",
+      toolName: "web_search",
+      input: { query: "vite 6 perf" },
+    })
+
+    const mcp = translate({
+      kind: "notification",
+      method: "item/started",
+      params: {
+        item: {
+          id: "mcp-1",
+          type: "mcpToolCall",
+          server: "betterc0de_chats",
+          tool: "send_to_chat",
+          arguments: { targetThreadId: "t2", message: "Hi" },
+        },
+      },
+    })
+    expect(mcp[0]).toMatchObject({
+      type: "tool.started",
+      toolName: "mcp__betterc0de_chats__send_to_chat",
+      input: { targetThreadId: "t2", message: "Hi" },
+    })
+
+    const collabDone = translate({
+      kind: "notification",
+      method: "item/completed",
+      params: {
+        item: {
+          id: "collab-1",
+          type: "collabAgentToolCall",
+          status: "completed",
+          receiverThreadIds: ["child-1"],
+          output: "Subagent finished audit",
+        },
+      },
+    })
+    expect(collabDone[0]).toMatchObject({
+      type: "tool.completed",
+      toolId: "collab-1",
+      toolName: "collab_agent",
+      output: "Subagent finished audit",
+    })
   })
 })

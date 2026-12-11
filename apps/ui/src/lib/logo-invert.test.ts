@@ -12,7 +12,13 @@ describe("logoNeedsDarkInvert", () => {
   it("inverts the monochrome marks", () => {
     // Both render as a black glyph on transparent, so on a dark surface they
     // are invisible without this.
-    for (const id of ["grok", "grok-cli", "codex", "openai-api"]) {
+    for (const id of [
+      "grok",
+      "grok-cli",
+      "codex",
+      "openai-api",
+      "antigravity",
+    ]) {
       expect(logoNeedsDarkInvert(logoFor(id)), id).toBe(true)
     }
   })

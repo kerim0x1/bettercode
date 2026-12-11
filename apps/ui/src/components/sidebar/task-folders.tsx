@@ -15,7 +15,10 @@ import {
   PencilIcon,
 } from "lucide-react"
 import type { ChatThread } from "@betterc0de/schema"
-import { draggedThreadIds } from "@/components/sidebar/chat-row-behavior"
+import {
+  draggedThreadIds,
+  useChatDragStore,
+} from "@/components/sidebar/chat-row-behavior"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -195,10 +198,21 @@ export function TaskFolders({
     event.dataTransfer.dropEffect = "move"
   }
 
+  const expandFolder = useCallback((folderId: string) => {
+    setCollapsed((current) => {
+      if (!current.has(folderId)) return current
+      const next = new Set(current)
+      next.delete(folderId)
+      writeCollapsed(next)
+      return next
+    })
+  }, [])
+
   const drop = (event: DragEvent) => {
     event.preventDefault()
     event.stopPropagation()
     const landing = target
+    const fallbackIds = drag?.kind === "thread" ? drag.ids : []
     clear()
     if (!landing) return
     if (landing.kind === "folder") {
@@ -206,12 +220,20 @@ export function TaskFolders({
       if (folderId) onMoveFolder(folderId, landing.beforeId)
       return
     }
-    const threadIds = draggedThreadIds(event)
+    const fromTransfer = draggedThreadIds(event)
+    const threadIds =
+      fromTransfer.length > 0
+        ? fromTransfer
+        : fallbackIds.length > 0
+          ? fallbackIds
+          : (useChatDragStore.getState().ids ?? [])
     if (threadIds.length === 0) return
     if (landing.kind === "unfile") onPlaceThreads(threadIds, null)
     else if (landing.kind === "into") {
+      expandFolder(landing.folderId)
       onPlaceThreads(threadIds, { folderId: landing.folderId })
     } else {
+      expandFolder(landing.folderId)
       onPlaceThreads(threadIds, {
         folderId: landing.folderId,
         beforeThreadId: landing.beforeThreadId,
@@ -233,7 +255,11 @@ export function TaskFolders({
     <div
       className="flex min-h-full flex-col"
       onDragStart={(event) => {
-        const threadIds = draggedThreadIds(event)
+        const fromTransfer = draggedThreadIds(event)
+        const threadIds =
+          fromTransfer.length > 0
+            ? fromTransfer
+            : (useChatDragStore.getState().ids ?? [])
         if (threadIds.length > 0) {
           setDrag({ kind: "thread", id: threadIds[0]!, ids: threadIds })
         }
@@ -319,7 +345,7 @@ export function TaskFolders({
                           "aria-label": folder.name,
                           "aria-multiselectable": true,
                         }
-                      : {})}
+                      : intoHandlers)}
                   >
                     <span
                       aria-hidden="true"

@@ -78,13 +78,13 @@ const VENDOR_CHUNK_MAP: Record<string, readonly string[]> = {
   // hast-util-* helpers. `code-block.tsx` now does `await import("shiki")`,
   // so Rollup gives it an async chunk — an async boundary is not a cycle —
   // and its ~290 TextMate grammars leave the critical path.
-  // `@streamdown/code` and `@streamdown/math` are deliberately NOT listed.
-  // They are the only consumers of shiki and katex respectively, and
-  // `streamdown-plugins.ts` imports both dynamically so Rollup can give them
-  // (and shiki's grammars, and katex) async chunks. Listing either — or the
-  // `@streamdown` scope as a whole — pins it back into this eager chunk and
-  // undoes that.
-  "vendor-markdown": ["streamdown", "@streamdown/cjk", "@streamdown/mermaid"],
+  // `@streamdown/code`, `@streamdown/math`, and `@streamdown/mermaid` are
+  // deliberately NOT listed. They are imported dynamically in
+  // `streamdown-plugins.ts` so Rollup emits them (and shiki, katex, mermaid)
+  // as async chunks off the initial first-paint path. Listing any of them —
+  // or the `@streamdown` scope as a whole — pins it back into this eager
+  // chunk and undoes that.
+  "vendor-markdown": ["streamdown", "@streamdown/cjk"],
   // Reached only through the deferred math plugin, so this resolves to an
   // async chunk rather than a preloaded one.
   "vendor-math": ["katex"],

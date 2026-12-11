@@ -108,19 +108,33 @@ function resolveLoginShellPath({
       finish(null)
       return
     }
+    const resolveFromOutput = () => {
+      const value = parseMarkedOutput(output, marker)
+      const entries = splitPath(value).filter((entry) => path.posix.isAbsolute(entry))
+      return entries.length > 0 ? entries.join(path.posix.delimiter) : null
+    }
     child.stdout?.setEncoding?.("utf8")
     child.stdout?.on("data", (chunk) => {
       output += chunk
       if (output.length > MAX_OUTPUT_BYTES) {
         stop()
         finish(null)
+        return
+      }
+      // Once both closing markers arrive, resolve immediately instead of
+      // waiting for slow interactive shell exit hooks.
+      const firstMarker = output.indexOf(marker)
+      if (
+        firstMarker >= 0 &&
+        output.indexOf(marker, firstMarker + marker.length) >= 0
+      ) {
+        child.unref?.()
+        finish(resolveFromOutput())
       }
     })
     child.on("error", () => finish(null))
     child.on("close", () => {
-      const value = parseMarkedOutput(output, marker)
-      const entries = splitPath(value).filter((entry) => path.posix.isAbsolute(entry))
-      finish(entries.length > 0 ? entries.join(path.posix.delimiter) : null)
+      finish(resolveFromOutput())
     })
   })
 }

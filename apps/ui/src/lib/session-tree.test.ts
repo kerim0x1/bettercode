@@ -53,4 +53,18 @@ describe("buildSessionTree", () => {
     expect(tree).toHaveLength(1)
     expect(tree[0]?.value).toMatchObject({ title: "first" })
   })
+
+  it("keeps standalone duplicates at the root even with a legacy parentThreadId", () => {
+    const tree = buildSessionTree(
+      [
+        { id: "root", isWorker: false },
+        { id: "legacy-fork", parentThreadId: "root", isWorker: false },
+        { id: "worker", parentThreadId: "root", isWorker: true },
+      ],
+      (item) => !item.isWorker
+    )
+
+    expect(tree.map((node) => node.id)).toEqual(["root", "legacy-fork"])
+    expect(tree[0]?.children.map((node) => node.id)).toEqual(["worker"])
+  })
 })

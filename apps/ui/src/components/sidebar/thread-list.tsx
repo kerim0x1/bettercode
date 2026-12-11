@@ -15,6 +15,7 @@ import {
   EllipsisIcon,
   FolderIcon,
   FolderOpenIcon,
+  GitForkIcon,
   PencilIcon,
   Trash2Icon,
 } from "lucide-react"
@@ -35,7 +36,7 @@ import {
 import { Spinner } from "@/components/kibo-ui/spinner"
 import { AttentionBadge } from "@/components/attention/attention-badge"
 import { CompareMarker } from "@/components/chat/compare-group"
-import { useChatStore } from "@/lib/chat-store"
+import { useChatStore, useSidebarThreads } from "@/lib/chat-store"
 import { usePrompt } from "@/components/dialogs/prompt-provider"
 import { useSettingsStore } from "@/lib/settings-store"
 import { archiveChatDialog, runThreadAction } from "@/lib/thread-confirm"
@@ -43,6 +44,8 @@ import { timeAgo } from "@/lib/format"
 import { shouldShowThreadInSidebar } from "@/lib/sidebar-thread-visibility"
 import { THREAD_DRAG_TYPE } from "@/components/layout/panes/pane-drop-zone"
 import { buildSessionTree, type SessionTreeNode } from "@/lib/session-tree"
+import { forkChatAndOpen } from "@/lib/fork-chat"
+import { isUserFork } from "@/lib/thread-branching"
 import type { ChatThread } from "@betterc0de/schema"
 import {
   HoverCard,
@@ -178,7 +181,7 @@ function threadDragHandlers(threadId: string, title: string) {
  * Snoozed section at the bottom until they are due, and chats select with
  * Ctrl/Cmd+click and Shift+click for the bulk bar on top.
  */
-export function SidebarThreadList({
+export const SidebarThreadList = memo(function SidebarThreadList({
   search = "",
   dateFilter = "all",
   minimal = false,
@@ -193,13 +196,15 @@ export function SidebarThreadList({
     action: () => void
   }) => void
 }) {
-  const threads = useChatStore((s) => s.threads)
+  const { threads, messagesLoadedByThread } = useSidebarThreads(
+    search.trim().length > 0
+  )
   const prompt = usePrompt()
-  const messagesLoadedByThread = useChatStore((s) => s.messagesLoadedByThread)
   const archivedThreadIds = useSettingsStore((s) => s.archivedThreadIds)
   const pinnedThreadIds = useSettingsStore((s) => s.pinnedThreadIds)
   const snoozedThreads = useSettingsStore((s) => s.snoozedThreads)
   const deletedIds = usePendingDeletesStore((s) => s.hidden)
+  const settingsByThread = useChatStore((s) => s.settingsByThread)
   const draftKey = useChatStore(draftThreadIdsKey)
   const streamingKey = useChatStore(streamingThreadIdsKey)
   const waitingKey = useAttentionStore(waitingThreadIdsKey)
@@ -398,7 +403,9 @@ export function SidebarThreadList({
     ...Array.from(projectGroups.entries()).flatMap(
       ([projectName, projectThreads]) => {
         if (!openProjects.has(projectName)) return []
-        const tree = buildSessionTree(projectThreads)
+        const tree = buildSessionTree(projectThreads, (thread) =>
+          isUserFork(thread, settingsByThread[thread.id])
+        )
         return visibleTreeIds(
           !minimal || allShownProjects.has(projectName)
             ? tree
@@ -424,6 +431,25 @@ export function SidebarThreadList({
   }, [listedKey])
   useEffect(() => () => useChatSelectionStore.getState().clear(), [])
 
+  const rowCallbacks = useMemo(
+    () => ({
+      openThread,
+      handleRename,
+      handleShare,
+      handleArchive,
+      deleteThread,
+      onConfirm,
+    }),
+    [
+      openThread,
+      handleRename,
+      handleShare,
+      handleArchive,
+      deleteThread,
+      onConfirm,
+    ]
+  )
+
   if (filtered.length === 0) {
     return (
       <div className="px-2 py-6 text-center text-[11px] text-muted-foreground/40">
@@ -432,15 +458,6 @@ export function SidebarThreadList({
           : "No conversations yet"}
       </div>
     )
-  }
-
-  const rowCallbacks = {
-    openThread,
-    handleRename,
-    handleShare,
-    handleArchive,
-    deleteThread,
-    onConfirm,
   }
 
   // Stays in view while the list scrolls under it.
@@ -657,7 +674,9 @@ export function SidebarThreadList({
                   className="ml-3 border-l border-border/50 pl-1"
                 >
                   <SessionTreeRows
-                    nodes={buildSessionTree(projectThreads)}
+                    nodes={buildSessionTree(projectThreads, (thread) =>
+                      isUserFork(thread, settingsByThread[thread.id])
+                    )}
                     variant="extended"
                     backIds={sections.back}
                     openThread={openThread}
@@ -676,7 +695,7 @@ export function SidebarThreadList({
       {snoozedSection}
     </>
   )
-}
+})
 
 /** How many threads a project shows before folding behind "Show more". */
 const PROJECT_VISIBLE_THREADS = 5
@@ -728,7 +747,14 @@ const ProjectSection = memo(function ProjectSection({
   const containsActive = useChatStore((s) =>
     threads.some((t) => t.id === s.activeThreadId)
   )
-  const sessionTree = useMemo(() => buildSessionTree(threads), [threads])
+  const settingsByThread = useChatStore((s) => s.settingsByThread)
+  const sessionTree = useMemo(
+    () =>
+      buildSessionTree(threads, (thread) =>
+        isUserFork(thread, settingsByThread[thread.id])
+      ),
+    [threads, settingsByThread]
+  )
   const visible = showAll
     ? sessionTree
     : sessionTree.slice(0, PROJECT_VISIBLE_THREADS)
@@ -933,21 +959,26 @@ function SessionTreeBranch({
 }
 
 const SESSION_TREE_STORAGE_PREFIX = "betterc0de:session-tree:expanded:"
+const sessionTreeExpandedCache = new Map<string, boolean>()
 
 function readSessionTreeExpanded(threadId: string): boolean {
+  const cached = sessionTreeExpandedCache.get(threadId)
+  if (cached !== undefined) return cached
   if (typeof window === "undefined") return true
   try {
-    return (
+    const value =
       window.localStorage.getItem(
         `${SESSION_TREE_STORAGE_PREFIX}${threadId}`
       ) !== "false"
-    )
+    sessionTreeExpandedCache.set(threadId, value)
+    return value
   } catch {
     return true
   }
 }
 
 function writeSessionTreeExpanded(threadId: string, expanded: boolean): void {
+  sessionTreeExpandedCache.set(threadId, expanded)
   if (typeof window === "undefined") return
   try {
     window.localStorage.setItem(
@@ -1001,11 +1032,12 @@ const ThreadListRow = memo(function ThreadListRow({
   const isRunning = useThreadIsRunning(threadId)
   const attention = useThreadAttention(threadId)
   const attentionEnabled = useSettingsStore((s) => s.attentionBadges)
-  const { selected, menuOpen, setMenuOpen, rowProps } = useChatRowBehavior({
-    threadId,
-    title,
-    openThread,
-  })
+  const { selected, menuOpen, setMenuOpen, hoverCard, rowProps } =
+    useChatRowBehavior({
+      threadId,
+      title,
+      openThread,
+    })
   const draft = useChatHasDraft(threadId)
   const slot = useChatJumpSlot(threadId)
   useClearBackWhenActive(threadId, active, back)
@@ -1017,7 +1049,7 @@ const ThreadListRow = memo(function ThreadListRow({
   const truncated =
     displayTitle.length > 34 ? displayTitle.slice(0, 34) + "…" : displayTitle
   return (
-    <HoverCard openDelay={450} closeDelay={80}>
+    <HoverCard openDelay={450} closeDelay={80} {...hoverCard}>
       <HoverCardTrigger asChild>
         <div
           className={cn(
@@ -1095,6 +1127,15 @@ const ThreadListRow = memo(function ThreadListRow({
             <DropdownMenuContent align="start" side="right">
               <ChatOrganizeMenuItems threadId={threadId} />
               <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onClick={(e) => {
+                  e.stopPropagation()
+                  void forkChatAndOpen(threadId)
+                }}
+              >
+                <GitForkIcon className="size-3.5" />
+                Fork
+              </DropdownMenuItem>
               <DropdownMenuItem
                 onClick={(e) => {
                   e.stopPropagation()
@@ -1377,6 +1418,15 @@ const ExtendedProjectRow = memo(function ExtendedProjectRow({
         <DropdownMenuContent align="start" side="right">
           <ChatOrganizeMenuItems threadId={threadId} />
           <DropdownMenuSeparator />
+          <DropdownMenuItem
+            onClick={(e) => {
+              e.stopPropagation()
+              void forkChatAndOpen(threadId)
+            }}
+          >
+            <GitForkIcon className="size-3.5" />
+            Fork
+          </DropdownMenuItem>
           <DropdownMenuItem
             onClick={(e) => {
               e.stopPropagation()

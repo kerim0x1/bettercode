@@ -3,7 +3,11 @@ import { usePromptInputController } from "@/components/ai-elements/prompt-input"
 import { usePreferencesStore } from "@/lib/preferences-store"
 import { promptHistoryInputForIndex } from "@/lib/prompt-history"
 
-export function ComposerPromptHistorySync({ threadId }: { threadId: string | null }) {
+export function ComposerPromptHistorySync({
+  threadId,
+}: {
+  threadId: string | null
+}) {
   const controller = usePromptInputController()
   const historyIndexRef = useRef(0)
   const draftBeforeHistoryRef = useRef("")
@@ -17,6 +21,12 @@ export function ComposerPromptHistorySync({ threadId }: { threadId: string | nul
     valueRef.current = value
     setInputRef.current = setInput
   }, [value, setInput])
+
+  useEffect(() => {
+    historyIndexRef.current = 0
+    draftBeforeHistoryRef.current = ""
+    applyingHistoryRef.current = false
+  }, [threadId])
 
   useEffect(() => {
     if (applyingHistoryRef.current) {
@@ -42,7 +52,12 @@ export function ComposerPromptHistorySync({ threadId }: { threadId: string | nul
       if (target.name !== "message") return
       const scope = target.closest<HTMLElement>("[data-composer-thread]")
       if (scope?.dataset.composerThread !== (threadId ?? "")) return
-      if (scope.querySelector("[data-slash-command-menu], [data-file-mention-menu]")) return
+      if (
+        scope.querySelector(
+          "[data-slash-command-menu], [data-file-mention-menu]"
+        )
+      )
+        return
       if (target.selectionStart !== target.selectionEnd) return
 
       const direction = event.key === "ArrowUp" ? -1 : 1

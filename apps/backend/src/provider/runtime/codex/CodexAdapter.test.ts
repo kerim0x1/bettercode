@@ -276,9 +276,14 @@ const logPath = process.env.FAKE_CODEX_LOG;
 function send(id, result) {
   process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
 }
+function sendError(id, code, message) {
+  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } }) + "\\n");
+}
 function log(message) {
   if (logPath) fs.appendFileSync(logPath, JSON.stringify(message) + "\\n", "utf8");
 }
+let startCount = 0;
+let turnStartCount = 0;
 readline.createInterface({ input: process.stdin }).on("line", (line) => {
   if (!line) return;
   const message = JSON.parse(line);
@@ -288,17 +293,31 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     send(message.id, { userAgent: "codex/9.9.9" });
     return;
   }
+  if (message.method === "thread/resume" && process.env.FAKE_CODEX_RESUME_ERROR) {
+    sendError(message.id, -32600, process.env.FAKE_CODEX_RESUME_ERROR);
+    return;
+  }
   if (message.method === "thread/start") {
-    send(message.id, { thread: { id: "provider-thread-1" } });
+    startCount += 1;
+    send(message.id, { thread: { id: "provider-thread-" + startCount } });
     return;
   }
   if (message.method === "turn/start") {
+    turnStartCount += 1;
+    if (
+      process.env.FAKE_CODEX_TURN_START_ERROR &&
+      (process.env.FAKE_CODEX_TURN_START_ERROR_ONCE !== "1" || turnStartCount === 1)
+    ) {
+      sendError(message.id, -32600, process.env.FAKE_CODEX_TURN_START_ERROR);
+      return;
+    }
+    const threadId = (message.params && message.params.threadId) || "provider-thread-1";
     send(message.id, { turn: { id: "turn-1" } });
     process.stdout.write(JSON.stringify({
       jsonrpc: "2.0",
       method: "item/output/textDelta",
       params: {
-        threadId: "provider-thread-1",
+        threadId,
         turnId: "turn-1",
         delta: "hi",
       },
@@ -1083,6 +1102,47 @@ describe("CodexAdapter", () => {
     expect(nativeCodexModelId("gpt-live")).toBe("gpt-live")
   })
 
+  it("offers Ultrafast when model/list reports the tier", () => {
+    const [model] = parseCodexModelListResponse({
+      data: [
+        {
+          model: "gpt-live",
+          serviceTiers: [
+            { id: "priority", name: "Fast", description: "2x speed" },
+            {
+              id: "ultrafast",
+              name: "Ultrafast",
+              description: "The fastest available responses",
+            },
+          ],
+        },
+      ],
+    })
+    expect(model.capabilities?.optionDescriptors).toEqual([
+      { id: "fastMode", label: "Fast Mode", type: "boolean" },
+      {
+        id: "ultrafastMode",
+        label: "Ultrafast",
+        type: "boolean",
+        description: "The fastest available responses",
+      },
+    ])
+  })
+
+  it("does not offer Ultrafast without the tier", () => {
+    const [model] = parseCodexModelListResponse({
+      data: [
+        {
+          model: "gpt-fast-only",
+          serviceTiers: [{ id: "priority", name: "Fast", description: "" }],
+        },
+      ],
+    })
+    expect(model.capabilities?.optionDescriptors).toEqual([
+      { id: "fastMode", label: "Fast Mode", type: "boolean" },
+    ])
+  })
+
   it("preserves explicit live model names and reasoning metadata", () => {
     const models = parseCodexModelListResponse({
       data: [
@@ -1438,6 +1498,117 @@ describe("CodexAdapter", () => {
     expect(
       readRpcLog(fake.logPath).some((entry) => entry.method === "thread/start")
     ).toBe(false)
+  })
+
+  it("recovers onto a fresh thread and persists the new id when thread/resume reports no rollout found", async () => {
+    const fake = makeFakeCodexSessionBinary()
+    const persisted: Array<{
+      threadId: string
+      providerThreadId: string | null
+    }> = []
+    const adapter = new CodexAdapter({
+      providerInstanceId: "codex",
+      continuationKey: "codex",
+      binaryPath: fake.binaryPath,
+      environment: [
+        { name: "FAKE_CODEX_LOG", value: fake.logPath },
+        {
+          name: "FAKE_CODEX_RESUME_ERROR",
+          value: "no rollout found for thread id stale-thread-id",
+        },
+      ],
+      clientInfo: { name: "test", title: "Test", version: "0.0.0" },
+      getStoredProviderThreadId: () => "stale-thread-id",
+      persistProviderThreadId: (threadId, providerThreadId) => {
+        persisted.push({ threadId, providerThreadId })
+      },
+    })
+    sessionAdapters.push(adapter)
+
+    const session = await adapter.startSession({
+      threadId: "thread-recover-resume" as ThreadId,
+      cwd: fake.dir,
+      resumeCursor: { threadId: "stale-thread-id" },
+    })
+
+    expect(session.providerThreadId).toBe("provider-thread-1")
+    expect(persisted).toEqual([
+      {
+        threadId: "thread-recover-resume",
+        providerThreadId: "provider-thread-1",
+      },
+    ])
+
+    await adapter.sendTurn({
+      threadId: "thread-recover-resume" as ThreadId,
+      projectPath: fake.dir,
+      modelId: "gpt-5.5",
+      message: "Hallo!",
+      history: [{ role: "user", content: "earlier context" }],
+    })
+
+    const rpcCalls = readRpcLog(fake.logPath)
+    const turnStart = rpcCalls.find((entry) => entry.method === "turn/start")
+    expect(turnStart?.params.threadId).toBe("provider-thread-1")
+    const inputText = JSON.stringify(turnStart?.params.input ?? [])
+    expect(inputText).toContain("earlier context")
+    expect(inputText).toContain("Hallo!")
+  })
+
+  it("recovers once onto a fresh thread with history when turn/start reports no rollout found", async () => {
+    const fake = makeFakeCodexSessionBinary()
+    const persisted: Array<{
+      threadId: string
+      providerThreadId: string | null
+    }> = []
+    const adapter = new CodexAdapter({
+      providerInstanceId: "codex",
+      continuationKey: "codex",
+      binaryPath: fake.binaryPath,
+      environment: [
+        { name: "FAKE_CODEX_LOG", value: fake.logPath },
+        {
+          name: "FAKE_CODEX_TURN_START_ERROR",
+          value: "no rollout found for thread id resumed-thread",
+        },
+        { name: "FAKE_CODEX_TURN_START_ERROR_ONCE", value: "1" },
+      ],
+      clientInfo: { name: "test", title: "Test", version: "0.0.0" },
+      getStoredProviderThreadId: () => "resumed-thread",
+      persistProviderThreadId: (threadId, providerThreadId) => {
+        persisted.push({ threadId, providerThreadId })
+      },
+    })
+    sessionAdapters.push(adapter)
+
+    await adapter.startSession({
+      threadId: "thread-recover-turn" as ThreadId,
+      cwd: fake.dir,
+      resumeCursor: { threadId: "resumed-thread" },
+    })
+    await adapter.sendTurn({
+      threadId: "thread-recover-turn" as ThreadId,
+      projectPath: fake.dir,
+      modelId: "gpt-5.5",
+      message: "retry me",
+      history: [{ role: "assistant", content: "remember this" }],
+    })
+
+    expect(persisted).toEqual([
+      {
+        threadId: "thread-recover-turn",
+        providerThreadId: "provider-thread-1",
+      },
+    ])
+    const turnStarts = readRpcLog(fake.logPath).filter(
+      (entry) => entry.method === "turn/start"
+    )
+    expect(turnStarts).toHaveLength(2)
+    expect(turnStarts[0]?.params.threadId).toBe("resumed-thread")
+    expect(turnStarts[1]?.params.threadId).toBe("provider-thread-1")
+    expect(JSON.stringify(turnStarts[1]?.params.input ?? [])).toContain(
+      "remember this"
+    )
   })
 })
 

@@ -1,4 +1,5 @@
-import pino from "pino"
+import { createRequire } from "node:module"
+import type { Logger as PinoLogger } from "pino"
 import { boundedRedactedText } from "./redact"
 
 /**
@@ -40,14 +41,28 @@ const REDACTED_PATHS = [
   "*.headers.cookie",
 ]
 
-const jsonLogger = pino(
-  {
-    level: normalizeLogLevel(process.env.LOG_LEVEL) ?? "info",
-    base: { app: "betterc0de-backend" },
-    redact: { paths: REDACTED_PATHS, censor: "[REDACTED]" },
-  },
-  pino.destination(2)
-)
+let jsonLogger: PinoLogger | null = null
+
+function getJsonLogger(): PinoLogger {
+  if (!jsonLogger) {
+    const load = createRequire(__filename)
+    const mod = load("pino") as
+      | typeof import("pino")
+      | { default: typeof import("pino") }
+    const pinoFn = (
+      typeof mod === "function" ? mod : mod.default
+    ) as typeof import("pino")
+    jsonLogger = pinoFn(
+      {
+        level: activeLoggingSettings.level,
+        base: { app: "betterc0de-backend" },
+        redact: { paths: REDACTED_PATHS, censor: "[REDACTED]" },
+      },
+      pinoFn.destination(2)
+    )
+  }
+  return jsonLogger
+}
 
 type LogLevel = "debug" | "info" | "warn" | "error" | "fatal"
 type LogInput = Record<string, unknown> | string | Error | undefined
@@ -119,7 +134,9 @@ export function configureBackendLogging(
       parseBoolean(settings.backend_trace_provider_events) ??
       activeLoggingSettings.traceProviderEvents,
   }
-  jsonLogger.level = activeLoggingSettings.level
+  if (jsonLogger) {
+    jsonLogger.level = activeLoggingSettings.level
+  }
 }
 
 export function getBackendLoggingSettings(): BackendLoggingSettings {
@@ -257,12 +274,13 @@ function writeSimple(level: LogLevel, input: LogInput, message?: string): void {
 
 function write(level: LogLevel, input: LogInput, message?: string): void {
   if (activeLoggingSettings.format === "json") {
+    const target = getJsonLogger()
     if (message !== undefined && input !== undefined) {
-      jsonLogger[level](input, message)
+      target[level](input, message)
     } else if (input !== undefined) {
-      jsonLogger[level](input)
+      target[level](input)
     } else {
-      jsonLogger[level]("")
+      target[level]("")
     }
     return
   }

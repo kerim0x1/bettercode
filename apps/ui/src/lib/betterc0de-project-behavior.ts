@@ -44,6 +44,37 @@ export function imageAttachmentPolicyFromProjectConfig(
   }
 }
 
+const PROJECT_CONFIG_CACHE_TTL_MS = 30_000
+const projectConfigCache = new Map<
+  string,
+  { settings: WorkspaceProjectConfigSetting[]; fetchedAt: number }
+>()
+const projectConfigInFlight = new Map<
+  string,
+  Promise<WorkspaceProjectConfigSetting[]>
+>()
+
+function loadProjectConfigCached(
+  cwd: string
+): Promise<WorkspaceProjectConfigSetting[]> {
+  const cached = projectConfigCache.get(cwd)
+  if (cached && Date.now() - cached.fetchedAt < PROJECT_CONFIG_CACHE_TTL_MS) {
+    return Promise.resolve(cached.settings)
+  }
+  const existing = projectConfigInFlight.get(cwd)
+  if (existing) return existing
+  const promise = listProjectConfigSettings(cwd)
+    .then((settings) => {
+      projectConfigCache.set(cwd, { settings, fetchedAt: Date.now() })
+      return settings
+    })
+    .finally(() => {
+      projectConfigInFlight.delete(cwd)
+    })
+  projectConfigInFlight.set(cwd, promise)
+  return promise
+}
+
 export function useBetterC0deProjectBehavior(
   projectPath: string | null | undefined,
   fallback: {
@@ -53,30 +84,56 @@ export function useBetterC0deProjectBehavior(
   imageAttachmentPolicy: BetterC0deImageAttachmentPolicy
   loaded: boolean
 } {
+  const normalizedCwd = projectPath?.trim() || null
+  const initialCached = normalizedCwd
+    ? projectConfigCache.get(normalizedCwd)
+    : undefined
   const [state, setState] = useState<{
     projectPath: string | null
     settings: WorkspaceProjectConfigSetting[]
     loaded: boolean
-  }>({ projectPath: null, settings: [], loaded: false })
+  }>(() => ({
+    projectPath: normalizedCwd,
+    settings: initialCached?.settings ?? [],
+    loaded: !normalizedCwd || initialCached !== undefined,
+  }))
 
   useEffect(() => {
     let cancelled = false
     const cwd = projectPath?.trim() || null
     if (!cwd) {
-      setState({ projectPath: null, settings: [], loaded: true })
+      setState((current) =>
+        current.projectPath === null && current.loaded
+          ? current
+          : { projectPath: null, settings: [], loaded: true }
+      )
       return
     }
-    setState((current) =>
-      current.projectPath === cwd
-        ? current
-        : { projectPath: cwd, settings: [], loaded: false }
-    )
-    void listProjectConfigSettings(cwd)
+    const cached = projectConfigCache.get(cwd)
+    if (cached && Date.now() - cached.fetchedAt < PROJECT_CONFIG_CACHE_TTL_MS) {
+      setState((current) =>
+        current.projectPath === cwd &&
+        current.loaded &&
+        current.settings === cached.settings
+          ? current
+          : { projectPath: cwd, settings: cached.settings, loaded: true }
+      )
+      return
+    }
+    if (cached) {
+      setState((current) =>
+        current.projectPath === cwd && current.settings === cached.settings
+          ? current
+          : { projectPath: cwd, settings: cached.settings, loaded: true }
+      )
+    }
+    void loadProjectConfigCached(cwd)
       .then((settings) => {
         if (!cancelled) setState({ projectPath: cwd, settings, loaded: true })
       })
       .catch(() => {
-        if (!cancelled) setState({ projectPath: cwd, settings: [], loaded: true })
+        if (!cancelled)
+          setState({ projectPath: cwd, settings: [], loaded: true })
       })
     return () => {
       cancelled = true

@@ -117,7 +117,12 @@ function registerCliPluginHandlers() {
       } else {
         await setCodexPluginEnabled(pluginId, nextEnabled)
       }
-      return { inventory: await getCliPluginInventory({ force: true }) }
+      return {
+        inventory: await getCliPluginInventory({
+          force: true,
+          refreshScope: cli,
+        }),
+      }
     }
   )
 
@@ -136,7 +141,12 @@ function registerCliPluginHandlers() {
       } else {
         await codexPluginAdd(pluginId)
       }
-      return { inventory: await getCliPluginInventory({ force: true }) }
+      return {
+        inventory: await getCliPluginInventory({
+          force: true,
+          refreshScope: cli,
+        }),
+      }
     }
   )
 
@@ -150,7 +160,12 @@ function registerCliPluginHandlers() {
       } else {
         await codexPluginRemove(pluginId)
       }
-      return { inventory: await getCliPluginInventory({ force: true }) }
+      return {
+        inventory: await getCliPluginInventory({
+          force: true,
+          refreshScope: cli,
+        }),
+      }
     }
   )
 

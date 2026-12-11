@@ -1,4 +1,13 @@
-import { useEffect, useMemo, useState, useCallback } from "react"
+import {
+  lazy,
+  memo,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useCallback,
+} from "react"
 import { cn } from "@/lib/utils"
 import { ChatTopBar } from "@/components/layout/chat-top-bar"
 import { ChatTranscript } from "@/components/chat/chat-transcript"
@@ -9,13 +18,17 @@ import {
 import { useChatStop } from "@/hooks/use-chat-stop"
 import { normalizePlanModalInput } from "@/lib/plan-modal"
 import { ProviderStatusBanner } from "@/components/chat/provider-status-banner"
-import { ForkLineageBar } from "@/components/chat/fork-lineage-bar"
-import { AgentTerminalDiff } from "@/components/layout/agent-terminal-diff"
+
+const AgentTerminalDiff = lazy(() =>
+  import("@/components/layout/agent-terminal-diff").then((module) => ({
+    default: module.AgentTerminalDiff,
+  }))
+)
 import {
   useChatStore,
-  useThreadActivities,
-  useThreadById,
-  useThreadMessages,
+  useThreadMetaById,
+  type ChatMessage,
+  type ThreadActivity,
 } from "@/lib/chat-store"
 import {
   useThreadHasTranscript,
@@ -109,7 +122,7 @@ export function ChatColumn({
   diffOpen,
   setDiffOpen,
 }: ChatColumnProps) {
-  const thread = useThreadById(threadId)
+  const thread = useThreadMetaById(threadId)
   const isStreaming = useThreadIsStreaming(threadId)
   const hasTranscript = useThreadHasTranscript(threadId)
   const providerLock = useThreadProviderLock(threadId)
@@ -259,8 +272,6 @@ export function ChatColumn({
         />
       )}
       <ProviderStatusBanner provider={selectedProvider} />
-      {/* Forked chats: where they came from, and Merge back. */}
-      <ForkLineageBar threadId={threadId} minimalChat={effectiveMinimalChat} />
 
       {emptyEditorChat && (
         <div className="min-h-0 flex-1" data-editor-empty-chat="true" />
@@ -300,14 +311,16 @@ export function ChatColumn({
       />
 
       {appMode === "agent" && showInlinePanels && (
-        <AgentTerminalDiff
-          threadId={threadId}
-          projectPath={thread?.worktreePath || thread?.projectPath}
-          terminalOpen={terminalOpen}
-          setTerminalOpen={setTerminalOpen}
-          diffOpen={diffOpen}
-          setDiffOpen={setDiffOpen}
-        />
+        <Suspense fallback={null}>
+          <AgentTerminalDiff
+            threadId={threadId}
+            projectPath={thread?.worktreePath || thread?.projectPath}
+            terminalOpen={terminalOpen}
+            setTerminalOpen={setTerminalOpen}
+            diffOpen={diffOpen}
+            setDiffOpen={setDiffOpen}
+          />
+        </Suspense>
       )}
 
       {/* tabId consumed via ChatToolbar props — no explicit render needed */}
@@ -315,10 +328,167 @@ export function ChatColumn({
   )
 }
 
+const WARM_TRANSCRIPT_POOL_SIZE = 4
+const EMPTY_MESSAGES: ChatMessage[] = []
+const EMPTY_ACTIVITIES: ThreadActivity[] = []
+
+function useFrozenThreadMessages(
+  threadId: string | null,
+  isVisible: boolean
+): ChatMessage[] {
+  const frozenRef = useRef<{ threadId: string | null; value: ChatMessage[] }>({
+    threadId,
+    value: EMPTY_MESSAGES,
+  })
+  const select = useCallback(
+    (s: ReturnType<typeof useChatStore.getState>): ChatMessage[] => {
+      if (!isVisible && frozenRef.current.threadId === threadId) {
+        return frozenRef.current.value
+      }
+      const next = threadId
+        ? (s.threads.find((t) => t.id === threadId)?.messages ?? EMPTY_MESSAGES)
+        : EMPTY_MESSAGES
+      frozenRef.current = { threadId, value: next }
+      return next
+    },
+    [threadId, isVisible]
+  )
+  return useChatStore(select)
+}
+
+function useFrozenThreadActivities(
+  threadId: string | null,
+  isVisible: boolean
+): ThreadActivity[] {
+  const frozenRef = useRef<{
+    threadId: string | null
+    value: ThreadActivity[]
+  }>({
+    threadId,
+    value: EMPTY_ACTIVITIES,
+  })
+  const select = useCallback(
+    (s: ReturnType<typeof useChatStore.getState>): ThreadActivity[] => {
+      if (!isVisible && frozenRef.current.threadId === threadId) {
+        return frozenRef.current.value
+      }
+      const next = threadId
+        ? (s.activitiesByThread[threadId] ?? EMPTY_ACTIVITIES)
+        : EMPTY_ACTIVITIES
+      frozenRef.current = { threadId, value: next }
+      return next
+    },
+    [threadId, isVisible]
+  )
+  return useChatStore(select)
+}
+
+interface ChatColumnTranscriptSlotProps {
+  threadId: string | null
+  isVisible: boolean
+  minimalChat: boolean
+  activeProjectPath: string | null
+  handleSubmit: (args: ChatSubmitPayload) => void
+  setConfirmAction: (action: ConfirmAction) => void
+  setPlanModalContent: SetPlanModalContent
+  chatMode: string
+  selectedProvider: UiProvider | undefined
+  appMode: "agent" | "editor" | "design"
+}
+
+const ChatColumnTranscriptSlot = memo(
+  function ChatColumnTranscriptSlot({
+    threadId,
+    isVisible,
+    minimalChat,
+    activeProjectPath,
+    handleSubmit,
+    setConfirmAction,
+    setPlanModalContent,
+    chatMode,
+    selectedProvider,
+    appMode,
+  }: ChatColumnTranscriptSlotProps) {
+    const messages = useFrozenThreadMessages(threadId, isVisible)
+    const activities = useFrozenThreadActivities(threadId, isVisible)
+    // Keep the slot's own thread-derived context frozen during its hide pass
+    // (true -> false) so switching to a thread with a different project/model
+    // never busts `ChatMessageItem` memo inside the outgoing transcript.
+    const stableContextRef = useRef({
+      activeProjectPath,
+      chatMode,
+      selectedProvider,
+    })
+    if (isVisible) {
+      stableContextRef.current = {
+        activeProjectPath,
+        chatMode,
+        selectedProvider,
+      }
+    }
+    const effectiveContext = isVisible
+      ? { activeProjectPath, chatMode, selectedProvider }
+      : stableContextRef.current
+    // Detach live streaming subscriptions while hidden so background turns
+    // never re-render off-screen transcript DOM.
+    const streaming = useChatStreamingState(
+      messages,
+      isVisible ? threadId : null,
+      undefined,
+      activities
+    )
+    return (
+      <div
+        className={
+          isVisible
+            ? "flex min-h-0 flex-1 flex-col"
+            : "pointer-events-none invisible absolute inset-0 flex min-h-0 flex-col [content-visibility:hidden]"
+        }
+        aria-hidden={!isVisible || undefined}
+        inert={!isVisible || undefined}
+      >
+        <ChatTranscript
+          messages={messages}
+          activities={activities}
+          isStreaming={streaming.isStreaming}
+          minimalChat={minimalChat}
+          activeThreadId={threadId}
+          activeProjectPath={effectiveContext.activeProjectPath}
+          handleSubmit={handleSubmit}
+          setConfirmAction={setConfirmAction}
+          setPlanModalContent={setPlanModalContent}
+          streamingText={streaming.streamingText}
+          streamingPlanText={streaming.streamingPlanText}
+          streamingTools={streaming.streamingTools}
+          streamingDiffs={streaming.streamingDiffs}
+          streamingTasks={streaming.streamingTasks}
+          reasoningText={streaming.reasoningText}
+          reasoningSegments={streaming.reasoningSegments}
+          reasoningStartedAt={streaming.reasoningStartedAt}
+          turnStartedAt={streaming.turnStartedAt}
+          isReasoning={streaming.isReasoning}
+          isPlanStreaming={streaming.isPlanStreaming}
+          chatMode={effectiveContext.chatMode}
+          shimmerPhase={streaming.shimmerPhase}
+          selectedProvider={effectiveContext.selectedProvider}
+          appMode={appMode}
+          isVisible={isVisible}
+        />
+      </div>
+    )
+  },
+  (prev, next) => !prev.isVisible && !next.isVisible
+)
+
 /**
  * The live transcript of one column. It owns the subscriptions that change
  * on every streamed delta and tool event (messages, activities, stream
  * text), so those updates stop here instead of re-rendering the column.
+ *
+ * Keeps a small pool of the last few recently-viewed transcripts mounted with
+ * `content-visibility: hidden` and frozen store selectors so switching back
+ * between active chats is an instant layer swap without re-parsing Markdown
+ * or rebuilding DOM nodes.
  */
 function ChatColumnTranscript({
   threadId,
@@ -341,38 +511,83 @@ function ChatColumnTranscript({
   selectedProvider: UiProvider | undefined
   appMode: "agent" | "editor" | "design"
 }) {
-  const messages = useThreadMessages(threadId)
-  const activities = useThreadActivities(threadId)
-  const streaming = useChatStreamingState(
-    messages,
-    threadId,
-    undefined,
-    activities
+  const [warmThreadIds, setWarmThreadIds] = useState<string[]>(() =>
+    threadId ? [threadId] : []
   )
+  const [prevThreadId, setPrevThreadId] = useState<string | null>(threadId)
+  if (threadId !== prevThreadId) {
+    setPrevThreadId(threadId)
+    if (threadId) {
+      setWarmThreadIds((prev) => {
+        if (prev[0] === threadId) return prev
+        return [threadId, ...prev.filter((id) => id !== threadId)].slice(
+          0,
+          WARM_TRANSCRIPT_POOL_SIZE
+        )
+      })
+    }
+  }
+
+  // Prune hidden warm slots if their thread was deleted or evicted from the LRU.
+  const staleHiddenKey = useChatStore((state) => {
+    const stale: string[] = []
+    for (const id of warmThreadIds) {
+      if (id === threadId) continue
+      const exists = state.threads.some((t) => t.id === id)
+      const loaded = state.messagesLoadedByThread[id] !== false
+      if (!exists || !loaded) stale.push(id)
+    }
+    return stale.join("\0")
+  })
+  useEffect(() => {
+    if (!staleHiddenKey) return
+    const staleSet = new Set(staleHiddenKey.split("\0"))
+    setWarmThreadIds((prev) => {
+      const next = prev.filter((id) => id === threadId || !staleSet.has(id))
+      return next.length === prev.length ? prev : next
+    })
+  }, [staleHiddenKey, threadId])
+
+  if (!threadId) {
+    return (
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+        <ChatColumnTranscriptSlot
+          threadId={null}
+          isVisible
+          minimalChat={minimalChat}
+          activeProjectPath={activeProjectPath}
+          handleSubmit={handleSubmit}
+          setConfirmAction={setConfirmAction}
+          setPlanModalContent={setPlanModalContent}
+          chatMode={chatMode}
+          selectedProvider={selectedProvider}
+          appMode={appMode}
+        />
+      </div>
+    )
+  }
+
+  const slots = warmThreadIds.includes(threadId)
+    ? warmThreadIds
+    : [threadId, ...warmThreadIds].slice(0, WARM_TRANSCRIPT_POOL_SIZE)
+
   return (
-    <ChatTranscript
-      messages={messages}
-      activities={activities}
-      isStreaming={streaming.isStreaming}
-      minimalChat={minimalChat}
-      activeThreadId={threadId}
-      activeProjectPath={activeProjectPath}
-      handleSubmit={handleSubmit}
-      setConfirmAction={setConfirmAction}
-      setPlanModalContent={setPlanModalContent}
-      streamingText={streaming.streamingText}
-      streamingPlanText={streaming.streamingPlanText}
-      streamingTools={streaming.streamingTools}
-      streamingDiffs={streaming.streamingDiffs}
-      streamingTasks={streaming.streamingTasks}
-      reasoningText={streaming.reasoningText}
-      reasoningSegments={streaming.reasoningSegments}
-      isReasoning={streaming.isReasoning}
-      isPlanStreaming={streaming.isPlanStreaming}
-      chatMode={chatMode}
-      shimmerPhase={streaming.shimmerPhase}
-      selectedProvider={selectedProvider}
-      appMode={appMode}
-    />
+    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+      {slots.map((slotId) => (
+        <ChatColumnTranscriptSlot
+          key={slotId}
+          threadId={slotId}
+          isVisible={slotId === threadId}
+          minimalChat={minimalChat}
+          activeProjectPath={slotId === threadId ? activeProjectPath : null}
+          handleSubmit={handleSubmit}
+          setConfirmAction={setConfirmAction}
+          setPlanModalContent={setPlanModalContent}
+          chatMode={chatMode}
+          selectedProvider={selectedProvider}
+          appMode={appMode}
+        />
+      ))}
+    </div>
   )
 }

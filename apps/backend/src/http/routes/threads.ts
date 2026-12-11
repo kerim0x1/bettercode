@@ -34,7 +34,12 @@ import {
   withCheckpointRecoveryMutation,
 } from "../checkpointRecoveryFence"
 import { requestIdentity } from "../../remote/http"
-import { contractJson, contractResult, handleHttpContract } from "../contracts"
+import {
+  contractJson,
+  contractResult,
+  handleHttpContract,
+  serializeContractJson,
+} from "../contracts"
 import { HttpError } from "../errors"
 import {
   broadcastThreadMetadata,
@@ -106,7 +111,106 @@ function shouldAutoSaveConversations(state: AppState): boolean {
   }
 }
 
+const THREAD_READ_CACHE_MAX_ENTRIES = 32
+const THREAD_READ_CACHE_MAX_BYTES = 8 * 1024 * 1024
+
+interface CachedThreadResponse {
+  readonly json: string
+  readonly bytes: number
+  readonly nextCursor?: string
+}
+
 export function registerThreadsRoutes(api: Hono, state: AppState): void {
+  // Pre-validated JSON response cache for hot thread read endpoints
+  // (`/threads/:id/messages` and `/threads/:id/activities`). Invalidated
+  // automatically whenever SQLite's `total_changes()` advances so every DB
+  // write — including direct test SQL — guarantees immediate freshness while
+  // browsing/switching chats skips blob reads, JSON.parse and Zod validation.
+  const totalChangesStmt = (() => {
+    if (typeof state.db?.prepare !== "function") return null
+    try {
+      const stmt = state.db.prepare("SELECT total_changes() AS count")
+      return typeof stmt?.get === "function" ? stmt : null
+    } catch {
+      return null
+    }
+  })()
+  let cachedTotalChanges = -1
+  let cachedBytes = 0
+  const threadReadCache = new Map<string, CachedThreadResponse>()
+
+  const readTotalChanges = (): number | null => {
+    if (!totalChangesStmt) return null
+    try {
+      const row = totalChangesStmt.get() as { count?: unknown } | undefined
+      return typeof row?.count === "number" ? row.count : null
+    } catch {
+      return null
+    }
+  }
+
+  const getCachedResponse = (
+    key: string,
+    changes: number | null
+  ): CachedThreadResponse | null => {
+    if (changes === null) return null
+    if (changes !== cachedTotalChanges) {
+      if (threadReadCache.size > 0) {
+        threadReadCache.clear()
+        cachedBytes = 0
+      }
+      cachedTotalChanges = changes
+      return null
+    }
+    const hit = threadReadCache.get(key)
+    if (!hit) return null
+    // Refresh LRU order on hit.
+    threadReadCache.delete(key)
+    threadReadCache.set(key, hit)
+    return hit
+  }
+
+  const storeCachedResponse = (
+    key: string,
+    changes: number | null,
+    entry: CachedThreadResponse
+  ): void => {
+    if (changes === null || entry.bytes > THREAD_READ_CACHE_MAX_BYTES / 2) {
+      return
+    }
+    if (changes !== cachedTotalChanges) {
+      threadReadCache.clear()
+      cachedBytes = 0
+      cachedTotalChanges = changes
+    }
+    const existing = threadReadCache.get(key)
+    if (existing) {
+      cachedBytes -= existing.bytes
+      threadReadCache.delete(key)
+    }
+    threadReadCache.set(key, entry)
+    cachedBytes += entry.bytes
+    while (
+      threadReadCache.size > THREAD_READ_CACHE_MAX_ENTRIES ||
+      cachedBytes > THREAD_READ_CACHE_MAX_BYTES
+    ) {
+      const oldestKey = threadReadCache.keys().next().value
+      if (!oldestKey) break
+      const oldest = threadReadCache.get(oldestKey)
+      threadReadCache.delete(oldestKey)
+      if (oldest) cachedBytes -= oldest.bytes
+    }
+  }
+
+  const sendCachedJson = (c: Context, entry: CachedThreadResponse) => {
+    if (entry.nextCursor) {
+      c.header("X-Next-Cursor", entry.nextCursor)
+      c.header("Access-Control-Expose-Headers", "X-Next-Cursor")
+    }
+    return c.body(entry.json, 200, {
+      "Content-Type": "application/json; charset=UTF-8",
+    })
+  }
   const checkpointRecoveryFence = async (c: Context, next: Next) => {
     if (["GET", "HEAD", "OPTIONS"].includes(c.req.method)) return next()
     const path = c.req.path
@@ -326,17 +430,31 @@ export function registerThreadsRoutes(api: Hono, state: AppState): void {
   // `light=1` leaves out diff text and inline `data:` attachment payloads
   // (flagged `textOmitted` / `dataOmitted`); the route below returns one
   // message in full when the renderer actually shows one of them.
-  api.get("/threads/:id/messages", (c) =>
-    contractJson(
-      c,
-      "listMessages",
-      state.threads.listMessages(c.req.param("id"), {
-        limit: optionalQueryInteger(c.req.query("limit")),
-        beforeSequence: optionalQueryInteger(c.req.query("beforeSequence")),
-        ...(queryFlag(c.req.query("light")) ? { light: true } : {}),
-      })
-    )
-  )
+  api.get("/threads/:id/messages", (c) => {
+    const threadId = c.req.param("id")
+    const limit = optionalQueryInteger(c.req.query("limit"))
+    const beforeSequence = optionalQueryInteger(c.req.query("beforeSequence"))
+    const light = queryFlag(c.req.query("light"))
+    const changes = readTotalChanges()
+    const cacheKey = `msg:${threadId}:${limit ?? ""}:${beforeSequence ?? ""}:${light ? 1 : 0}`
+    const hit = getCachedResponse(cacheKey, changes)
+    if (hit) return sendCachedJson(c, hit)
+    const messages = state.threads.listMessages(threadId, {
+      limit,
+      beforeSequence,
+      ...(light ? { light: true } : {}),
+    })
+    if (changes === null) {
+      return contractJson(c, "listMessages", messages)
+    }
+    const json = serializeContractJson("listMessages", messages)
+    const entry: CachedThreadResponse = {
+      json,
+      bytes: Buffer.byteLength(json, "utf8"),
+    }
+    storeCachedResponse(cacheKey, changes, entry)
+    return sendCachedJson(c, entry)
+  })
 
   api.get("/threads/:id/messages/:messageId", (c) => {
     const message = state.threads.getMessageView(
@@ -437,34 +555,47 @@ export function registerThreadsRoutes(api: Hono, state: AppState): void {
       )
     }
 
-    const page = state.threadActivities.listByThreadPage(c.req.param("id"), {
+    const threadId = c.req.param("id")
+    const changes = readTotalChanges()
+    const cacheKey = `act:${threadId}:${limit ?? ""}:${c.req.query("cursor") ?? ""}:${beforeSequence ?? ""}`
+    const hit = getCachedResponse(cacheKey, changes)
+    if (hit) return sendCachedJson(c, hit)
+
+    const page = state.threadActivities.listByThreadPage(threadId, {
       limit,
       before: cursor ?? undefined,
       beforeSequence,
     })
-    if (page.next) {
-      c.header("X-Next-Cursor", encodeThreadActivityCursor(page.next))
-      c.header("Access-Control-Expose-Headers", "X-Next-Cursor")
+    const nextCursor = page.next
+      ? encodeThreadActivityCursor(page.next)
+      : undefined
+    const payload = page.items.map(boundThreadActivity).map((activity) => ({
+      id: activity.activity_id,
+      threadId: activity.thread_id,
+      turnId: activity.turn_id,
+      providerInstanceId: activity.provider_instance_id ?? null,
+      kind: activity.kind,
+      tone: activity.tone,
+      summary: activity.summary,
+      payload: activity.payload,
+      sequence: activity.sequence ?? null,
+      createdAt: activity.created_at,
+    }))
+    if (changes === null) {
+      if (nextCursor) {
+        c.header("X-Next-Cursor", nextCursor)
+        c.header("Access-Control-Expose-Headers", "X-Next-Cursor")
+      }
+      return contractJson(c, "listActivities", payload)
     }
-    return contractJson(
-      c,
-      "listActivities",
-      // Rows stored before tool output (and approval input) was bounded at
-      // projection are bounded on the way out; current rows are already
-      // within budget.
-      page.items.map(boundThreadActivity).map((activity) => ({
-        id: activity.activity_id,
-        threadId: activity.thread_id,
-        turnId: activity.turn_id,
-        providerInstanceId: activity.provider_instance_id ?? null,
-        kind: activity.kind,
-        tone: activity.tone,
-        summary: activity.summary,
-        payload: activity.payload,
-        sequence: activity.sequence ?? null,
-        createdAt: activity.created_at,
-      }))
-    )
+    const json = serializeContractJson("listActivities", payload)
+    const entry: CachedThreadResponse = {
+      json,
+      bytes: Buffer.byteLength(json, "utf8"),
+      nextCursor,
+    }
+    storeCachedResponse(cacheKey, changes, entry)
+    return sendCachedJson(c, entry)
   })
 
   // The whole output of a tool activity whose payload carries a cut copy

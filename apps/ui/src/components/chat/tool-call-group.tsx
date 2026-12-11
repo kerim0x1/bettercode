@@ -15,7 +15,10 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
-import { AgentActivityOrb, agentActivityPillClassName } from "@/components/ai-elements/agent-activity"
+import {
+  AgentActivityOrb,
+  agentActivityPillClassName,
+} from "@/components/ai-elements/agent-activity"
 import type { OrbState } from "thinking-orbs"
 import {
   ToolCallItem,
@@ -32,19 +35,22 @@ import { formatProviderActivityLabel } from "@/lib/provider-label"
 import { builtinProviders } from "@/lib/builtin-providers"
 import { logoNeedsDarkInvert } from "@/lib/logo-invert"
 import { buildToolCallTree, type ToolCallTreeNode } from "@/lib/tool-call-tree"
-import {
-  foldRepeatedToolRuns,
-  foldedRunLabel,
-} from "@/lib/tool-run-folding"
+import { foldRepeatedToolRuns, foldedRunLabel } from "@/lib/tool-run-folding"
 
 import { ExecutionFailure } from "./execution-failure"
+import { LiveElapsedTime } from "./live-elapsed-time"
 
 const TOOL_ACTIVITY_ORB = {
   command: "working",
   read: "working",
   file_change: "shaping",
   search: "searching",
+  web_search: "searching",
+  web_fetch: "searching",
   list: "searching",
+  image: "shaping",
+  agent: "solving",
+  chat_bridge: "working",
   other: "working",
 } satisfies Record<ToolAction, OrbState>
 
@@ -155,22 +161,32 @@ export function ToolCallGroup({
   const failedCount =
     tools.filter((tool) => isToolFailed(tool)).length +
     work.filter((entry) => entry.tone === "error").length
-  const runningTool = streaming ? tools.findLast((tool) => !isToolDone(tool)) : undefined
+  const runningTool = streaming
+    ? tools.findLast((tool) => !isToolDone(tool))
+    : undefined
   const isWorking = runningTool !== undefined
   const durationMs = groupDurationMs(tools, work)
+  const groupStartMs = groupStartedAtMs(tools, work)
   const durationLabel =
     !isWorking && typeof durationMs === "number" && durationMs > 0
       ? formatDuration(durationMs)
       : ""
   const sharedProviderLabel = uniqueProviderLabel(tools, work)
   const sharedProviderLogo = sharedProviderLabel
-    ? builtinProviders.find(provider => formatProviderActivityLabel({ providerKind: provider.providerKind }) === sharedProviderLabel.split(" / ")[0])?.logo
+    ? builtinProviders.find(
+        (provider) =>
+          formatProviderActivityLabel({
+            providerKind: provider.providerKind,
+          }) === sharedProviderLabel.split(" / ")[0]
+      )?.logo
     : undefined
   const lastToolId = tools.at(-1)?.id
 
   const stepLabel = `${items.length} ${items.length === 1 ? "step" : "steps"}`
   const liveLabel = runningTool ? buildLiveLabel(runningTool) : ""
-  const orbState = runningTool ? TOOL_ACTIVITY_ORB[describeTool(runningTool).action] : "working"
+  const orbState = runningTool
+    ? TOOL_ACTIVITY_ORB[describeTool(runningTool).action]
+    : "working"
 
   return (
     <Collapsible
@@ -184,16 +200,25 @@ export function ToolCallGroup({
       // two spacings between a tool group and the text under it.
       className={cn("not-prose", className)}
     >
-      <CollapsibleTrigger className={cn(
-        "flex w-full min-h-7 items-center gap-2 rounded-md py-1.5 text-left text-xs text-muted-foreground transition-colors duration-150 hover:text-foreground",
-        isWorking && cn(agentActivityPillClassName, "min-h-10"),
-      )}>
+      <CollapsibleTrigger
+        className={cn(
+          "flex min-h-7 w-full items-center gap-2 rounded-md py-1.5 text-left text-xs text-muted-foreground transition-colors duration-150 hover:text-foreground",
+          isWorking && cn(agentActivityPillClassName, "min-h-10")
+        )}
+      >
         {isWorking ? (
           <AgentActivityOrb state={orbState} />
         ) : failedCount > 0 ? (
           <XCircleIcon className="size-3.5 shrink-0 text-destructive" />
         ) : sharedProviderLogo ? (
-          <img src={sharedProviderLogo} alt="" className={cn("size-3.5 shrink-0 object-contain", logoNeedsDarkInvert(sharedProviderLogo) && "dark:invert")} />
+          <img
+            src={sharedProviderLogo}
+            alt=""
+            className={cn(
+              "size-3.5 shrink-0 object-contain",
+              logoNeedsDarkInvert(sharedProviderLogo) && "dark:invert"
+            )}
+          />
         ) : (
           <WrenchIcon className="size-3.5 shrink-0" />
         )}
@@ -212,11 +237,16 @@ export function ToolCallGroup({
         ) : (
           <span className="font-medium">{stepLabel}</span>
         )}
-        {durationLabel && (
+        {isWorking && groupStartMs !== null ? (
+          <LiveElapsedTime
+            startedAt={groupStartMs}
+            className="shrink-0 text-[10px] font-normal text-muted-foreground/70"
+          />
+        ) : durationLabel ? (
           <span className="text-[10px] text-muted-foreground/60 tabular-nums">
             {durationLabel}
           </span>
-        )}
+        ) : null}
         {failedCount > 0 && !isWorking && (
           <span className="text-[10px] font-medium text-destructive">
             {failedCount} failed
@@ -269,29 +299,29 @@ export function ToolCallGroup({
                 ))}
               </FoldedToolRun>
             ) : (
-            <ToolTreeNodeRow
-              key={entry.node.id}
-              node={entry.node}
-              collapsedNodeIds={collapsedNodeIds}
-              onToggle={(nodeId) => {
-                setCollapsedNodeIds((current) => {
-                  const next = new Set(current)
-                  if (next.has(nodeId)) next.delete(nodeId)
-                  else next.add(nodeId)
-                  writeCollapsedNodes(treeKey, next)
-                  return next
-                })
-              }}
-              defaultOpen={defaultOpen}
-              streaming={streaming}
-              isWorking={isWorking}
-              lastToolId={lastToolId}
-              showGenericOutput={showGenericOutput}
-              shellToolPartsExpanded={shellToolPartsExpanded}
-              editToolPartsExpanded={editToolPartsExpanded}
-              showProviderBadge={!sharedProviderLabel}
-              workspaceRoot={workspaceRoot}
-            />
+              <ToolTreeNodeRow
+                key={entry.node.id}
+                node={entry.node}
+                collapsedNodeIds={collapsedNodeIds}
+                onToggle={(nodeId) => {
+                  setCollapsedNodeIds((current) => {
+                    const next = new Set(current)
+                    if (next.has(nodeId)) next.delete(nodeId)
+                    else next.add(nodeId)
+                    writeCollapsedNodes(treeKey, next)
+                    return next
+                  })
+                }}
+                defaultOpen={defaultOpen}
+                streaming={streaming}
+                isWorking={isWorking}
+                lastToolId={lastToolId}
+                showGenericOutput={showGenericOutput}
+                shellToolPartsExpanded={shellToolPartsExpanded}
+                editToolPartsExpanded={editToolPartsExpanded}
+                showProviderBadge={!sharedProviderLabel}
+                workspaceRoot={workspaceRoot}
+              />
             )
           )}
         </div>
@@ -483,9 +513,11 @@ function WorkEntryRow({
   if (entry.tone === "error") {
     return (
       <ExecutionFailure
-        title={showProviderBadge && entry.providerLabel
-          ? `${entry.providerLabel} · ${entry.label}`
-          : entry.label}
+        title={
+          showProviderBadge && entry.providerLabel
+            ? `${entry.providerLabel} · ${entry.label}`
+            : entry.label
+        }
         message={entry.detail || "No further error details were supplied."}
         details={entry.diagnostics}
         context={entry.providerLabel}
@@ -498,9 +530,7 @@ function WorkEntryRow({
     entry.kind === "files.persisted"
   const Icon = isCompletion ? CircleCheckIcon : BrainIcon
   return (
-    <div
-      className="flex items-center gap-2 rounded-md px-1.5 py-1 text-[11px] text-muted-foreground"
-    >
+    <div className="flex items-center gap-2 rounded-md px-1.5 py-1 text-[11px] text-muted-foreground">
       <Icon
         className={cn(
           "size-3.5 shrink-0 opacity-70",
@@ -637,6 +667,23 @@ function isToolDone(tool: ToolCallData): boolean {
   )
 }
 
+function groupStartedAtMs(
+  tools: ToolCallData[],
+  work: ToolCallGroupWorkEntry[]
+): number | null {
+  let min = Number.POSITIVE_INFINITY
+  for (const tool of tools) {
+    if (!tool.startedAt) continue
+    const parsed = Date.parse(tool.startedAt)
+    if (Number.isFinite(parsed)) min = Math.min(min, parsed)
+  }
+  for (const entry of work) {
+    const parsed = Date.parse(entry.createdAt)
+    if (Number.isFinite(parsed)) min = Math.min(min, parsed)
+  }
+  return min === Number.POSITIVE_INFINITY ? null : min
+}
+
 /** Wall-clock span of the turn's activity (first start → last completion),
  * falling back to the sum of per-tool durations when timestamps are absent. */
 function groupDurationMs(
@@ -681,7 +728,8 @@ function uniqueProviderLabel(
   }
   for (const entry of work) {
     if (entry.providerLabel) labels.add(entry.providerLabel)
-    else if (entry.providerKind || entry.providerInstanceId) labels.add(formatProviderActivityLabel(entry))
+    else if (entry.providerKind || entry.providerInstanceId)
+      labels.add(formatProviderActivityLabel(entry))
   }
   if (labels.size !== 1) return undefined
   return [...labels][0]

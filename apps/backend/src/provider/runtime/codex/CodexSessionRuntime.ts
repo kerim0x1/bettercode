@@ -35,18 +35,24 @@ import {
 } from "../pendingRequestErrors"
 import { readTurnId } from "./translator/shared"
 
+import {
+  CHAT_BRIDGE_SERVER,
+  type ChatBridgeServerDescriptor,
+} from "../../../services/chat-bridge/contracts"
+
 export interface CodexSessionStartOptions {
   readonly codeSearchServer?: CodeSearchServer | null
   readonly orchestratorServer?:
     | import("../../../services/orchestrator/mcp").OrchestratorServer
     | null
+  readonly chatBridgeServer?: ChatBridgeServerDescriptor | null
   readonly cwd?: string | null
   readonly env?: NodeJS.ProcessEnv
   readonly storedProviderThreadId?: string | null
   readonly model?: string
   readonly approvalPolicy?: string
   readonly sandbox?: unknown
-  readonly serviceTier?: "fast" | "flex"
+  readonly serviceTier?: "fast" | "flex" | "ultrafast"
   readonly clientInfo: { name: string; title: string; version: string }
 }
 
@@ -61,10 +67,11 @@ export interface CodexTurnStartParams {
   readonly sandboxPolicy?: unknown
   readonly effort?: string
   readonly personality?: string
-  /** Codex `serviceTier` enum from the official schema: `"fast" | "flex"`.
-   *  Forwarded as-is into `turn/start` payload. Set by `CodexAdapter` when
-   *  the renderer toggles Fast Mode and the model exposes `additionalSpeedTiers`. */
-  readonly serviceTier?: "fast" | "flex"
+  /** Codex `serviceTier`: `"fast"`, `"flex"`, `"ultrafast"`, or `"default"`
+   *  for standard speed. Forwarded as-is into `turn/start` payload. Set by
+   *  `CodexAdapter` from the renderer's speed choice and the tiers the model
+   *  reports in `model/list`. */
+  readonly serviceTier?: "fast" | "flex" | "ultrafast" | "default"
   readonly collaborationMode?: unknown
 }
 
@@ -133,6 +140,7 @@ export class CodexSessionRuntime extends EventEmitter {
   private lastCompletedTurnId: string | null = null
   private lastStderrWarningAt = 0
   private agentVersion: string | null = null
+  private startOptions: CodexSessionStartOptions | null = null
   private readonly pendingServerRequests = new Map<
     string,
     PendingServerRequest
@@ -161,6 +169,7 @@ export class CodexSessionRuntime extends EventEmitter {
   }
 
   async start(options: CodexSessionStartOptions): Promise<void> {
+    this.startOptions = options
     this.wireRpcListeners()
     await this.rpc.spawnChild()
     this.spawned = true
@@ -185,8 +194,15 @@ export class CodexSessionRuntime extends EventEmitter {
         this.providerThreadId = options.storedProviderThreadId
         this.resumedExistingThread = true
       } catch (e) {
-        const message = (e as Error).message
+        const message = e instanceof Error ? e.message : String(e)
         if (isRecoverableResumeMessage(message)) {
+          logger.warn(
+            {
+              storedProviderThreadId: options.storedProviderThreadId,
+              reason: message,
+            },
+            "codex thread/resume could not load stored thread; starting fresh thread"
+          )
           this.providerThreadId = await this.startFreshThread(options)
           this.resumedExistingThread = false
         } else {
@@ -197,6 +213,23 @@ export class CodexSessionRuntime extends EventEmitter {
       this.providerThreadId = await this.startFreshThread(options)
       this.resumedExistingThread = false
     }
+  }
+
+  /**
+   * Replace an evicted or missing Codex thread on a live app-server process
+   * with a fresh `thread/start` and reset history-seeding state so the next
+   * turn replays stored conversation context.
+   */
+  async recoverFreshThread(): Promise<string> {
+    if (!this.initialized || !this.startOptions) {
+      throw new Error("codex session not initialized")
+    }
+    const freshThreadId = await this.startFreshThread(this.startOptions)
+    this.providerThreadId = freshThreadId
+    this.activeTurnId = null
+    this.resumedExistingThread = false
+    this.successfulTurnCount = 0
+    return freshThreadId
   }
 
   private async startFreshThread(
@@ -692,7 +725,8 @@ function threadOpenParams(
   return {
     // Per-thread override; never write transient capability headers to user config.
     ...(options.codeSearchServer !== undefined ||
-    options.orchestratorServer !== undefined
+    options.orchestratorServer !== undefined ||
+    options.chatBridgeServer !== undefined
       ? {
           config: {
             ...(options.orchestratorServer !== undefined
@@ -702,6 +736,18 @@ function threadOpenParams(
                       ? {
                           url: options.orchestratorServer.url,
                           http_headers: options.orchestratorServer.headers,
+                          enabled: true,
+                        }
+                      : { url: "http://127.0.0.1:9/mcp", enabled: false },
+                }
+              : {}),
+            ...(options.chatBridgeServer !== undefined
+              ? {
+                  [`mcp_servers.${CHAT_BRIDGE_SERVER}`]:
+                    options.chatBridgeServer
+                      ? {
+                          url: options.chatBridgeServer.url,
+                          http_headers: options.chatBridgeServer.headers,
                           enabled: true,
                         }
                       : { url: "http://127.0.0.1:9/mcp", enabled: false },

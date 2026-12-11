@@ -5,12 +5,22 @@ import {
 import { copyText } from "@/lib/clipboard"
 import React from "react"
 import {
+  BotIcon,
+  BrainIcon,
   ClockIcon,
   CopyIcon,
   GitForkIcon,
   RefreshCwIcon,
   UndoIcon,
 } from "lucide-react"
+import { logoNeedsDarkInvert } from "@/lib/logo-invert"
+import { parseCrossChatMessage } from "@/lib/cross-chat-message"
+import {
+  CrossChatMessageCard,
+  crossChatModelDisplayName,
+  crossChatProviderDisplayName,
+  crossChatSenderLogo,
+} from "@/components/chat/cross-chat-message-card"
 import { cn } from "@/lib/utils"
 import { MessageAttachments } from "@/components/chat/message-attachments"
 import { readBrowserElementAttachment } from "@betterc0de/schema"
@@ -30,6 +40,11 @@ import {
   ReasoningTrigger,
 } from "@/components/ai-elements/reasoning"
 import { ChatFileChanges } from "@/components/chat/chat-file-changes"
+import { ChatImageGallery } from "@/components/chat/chat-image-gallery"
+import {
+  extractImagesFromTools,
+  extractMarkdownImageKeys,
+} from "@/lib/chat-images"
 import {
   Checkpoint,
   CheckpointIcon,
@@ -52,6 +67,8 @@ import {
   stripQuestionLines,
 } from "@/lib/message-utils"
 import { useChatStore, type ChatMessage } from "@/lib/chat-store"
+import { displayUserMessageText } from "@/lib/user-message-display"
+import { ClampedUserText } from "@/components/chat/clamped-user-text"
 import {
   useCheckpointStore,
   type Checkpoint as StoredCheckpoint,
@@ -265,6 +282,7 @@ function ChatMessageItemInner({
   showGenericToolOutput = false,
   concealCodeBlocks = false,
   isLastMessage,
+  imported = false,
   turnDuration,
 }: {
   msg: ChatMessage
@@ -272,6 +290,11 @@ function ChatMessageItemInner({
   messages: ChatMessage[]
   /** Whether this is the newest message; derived from `messages` when omitted. */
   isLastMessage?: boolean
+  /**
+   * Imported from another CLI's session: its turn left no checkpoint here,
+   * so it gets no Restore checkpoint divider.
+   */
+  imported?: boolean
   /** Turn time in ms (null: not measurable); derived from `messages` when omitted. */
   turnDuration?: number | null
   activeThreadId: string | null
@@ -307,6 +330,25 @@ function ChatMessageItemInner({
   // transcript's image rule (margins, auto height) is for pictures in
   // messages and squashed the avatar to nothing.
   const modelInfo = msg.role === "user" ? getModelInfo(msg.modelId) : null
+  const crossChatMessage =
+    msg.role === "user" ? parseCrossChatMessage(msg.content) : null
+  const crossChatLogo = crossChatMessage
+    ? crossChatSenderLogo(
+        crossChatMessage.fromProviderKind,
+        crossChatMessage.fromProviderLabel
+      )
+    : undefined
+  const crossChatSenderLabel = crossChatMessage
+    ? [
+        crossChatModelDisplayName(crossChatMessage.fromModelId),
+        crossChatProviderDisplayName(
+          crossChatMessage.fromProviderKind,
+          crossChatMessage.fromProviderLabel
+        ),
+      ]
+        .filter(Boolean)
+        .join(" · ") || crossChatMessage.fromTitle
+    : null
   const githubUser = useUserIdentityStore((state) => state.githubUser)
   const gitName = useUserIdentityStore((state) => state.name)
   const authorName = githubUser || gitName || "You"
@@ -334,12 +376,23 @@ function ChatMessageItemInner({
   const showMeta = msg.role === "user"
   // Prefer the activity-derived tool timeline (durations, provider badges,
   // work entries) over the persisted msg.toolCalls snapshot when both exist.
-  const renderedTools = hideToolCalls
-    ? []
-    : activityTools.length > 0
-      ? activityTools
-      : (msg.toolCalls ?? [])
+  const allTurnTools = React.useMemo(
+    () => (activityTools.length > 0 ? activityTools : (msg.toolCalls ?? [])),
+    [activityTools, msg.toolCalls]
+  )
+  const renderedTools = hideToolCalls ? [] : allTurnTools
   const renderedWork = hideToolCalls ? [] : activityWork
+  const surfacedImages = React.useMemo(() => {
+    if (msg.role !== "assistant" || allTurnTools.length === 0) return []
+    const candidates = extractImagesFromTools(allTurnTools, workspaceRoot, {
+      onlyCreatedOrEdited: true,
+    })
+    if (candidates.length === 0) return candidates
+    const mdKeys = extractMarkdownImageKeys(msg.content, workspaceRoot)
+    return mdKeys.size > 0
+      ? candidates.filter((img) => !mdKeys.has(img.id))
+      : candidates
+  }, [msg.role, msg.content, allTurnTools, workspaceRoot])
   // Resends the user message this assistant reply answered.
   const retryPreviousUserMessage = () => {
     const fresh = freshTranscript(activeThreadId, msg.id, messages, idx)
@@ -348,7 +401,10 @@ function ChatMessageItemInner({
   }
   // Edit and resend: the inline editor replaces the user's bubble.
   const [editing, setEditing] = React.useState(false)
-  const canEdit = msg.role === "user" && Boolean(activeThreadId && onResend)
+  const canEdit =
+    msg.role === "user" &&
+    !crossChatMessage &&
+    Boolean(activeThreadId && onResend)
 
   return (
     <React.Fragment>
@@ -357,35 +413,72 @@ function ChatMessageItemInner({
         {showMeta && (
           <span
             className="not-prose inline-flex items-center gap-1.5 text-[10.5px] leading-none whitespace-nowrap text-muted-foreground/60"
-            title={modelInfo ? `Sent to ${modelInfo.name}` : undefined}
+            title={
+              crossChatMessage
+                ? `${crossChatMessage.isReply ? "Agent reply" : "Cross-chat message"} from "${crossChatMessage.fromTitle}"${modelInfo ? ` · Target: ${modelInfo.name}` : ""}`
+                : modelInfo
+                  ? `Sent to ${modelInfo.name}`
+                  : undefined
+            }
           >
-            <Avatar className="size-4 after:hidden">
-              {githubUser ? (
-                <AvatarImage src={githubAvatarUrl(githubUser, 16)} alt="" />
-              ) : null}
-              <AvatarFallback className="text-[7px] font-semibold">
-                {identityInitials(authorName)}
-              </AvatarFallback>
-            </Avatar>
-            <span className="font-medium text-foreground/80">{authorName}</span>
-            {(showTimestamp || showTaskCategory) && (
-              <span className="text-muted-foreground/30">·</span>
-            )}
-            {showTimestamp && <span>{formatTime(msg.createdAt)}</span>}
-            {showTaskCategory && taskCategory ? (
+            {crossChatMessage ? (
               <>
+                {crossChatLogo ? (
+                  <img
+                    src={crossChatLogo}
+                    alt=""
+                    className={cn(
+                      "size-3.5 shrink-0 object-contain",
+                      logoNeedsDarkInvert(crossChatLogo) && "dark:invert"
+                    )}
+                  />
+                ) : (
+                  <BotIcon
+                    className="size-3.5 shrink-0 text-primary"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="font-medium text-foreground/85">
+                  {crossChatSenderLabel}
+                </span>
                 {showTimestamp && (
                   <span className="text-muted-foreground/30">·</span>
                 )}
-                {/* Deliberately NOT `getCategoryColor` here. The meta line is
-                    model · time · category; giving one of the three a
-                    saturated hue made an automatic classification the loudest
-                    thing above the user's own message. */}
-                <span className="font-medium">
-                  {getCategoryLabel(taskCategory.category)}
-                </span>
+                {showTimestamp && <span>{formatTime(msg.createdAt)}</span>}
               </>
-            ) : null}
+            ) : (
+              <>
+                <Avatar className="size-4 after:hidden">
+                  {githubUser ? (
+                    <AvatarImage src={githubAvatarUrl(githubUser, 16)} alt="" />
+                  ) : null}
+                  <AvatarFallback className="text-[7px] font-semibold">
+                    {identityInitials(authorName)}
+                  </AvatarFallback>
+                </Avatar>
+                <span className="font-medium text-foreground/80">
+                  {authorName}
+                </span>
+                {(showTimestamp || showTaskCategory) && (
+                  <span className="text-muted-foreground/30">·</span>
+                )}
+                {showTimestamp && <span>{formatTime(msg.createdAt)}</span>}
+                {showTaskCategory && taskCategory ? (
+                  <>
+                    {showTimestamp && (
+                      <span className="text-muted-foreground/30">·</span>
+                    )}
+                    {/* Deliberately NOT `getCategoryColor` here. The meta line is
+                        model · time · category; giving one of the three a
+                        saturated hue made an automatic classification the loudest
+                        thing above the user's own message. */}
+                    <span className="font-medium">
+                      {getCategoryLabel(taskCategory.category)}
+                    </span>
+                  </>
+                ) : null}
+              </>
+            )}
           </span>
         )}
 
@@ -471,6 +564,15 @@ function ChatMessageItemInner({
             />
           )}
 
+          {surfacedImages.length > 0 && (
+            <ChatImageGallery
+              images={surfacedImages}
+              workspaceRoot={workspaceRoot}
+              compact={compact}
+              className="my-2"
+            />
+          )}
+
           {msg.role === "assistant" &&
           isStructuredPlanMarkdown(msg.content) ? null : msg.role ===
             "assistant" ? (
@@ -487,6 +589,16 @@ function ChatMessageItemInner({
             </div>
           ) : msg.answeredQuestions?.length ? (
             <AnsweredQuestionsSummary questions={msg.answeredQuestions} />
+          ) : crossChatMessage ? (
+            <div className="contents" data-chat-find-text="true">
+              <CrossChatMessageCard
+                message={crossChatMessage}
+                workspaceRoot={workspaceRoot}
+                onOpenThread={(targetId) => {
+                  useChatStore.getState().setActiveThread(targetId)
+                }}
+              />
+            </div>
           ) : (
             (() => {
               const inlineEdit = parseInlineEditMessage(msg.content)
@@ -497,13 +609,15 @@ function ChatMessageItemInner({
                   instruction={inlineEdit.instruction}
                 />
               ) : (
-                <div className="contents" data-chat-find-text="true">
-                  <BrowserElementMessage
-                    content={msg.content}
-                    elements={browserElements}
-                    skills={providerSkills}
-                  />
-                </div>
+                <ClampedUserText>
+                  <div className="contents" data-chat-find-text="true">
+                    <BrowserElementMessage
+                      content={displayUserMessageText(msg.content)}
+                      elements={browserElements}
+                      skills={providerSkills}
+                    />
+                  </div>
+                </ClampedUserText>
               )
             })()
           )}
@@ -550,14 +664,49 @@ function ChatMessageItemInner({
                 turnDuration !== undefined
                   ? turnDuration
                   : turnDurationMs(messages, idx)
-              if (ms === null) return null
+              const thinkMs =
+                typeof msg.reasoningDurationMs === "number" &&
+                Number.isFinite(msg.reasoningDurationMs) &&
+                msg.reasoningDurationMs > 0
+                  ? msg.reasoningDurationMs
+                  : null
+              if (ms === null && thinkMs === null) return null
+              const tooltipParts = ["Total time for this turn"]
+              if (ms !== null) tooltipParts.push(`Worked ${formatDuration(ms)}`)
+              if (thinkMs !== null) {
+                tooltipParts.push(`Thought ${formatDuration(thinkMs)}`)
+              }
               return (
                 <span
-                  title="Total time for this turn"
-                  className="flex shrink-0 items-center gap-1 text-[10.5px] text-muted-foreground tabular-nums"
+                  title={tooltipParts.join(" · ")}
+                  className="flex shrink-0 items-center gap-2 text-[10.5px] text-muted-foreground tabular-nums"
                 >
-                  <ClockIcon className="size-3 shrink-0" aria-hidden="true" />
-                  {formatDuration(ms)}
+                  {ms !== null && (
+                    <span className="inline-flex items-center gap-1">
+                      <ClockIcon
+                        className="size-3 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span>Worked {formatDuration(ms)}</span>
+                    </span>
+                  )}
+                  {thinkMs !== null && (
+                    <span className="inline-flex items-center gap-1 text-muted-foreground/75">
+                      {ms !== null && (
+                        <span
+                          className="text-muted-foreground/40"
+                          aria-hidden="true"
+                        >
+                          ·
+                        </span>
+                      )}
+                      <BrainIcon
+                        className="size-3 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span>Thought {formatDuration(thinkMs)}</span>
+                    </span>
+                  )}
                 </span>
               )
             })()}
@@ -635,6 +784,7 @@ function ChatMessageItemInner({
       </Message>
 
       {msg.role === "assistant" &&
+        !imported &&
         !(isLastMessage ?? idx >= messages.length - 1) && (
           <Checkpoint>
             <CheckpointIcon />
@@ -806,6 +956,23 @@ function sameActivityWork(
 
 type ChatMessageItemProps = React.ComponentProps<typeof ChatMessageItemInner>
 
+function sameProviderSkills(
+  prev: readonly Pick<ProviderSkill, "name" | "displayName">[] | undefined,
+  next: readonly Pick<ProviderSkill, "name" | "displayName">[] | undefined
+): boolean {
+  if (prev === next) return true
+  const prevLen = prev?.length ?? 0
+  const nextLen = next?.length ?? 0
+  if (prevLen !== nextLen) return false
+  if (prevLen === 0) return true
+  for (let i = 0; i < prevLen; i++) {
+    const a = prev![i]!
+    const b = next![i]!
+    if (a.name !== b.name || a.displayName !== b.displayName) return false
+  }
+  return true
+}
+
 /** Memo comparator for {@link ChatMessageItem}; exported for tests. */
 export function chatMessageItemPropsEqual(
   prev: ChatMessageItemProps,
@@ -819,6 +986,7 @@ export function chatMessageItemPropsEqual(
   if (prev.msg !== next.msg) return false
   if (prev.idx !== next.idx) return false
   if (prev.isLastMessage !== next.isLastMessage) return false
+  if (prev.imported !== next.imported) return false
   if (prev.turnDuration !== next.turnDuration) return false
   if (
     (next.isLastMessage === undefined || next.turnDuration === undefined) &&
@@ -827,7 +995,9 @@ export function chatMessageItemPropsEqual(
     return false
   }
   if (prev.activeThreadId !== next.activeThreadId) return false
-  if (prev.providerSkills !== next.providerSkills) return false
+  if (!sameProviderSkills(prev.providerSkills, next.providerSkills)) {
+    return false
+  }
   if (prev.providerInstanceId !== next.providerInstanceId) return false
   if (prev.workspaceRoot !== next.workspaceRoot) return false
   if (!sameActivityTools(prev.activityTools, next.activityTools)) return false

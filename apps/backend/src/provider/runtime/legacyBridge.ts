@@ -70,7 +70,10 @@ function isCanonicalToolLifecycleItemType(value: string | undefined): boolean {
     case "dynamic_tool_call":
     case "collab_agent_tool_call":
     case "web_search":
+    case "web_fetch":
     case "image_view":
+    case "view_image":
+    case "image_generation":
       return true
     default:
       return false
@@ -161,12 +164,67 @@ function itemOutput(payload: Record<string, unknown>, raw?: unknown): unknown {
   if (payload.result !== undefined) return payload.result
   if (data.output !== undefined) return data.output
   if (data.result !== undefined) return data.result
-  if (data.rawOutput !== undefined) return data.rawOutput
-  if (data.raw_output !== undefined) return data.raw_output
+  if (data.rawOutput !== undefined) {
+    return attachAcpRichBlocks(data.rawOutput, data)
+  }
+  if (data.raw_output !== undefined) {
+    return attachAcpRichBlocks(data.raw_output, data)
+  }
   if (payload.data !== undefined) return payload.data
   if (payload.detail !== undefined) return payload.detail
   if (raw !== undefined && (typeof raw !== "object" || raw === null)) return raw
   return payload
+}
+
+function attachAcpRichBlocks(
+  rawOutput: unknown,
+  data: Record<string, unknown>
+): unknown {
+  const content = Array.isArray(data.content) ? data.content : null
+  const locations = Array.isArray(data.locations) ? data.locations : null
+  const images =
+    Array.isArray(data.images) && data.images.length > 0 ? data.images : null
+  const diffs =
+    Array.isArray(data.diffs) && data.diffs.length > 0 ? data.diffs : null
+  const hasRichContent = Boolean(
+    images ||
+    diffs ||
+    content?.some((entry) => {
+      if (!entry || typeof entry !== "object") return false
+      const record = entry as Record<string, unknown>
+      if (record.type === "diff") return true
+      if (record.type === "content") {
+        const inner = asRecord(record.content)
+        return inner.type === "image"
+      }
+      return record.type === "image"
+    })
+  )
+  if (!hasRichContent && (!locations || locations.length === 0)) {
+    return rawOutput
+  }
+  if (rawOutput && typeof rawOutput === "object" && !Array.isArray(rawOutput)) {
+    const out = rawOutput as Record<string, unknown>
+    return {
+      ...out,
+      ...(hasRichContent && content && out.content === undefined
+        ? { content }
+        : {}),
+      ...(images && out.images === undefined ? { images } : {}),
+      ...(diffs && out.diffs === undefined ? { diffs } : {}),
+      ...(locations && locations.length > 0 && out.locations === undefined
+        ? { locations }
+        : {}),
+    }
+  }
+  if (!hasRichContent) return rawOutput
+  return {
+    output: rawOutput,
+    ...(content ? { content } : {}),
+    ...(images ? { images } : {}),
+    ...(diffs ? { diffs } : {}),
+    ...(locations && locations.length > 0 ? { locations } : {}),
+  }
 }
 
 function isToolItem(

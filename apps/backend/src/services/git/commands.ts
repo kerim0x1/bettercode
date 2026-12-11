@@ -11,7 +11,10 @@ import {
   validateRemoteUrl,
 } from "./refs"
 import { invalidateStatusCache, status } from "./status"
+import { invalidateGitHubRemoteCache } from "../github-pull-requests"
 import { HttpError } from "../../errors"
+
+const READ_ONLY_GIT_OPTS = { env: { GIT_OPTIONAL_LOCKS: "0" } } as const
 
 async function assertConfiguredRemote(
   cwd: string,
@@ -252,7 +255,7 @@ export async function gitInit(cwd: string) {
 }
 
 export async function listRemotes(cwd: string) {
-  const { stdout } = await gitRun(cwd, ["remote", "-v"])
+  const { stdout } = await gitRun(cwd, ["remote", "-v"], READ_ONLY_GIT_OPTS)
   const remotes = stdout
     .split("\n")
     .filter(Boolean)
@@ -265,6 +268,7 @@ export async function addRemote(cwd: string, name: string, url: string) {
   const cleanUrl = validateRemoteUrl(url)
   const cleanName = validateGitRemoteName(name)
   await gitRun(cwd, ["remote", "add", cleanName, cleanUrl])
+  invalidateGitHubRemoteCache(cwd)
   await invalidateStatusCache(cwd)
 }
 
@@ -304,13 +308,17 @@ export async function unstageAll(cwd: string) {
 }
 
 export async function log(cwd: string, count: number) {
-  const { stdout } = await gitRun(cwd, [
-    "log",
-    `-n`,
-    String(count),
-    "--pretty=format:%H\t%s\t%an\t%ad",
-    "--date=iso",
-  ])
+  const { stdout } = await gitRun(
+    cwd,
+    [
+      "log",
+      `-n`,
+      String(count),
+      "--pretty=format:%H\t%s\t%an\t%ad",
+      "--date=iso",
+    ],
+    READ_ONLY_GIT_OPTS
+  )
   const commits = stdout
     .split("\n")
     .filter(Boolean)
@@ -365,13 +373,17 @@ export async function deleteBranch(
 ): Promise<void> {
   const cleanBranch = await assertValidBranchName(cwd, branch)
   try {
-    await gitRun(cwd, [
-      "rev-parse",
-      "--verify",
-      "--quiet",
-      "--end-of-options",
-      `refs/heads/${cleanBranch}`,
-    ])
+    await gitRun(
+      cwd,
+      [
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        "--end-of-options",
+        `refs/heads/${cleanBranch}`,
+      ],
+      READ_ONLY_GIT_OPTS
+    )
   } catch (error) {
     if (isMissingRevisionError(error)) return
     throw error

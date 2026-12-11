@@ -43,6 +43,7 @@ import {
 } from "../desktop-config/mcp"
 import { desktopConfigStoreFor, runtimeHomeOf } from "../desktop-config/store"
 import { resolveAppEffectiveRules } from "../effective-rules"
+import type { WorkspaceEffectiveRulesResult } from "@betterc0de/schema"
 import { isScratchWorkspacePath } from "../scratchWorkspace"
 import { listProjectAgents } from "../workspace/agents"
 import { listProjectPermissions } from "../workspace/permissions"
@@ -158,25 +159,90 @@ async function directoryNames(dir: string): Promise<string[]> {
   }
 }
 
+const RUNTIME_HOOKS_CACHE_MAX = 16
+const runtimeHooksCache = new Map<
+  string,
+  {
+    readonly mtimeMs: number
+    readonly size: number
+    readonly hooks: RuntimeHookEntry[]
+  }
+>()
+const RUNTIME_DIR_CACHE_TTL_MS = 3_000
+const runtimeSkillsCache = new Map<
+  string,
+  {
+    readonly dirMtimeMs: number
+    readonly checkedAt: number
+    readonly skills: RuntimePromptSkill[]
+  }
+>()
+const runtimeSubagentsCache = new Map<
+  string,
+  {
+    readonly dirMtimeMs: number
+    readonly checkedAt: number
+    readonly subagents: PromptSubagent[]
+  }
+>()
+
+async function statMtimeMs(target: string): Promise<number | null> {
+  try {
+    const stat = await fs.stat(target)
+    return stat.mtimeMs
+  } catch (error) {
+    if (isMissing(error)) return null
+    throw error
+  }
+}
+
 /** The user's skills (`skills/<id>/manifest.json` and `content.md`), enabled ones. */
 export async function readRuntimeSkills(
   home: string
 ): Promise<RuntimePromptSkill[]> {
   const dir = path.join(home, "skills")
-  const skills: RuntimePromptSkill[] = []
-  for (const name of await directoryNames(dir)) {
-    const manifest = await readJsonFile(path.join(dir, name, "manifest.json"))
-    if (!isRecord(manifest) || manifest.enabled === false) continue
-    skills.push({
-      name: text(manifest.name),
-      content: (await readTextFile(path.join(dir, name, "content.md"))) ?? "",
-      providerKinds: strings(manifest.providerKinds),
-      providerInstanceIds: strings(manifest.providerInstanceIds),
-      source: text(manifest.source),
-      sourcePath: text(manifest.sourcePath),
-    })
+  const dirMtimeMs = await statMtimeMs(dir)
+  if (dirMtimeMs === null) {
+    runtimeSkillsCache.delete(dir)
+    return []
   }
-  return skills
+  const now = Date.now()
+  const cached = runtimeSkillsCache.get(dir)
+  if (
+    cached &&
+    cached.dirMtimeMs === dirMtimeMs &&
+    now - cached.checkedAt < RUNTIME_DIR_CACHE_TTL_MS
+  ) {
+    return cached.skills.map((skill) => ({ ...skill }))
+  }
+  const names = await directoryNames(dir)
+  if (names.length === 0) {
+    runtimeSkillsCache.set(dir, { dirMtimeMs, checkedAt: now, skills: [] })
+    return []
+  }
+  const entries = await Promise.all(
+    names.map(async (name): Promise<RuntimePromptSkill | null> => {
+      const [manifest, content] = await Promise.all([
+        readJsonFile(path.join(dir, name, "manifest.json")),
+        readTextFile(path.join(dir, name, "content.md")),
+      ])
+      if (!isRecord(manifest) || manifest.enabled === false) return null
+      return {
+        name: text(manifest.name),
+        content: content ?? "",
+        providerKinds: strings(manifest.providerKinds),
+        providerInstanceIds: strings(manifest.providerInstanceIds),
+        source: text(manifest.source),
+        sourcePath: text(manifest.sourcePath),
+      }
+    })
+  )
+  const skills = entries.filter(
+    (entry): entry is RuntimePromptSkill => entry !== null
+  )
+  if (runtimeSkillsCache.size >= 16) runtimeSkillsCache.clear()
+  runtimeSkillsCache.set(dir, { dirMtimeMs, checkedAt: now, skills })
+  return skills.map((skill) => ({ ...skill }))
 }
 
 /** The user's subagents (`subagents/<id>/manifest.json` and `prompt.md`), enabled ones. */
@@ -184,19 +250,51 @@ export async function readRuntimeSubagents(
   home: string
 ): Promise<PromptSubagent[]> {
   const dir = path.join(home, "subagents")
-  const subagents: PromptSubagent[] = []
-  for (const name of await directoryNames(dir)) {
-    const manifest = await readJsonFile(path.join(dir, name, "manifest.json"))
-    if (!isRecord(manifest) || manifest.enabled === false) continue
-    subagents.push({
-      name: text(manifest.name),
-      description: text(manifest.description),
-      prompt: (await readTextFile(path.join(dir, name, "prompt.md"))) ?? "",
-      source: text(manifest.source),
-      sourcePath: text(manifest.sourcePath),
-    })
+  const dirMtimeMs = await statMtimeMs(dir)
+  if (dirMtimeMs === null) {
+    runtimeSubagentsCache.delete(dir)
+    return []
   }
-  return subagents
+  const now = Date.now()
+  const cached = runtimeSubagentsCache.get(dir)
+  if (
+    cached &&
+    cached.dirMtimeMs === dirMtimeMs &&
+    now - cached.checkedAt < RUNTIME_DIR_CACHE_TTL_MS
+  ) {
+    return cached.subagents.map((subagent) => ({ ...subagent }))
+  }
+  const names = await directoryNames(dir)
+  if (names.length === 0) {
+    runtimeSubagentsCache.set(dir, {
+      dirMtimeMs,
+      checkedAt: now,
+      subagents: [],
+    })
+    return []
+  }
+  const entries = await Promise.all(
+    names.map(async (name): Promise<PromptSubagent | null> => {
+      const [manifest, prompt] = await Promise.all([
+        readJsonFile(path.join(dir, name, "manifest.json")),
+        readTextFile(path.join(dir, name, "prompt.md")),
+      ])
+      if (!isRecord(manifest) || manifest.enabled === false) return null
+      return {
+        name: text(manifest.name),
+        description: text(manifest.description),
+        prompt: prompt ?? "",
+        source: text(manifest.source),
+        sourcePath: text(manifest.sourcePath),
+      }
+    })
+  )
+  const subagents = entries.filter(
+    (entry): entry is PromptSubagent => entry !== null
+  )
+  if (runtimeSubagentsCache.size >= 16) runtimeSubagentsCache.clear()
+  runtimeSubagentsCache.set(dir, { dirMtimeMs, checkedAt: now, subagents })
+  return subagents.map((subagent) => ({ ...subagent }))
 }
 
 /**
@@ -211,6 +309,8 @@ export async function readRuntimeHooks(
 ): Promise<RuntimeHookEntry[]> {
   const file = path.join(home, "hooks.json")
   let content: string
+  let statMtime = 0
+  let statSize = 0
   try {
     const stat = await fs.stat(file)
     if (!stat.isFile()) throw new Error("hooks.json is not a file")
@@ -219,8 +319,19 @@ export async function readRuntimeHooks(
         `hooks.json is larger than ${RUNTIME_HOOK_LIMITS.maxFileBytes} bytes`
       )
     }
+    const cached = runtimeHooksCache.get(file)
+    if (
+      cached &&
+      cached.mtimeMs === stat.mtimeMs &&
+      cached.size === stat.size
+    ) {
+      return cached.hooks
+    }
+    statMtime = stat.mtimeMs
+    statSize = stat.size
     content = await fs.readFile(file, "utf8")
   } catch (error) {
+    runtimeHooksCache.delete(file)
     if (isMissing(error)) return []
     throw error
   }
@@ -238,7 +349,7 @@ export async function readRuntimeHooks(
       `hooks.json lists more than ${RUNTIME_HOOK_LIMITS.maxHooks} hooks`
     )
   }
-  return stored.map((entry, index) => {
+  const parsedHooks = stored.map((entry, index) => {
     // The desktop reads a hook without an event as a message hook and one
     // without `enabled` as switched on; records from older releases have
     // neither. The rest is the shared record (runtime-records.ts).
@@ -281,6 +392,15 @@ export async function readRuntimeHooks(
         ),
     }
   })
+  if (runtimeHooksCache.size >= RUNTIME_HOOKS_CACHE_MAX) {
+    runtimeHooksCache.clear()
+  }
+  runtimeHooksCache.set(file, {
+    mtimeMs: statMtime,
+    size: statSize,
+    hooks: parsedHooks,
+  })
+  return parsedHooks
 }
 
 interface PromptContext {
@@ -307,65 +427,111 @@ async function gatherPromptContext(
     permissionRules: [],
   }
   const home = runtimeHomeOf(state.config)
-  try {
-    if (home) {
-      const [skills, subagents] = await Promise.all([
-        readRuntimeSkills(home),
-        readRuntimeSubagents(home),
+
+  // Run all independent prompt-context I/O in a single concurrent wave instead
+  // of three sequential waterfalls (runtime -> MCP -> project). Preserve exact
+  // failure-isolation semantics: if desktop skills/subagents fail, return early
+  // with empty context just as before.
+  const desktopTask = home
+    ? Promise.all([readRuntimeSkills(home), readRuntimeSubagents(home)])
+        .then(([skills, subagents]) => ({
+          ok: true as const,
+          skills,
+          subagents,
+        }))
+        .catch((error: unknown) => ({ ok: false as const, error }))
+    : Promise.resolve({
+        ok: true as const,
+        skills: [] as RuntimePromptSkill[],
+        subagents: [] as PromptSubagent[],
+      })
+
+  const mcpTask = resolveConfiguredMcpServers(state, projectPath ?? "")
+    .then((servers) => ({
+      ok: true as const,
+      mcps: promptMcpsFromServers(servers),
+    }))
+    .catch((error: unknown) => ({ ok: false as const, error }))
+
+  const projectTask = projectPath
+    ? Promise.all([
+        listProjectSkills(projectPath),
+        listProjectAgents(projectPath),
+        listProjectPermissions(projectPath),
       ])
-      context.skills = skills
-      context.subagents = subagents
-    }
-  } catch (error) {
+        .then(([projectSkills, projectAgents, permissions]) => ({
+          ok: true as const,
+          projectSkills,
+          projectAgents,
+          permissions,
+        }))
+        .catch((error: unknown) => ({ ok: false as const, error }))
+    : null
+
+  const [desktopResult, mcpResult, projectResult] = await Promise.all([
+    desktopTask,
+    mcpTask,
+    projectTask,
+  ])
+
+  if (!desktopResult.ok) {
     logger.warn(
-      { err: error instanceof Error ? error.message : String(error) },
+      {
+        err:
+          desktopResult.error instanceof Error
+            ? desktopResult.error.message
+            : String(desktopResult.error),
+      },
       "turn preparation: the desktop's skills and subagents did not load; the turn goes without them"
     )
     return context
   }
-  // The MCP servers the turn attaches, resolved once for both: the desktop's
-  // `mcp-servers.json`, the user's global config and, in an explicitly
-  // trusted project, the project's own servers.
-  try {
-    context.mcps = promptMcpsFromServers(
-      await resolveConfiguredMcpServers(state, projectPath ?? "")
-    )
-  } catch (error) {
+  context.skills = desktopResult.skills
+  context.subagents = desktopResult.subagents
+
+  if (mcpResult.ok) {
+    context.mcps = mcpResult.mcps
+  } else {
     logger.warn(
-      { err: error instanceof Error ? error.message : String(error) },
+      {
+        err:
+          mcpResult.error instanceof Error
+            ? mcpResult.error.message
+            : String(mcpResult.error),
+      },
       "turn preparation: the MCP servers did not resolve; the prompt lists none"
     )
   }
-  if (!projectPath) return context
-  try {
-    const [projectSkills, projectAgents, permissions] = await Promise.all([
-      listProjectSkills(projectPath),
-      listProjectAgents(projectPath),
-      listProjectPermissions(projectPath),
-    ])
-    context.permissionRules = permissions
-    context.skills = mergePromptSkills(
-      context.skills,
-      projectSkills.map((skill) => ({
-        name: skill.name,
-        content: skill.content,
-        source: "betterc0de",
-        sourcePath: skill.sourcePath,
-      }))
-    )
-    context.subagents = mergePromptSubagents(
-      context.subagents,
-      projectAgentsToPromptSubagents(projectAgents)
-    )
-  } catch (error) {
+
+  if (!projectResult) return context
+  if (!projectResult.ok) {
     logger.warn(
       {
         projectPath,
-        err: error instanceof Error ? error.message : String(error),
+        err:
+          projectResult.error instanceof Error
+            ? projectResult.error.message
+            : String(projectResult.error),
       },
       "turn preparation: the project's skills and agents did not load; the turn goes without them"
     )
+    return context
   }
+
+  context.permissionRules = projectResult.permissions
+  context.skills = mergePromptSkills(
+    context.skills,
+    projectResult.projectSkills.map((skill) => ({
+      name: skill.name,
+      content: skill.content,
+      source: "betterc0de",
+      sourcePath: skill.sourcePath,
+    }))
+  )
+  context.subagents = mergePromptSubagents(
+    context.subagents,
+    projectAgentsToPromptSubagents(projectResult.projectAgents)
+  )
   return context
 }
 
@@ -436,35 +602,60 @@ function visualRepliesEnabled(state: PreparationState): boolean {
  * without a folder runs in its scratch workspace (dispatch.ts) but is told,
  * as the desktop tells it, that no project is open.
  */
-export async function buildPreparedTurnInstruction(
+export interface PreparedTurnInstructionResult {
+  readonly systemInstruction: string
+  /**
+   * Already-resolved effective rules for `(request.project_path, request.rule_target_path)`,
+   * when the turn belongs to a real project (not a scratch workspace) and rule
+   * resolution succeeded. Reused by `dispatch.ts` so the exact same rules walk
+   * never executes twice on one turn.
+   */
+  readonly effectiveRulesResolution: WorkspaceEffectiveRulesResult | null
+}
+
+/**
+ * The system instruction for a prepared turn, alongside the resolved effective
+ * rules so the caller does not repeat the filesystem walk a second time.
+ */
+export async function buildPreparedTurnInstructionWithRules(
   state: PreparationState,
   request: PreparedTurnRequest
-): Promise<string> {
+): Promise<PreparedTurnInstructionResult> {
   const requestedPath = request.project_path?.trim() || null
   const projectPath =
     requestedPath && isScratchWorkspacePath(state.config.dataDir, requestedPath)
       ? null
       : requestedPath
-  const context = await gatherPromptContext(state, projectPath)
 
-  // The project's rules (its rule files and the user's rules) come from the
-  // same resolution the desktop asks this backend for. Without a project,
-  // or when that fails, the user's rules go in as they are.
+  // Run prompt-context gathering and effective-rules resolution concurrently.
+  const [context, rulesOutcome] = await Promise.all([
+    gatherPromptContext(state, projectPath),
+    projectPath
+      ? resolveAppEffectiveRules(state, {
+          workspaceRoot: projectPath,
+          targetPath: request.rule_target_path ?? null,
+        })
+          .then((resolution) => ({ ok: true as const, resolution }))
+          .catch((error: unknown) => ({ ok: false as const, error }))
+      : Promise.resolve(null),
+  ])
+
   let effectiveRules: string | null = null
   let effectiveRulesLoaded = false
-  if (projectPath) {
-    try {
-      const resolution = await resolveAppEffectiveRules(state, {
-        workspaceRoot: projectPath,
-        targetPath: request.rule_target_path ?? null,
-      })
-      effectiveRules = resolution.content || null
+  let effectiveRulesResolution: WorkspaceEffectiveRulesResult | null = null
+  if (rulesOutcome) {
+    if (rulesOutcome.ok) {
+      effectiveRules = rulesOutcome.resolution.content || null
       effectiveRulesLoaded = true
-    } catch (error) {
+      effectiveRulesResolution = rulesOutcome.resolution
+    } else {
       logger.warn(
         {
           projectPath,
-          err: error instanceof Error ? error.message : String(error),
+          err:
+            rulesOutcome.error instanceof Error
+              ? rulesOutcome.error.message
+              : String(rulesOutcome.error),
         },
         "turn preparation: the project's rules did not resolve"
       )
@@ -479,7 +670,7 @@ export async function buildPreparedTurnInstruction(
     .filter((value): value is string => Boolean(value))
     .join("\n\n")
 
-  return buildSystemInstruction(
+  const systemInstruction = buildSystemInstruction(
     request.chat_mode || "agent",
     request.special_mode ?? null,
     request.permission_level ?? null,
@@ -497,6 +688,19 @@ export async function buildPreparedTurnInstruction(
     designDefaults(state),
     { visualReplies: visualRepliesEnabled(state) }
   )
+
+  return { systemInstruction, effectiveRulesResolution }
+}
+
+export async function buildPreparedTurnInstruction(
+  state: PreparationState,
+  request: PreparedTurnRequest
+): Promise<string> {
+  const { systemInstruction } = await buildPreparedTurnInstructionWithRules(
+    state,
+    request
+  )
+  return systemInstruction
 }
 
 /**

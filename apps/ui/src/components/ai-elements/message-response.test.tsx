@@ -27,6 +27,18 @@ describe("message Markdown", () => {
     )
     expect(commands).not.toContain("message-source-link")
   })
+  it("keeps an agent's links to local files instead of blocking them", () => {
+    const html = renderToStaticMarkup(
+      <MessageResponse>
+        {
+          "| File |\n| --- |\n| [candy-cane.png](<C:/Users/me/candy-cane.png>) |\n\n[site](https://example.com)"
+        }
+      </MessageResponse>
+    )
+    expect(html).not.toContain("[blocked]")
+    expect(html).toContain('title="C:/Users/me/candy-cane.png"')
+    expect(html).toContain("candy-cane.png")
+  })
   it("renders table controls with a bounded keyboard-accessible scroll region", () => {
     const html = renderToStaticMarkup(
       <MessageResponse>
@@ -40,5 +52,15 @@ describe("message Markdown", () => {
     expect(html).toContain("Expand table")
     expect(html).toContain('tabindex="0"')
     expect(html).toContain("@codex-skill-review")
+  })
+  it("renders local Markdown images via the inline gallery instead of blocking them", () => {
+    const html = renderToStaticMarkup(
+      <MessageResponse workspaceRoot="C:/repo">
+        {"Here is the render:\n\n![Hero banner](assets/hero.png)"}
+      </MessageResponse>
+    )
+    expect(html).not.toContain("[Image blocked")
+    expect(html).toContain('data-slot="chat-markdown-image"')
+    expect(html).toContain("Hero banner")
   })
 })

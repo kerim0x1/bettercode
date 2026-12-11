@@ -212,6 +212,21 @@ function spawnCommandAndArgs(
   }
   const directExe = path.isAbsolute(command) && /\.exe$/i.test(command)
   if (directExe) return { command, args, windowsVerbatimArguments: false }
+  if (/\.ps1$/i.test(command)) {
+    return {
+      command: "powershell.exe",
+      args: [
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        command,
+        ...args,
+      ],
+      windowsVerbatimArguments: false,
+    }
+  }
   return {
     command: resolveComSpec(),
     args: buildWindowsCmdArgs(command, args),

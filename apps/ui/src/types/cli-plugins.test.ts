@@ -480,32 +480,108 @@ describe("validateCliPluginId", () => {
   })
 })
 
-describe("getCliPluginInventory (codex path, injected runCli)", () => {
-  it("uses codex plugin list --json output without spawning anything real", async () => {
-    const calls: Array<{ bin: string; args: string[] }> = []
+type FakeRunCli = NonNullable<
+  Parameters<typeof cliPlugins.getCliPluginInventory>[0]["runCli"]
+>
+
+function recordingRunCli(result: Awaited<ReturnType<FakeRunCli>>): {
+  runCli: FakeRunCli
+  calls: Array<{ bin: string; args: string[] }>
+} {
+  const calls: Array<{ bin: string; args: string[] }> = []
+  return {
+    calls,
+    runCli: async (bin, args) => {
+      calls.push({ bin, args })
+      return result
+    },
+  }
+}
+
+function writeFile(file: string, contents: string) {
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, contents)
+}
+
+describe("getCliPluginInventory (codex path)", () => {
+  it("reads config.toml and the plugin cache without running the CLI", async () => {
+    const codexHome = makeTempDir()
+    vi.stubEnv("CODEX_HOME", codexHome)
+    vi.stubEnv("CLAUDE_CONFIG_DIR", makeTempDir())
+    writeFile(
+      path.join(codexHome, "config.toml"),
+      '[plugins."vercel@openai-curated"]\nenabled = false\n'
+    )
+    const install = path.join(
+      codexHome,
+      "plugins",
+      "cache",
+      "openai-curated",
+      "vercel",
+      "1.2.0"
+    )
+    writeFile(
+      path.join(install, ".codex-plugin", "plugin.json"),
+      JSON.stringify({
+        description: "Deploy from chat",
+        interface: { displayName: "Vercel" },
+      })
+    )
+    writeFile(
+      path.join(install, "skills", "deploy", "SKILL.md"),
+      "---\nname: deploy\ndescription: Ship it\n---\n"
+    )
+    const { runCli, calls } = recordingRunCli({
+      code: 0,
+      stdout: "{}",
+      stderr: "",
+      timedOut: false,
+    })
+
     const inventory = await cliPlugins.getCliPluginInventory({
       force: true,
-      runCli: async (bin, args) => {
-        calls.push({ bin, args })
-        return {
-          code: 0,
-          stdout: JSON.stringify({
-            installed: [
-              {
-                pluginId: "vercel@openai-curated",
-                name: "vercel",
-                marketplaceName: "openai-curated",
-                version: "1",
-                enabled: true,
-                source: { source: "local", path: makeTempDir() },
-              },
-            ],
-            available: [],
-          }),
-          stderr: "",
-          timedOut: false,
-        }
-      },
+      runCli,
+    })
+
+    expect(calls).toHaveLength(0)
+    expect(inventory.codex.plugins).toHaveLength(1)
+    expect(inventory.codex.plugins[0]).toMatchObject({
+      id: "vercel@openai-curated",
+      enabled: false,
+      version: "1.2.0",
+      installPath: install,
+      description: "Deploy from chat",
+      interface: { displayName: "Vercel" },
+    })
+    expect(
+      (inventory.codex.plugins[0]!.components as { skills: unknown[] }).skills
+    ).toHaveLength(1)
+  })
+
+  it("asks codex plugin list --json only when there is no config.toml", async () => {
+    vi.stubEnv("CODEX_HOME", makeTempDir())
+    vi.stubEnv("CLAUDE_CONFIG_DIR", makeTempDir())
+    const { runCli, calls } = recordingRunCli({
+      code: 0,
+      stdout: JSON.stringify({
+        installed: [
+          {
+            pluginId: "vercel@openai-curated",
+            name: "vercel",
+            marketplaceName: "openai-curated",
+            version: "1",
+            enabled: true,
+            source: { source: "local", path: makeTempDir() },
+          },
+        ],
+        available: [],
+      }),
+      stderr: "",
+      timedOut: false,
+    })
+    const inventory = await cliPlugins.getCliPluginInventory({
+      force: true,
+      runCli,
     })
     // The codex binary may or may not exist on the machine running the
     // tests; when it does, our fake runCli must have been used.
@@ -521,18 +597,116 @@ describe("getCliPluginInventory (codex path, injected runCli)", () => {
     }
   })
 
-  it("degrades to the config.toml fallback when the CLI errors", async () => {
+  it("reports a CLI error when the fallback listing fails", async () => {
+    vi.stubEnv("CODEX_HOME", makeTempDir())
+    vi.stubEnv("CLAUDE_CONFIG_DIR", makeTempDir())
+    const { runCli } = recordingRunCli({
+      code: 1,
+      stdout: "",
+      stderr: "boom",
+      timedOut: false,
+    })
     const inventory = await cliPlugins.getCliPluginInventory({
       force: true,
-      runCli: async () => ({
-        code: 1,
-        stdout: "",
-        stderr: "boom",
-        timedOut: false,
-      }),
+      runCli,
     })
     if (inventory.codex.cliDetected) {
       expect(inventory.codex.error).toMatch(/exited with code 1/)
     }
+  })
+})
+
+describe("getAvailableCliPlugins (codex local marketplaces)", () => {
+  it("lists marketplace plugins with their manifest details, minus installed ones", async () => {
+    const codexHome = makeTempDir()
+    vi.stubEnv("CODEX_HOME", codexHome)
+    vi.stubEnv("CLAUDE_CONFIG_DIR", makeTempDir())
+    writeFile(
+      path.join(codexHome, "config.toml"),
+      '[plugins."github@openai-curated"]\nenabled = true\n'
+    )
+    const root = path.join(codexHome, ".tmp", "plugins")
+    writeFile(
+      path.join(root, ".agents", "plugins", "marketplace.json"),
+      JSON.stringify({
+        name: "openai-curated",
+        plugins: [
+          {
+            name: "linear",
+            source: { source: "local", path: "./plugins/linear" },
+            category: "Productivity",
+          },
+          {
+            name: "github",
+            source: { source: "local", path: "./plugins/github" },
+          },
+          {
+            name: "escape",
+            source: { source: "local", path: "../../outside" },
+          },
+        ],
+      })
+    )
+    writeFile(
+      path.join(root, "plugins", "linear", ".codex-plugin", "plugin.json"),
+      JSON.stringify({
+        description: "Issues and projects",
+        interface: { displayName: "Linear" },
+      })
+    )
+    const { runCli, calls } = recordingRunCli({
+      code: 0,
+      stdout: "{}",
+      stderr: "",
+      timedOut: false,
+    })
+    await cliPlugins.getCliPluginInventory({ force: true, runCli })
+
+    const available = await (
+      cliPlugins as unknown as {
+        getAvailableCliPlugins: (opts: {
+          runCli: FakeRunCli
+        }) => Promise<{ codex: Array<Record<string, unknown>> }>
+      }
+    ).getAvailableCliPlugins({ runCli })
+
+    expect(calls).toHaveLength(0)
+    expect(available.codex.map((plugin) => plugin.id)).toEqual([
+      "linear@openai-curated",
+      "escape@openai-curated",
+    ])
+    expect(available.codex[0]).toMatchObject({
+      description: "Issues and projects",
+      installPath: "",
+      enabled: false,
+      interface: { displayName: "Linear", category: "Productivity" },
+    })
+    // An entry whose path leaves the marketplace keeps no details.
+    expect(available.codex[1]!.description).toBeUndefined()
+  })
+})
+
+describe("parseCodexConfigTomlMarketplaces", () => {
+  it("reads local marketplace sources and skips sections without one", () => {
+    const parse = (
+      cliPlugins as unknown as {
+        parseCodexConfigTomlMarketplaces: (
+          toml: string
+        ) => Array<{ name: string; source: string }>
+      }
+    ).parseCodexConfigTomlMarketplaces
+    expect(
+      parse(
+        [
+          "[marketplaces.openai-bundled]",
+          'source_type = "local"',
+          "source = '\\\\?\\C:\\codex\\bundled'",
+          '[marketplaces."remote-one"]',
+          'source_type = "git"',
+          '[plugins."x@y"]',
+          'source = "/not/a/marketplace"',
+        ].join("\n")
+      )
+    ).toEqual([{ name: "openai-bundled", source: "\\\\?\\C:\\codex\\bundled" }])
   })
 })

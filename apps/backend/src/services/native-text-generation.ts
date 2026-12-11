@@ -26,6 +26,14 @@ import {
 } from "../provider/runtime/grok-cli/GrokAcpRuntime"
 import { resolveGrokBinaryAsync } from "../provider/runtime/grok-cli/GrokBinaryResolution"
 import {
+  createAntigravityAcpRuntime,
+  type AntigravityAcpRuntimeOptions,
+} from "../provider/runtime/antigravity/AntigravityAcpRuntime"
+import {
+  ANTIGRAVITY_BINARY_NAME,
+  resolveAntigravityBinaryAsync,
+} from "../provider/runtime/antigravity/AntigravityBinaryResolution"
+import {
   CURSOR_BINARY_NAME,
   resolveCursorBinaryAsync,
 } from "../provider/runtime/cursor/CursorBinaryResolution"
@@ -100,6 +108,9 @@ export interface NativeTextGenerationRunner {
   ) => CursorAcpRuntime
   readonly createGrokRuntime?: (
     input: GrokAcpRuntimeOptions
+  ) => CursorAcpRuntime
+  readonly createAntigravityRuntime?: (
+    input: AntigravityAcpRuntimeOptions
   ) => CursorAcpRuntime
 }
 
@@ -492,7 +503,11 @@ export class NativeTextGenerationService {
           operation.controller.signal
         )
       }
-      if (driver === "cursor" || driver === "grok") {
+      if (
+        driver === "cursor" ||
+        driver === "grok" ||
+        driver === "antigravity"
+      ) {
         return await this.runAcpTextGeneration(
           input,
           providerConfig,
@@ -1061,7 +1076,7 @@ export class NativeTextGenerationService {
     modelSelection: ModelSelection,
     runner: NativeTextGenerationRunner,
     lifecycleSignal: AbortSignal,
-    driver: "cursor" | "grok"
+    driver: "cursor" | "grok" | "antigravity"
   ): Promise<string> {
     // Native text-generation prompts already contain the required repository
     // context. Do not give the external ACP agent the repository as its cwd:
@@ -1072,8 +1087,15 @@ export class NativeTextGenerationService {
     const createRuntime =
       driver === "grok"
         ? (runner.createGrokRuntime ?? createGrokAcpRuntime)
-        : (runner.createCursorRuntime ?? createCursorAcpRuntime)
-    const label = driver === "grok" ? "Grok" : "Cursor Agent"
+        : driver === "antigravity"
+          ? (runner.createAntigravityRuntime ?? createAntigravityAcpRuntime)
+          : (runner.createCursorRuntime ?? createCursorAcpRuntime)
+    const label =
+      driver === "grok"
+        ? "Grok"
+        : driver === "antigravity"
+          ? "Antigravity"
+          : "Cursor Agent"
     let runtime: CursorAcpRuntime | null = null
     let unsubscribe = () => {}
     const output = new BoundedOutputBuffer(NATIVE_PROCESS_MAX_OUTPUT_BYTES)
@@ -1086,12 +1108,24 @@ export class NativeTextGenerationService {
     try {
       let binaryPath =
         configString(config.config, "binaryPath") ??
-        (driver === "grok" ? "grok" : CURSOR_BINARY_NAME)
+        (driver === "grok"
+          ? "grok"
+          : driver === "antigravity"
+            ? ANTIGRAVITY_BINARY_NAME
+            : CURSOR_BINARY_NAME)
       if (driver === "grok" && !runner.createGrokRuntime) {
         const resolved = await resolveGrokBinaryAsync(binaryPath)
         if (!resolved)
           throw new Error(
             "xAI Grok CLI is unavailable for the provider handoff."
+          )
+        binaryPath = resolved.binaryPath
+      }
+      if (driver === "antigravity" && !runner.createAntigravityRuntime) {
+        const resolved = await resolveAntigravityBinaryAsync(binaryPath)
+        if (!resolved)
+          throw new Error(
+            "Antigravity CLI is unavailable for the provider handoff."
           )
         binaryPath = resolved.binaryPath
       }
@@ -1918,10 +1952,20 @@ function providerEnvironment(
 
 function normalizeNativeDriver(
   driver: string
-): "codex" | "claude" | "betterc0de" | "cursor" | string {
+): "codex" | "claude" | "betterc0de" | "cursor" | "antigravity" | string {
   const key = driver.trim().toLowerCase().replace(/[_-]+/g, "")
   if (key === "codex" || key === "codexcli") return "codex"
   if (key === "grok" || key === "grokcli" || key === "grokacp") return "grok"
+  if (
+    key === "antigravity" ||
+    key === "antigravitycli" ||
+    key === "antigravityacp" ||
+    key === "agy" ||
+    key === "agycli" ||
+    key === "agyacp"
+  ) {
+    return "antigravity"
+  }
   if (
     key === "betterc0de" ||
     key === "bettercode" ||

@@ -11,8 +11,19 @@ import type { CanvasPoint, CanvasRect } from "@/lib/project-canvas"
 
 export const CANVAS_NOTES_STORAGE_KEY = "betterc0de.canvas-notes.v1"
 
-export const NOTE_COLORS = ["amber", "sky", "emerald", "rose", "slate"] as const
+export const NOTE_COLORS = [
+  "amber",
+  "orange",
+  "rose",
+  "violet",
+  "sky",
+  "emerald",
+  "slate",
+] as const
 export type NoteColor = (typeof NOTE_COLORS)[number]
+
+export const NOTE_SIZES = ["s", "m", "l", "xl"] as const
+export type NoteSize = (typeof NOTE_SIZES)[number]
 
 export const NOTE_DEFAULT_WIDTH = 260
 export const NOTE_DEFAULT_HEIGHT = 180
@@ -25,6 +36,8 @@ export interface CanvasNote extends CanvasRect {
   id: string
   text: string
   color: NoteColor
+  /** How large its words are set. */
+  size: NoteSize
   /** Thread id of the card this note rides along with. */
   pinnedTo?: string
   /** Position relative to that card's origin, kept while pinned. */
@@ -48,6 +61,25 @@ export function createCanvasNote(point: CanvasPoint): CanvasNote {
     height: NOTE_DEFAULT_HEIGHT,
     text: "",
     color: "amber",
+    size: "m",
+  }
+}
+
+/**
+ * A copy just below and to the right, so it reads as a copy. A pinned note's
+ * copy stays pinned to the same card.
+ */
+export function duplicateNote(note: CanvasNote, step = 24): CanvasNote {
+  return {
+    ...note,
+    id: crypto.randomUUID(),
+    x: note.x + step,
+    y: note.y + step,
+    ...(note.pinOffset
+      ? {
+          pinOffset: { x: note.pinOffset.x + step, y: note.pinOffset.y + step },
+        }
+      : {}),
   }
 }
 
@@ -90,6 +122,9 @@ export function readCanvasNotes(raw: string | null): CanvasNote[] {
       ),
       text: typeof entry.text === "string" ? entry.text : "",
       color,
+      size: NOTE_SIZES.includes(entry.size as NoteSize)
+        ? (entry.size as NoteSize)
+        : "m",
       ...(pinnedTo ? { pinnedTo } : {}),
       ...(pinnedTo && offset
         ? {

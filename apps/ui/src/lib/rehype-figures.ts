@@ -98,7 +98,7 @@ function emphasizeChildren(parent: { children?: HastNode[] }): void {
       index += parts.length - 1
     } else if (isElement(child)) {
       if (!SKIPPED_TAGS.has(child.tagName)) emphasizeChildren(child)
-    } else {
+    } else if ("children" in child) {
       emphasizeChildren(child)
     }
   }

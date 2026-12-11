@@ -298,18 +298,18 @@ export function ComposerOrchestrationMenu({
             className="ml-auto shrink-0 rounded-[var(--radius)] p-1.5 [&>[data-slot=dropdown-menu-checkbox-item-indicator]]:hidden"
             onSelect={(event) => event.preventDefault()}
             onCheckedChange={(enabled) => {
-              if (!enabled) void change({ enabled: false })
-              else if (firstAvailable)
-                void change(
-                  orchestrationWithModels(
-                    choices
-                      .filter(
-                        (choice) =>
-                          choice.value.providerKind === firstAvailable.kind
-                      )
-                      .map((choice) => choice.value)
-                  )
+              if (!enabled) {
+                void change({ enabled: false })
+                return
+              }
+              // Start with one delegate, the first provider's top model;
+              // the user adds more from its group.
+              const first =
+                firstAvailable &&
+                choices.find(
+                  (choice) => choice.value.providerKind === firstAvailable.kind
                 )
+              if (first) void change(orchestrationWithModels([first.value]))
             }}
           >
             <span
@@ -364,6 +364,8 @@ export function ComposerOrchestrationMenu({
           </span>
         </div>
         <DelegateGroups
+          // Turning orchestration on opens the group that got the delegate.
+          key={selection.enabled ? "on" : "off"}
           workers={workers}
           choices={choices}
           selectedModels={selectedModels}
@@ -380,11 +382,10 @@ export function ComposerOrchestrationMenu({
             )
           }
         />
-        <p role="status" className={MENU_NOTE}>
-          {status ??
-            (selection.enabled
-              ? `${selectedModels.length} ${selectedModels.length === 1 ? "model" : "models"} selected for delegation.`
-              : "Select models to enable delegation.")}
+        {/* Only a state that needs attention; the headline already counts
+            the delegates. */}
+        <p role="status" className={cn(MENU_NOTE, !status && "sr-only")}>
+          {status}
         </p>
         {error && (
           <p

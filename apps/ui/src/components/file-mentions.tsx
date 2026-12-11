@@ -163,7 +163,7 @@ export function FileMentionMenu({
   if (filtered.length === 0 && loading) {
     return (
       <div className="z-50 mb-2" data-file-mention-menu>
-        <ComposerSuggestionPanel symbol="@" title="Files" detail="Searching">
+        <ComposerSuggestionPanel title="Files" detail="Searching">
           <p
             role="status"
             className="px-2.5 py-5 text-xs text-muted-foreground"
@@ -225,7 +225,6 @@ export function FileMentionResultsPanel({
   return (
     <div ref={menuRef} className="z-50 mb-2 min-w-0" data-file-mention-menu>
       <ComposerSuggestionPanel
-        symbol="@"
         title="Files"
         detail={`${files.length} ${files.length === 1 ? "result" : "results"}`}
         notice={

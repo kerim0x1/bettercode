@@ -1,4 +1,4 @@
-import { XIcon } from "lucide-react"
+import { Loader2Icon, XIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { FileChangesBar } from "@/components/ai-elements/file-changes-bar"
 import { FileMentionMenu } from "@/components/file-mentions"
@@ -65,7 +65,12 @@ export interface ChatInputAreaProps {
   activeProposedPlan: ComposerPlanFollowUp | null
   /** Plan modal opener bound to this column's thread. */
   setPlanModalContent?: SetPlanModalContent
-  deepgram: { error: string | null; clearError: () => void }
+  deepgram: {
+    error: string | null
+    clearError: () => void
+    /** Neutral dictation status, such as a local model loading. */
+    notice?: string | null
+  }
   composerProps: ChatInputComposerProps
 }
 
@@ -219,7 +224,6 @@ export function ChatInputArea(props: ChatInputAreaProps) {
         selectedProvider={selectedProvider}
       />
       <PendingQuestionsPanel
-        key={activeThreadId ?? "new-chat"}
         threadId={activeThreadId}
         selectedModel={selectedModel}
         thinkingMode={thinkingMode}
@@ -343,6 +347,15 @@ export function ChatInputArea(props: ChatInputAreaProps) {
         )}
       />
 
+      {deepgram.notice && !deepgram.error && (
+        <div
+          role="status"
+          className="mx-auto mt-2 flex max-w-md items-center gap-2 rounded-md border border-border/50 bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground"
+        >
+          <Loader2Icon aria-hidden="true" className="size-3 animate-spin" />
+          <span className="flex-1">{deepgram.notice}</span>
+        </div>
+      )}
       {deepgram.error && (
         <div className="mx-auto mt-2 flex max-w-md items-center gap-2 rounded-md border border-red-500/20 bg-red-500/5 px-3 py-1.5 text-xs text-red-400">
           <span className="flex-1">{deepgram.error}</span>

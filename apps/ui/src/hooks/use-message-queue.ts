@@ -41,11 +41,9 @@ export function useMessageQueue(
           }),
         subscribeReady: (wake) => {
           const stopChat = useChatStore.subscribe((state, previous) => {
-            const threads = new Set(
-              useMessageQueueStore
-                .getState()
-                .messages.map((entry) => entry.threadId)
-            )
+            const queued = useMessageQueueStore.getState().messages
+            if (queued.length === 0) return
+            const threads = new Set(queued.map((entry) => entry.threadId))
             if (
               state.threads !== previous.threads ||
               [...threads].some(

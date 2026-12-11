@@ -93,10 +93,9 @@ async function xaiHomeBinaryAsync(): Promise<string | null> {
     process.platform === "win32"
       ? [path.join(base, "grok.exe"), path.join(base, "grok.cmd")]
       : [path.join(base, "grok")]
-  for (const candidate of candidates) {
-    if (await isRegularFileAsync(candidate)) return candidate
-  }
-  return null
+  const checks = await Promise.all(candidates.map(isRegularFileAsync))
+  const firstIdx = checks.indexOf(true)
+  return firstIdx === -1 ? null : candidates[firstIdx]!
 }
 
 function verifiedPathShim(): string | null {
@@ -119,16 +118,23 @@ function verifiedPathShim(): string | null {
 async function verifiedPathShimAsync(): Promise<string | null> {
   const isWin = process.platform === "win32"
   const names = isWin ? ["grok.cmd", "grok.ps1", "grok"] : ["grok"]
+  const candidates: string[] = []
   for (const dir of binarySearchDirectories()) {
     for (const name of names) {
-      const candidate = path.resolve(dir, name)
-      if (!(await isRegularFileAsync(candidate))) continue
-      if (await isVerifiedXaiShimAsync(candidate)) {
-        return path.normalize(candidate)
-      }
-      return null
+      candidates.push(path.resolve(dir, name))
     }
   }
+  if (candidates.length === 0) return null
+  const checks = await Promise.all(candidates.map(isRegularFileAsync))
+  const firstIdx = checks.indexOf(true)
+  if (firstIdx === -1) return null
+  const candidate = candidates[firstIdx]!
+  if (await isVerifiedXaiShimAsync(candidate)) {
+    return path.normalize(candidate)
+  }
+  // First PATH hit decides — if the frontmost `grok` belongs to another
+  // package we must NOT keep scanning and accidentally run a different
+  // binary than the shell would.
   return null
 }
 

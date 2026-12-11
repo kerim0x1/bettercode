@@ -10,7 +10,7 @@ import {
   XIcon,
 } from "lucide-react"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { ClipboardIcon, LayoutAlignRightIcon } from "@hugeicons/core-free-icons"
+import { ClipboardIcon } from "@hugeicons/core-free-icons"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import {
@@ -23,9 +23,9 @@ import { PANE_TAB_DRAG_TYPE } from "@/components/layout/panes/pane-drop-zone"
 import { AttentionBadge } from "@/components/attention/attention-badge"
 import { CompareSwitcher } from "@/components/chat/compare-group"
 import { PaneRunningDot } from "@/components/layout/panes/pane-running-dot"
+import { PaneWorkspaceControls } from "@/components/layout/panes/pane-workspace-controls"
 import { ThreadPullRequestChip } from "@/components/pull-requests/thread-pull-request-chip"
 import { useChatStore } from "@/lib/chat-store"
-import { usePreferencesStore } from "@/lib/preferences-store"
 import { deriveThreadTitle } from "@/lib/thread-title"
 import type { Pane, PaneTab, PaneTabKind } from "@/hooks/use-panes"
 
@@ -94,15 +94,22 @@ export function PaneTabBar({
   onClose: () => void
 }) {
   const chatTabCount = pane.tabs.filter((t) => t.kind === "chat").length
-  // Each chat tab shows its OWN thread's title (a pane can hold several chats).
-  const threads = useChatStore((s) => s.threads)
-  const labelFor = (tab: PaneTab): string => {
-    if (tab.kind !== "chat") return tab.title
-    return deriveThreadTitle(
-      threads.find((t) => t.id === tab.threadId),
-      chatTitle
-    )
-  }
+  // Subscribe only to derived labels for this pane's chat tabs so hydrating,
+  // prefetching or evicting unrelated threads never re-renders the tab bar.
+  const tabLabelsKey = useChatStore((s) =>
+    pane.tabs
+      .map((tab) => {
+        if (tab.kind !== "chat") return tab.title
+        return deriveThreadTitle(
+          s.threads.find((t) => t.id === tab.threadId),
+          chatTitle
+        )
+      })
+      .join("\0")
+  )
+  const tabLabels = tabLabelsKey.split("\0")
+  const labelFor = (tab: PaneTab, index: number): string =>
+    tabLabels[index] ?? (tab.kind === "chat" ? chatTitle : tab.title)
   // A pane holding exactly ONE chat renders as a Codex-style title row
   // (icon + title + "…" menu) instead of a tab chip — the chip look only
   // appears once a second tab exists.
@@ -130,7 +137,7 @@ export function PaneTabBar({
             strokeWidth={1.75}
           />
           <span className="truncate text-[13px] font-medium text-foreground">
-            {labelFor(soloChatTab)}
+            {labelFor(soloChatTab, 0)}
           </span>
           <PaneRunningDot threadId={soloChatTab.threadId} />
           {soloChatTab.threadId ? (
@@ -166,7 +173,7 @@ export function PaneTabBar({
             threadId={soloChatTab.threadId}
             className="mr-0.5"
           />
-          {isActive && <PaneWorkspaceToggle />}
+          {isActive && <PaneWorkspaceControls />}
           {canClose && (
             <Button
               variant="ghost"
@@ -187,7 +194,7 @@ export function PaneTabBar({
   return (
     <div className="flex h-9 shrink-0 items-stretch bg-background pr-1">
       <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto px-1.5 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        {pane.tabs.map((tab) => {
+        {pane.tabs.map((tab, tabIndex) => {
           const active = tab.id === pane.activeTabId
           // Keep at least one chat tab alive.
           const canCloseTab = !(tab.kind === "chat" && chatTabCount <= 1)
@@ -212,11 +219,18 @@ export function PaneTabBar({
             >
               <button
                 type="button"
+                onPointerDown={() => {
+                  if (tab.kind === "chat" && tab.threadId && !active) {
+                    useChatStore.getState().prefetchThread(tab.threadId)
+                  }
+                }}
                 onClick={() => onSelectTab(tab.id)}
                 className="flex min-w-0 items-center gap-1.5 py-0"
               >
                 {kindIcon(tab.kind)}
-                <span className="max-w-[160px] truncate">{labelFor(tab)}</span>
+                <span className="max-w-[160px] truncate">
+                  {labelFor(tab, tabIndex)}
+                </span>
                 {tab.kind === "chat" && tab.threadId ? (
                   <>
                     <PaneRunningDot threadId={tab.threadId} />
@@ -272,7 +286,7 @@ export function PaneTabBar({
           }
           className="mr-1"
         />
-        {isActive && <PaneWorkspaceToggle />}
+        {isActive && <PaneWorkspaceControls />}
         {canClose && (
           <Button
             variant="ghost"
@@ -287,34 +301,5 @@ export function PaneTabBar({
         )}
       </div>
     </div>
-  )
-}
-
-/**
- * Opens the workspace panel. While the panel is open its own header carries
- * the close control beside the view picker, so this button steps aside —
- * showing the same glyph in both places doubled the icon.
- */
-function PaneWorkspaceToggle() {
-  const workspaceOpen = usePreferencesStore((s) => s.rightSidebarOpen)
-  if (workspaceOpen) return null
-
-  return (
-    <Button
-      variant="ghost"
-      size="icon-xs"
-      onClick={() =>
-        usePreferencesStore.getState().set("rightSidebarOpen", true)
-      }
-      className="text-muted-foreground transition-[color,scale] duration-150 ease-out hover:text-foreground active:scale-[0.96]"
-      aria-label="Open workspace"
-      title="Open workspace"
-    >
-      <HugeiconsIcon
-        icon={LayoutAlignRightIcon}
-        strokeWidth={2}
-        className="size-3.5"
-      />
-    </Button>
   )
 }

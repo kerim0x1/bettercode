@@ -56,12 +56,42 @@ export function isClaudeSdkScriptPath(target: string): boolean {
   return SDK_SCRIPT_EXTENSIONS.some((extension) => lower.endsWith(extension))
 }
 
+const RESOLVED_LAUNCH_CACHE_TTL_MS = 15_000
+const resolvedLaunchCache = new Map<
+  string,
+  { readonly expiresAt: number; readonly resolved: ClaudeSdkExecutable }
+>()
+
 export async function resolveClaudeSdkExecutable(
   binaryPath: string,
   environment: ClaudeLaunchEnvironment = {}
 ): Promise<ClaudeSdkExecutable> {
   const platform = environment.platform ?? process.platform
   const trimmed = binaryPath.trim()
+  const needsPathLookup = isBareCommandName(trimmed)
+  if (
+    !needsPathLookup &&
+    (platform !== "win32" || !/\.(?:cmd|bat)$/i.test(trimmed))
+  ) {
+    return { pathToClaudeCodeExecutable: trimmed }
+  }
+  const useDefaultCache =
+    environment.platform === undefined &&
+    environment.env === undefined &&
+    environment.homeDir === undefined &&
+    environment.resolveOnPath === undefined
+  const cacheKey = useDefaultCache
+    ? `${platform}\0${trimmed}\0${process.env.PATH ?? ""}`
+    : null
+  if (cacheKey) {
+    const cached = resolvedLaunchCache.get(cacheKey)
+    if (cached && Date.now() < cached.expiresAt) {
+      if (await isFile(cached.resolved.pathToClaudeCodeExecutable)) {
+        return cached.resolved
+      }
+      resolvedLaunchCache.delete(cacheKey)
+    }
+  }
   const resolveOnPath =
     environment.resolveOnPath ??
     ((name: string) =>
@@ -69,30 +99,42 @@ export async function resolveClaudeSdkExecutable(
         platform,
         allowScripts: platform === "win32",
       }))
-  const located = isBareCommandName(trimmed)
+  const located = needsPathLookup
     ? (resolveOnPath(trimmed) ??
       (await firstExistingFile(
         knownClaudeInstallPaths(trimmed, platform, environment)
       )) ??
       trimmed)
     : trimmed
+  let result: ClaudeSdkExecutable
   if (platform !== "win32" || !/\.(?:cmd|bat)$/i.test(located)) {
-    return { pathToClaudeCodeExecutable: located }
+    result = { pathToClaudeCodeExecutable: located }
+  } else {
+    const target = await readWindowsShimTarget(located)
+    if (!target) {
+      result = { pathToClaudeCodeExecutable: located }
+    } else if (!isClaudeSdkScriptPath(target)) {
+      result = { pathToClaudeCodeExecutable: target }
+    } else {
+      // npm shims prefer a node.exe installed next to them over PATH.
+      const bundledNode = path.join(path.dirname(located), "node.exe")
+      const runtime = (await isFile(bundledNode))
+        ? bundledNode
+        : resolveOnPath("node")
+      result = {
+        pathToClaudeCodeExecutable: target,
+        ...(runtime && /\.exe$/i.test(runtime) ? { executable: runtime } : {}),
+      }
+    }
   }
-  const target = await readWindowsShimTarget(located)
-  if (!target) return { pathToClaudeCodeExecutable: located }
-  if (!isClaudeSdkScriptPath(target)) {
-    return { pathToClaudeCodeExecutable: target }
+  if (cacheKey && (await isFile(result.pathToClaudeCodeExecutable))) {
+    if (resolvedLaunchCache.size >= 16) resolvedLaunchCache.clear()
+    resolvedLaunchCache.set(cacheKey, {
+      expiresAt: Date.now() + RESOLVED_LAUNCH_CACHE_TTL_MS,
+      resolved: result,
+    })
   }
-  // npm shims prefer a node.exe installed next to them over PATH.
-  const bundledNode = path.join(path.dirname(located), "node.exe")
-  const runtime = (await isFile(bundledNode))
-    ? bundledNode
-    : resolveOnPath("node")
-  return {
-    pathToClaudeCodeExecutable: target,
-    ...(runtime && /\.exe$/i.test(runtime) ? { executable: runtime } : {}),
-  }
+  return result
 }
 
 /**

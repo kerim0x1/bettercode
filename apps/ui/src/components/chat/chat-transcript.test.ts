@@ -24,7 +24,20 @@ function activity(
 
 describe("deriveActivityWorkEntry", () => {
   it("presents safe runtime diagnostics rather than a generic event name", () => {
-    expect(deriveActivityWorkEntry(activity({ kind: "runtime.error", tone: "error", summary: "Provider runtime error", payload: { class: "transport_error", willRetry: false, message: "private diagnostic" } }))).toMatchObject({
+    expect(
+      deriveActivityWorkEntry(
+        activity({
+          kind: "runtime.error",
+          tone: "error",
+          summary: "Provider runtime error",
+          payload: {
+            class: "transport_error",
+            willRetry: false,
+            message: "private diagnostic",
+          },
+        })
+      )
+    ).toMatchObject({
       label: "Connection to provider failed",
       detail: expect.stringContaining("will not retry automatically"),
     })
@@ -210,26 +223,84 @@ describe("deriveActivityWorkEntry", () => {
 describe("deriveTranscriptTimeline", () => {
   it("hides internal handoff messages without removing ordinary messages or changing their indices", () => {
     const createdAt = "2026-09-19T22:00:00.000Z"
-    const entries = deriveTranscriptTimeline([
-      { id: "user", role: "user", content: "Continue", createdAt },
-      { id: "command", role: "user", content: "Internal command", createdAt, internalContext: "provider-handoff" },
-      { id: "summary", role: "assistant", content: "Private checkpoint", createdAt, compactedContext: true, internalContext: "provider-handoff" },
-      { id: "answer", role: "assistant", content: "Hello", createdAt: "2026-09-19T22:00:01.000Z" },
-    ], [])
-    expect(entries.filter(entry => entry.kind === "message")).toMatchObject([{ id: "user", idx: 0 }, { id: "answer", idx: 3 }])
-    expect(entries.filter(entry => entry.kind === "context-handoff")).toMatchObject([{ status: "completed", summary: "Private checkpoint" }])
+    const entries = deriveTranscriptTimeline(
+      [
+        { id: "user", role: "user", content: "Continue", createdAt },
+        {
+          id: "command",
+          role: "user",
+          content: "Internal command",
+          createdAt,
+          internalContext: "provider-handoff",
+        },
+        {
+          id: "summary",
+          role: "assistant",
+          content: "Private checkpoint",
+          createdAt,
+          compactedContext: true,
+          internalContext: "provider-handoff",
+        },
+        {
+          id: "answer",
+          role: "assistant",
+          content: "Hello",
+          createdAt: "2026-09-19T22:00:01.000Z",
+        },
+      ],
+      []
+    )
+    expect(entries.filter((entry) => entry.kind === "message")).toMatchObject([
+      { id: "user", idx: 0 },
+      { id: "answer", idx: 3 },
+    ])
+    expect(
+      entries.filter((entry) => entry.kind === "context-handoff")
+    ).toMatchObject([{ status: "completed", summary: "Private checkpoint" }])
   })
 
   it("hides legacy handoff pairs while preserving manual compaction and unpaired user text", () => {
     const createdAt = "2026-09-19T22:00:00.000Z"
-    const entries = deriveTranscriptTimeline([
-      { id: "command", role: "user", content: "Provider handoff: codex → claude", createdAt },
-      { id: "summary", role: "assistant", content: "# Provider Handoff\n\nPrepared by codex using model for claude.\nContext", createdAt, compactedContext: true },
-      { id: "manual", role: "assistant", content: "# Context Summary", createdAt, compactedContext: true },
-      { id: "ordinary", role: "user", content: "Provider handoff: codex → claude", createdAt: "2026-09-19T22:00:01.000Z" },
-    ], [])
-    expect(entries.filter(entry => entry.kind === "message").map(entry => entry.id)).toEqual(["manual", "ordinary"])
-    expect(entries.filter(entry => entry.kind === "context-handoff")).toHaveLength(1)
+    const entries = deriveTranscriptTimeline(
+      [
+        {
+          id: "command",
+          role: "user",
+          content: "Provider handoff: codex → claude",
+          createdAt,
+        },
+        {
+          id: "summary",
+          role: "assistant",
+          content:
+            "# Provider Handoff\n\nPrepared by codex using model for claude.\nContext",
+          createdAt,
+          compactedContext: true,
+        },
+        {
+          id: "manual",
+          role: "assistant",
+          content: "# Context Summary",
+          createdAt,
+          compactedContext: true,
+        },
+        {
+          id: "ordinary",
+          role: "user",
+          content: "Provider handoff: codex → claude",
+          createdAt: "2026-09-19T22:00:01.000Z",
+        },
+      ],
+      []
+    )
+    expect(
+      entries
+        .filter((entry) => entry.kind === "message")
+        .map((entry) => entry.id)
+    ).toEqual(["manual", "ordinary"])
+    expect(
+      entries.filter((entry) => entry.kind === "context-handoff")
+    ).toHaveLength(1)
   })
 
   it("keeps persisted model switches in chronological transcript order", () => {
@@ -272,75 +343,333 @@ describe("deriveTranscriptTimeline", () => {
 
   it("puts inferred switches before the user, including the return to an earlier model", () => {
     const messages: ChatMessage[] = [
-      { id: "u1", role: "user", content: "First", modelId: "grok-4.6", createdAt: "2026-09-20T10:00:00.000Z" },
-      { id: "a1", role: "assistant", content: "One", modelId: "grok-4.6", createdAt: "2026-09-20T10:00:01.000Z" },
-      { id: "u2", role: "user", content: "Next", modelId: "claude-opus-5", createdAt: "2026-09-20T10:00:02.000Z" },
-      { id: "a2", role: "assistant", content: "Two", modelId: "claude-opus-5", createdAt: "2026-09-20T10:00:03.000Z" },
-      { id: "u3", role: "user", content: "Return", modelId: "grok-4.6", createdAt: "2026-09-20T10:00:04.000Z" },
+      {
+        id: "u1",
+        role: "user",
+        content: "First",
+        modelId: "grok-4.6",
+        createdAt: "2026-09-20T10:00:00.000Z",
+      },
+      {
+        id: "a1",
+        role: "assistant",
+        content: "One",
+        modelId: "grok-4.6",
+        createdAt: "2026-09-20T10:00:01.000Z",
+      },
+      {
+        id: "u2",
+        role: "user",
+        content: "Next",
+        modelId: "claude-opus-5",
+        createdAt: "2026-09-20T10:00:02.000Z",
+      },
+      {
+        id: "a2",
+        role: "assistant",
+        content: "Two",
+        modelId: "claude-opus-5",
+        createdAt: "2026-09-20T10:00:03.000Z",
+      },
+      {
+        id: "u3",
+        role: "user",
+        content: "Return",
+        modelId: "grok-4.6",
+        createdAt: "2026-09-20T10:00:04.000Z",
+      },
     ]
-    expect(deriveTranscriptTimeline(messages, []).map(entry => entry.id)).toEqual([
-      "u1", "a1", "model-switch:u2", "u2", "a2", "model-switch:u3", "u3",
+    expect(
+      deriveTranscriptTimeline(messages, []).map((entry) => entry.id)
+    ).toEqual([
+      "u1",
+      "a1",
+      "model-switch:u2",
+      "u2",
+      "a2",
+      "model-switch:u3",
+      "u3",
     ])
     // Persisting the answer must not move an already visible divider.
-    expect(deriveTranscriptTimeline(messages.slice(0, 3), []).map(entry => entry.id)).toEqual([
-      "u1", "a1", "model-switch:u2", "u2",
-    ])
+    expect(
+      deriveTranscriptTimeline(messages.slice(0, 3), []).map(
+        (entry) => entry.id
+      )
+    ).toEqual(["u1", "a1", "model-switch:u2", "u2"])
   })
 
   it("anchors a delayed saved switch before its user and deduplicates inference", () => {
     const messages: ChatMessage[] = [
-      { id: "a1", role: "assistant", content: "Previous", modelId: "grok-4.6", createdAt: "2026-09-20T10:00:00.000Z" },
-      { id: "u2", role: "user", content: "Continue", modelId: "claude-opus-5", createdAt: "2026-09-20T10:00:01.000Z" },
-      { id: "a2", role: "assistant", content: "Answer", modelId: "claude-opus-5", createdAt: "2026-09-20T10:00:03.000Z" },
+      {
+        id: "a1",
+        role: "assistant",
+        content: "Previous",
+        modelId: "grok-4.6",
+        createdAt: "2026-09-20T10:00:00.000Z",
+      },
+      {
+        id: "u2",
+        role: "user",
+        content: "Continue",
+        modelId: "claude-opus-5",
+        createdAt: "2026-09-20T10:00:01.000Z",
+      },
+      {
+        id: "a2",
+        role: "assistant",
+        content: "Answer",
+        modelId: "claude-opus-5",
+        createdAt: "2026-09-20T10:00:03.000Z",
+      },
     ]
-    const switchEvent = activity({ id: "saved-switch", kind: "session.model.switched", createdAt: "2026-09-20T10:00:02.000Z", payload: { fromModelId: "grok-4.6", toModelId: "claude-opus-5" } })
-    expect(deriveTranscriptTimeline(messages, [switchEvent]).map(entry => entry.id)).toEqual([
-      "a1", "saved-switch", "u2", "a2",
-    ])
+    const switchEvent = activity({
+      id: "saved-switch",
+      kind: "session.model.switched",
+      createdAt: "2026-09-20T10:00:02.000Z",
+      payload: { fromModelId: "grok-4.6", toModelId: "claude-opus-5" },
+    })
+    expect(
+      deriveTranscriptTimeline(messages, [switchEvent]).map((entry) => entry.id)
+    ).toEqual(["a1", "saved-switch", "u2", "a2"])
   })
 
   it("uses the answer's model for legacy user messages without a model", () => {
-    expect(deriveTranscriptTimeline([
-      { id: "a1", role: "assistant", content: "Previous", modelId: "grok-4.6", createdAt: "2026-09-20T10:00:00.000Z" },
-      { id: "u2", role: "user", content: "Continue", createdAt: "2026-09-20T10:00:01.000Z" },
-      { id: "a2", role: "assistant", content: "Answer", modelId: "claude-opus-5", createdAt: "2026-09-20T10:00:02.000Z" },
-    ], []).map(entry => entry.id)).toEqual(["a1", "model-switch:u2", "u2", "a2"])
+    expect(
+      deriveTranscriptTimeline(
+        [
+          {
+            id: "a1",
+            role: "assistant",
+            content: "Previous",
+            modelId: "grok-4.6",
+            createdAt: "2026-09-20T10:00:00.000Z",
+          },
+          {
+            id: "u2",
+            role: "user",
+            content: "Continue",
+            createdAt: "2026-09-20T10:00:01.000Z",
+          },
+          {
+            id: "a2",
+            role: "assistant",
+            content: "Answer",
+            modelId: "claude-opus-5",
+            createdAt: "2026-09-20T10:00:02.000Z",
+          },
+        ],
+        []
+      ).map((entry) => entry.id)
+    ).toEqual(["a1", "model-switch:u2", "u2", "a2"])
   })
 
   it("keeps a selection made during a response outside that response's turn", () => {
-    expect(deriveTranscriptTimeline([
-      { id: "u1", role: "user", content: "First", modelId: "grok-4.6", createdAt: "2026-09-20T10:00:00.000Z" },
-      { id: "a1", role: "assistant", content: "Answer", modelId: "grok-4.6", createdAt: "2026-09-20T10:00:02.000Z" },
-      { id: "u2", role: "user", content: "Next", modelId: "claude-opus-5", createdAt: "2026-09-20T10:00:03.000Z" },
-    ], [activity({ id: "selection", kind: "session.model.switched", createdAt: "2026-09-20T10:00:01.000Z", payload: { fromModelId: "grok-4.6", toModelId: "claude-opus-5" } })]).map(entry => entry.id)).toEqual([
-      "u1", "a1", "selection", "u2",
-    ])
+    expect(
+      deriveTranscriptTimeline(
+        [
+          {
+            id: "u1",
+            role: "user",
+            content: "First",
+            modelId: "grok-4.6",
+            createdAt: "2026-09-20T10:00:00.000Z",
+          },
+          {
+            id: "a1",
+            role: "assistant",
+            content: "Answer",
+            modelId: "grok-4.6",
+            createdAt: "2026-09-20T10:00:02.000Z",
+          },
+          {
+            id: "u2",
+            role: "user",
+            content: "Next",
+            modelId: "claude-opus-5",
+            createdAt: "2026-09-20T10:00:03.000Z",
+          },
+        ],
+        [
+          activity({
+            id: "selection",
+            kind: "session.model.switched",
+            createdAt: "2026-09-20T10:00:01.000Z",
+            payload: { fromModelId: "grok-4.6", toModelId: "claude-opus-5" },
+          }),
+        ]
+      ).map((entry) => entry.id)
+    ).toEqual(["u1", "a1", "selection", "u2"])
   })
 
   it("preserves message order when a user and answer have identical timestamps", () => {
-    expect(deriveTranscriptTimeline([
-      { id: "z-user", role: "user", content: "Hi", modelId: "claude-opus-5", createdAt: "2026-09-20T10:00:00.000Z" },
-      { id: "a-answer", role: "assistant", content: "Hello", modelId: "claude-opus-5", createdAt: "2026-09-20T10:00:00.000Z" },
-    ], []).map(entry => entry.id)).toEqual(["z-user", "a-answer"])
+    expect(
+      deriveTranscriptTimeline(
+        [
+          {
+            id: "z-user",
+            role: "user",
+            content: "Hi",
+            modelId: "claude-opus-5",
+            createdAt: "2026-09-20T10:00:00.000Z",
+          },
+          {
+            id: "a-answer",
+            role: "assistant",
+            content: "Hello",
+            modelId: "claude-opus-5",
+            createdAt: "2026-09-20T10:00:00.000Z",
+          },
+        ],
+        []
+      ).map((entry) => entry.id)
+    ).toEqual(["z-user", "a-answer"])
   })
 
   it("defers the next model selection until the in-flight answer is finished", () => {
-    const entries = deriveTranscriptTimeline([
-      { id: "u1", role: "user", content: "First", modelId: "grok-4.6", createdAt: "2026-09-20T10:00:00.000Z" },
-    ], [activity({ id: "selection", kind: "session.model.switched", createdAt: "2026-09-20T10:00:01.000Z", payload: { fromModelId: "grok-4.6", toModelId: "claude-opus-5" } })], { isStreaming: true })
-    expect(entries.map(entry => entry.id)).toEqual(["u1"])
+    const entries = deriveTranscriptTimeline(
+      [
+        {
+          id: "u1",
+          role: "user",
+          content: "First",
+          modelId: "grok-4.6",
+          createdAt: "2026-09-20T10:00:00.000Z",
+        },
+      ],
+      [
+        activity({
+          id: "selection",
+          kind: "session.model.switched",
+          createdAt: "2026-09-20T10:00:01.000Z",
+          payload: { fromModelId: "grok-4.6", toModelId: "claude-opus-5" },
+        }),
+      ],
+      { isStreaming: true }
+    )
+    expect(entries.map((entry) => entry.id)).toEqual(["u1"])
+  })
+
+  it("shows a switch only once a message goes to the new model, folded into one divider", () => {
+    const messages: ChatMessage[] = [
+      {
+        id: "u1",
+        role: "user",
+        content: "First",
+        modelId: "claude-opus-5",
+        createdAt: "2026-09-20T10:00:00.000Z",
+      },
+      {
+        id: "a1",
+        role: "assistant",
+        content: "One",
+        modelId: "claude-opus-5",
+        createdAt: "2026-09-20T10:00:01.000Z",
+      },
+    ]
+    const picks = [
+      ["claude-opus-5", "claude-fable"],
+      ["claude-fable", "claude-opus-4.8"],
+      ["claude-opus-4.8", "claude-opus-5.5"],
+    ].map(([fromModelId, toModelId], index) =>
+      activity({
+        id: `pick-${index}`,
+        kind: "session.model.switched",
+        createdAt: `2026-09-20T10:00:0${index + 2}.000Z`,
+        payload: { fromModelId, toModelId },
+      })
+    )
+    // Picked but not sent with yet: nothing in the chat.
+    expect(
+      deriveTranscriptTimeline(messages, picks).map((entry) => entry.id)
+    ).toEqual(["u1", "a1"])
+    const sent = [
+      ...messages,
+      {
+        id: "u2",
+        role: "user" as const,
+        content: "Next",
+        modelId: "claude-opus-5.5",
+        createdAt: "2026-09-20T10:00:06.000Z",
+      },
+    ]
+    const entries = deriveTranscriptTimeline(sent, picks)
+    expect(entries.map((entry) => entry.id)).toEqual([
+      "u1",
+      "a1",
+      "pick-0",
+      "u2",
+    ])
+    expect(
+      entries.filter((entry) => entry.kind === "model-switch")
+    ).toMatchObject([{ from: "claude-opus-5", to: "claude-opus-5.5" }])
+    // Picking back to the model in use shows no divider at all.
+    const back = [
+      ...messages,
+      {
+        id: "u2",
+        role: "user" as const,
+        content: "Next",
+        modelId: "claude-opus-5",
+        createdAt: "2026-09-20T10:00:06.000Z",
+      },
+    ]
+    expect(
+      deriveTranscriptTimeline(back, picks).map((entry) => entry.id)
+    ).toEqual(["u1", "a1", "u2"])
   })
 
   it("keeps the switch before the user and compaction together with the answer", () => {
-    const entries = deriveTranscriptTimeline([
-      { id: "a1", role: "assistant", content: "Previous", modelId: "grok-4.6", createdAt: "2026-09-20T10:00:00.000Z" },
-      { id: "u2", role: "user", content: "Continue", modelId: "claude-opus-5", createdAt: "2026-09-20T10:00:01.000Z" },
-      { id: "command", role: "user", content: "Provider handoff: grok_cli → claude", createdAt: "2026-09-20T10:00:02.000Z" },
-      { id: "summary", role: "assistant", content: "# Provider Handoff\n\nPrepared by grok_cli using grok-4.6 for claude.\nContext", modelId: "grok-4.6", compactedContext: true, createdAt: "2026-09-20T10:00:02.000Z" },
-      { id: "a2", role: "assistant", content: "Answer", modelId: "claude-opus-5", createdAt: "2026-09-20T10:00:03.000Z" },
-    ], [])
-    expect(entries.map(entry => entry.kind)).toEqual(["message", "model-switch", "message", "context-handoff", "message"])
-    expect(entries.filter(entry => entry.kind === "model-switch")).toMatchObject([{ from: "grok-4.6", to: "claude-opus-5" }])
+    const entries = deriveTranscriptTimeline(
+      [
+        {
+          id: "a1",
+          role: "assistant",
+          content: "Previous",
+          modelId: "grok-4.6",
+          createdAt: "2026-09-20T10:00:00.000Z",
+        },
+        {
+          id: "u2",
+          role: "user",
+          content: "Continue",
+          modelId: "claude-opus-5",
+          createdAt: "2026-09-20T10:00:01.000Z",
+        },
+        {
+          id: "command",
+          role: "user",
+          content: "Provider handoff: grok_cli → claude",
+          createdAt: "2026-09-20T10:00:02.000Z",
+        },
+        {
+          id: "summary",
+          role: "assistant",
+          content:
+            "# Provider Handoff\n\nPrepared by grok_cli using grok-4.6 for claude.\nContext",
+          modelId: "grok-4.6",
+          compactedContext: true,
+          createdAt: "2026-09-20T10:00:02.000Z",
+        },
+        {
+          id: "a2",
+          role: "assistant",
+          content: "Answer",
+          modelId: "claude-opus-5",
+          createdAt: "2026-09-20T10:00:03.000Z",
+        },
+      ],
+      []
+    )
+    expect(entries.map((entry) => entry.kind)).toEqual([
+      "message",
+      "model-switch",
+      "message",
+      "context-handoff",
+      "message",
+    ])
+    expect(
+      entries.filter((entry) => entry.kind === "model-switch")
+    ).toMatchObject([{ from: "grok-4.6", to: "claude-opus-5" }])
   })
 
   it("hides task progress work entries when session progress is disabled", () => {

@@ -41,6 +41,27 @@ describe("modelIconProvider", () => {
     expect(icon.name).toBe("Claude")
     expect(icon.logo).toContain("claude.svg")
     expect(icon.invertDark).toBe(false)
+
+    const antigravity: UiProvider = {
+      id: "antigravity",
+      name: "Antigravity",
+      logo: "icons/providers/antigravity.svg",
+      invertDark: true,
+      providerKind: "antigravity",
+      models: [],
+    }
+    expect(
+      modelIconProvider(antigravity, {
+        id: "gemini-4-neon",
+        name: "Gemini 4 Neon",
+      }).name
+    ).toBe("Gemini")
+    expect(
+      modelIconProvider(antigravity, {
+        id: "claude-opus-5-5",
+        name: "Claude Opus 5.5",
+      }).name
+    ).toBe("Claude")
   })
 
   it("keeps the provider's mark for its own models and other providers", () => {

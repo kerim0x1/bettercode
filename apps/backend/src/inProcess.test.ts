@@ -82,6 +82,7 @@ const EXPECTED_STARTUP_CLEANUP_ORDER = [
   // The harness depends on the service; reverse unwind closes it first.
   "orchestrator service",
   "orchestrator harness",
+  "chat bridge harness",
   "provider event log 1",
   "provider event log 2",
   "provider hub",

@@ -11,6 +11,7 @@ import {
   selectComposerModel,
   updateProviderComposerSelection,
 } from "@/lib/composer-preferences"
+import { setComposerUltrafastMode } from "@/lib/composer-speed"
 
 /**
  * Returns the entire persisted preferences store as `[value, setter]`
@@ -40,7 +41,6 @@ export function useAppPreferences(threadId?: string | null) {
   const threadSettings = useChatStore((s) =>
     activeThreadId ? s.settingsByThread[activeThreadId] : undefined
   )
-  const setThreadSetting = useChatStore((s) => s.setThreadSetting)
   useEffect(() => {
     if (activeThreadId)
       useChatStore.getState().initializeThreadModelSettings(activeThreadId)
@@ -58,8 +58,8 @@ export function useAppPreferences(threadId?: string | null) {
     prefs,
     sidebarOpen: prefs.sidebarOpen,
     setSidebarOpen: useCallback(
-      (v: boolean) => prefs.set("sidebarOpen", v),
-      [prefs]
+      (v: boolean) => usePreferencesStore.getState().set("sidebarOpen", v),
+      []
     ),
     selectedModel: selection.selectedModel,
     setSelectedModel: useCallback(
@@ -71,11 +71,13 @@ export function useAppPreferences(threadId?: string | null) {
     selectedProviderId: selection.selectedProviderId,
     setSelectedProviderId: useCallback(
       (v: string) => {
-        prefs.set("selectedProviderId", v)
+        usePreferencesStore.getState().set("selectedProviderId", v)
         if (activeThreadId)
-          setThreadSetting(activeThreadId, "selectedProviderId", v)
+          useChatStore
+            .getState()
+            .setThreadSetting(activeThreadId, "selectedProviderId", v)
       },
-      [prefs, activeThreadId, setThreadSetting]
+      [activeThreadId]
     ),
     // Pinned to the model's maximum ("1m" where the model exposes the
     // descriptor; models without it ignore the value). The 200k/1M dropdown
@@ -84,24 +86,30 @@ export function useAppPreferences(threadId?: string | null) {
     setContextWindow: useCallback(
       (v: "200k" | "1m", providerId?: string) => {
         updateProviderSelection(providerId, { contextWindow: v })
-        if (activeThreadId) setThreadSetting(activeThreadId, "contextWindow", v)
-        else prefs.set("contextWindow", v)
+        if (activeThreadId)
+          useChatStore
+            .getState()
+            .setThreadSetting(activeThreadId, "contextWindow", v)
+        else usePreferencesStore.getState().set("contextWindow", v)
       },
-      [prefs, activeThreadId, setThreadSetting, updateProviderSelection]
+      [activeThreadId, updateProviderSelection]
     ),
     thinkingMode: selection.thinkingMode,
     setThinkingMode: useCallback(
       (v: string | null, providerId?: string) => {
         updateProviderSelection(providerId, { thinkingMode: v })
-        if (activeThreadId) setThreadSetting(activeThreadId, "thinkingMode", v)
-        else prefs.set("thinkingMode", v)
+        if (activeThreadId)
+          useChatStore
+            .getState()
+            .setThreadSetting(activeThreadId, "thinkingMode", v)
+        else usePreferencesStore.getState().set("thinkingMode", v)
       },
-      [prefs, activeThreadId, setThreadSetting, updateProviderSelection]
+      [activeThreadId, updateProviderSelection]
     ),
     webSearch: prefs.webSearch,
     setWebSearch: useCallback(
-      (v: boolean) => prefs.set("webSearch", v),
-      [prefs]
+      (v: boolean) => usePreferencesStore.getState().set("webSearch", v),
+      []
     ),
     // Codex / Claude CLI Fast Mode (priority compute). BetterC0de models it as a
     // provider/model option, so keep the legacy global value as fallback
@@ -110,136 +118,153 @@ export function useAppPreferences(threadId?: string | null) {
     setFastMode: useCallback(
       (v: boolean) => {
         updateProviderSelection(undefined, { fastMode: v })
-        prefs.set("fastMode", v)
+        // Codex Ultrafast rides on Fast mode: Fast off means standard speed.
+        if (!v) setComposerUltrafastMode(activeThreadId, undefined, false)
+        usePreferencesStore.getState().set("fastMode", v)
       },
-      [prefs, updateProviderSelection]
+      [activeThreadId, updateProviderSelection]
     ),
     chatMode: selection.chatMode,
     setChatMode: useCallback(
       (v: string) => {
-        if (activeThreadId) setThreadSetting(activeThreadId, "chatMode", v)
-        else prefs.set("chatMode", v)
+        if (activeThreadId)
+          useChatStore
+            .getState()
+            .setThreadSetting(activeThreadId, "chatMode", v)
+        else usePreferencesStore.getState().set("chatMode", v)
       },
-      [prefs, activeThreadId, setThreadSetting]
+      [activeThreadId]
     ),
     specialMode: selection.specialMode,
     agentWindowMode: prefs.agentWindowMode,
     setAgentWindowMode: useCallback(
       (v: "sidebar" | "tab" | "popout" | "fullscreen") =>
-        prefs.set("agentWindowMode", v),
-      [prefs]
+        usePreferencesStore.getState().set("agentWindowMode", v),
+      []
     ),
     terminalOpen: prefs.terminalOpen,
     setTerminalOpen: useCallback(
-      (v: boolean) => prefs.set("terminalOpen", v),
-      [prefs]
+      (v: boolean) => usePreferencesStore.getState().set("terminalOpen", v),
+      []
     ),
     diffOpen: prefs.diffOpen,
-    setDiffOpen: useCallback((v: boolean) => prefs.set("diffOpen", v), [prefs]),
+    setDiffOpen: useCallback(
+      (v: boolean) => usePreferencesStore.getState().set("diffOpen", v),
+      []
+    ),
     consolePanelOpen: prefs.consolePanelOpen,
     setConsolePanelOpen: useCallback(
-      (v: boolean) => prefs.set("consolePanelOpen", v),
-      [prefs]
+      (v: boolean) => usePreferencesStore.getState().set("consolePanelOpen", v),
+      []
     ),
     consolePanelHeight: prefs.consolePanelHeight,
     setConsolePanelHeight: useCallback(
-      (v: number) => prefs.set("consolePanelHeight", v),
-      [prefs]
+      (v: number) =>
+        usePreferencesStore.getState().set("consolePanelHeight", v),
+      []
     ),
     editorSplitRatio: prefs.editorSplitRatio,
     setEditorSplitRatio: useCallback(
-      (v: number) => prefs.set("editorSplitRatio", v),
-      [prefs]
+      (v: number) => usePreferencesStore.getState().set("editorSplitRatio", v),
+      []
     ),
     editorWordWrap: prefs.editorWordWrap,
     setEditorWordWrap: useCallback(
-      (v: boolean) => prefs.set("editorWordWrap", v),
-      [prefs]
+      (v: boolean) => usePreferencesStore.getState().set("editorWordWrap", v),
+      []
     ),
     editorMinimap: prefs.editorMinimap,
     setEditorMinimap: useCallback(
-      (v: boolean) => prefs.set("editorMinimap", v),
-      [prefs]
+      (v: boolean) => usePreferencesStore.getState().set("editorMinimap", v),
+      []
     ),
     editorStickyScroll: prefs.editorStickyScroll,
     setEditorStickyScroll: useCallback(
-      (v: boolean) => prefs.set("editorStickyScroll", v),
-      [prefs]
+      (v: boolean) =>
+        usePreferencesStore.getState().set("editorStickyScroll", v),
+      []
     ),
     editorRenderWhitespace: prefs.editorRenderWhitespace,
     setEditorRenderWhitespace: useCallback(
-      (v: boolean) => prefs.set("editorRenderWhitespace", v),
-      [prefs]
+      (v: boolean) =>
+        usePreferencesStore.getState().set("editorRenderWhitespace", v),
+      []
     ),
     editorInlayHints: prefs.editorInlayHints,
     setEditorInlayHints: useCallback(
-      (v: boolean) => prefs.set("editorInlayHints", v),
-      [prefs]
+      (v: boolean) => usePreferencesStore.getState().set("editorInlayHints", v),
+      []
     ),
     editorLineNumbers: prefs.editorLineNumbers,
     setEditorLineNumbers: useCallback(
-      (v: boolean) => prefs.set("editorLineNumbers", v),
-      [prefs]
+      (v: boolean) =>
+        usePreferencesStore.getState().set("editorLineNumbers", v),
+      []
     ),
     explorerWidth: prefs.explorerWidth,
     setExplorerWidth: useCallback(
-      (v: number) => prefs.set("explorerWidth", v),
-      [prefs]
+      (v: number) => usePreferencesStore.getState().set("explorerWidth", v),
+      []
     ),
     chatPanelWidth: prefs.chatPanelWidth,
     setChatPanelWidth: useCallback(
-      (v: number) => prefs.set("chatPanelWidth", v),
-      [prefs]
+      (v: number) => usePreferencesStore.getState().set("chatPanelWidth", v),
+      []
     ),
     permissionLevel: selection.permissionLevel,
     setPermissionLevel: useCallback(
       (v: PermissionLevel) => {
         if (activeThreadId)
-          setThreadSetting(activeThreadId, "permissionLevel", v)
-        else prefs.set("permissionLevel", v)
+          useChatStore
+            .getState()
+            .setThreadSetting(activeThreadId, "permissionLevel", v)
+        else usePreferencesStore.getState().set("permissionLevel", v)
       },
-      [prefs, activeThreadId, setThreadSetting]
+      [activeThreadId]
     ),
     workspaceTab: prefs.workspaceTab,
     setWorkspaceTab: useCallback(
       (v: "overview" | "plan" | "files" | "git" | "diff" | "browser") =>
-        prefs.set("workspaceTab", v),
-      [prefs]
+        usePreferencesStore.getState().set("workspaceTab", v),
+      []
     ),
     appMode: prefs.appMode,
     setAppMode: useCallback(
-      (v: "agent" | "editor" | "design") => prefs.set("appMode", v),
-      [prefs]
+      (v: "agent" | "editor" | "design") =>
+        usePreferencesStore.getState().set("appMode", v),
+      []
     ),
     sidebarWidth: prefs.sidebarWidth,
     setSidebarWidth: useCallback(
-      (v: number) => prefs.set("sidebarWidth", v),
-      [prefs]
+      (v: number) => usePreferencesStore.getState().set("sidebarWidth", v),
+      []
     ),
     rightSidebarWidth: prefs.rightSidebarWidth,
     setRightSidebarWidth: useCallback(
-      (v: number) => prefs.set("rightSidebarWidth", v),
-      [prefs]
+      (v: number) => usePreferencesStore.getState().set("rightSidebarWidth", v),
+      []
     ),
     rightSidebarOpen: prefs.rightSidebarOpen,
     setRightSidebarOpen: useCallback(
-      (v: boolean) => prefs.set("rightSidebarOpen", v),
-      [prefs]
+      (v: boolean) => usePreferencesStore.getState().set("rightSidebarOpen", v),
+      []
     ),
     workspaceSidebarOpen: prefs.workspaceSidebarOpen,
     setWorkspaceSidebarOpen: useCallback(
-      (v: boolean) => prefs.set("workspaceSidebarOpen", v),
-      [prefs]
+      (v: boolean) =>
+        usePreferencesStore.getState().set("workspaceSidebarOpen", v),
+      []
     ),
     fileTreeOpen: prefs.fileTreeOpen,
     setFileTreeOpen: useCallback(
-      (v: boolean) => prefs.set("fileTreeOpen", v),
-      [prefs]
+      (v: boolean) => usePreferencesStore.getState().set("fileTreeOpen", v),
+      []
     ),
     editorSidebarView: prefs.editorSidebarView,
     setEditorSidebarView: useCallback(
-      (v: EditorSidebarView) => prefs.set("editorSidebarView", v),
-      [prefs]
+      (v: EditorSidebarView) =>
+        usePreferencesStore.getState().set("editorSidebarView", v),
+      []
     ),
   }
 }

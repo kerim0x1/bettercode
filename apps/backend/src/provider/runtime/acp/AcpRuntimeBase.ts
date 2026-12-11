@@ -12,6 +12,7 @@ import {
 } from "./AcpJsonRpcClient"
 import type { AcpMcpServer } from "./AcpMcpServers"
 import { logger } from "../../../observability/logger"
+import { saveInlineBase64Image } from "../../../services/chat-images"
 import { errorMessage } from "../errorMessage"
 
 /** The ACP protocol version this client implements. */
@@ -211,6 +212,12 @@ export type AcpEvent =
   | {
       readonly type: "reasoning.delta"
       readonly text: string
+      readonly raw: unknown
+    }
+  | {
+      readonly type: "usage.updated"
+      readonly used: number
+      readonly size?: number
       readonly raw: unknown
     }
 
@@ -621,6 +628,7 @@ export class AcpRuntimeImpl<
           `${this.profile.label} did not advertise model ${selected}.`
         )
       }
+      if (modelOption.currentValue === selected) return
       const response = await this.setConfigOption(modelOption.id, selected)
       const confirmed = findAcpModelConfigOption(response.configOptions ?? [])
       if (confirmed?.type !== "select" || confirmed.currentValue !== selected) {
@@ -637,6 +645,7 @@ export class AcpRuntimeImpl<
           `${this.profile.label} did not advertise model ${selected}.`
         )
       }
+      if (models.currentModelId === selected) return
       await this.requireClient().call("session/set_model", {
         sessionId: started.sessionId,
         modelId: selected,
@@ -879,6 +888,56 @@ export class AcpRuntimeImpl<
             const itemId = this.ensureAssistantSegment()
             this.emit({ type: "content.delta", itemId, text, raw: params })
           }
+        } else if (content.type === "image") {
+          const uri = readTrimmed(content, "uri")
+          const data = readString(content, "data")?.replace(/\s+/g, "")
+          const mimeType = readTrimmed(content, "mimeType") || "image/png"
+          const alt = readTrimmed(content, "alt") || "Generated image"
+          let markdownImage: string | null = null
+          if (uri) {
+            markdownImage = `\n\n![${alt}](<${uri}>)\n\n`
+          } else if (data) {
+            const saved = saveInlineBase64Image({ data, mimeType })
+            if (saved) {
+              const markdownPath = saved.path.replace(/\\/g, "/")
+              markdownImage = `\n\n![${alt}](<${markdownPath}>)\n\n`
+            } else if (
+              /^image\/[a-z0-9.+-]+$/i.test(mimeType) &&
+              data.length <= 512_000
+            ) {
+              markdownImage = `\n\n![${alt}](data:${mimeType};base64,${data})\n\n`
+            }
+          }
+          if (markdownImage) {
+            const itemId = this.ensureAssistantSegment()
+            this.emit({
+              type: "content.delta",
+              itemId,
+              text: markdownImage,
+              raw: params,
+            })
+          }
+        }
+        break
+      }
+      case "usage_update": {
+        const used = update.used
+        const size = update.size
+        if (
+          typeof used === "number" &&
+          Number.isSafeInteger(used) &&
+          used >= 0
+        ) {
+          this.emit({
+            type: "usage.updated",
+            used,
+            ...(typeof size === "number" &&
+            Number.isSafeInteger(size) &&
+            size > 0
+              ? { size }
+              : {}),
+            raw: params,
+          })
         }
         break
       }
@@ -1015,8 +1074,14 @@ function parseToolCallState(
   if (fields.kind) data.kind = fields.kind
   // `locations` is the ACP-native answer to "which file?"; keep it so the
   // presentation layer can prefer it over guessing from rawInput field names.
-  for (const key of ["rawInput", "rawOutput", "content", "locations"]) {
+  for (const key of ["rawInput", "rawOutput", "locations"]) {
     if (input[key] !== undefined) data[key] = input[key]
+  }
+  if (input.content !== undefined) {
+    const processed = extractToolCallContentArtifacts(input.content)
+    data.content = processed.content
+    if (processed.images.length > 0) data.images = processed.images
+    if (processed.diffs.length > 0) data.diffs = processed.diffs
   }
   return Object.assign(
     { toolCallId: id, data },
@@ -1024,13 +1089,123 @@ function parseToolCallState(
   )
 }
 
+function extractToolCallContentArtifacts(rawContent: unknown): {
+  readonly content: unknown
+  readonly images: ReadonlyArray<{
+    readonly path: string
+    readonly mimeType: string
+    readonly bytes: number
+  }>
+  readonly diffs: ReadonlyArray<{
+    readonly path: string
+    readonly oldText: string
+    readonly newText: string
+  }>
+} {
+  if (!Array.isArray(rawContent)) {
+    return { content: rawContent, images: [], diffs: [] }
+  }
+  const images: Array<{
+    readonly path: string
+    readonly mimeType: string
+    readonly bytes: number
+  }> = []
+  const diffs: Array<{
+    readonly path: string
+    readonly oldText: string
+    readonly newText: string
+  }> = []
+  const content = rawContent.map((entry) => {
+    const record = asRecord(entry)
+    if (record.type === "diff") {
+      const filePath = readTrimmed(record, "path") ?? ""
+      const oldText =
+        typeof record.oldText === "string"
+          ? record.oldText
+          : typeof record.old_text === "string"
+            ? record.old_text
+            : ""
+      const newText =
+        typeof record.newText === "string"
+          ? record.newText
+          : typeof record.new_text === "string"
+            ? record.new_text
+            : ""
+      if (filePath || oldText || newText) {
+        diffs.push({ path: filePath, oldText, newText })
+      }
+      return entry
+    }
+    if (record.type === "content") {
+      const inner = asRecord(record.content)
+      if (inner.type === "image" && typeof inner.data === "string") {
+        const saved = saveInlineBase64Image({
+          data: inner.data,
+          mimeType: readTrimmed(inner, "mimeType"),
+        })
+        if (saved) {
+          images.push(saved)
+          return {
+            ...record,
+            content: {
+              type: "image",
+              path: saved.path,
+              mimeType: saved.mimeType,
+              bytes: saved.bytes,
+            },
+          }
+        }
+      }
+    }
+    if (record.type === "image" && typeof record.data === "string") {
+      const saved = saveInlineBase64Image({
+        data: record.data,
+        mimeType: readTrimmed(record, "mimeType"),
+      })
+      if (saved) {
+        images.push(saved)
+        return {
+          type: "image",
+          path: saved.path,
+          mimeType: saved.mimeType,
+          bytes: saved.bytes,
+        }
+      }
+    }
+    return entry
+  })
+  return { content, images, diffs }
+}
+
 function mergeToolCallState(
   previous: AcpToolCallState | undefined,
   next: AcpToolCallState
 ): AcpToolCallState {
+  const mergedData: Record<string, unknown> = {
+    ...previous?.data,
+    ...next.data,
+  }
+  const prevImages = Array.isArray(previous?.data.images)
+    ? previous.data.images
+    : []
+  const nextImages = Array.isArray(next.data.images) ? next.data.images : []
+  if (prevImages.length > 0 && nextImages.length > 0) {
+    const seen = new Set<string>()
+    const combined: unknown[] = []
+    for (const img of [...prevImages, ...nextImages]) {
+      const key =
+        img && typeof img === "object"
+          ? String((img as Record<string, unknown>).path ?? "")
+          : ""
+      if (key && seen.has(key)) continue
+      if (key) seen.add(key)
+      combined.push(img)
+    }
+    mergedData.images = combined
+  }
   const merged: AcpToolCallState = {
     toolCallId: next.toolCallId,
-    data: { ...previous?.data, ...next.data },
+    data: mergedData,
   }
   for (const field of [
     "kind",

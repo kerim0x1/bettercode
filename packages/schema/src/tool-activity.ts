@@ -55,7 +55,9 @@ function extractToolCommand(
     data,
     raw,
   ]) {
-    const command = normalizeProviderToolCommandValue(source?.command)
+    const command =
+      normalizeProviderToolCommandValue(source?.command) ??
+      normalizeProviderToolCommandValue(source?.CommandLine)
     if (command) return command
   }
   const program = asTrimmedString(raw?.executable)
@@ -75,9 +77,18 @@ function maybePathLike(value: string | undefined): string | undefined {
 // is what its results echo back. Without them a Grok read had no file to show.
 const pathFields = [
   "path",
+  "Path",
   "filePath",
   "file_path",
   "target_file",
+  "TargetFile",
+  "notebook_path",
+  "notebookPath",
+  "save_path",
+  "savePath",
+  "savedPath",
+  "image_path",
+  "imagePath",
   "relativePath",
   "relative_path",
   "filename",
@@ -88,6 +99,7 @@ const pathFields = [
   "oldPath",
   "old_path",
   "absolute_path",
+  "absolutePath",
 ] as const
 const pathContainers = [
   "locations",
@@ -197,7 +209,12 @@ export type ToolAction =
   | "read"
   | "file_change"
   | "search"
+  | "web_search"
+  | "web_fetch"
   | "list"
+  | "image"
+  | "agent"
+  | "chat_bridge"
   | "other"
 
 const activityKinds: ReadonlyArray<{
@@ -206,6 +223,57 @@ const activityKinds: ReadonlyArray<{
   kinds: readonly string[]
   titles: readonly string[]
 }> = [
+  {
+    action: "chat_bridge",
+    items: [],
+    kinds: ["chat_bridge"],
+    titles: [
+      "list chats",
+      "search chats",
+      "read chat",
+      "chat inbox",
+      "send to chat",
+    ],
+  },
+  {
+    action: "image",
+    items: ["image_generation", "image_view", "view_image"],
+    kinds: ["image", "image_generation", "image_view"],
+    titles: [
+      "generate image",
+      "image generation",
+      "image generation call",
+      "view image",
+      "image view",
+      "local image",
+    ],
+  },
+  {
+    action: "web_search",
+    items: [],
+    kinds: ["web_search"],
+    titles: ["web search", "websearch", "search web"],
+  },
+  {
+    action: "web_fetch",
+    items: ["web_fetch"],
+    kinds: ["fetch", "web_fetch"],
+    titles: ["web fetch", "webfetch", "fetch url", "read url content"],
+  },
+  {
+    action: "agent",
+    items: ["collab_agent_tool_call"],
+    kinds: ["agent", "subagent"],
+    titles: [
+      "agent",
+      "task",
+      "collab agent",
+      "spawn agent",
+      "invoke subagent",
+      "browser subagent",
+      "send message",
+    ],
+  },
   {
     action: "command",
     items: ["command_execution"],
@@ -228,9 +296,13 @@ const activityKinds: ReadonlyArray<{
       "edit",
       "edit file",
       "multiedit",
+      "notebookedit",
+      "notebook edit",
       "apply patch",
       "patch",
       "create file",
+      "replace file content",
+      "multi replace file content",
     ],
   },
   {
@@ -272,6 +344,11 @@ function classifyToolAction(input: {
   }
   // Stronger evidence first, across every rule: a provider-classified search
   // whose title happens to read "readFile" is still a search.
+  // Exception: an explicit `web_search` or `web_fetch` kind beats the legacy
+  // `web_search` itemType bucket that file search shares for historical rows.
+  if (evidence.kinds === "web_search") return "web_search"
+  if (evidence.kinds === "web_fetch" || evidence.kinds === "fetch")
+    return "web_fetch"
   for (const key of ["items", "kinds", "titles"] as const) {
     const match = activityKinds.find((rule) =>
       rule[key].includes(evidence[key])
@@ -357,14 +434,18 @@ function kindFromInputVariant(
 
 const pathInputKeys = [
   "path",
+  "Path",
   "filePath",
   "file_path",
   "target_file",
+  "TargetFile",
   "filename",
   "notebook_path",
+  "notebookPath",
 ] as const
 const contentInputKeys = [
   "content",
+  "Content",
   "contents",
   "new_content",
   "file_text",
@@ -377,13 +458,22 @@ function kindFromInputShape(
   if (!rawInput) return undefined
   if (
     normalizeProviderToolCommandValue(rawInput.command) ||
+    normalizeProviderToolCommandValue(rawInput.CommandLine) ||
     asTrimmedString(rawInput.executable)
   )
     return "execute"
   if (
-    ["old_string", "new_string", "edits", "patch", "diff", "new_source"].some(
-      (key) => rawInput[key] !== undefined
-    )
+    [
+      "old_string",
+      "new_string",
+      "edits",
+      "Edits",
+      "Target",
+      "Replacement",
+      "patch",
+      "diff",
+      "new_source",
+    ].some((key) => rawInput[key] !== undefined)
   )
     return "edit"
   const hasPath = pathInputKeys.some((key) => asTrimmedString(rawInput[key]))
@@ -393,9 +483,15 @@ function kindFromInputShape(
   )
     return "edit"
   if (
-    ["pattern", "query", "regex", "searchTerm", "search_term"].some((key) =>
-      asTrimmedString(rawInput[key])
-    )
+    [
+      "pattern",
+      "Pattern",
+      "query",
+      "Query",
+      "regex",
+      "searchTerm",
+      "search_term",
+    ].some((key) => asTrimmedString(rawInput[key]))
   )
     return "search"
   if (
@@ -409,11 +505,46 @@ function kindFromInputShape(
 
 /** What a tool name or title head says the call does. */
 function kindFromLabel(label: string | undefined): string | undefined {
+  const trimmed = label?.trim().toLowerCase() ?? ""
+  if (trimmed.startsWith("mcp__betterc0de_chats__")) return "chat_bridge"
+  if (
+    trimmed === "mcp__betterc0de__generate_image" ||
+    trimmed.endsWith("__generate_image") ||
+    trimmed === "generate_image" ||
+    trimmed === "image_generation" ||
+    trimmed === "image_generation_call"
+  ) {
+    return "image_generation"
+  }
+  if (
+    trimmed === "view_image" ||
+    trimmed === "image_view" ||
+    trimmed === "local_image" ||
+    trimmed === "viewimage" ||
+    trimmed === "imageview"
+  ) {
+    return "image_view"
+  }
   const head = titleHead(label)
   if (!head) return undefined
-  if (/todo/u.test(head)) return "think"
+  if (/(?:todo|update steps)/u.test(head)) return "think"
+  if (/(?:^|\s)(?:web ?search|search web)(?:$|\s)/u.test(head))
+    return "web_search"
+  if (/(?:^|\s)(?:web ?fetch|fetch url|read url content)(?:$|\s)/u.test(head))
+    return "web_fetch"
+  if (
+    /(?:^|\s)(?:invoke subagent|browser subagent|collab agent|spawn agent|agent|task)(?:$|\s)/u.test(
+      head
+    )
+  ) {
+    return "agent"
+  }
   if (/(?:bash|shell|exec|command|terminal)/u.test(head)) return "execute"
-  if (/(?:write|edit|patch|apply patch|file change|move|delete)/u.test(head))
+  if (
+    /(?:write|edit|patch|apply patch|file change|replace file|multi replace|move|delete)/u.test(
+      head
+    )
+  )
     return "edit"
   if (/(?:grep|search|glob|find|rg|ripgrep)/u.test(head)) return "search"
   if (/(?:^|\s)(?:ls|list(?: ?dir(?:ectory)?)?)(?:$|\s)/u.test(head))
@@ -434,11 +565,34 @@ function inferToolKind(
 ): string | undefined {
   const rawKind = asTrimmedString(rawInput?.kind)?.toLowerCase()
   if (rawKind && !GENERIC_TOOL_KINDS.has(rawKind)) return rawKind
+  // Specialized semantic tool names (chat bridge, image gen/view, web search/fetch,
+  // subagents) take priority over generic input-shape heuristics (e.g. `query` or `path`).
+  const semanticNameKind = isGenericToolName(name)
+    ? undefined
+    : kindFromLabel(name)
+  if (
+    semanticNameKind === "chat_bridge" ||
+    semanticNameKind === "image_generation" ||
+    semanticNameKind === "image_view" ||
+    semanticNameKind === "web_search" ||
+    semanticNameKind === "web_fetch" ||
+    semanticNameKind === "agent"
+  ) {
+    if (semanticNameKind === "agent") {
+      const subagentType =
+        asTrimmedString(rawInput?.TypeName) ??
+        asTrimmedString(rawInput?.subagent_type)
+      if (subagentType && /image[-_\s]?gen/i.test(subagentType)) {
+        return "image_generation"
+      }
+    }
+    return semanticNameKind
+  }
   // A placeholder name ("command_execution", "tool") is not evidence.
   const inferred =
     kindFromInputVariant(rawInput) ??
     kindFromInputShape(rawInput) ??
-    (isGenericToolName(name) ? undefined : kindFromLabel(name)) ??
+    semanticNameKind ??
     (title !== name ? kindFromLabel(title) : undefined)
   if (inferred) return inferred
   if (pathInputKeys.some((key) => asTrimmedString(rawInput?.[key])))
@@ -536,18 +690,29 @@ function presentationOf(
 
 const searchPatternKeys = [
   "query",
+  "Query",
   "pattern",
+  "Pattern",
   "searchTerm",
   "search_term",
   "regex",
 ] as const
 const searchScopeKeys = [
   "path",
+  "Path",
   "directory",
   "target_directory",
   "include",
   "glob",
 ] as const
+
+const CHAT_BRIDGE_SUMMARIES: Readonly<Record<string, string>> = {
+  list_chats: "Listed chats",
+  search_chats: "Searched chats",
+  read_chat: "Read chat",
+  chat_inbox: "Checked chat inbox",
+  send_to_chat: "Messaged chat",
+}
 
 function describeToolActivity(
   input: ToolActivityPresentationInput
@@ -561,6 +726,113 @@ function describeToolActivity(
   const action = classifyToolAction({ itemType: input.itemType, title, data })
 
   switch (action) {
+    case "chat_bridge": {
+      const mcpMatch = title?.match(MCP_TOOL_TITLE_RE)
+      const toolKey = (mcpMatch?.[2] ?? title ?? "").toLowerCase()
+      const summary =
+        CHAT_BRIDGE_SUMMARIES[toolKey] ??
+        humanizeMcpToolTitle(title) ??
+        "Cross-chat"
+      const bridgeDetail =
+        asTrimmedString(raw?.query) ??
+        asTrimmedString(raw?.message) ??
+        asTrimmedString(raw?.targetThreadId) ??
+        asTrimmedString(raw?.threadId) ??
+        detail ??
+        output
+      return {
+        action,
+        summary,
+        ...(bridgeDetail
+          ? {
+              detail: truncateInlinePreview(
+                normalizeInlinePreview(bridgeDetail)
+              ),
+            }
+          : {}),
+      }
+    }
+    case "image": {
+      const lowerKind = asTrimmedString(data?.kind)?.toLowerCase() ?? ""
+      const lowerTitle = (title ?? "").toLowerCase()
+      const isView =
+        lowerKind === "image_view" ||
+        lowerTitle.includes("view") ||
+        lowerTitle.includes("local_image")
+      const summary = isView ? "Viewed image" : "Generate image"
+      const path = extractPrimaryPath(data)
+      const selected =
+        detail ??
+        asTrimmedString(raw?.save_path) ??
+        asTrimmedString(raw?.savePath) ??
+        path ??
+        asTrimmedString(raw?.prompt) ??
+        asTrimmedString(raw?.Prompt) ??
+        output
+      return {
+        action,
+        summary,
+        ...(selected
+          ? { detail: truncateInlinePreview(normalizeInlinePreview(selected)) }
+          : {}),
+        ...(path ? { path } : {}),
+      }
+    }
+    case "web_search": {
+      const query =
+        searchPatternKeys
+          .map((key) => asTrimmedString(raw?.[key]))
+          .find(Boolean) ??
+        (Array.isArray(raw?.queries)
+          ? asTrimmedString(raw.queries[0])
+          : undefined)
+      const selected = query ?? detail ?? output
+      return {
+        action,
+        summary: "Searched the web",
+        ...(selected ? { detail: selected } : {}),
+        ...(query ? { pattern: query } : {}),
+      }
+    }
+    case "web_fetch": {
+      const url =
+        asTrimmedString(raw?.url) ??
+        asTrimmedString(raw?.Url) ??
+        asTrimmedString(raw?.uri)
+      const selected = url ?? detail ?? output
+      return {
+        action,
+        summary: "Fetched web page",
+        ...(selected ? { detail: selected } : {}),
+      }
+    }
+    case "agent": {
+      const role =
+        asTrimmedString(raw?.Role) ??
+        asTrimmedString(raw?.role) ??
+        asTrimmedString(raw?.subagent_type) ??
+        asTrimmedString(raw?.TypeName)
+      const summary = role ? `Subagent · ${role}` : "Subagent"
+      const agentDetail =
+        asTrimmedString(raw?.description) ??
+        asTrimmedString(raw?.TaskName) ??
+        asTrimmedString(raw?.prompt) ??
+        asTrimmedString(raw?.Prompt) ??
+        asTrimmedString(raw?.Message) ??
+        detail ??
+        output
+      return {
+        action,
+        summary,
+        ...(agentDetail
+          ? {
+              detail: truncateInlinePreview(
+                normalizeInlinePreview(agentDetail)
+              ),
+            }
+          : {}),
+      }
+    }
     case "command": {
       const command = extractToolCommand(data, title)
       return {

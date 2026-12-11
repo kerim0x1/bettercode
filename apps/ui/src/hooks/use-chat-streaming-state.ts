@@ -259,6 +259,12 @@ export function useChatStreamingState(
   const reasoningSegments = useChatStore(
     (s) => getThreadStream(s, activeThreadId).reasoningSegments
   )
+  const reasoningStartedAt = useChatStore(
+    (s) => getThreadStream(s, activeThreadId).reasoningStartedAt
+  )
+  const turnStartedAt = useChatStore(
+    (s) => getThreadStream(s, activeThreadId).turnStartedAt
+  )
   const streamingTools = useChatStore(
     (s) => getThreadStream(s, activeThreadId).streamingTools
   )
@@ -322,6 +328,8 @@ export function useChatStreamingState(
     streamingPlanText,
     reasoningText,
     reasoningSegments,
+    reasoningStartedAt,
+    turnStartedAt,
     isReasoning,
     streamingTools,
     streamingTasks,

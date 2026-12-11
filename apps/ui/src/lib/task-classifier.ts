@@ -4,20 +4,34 @@
 // ---------------------------------------------------------------------------
 
 export type TaskCategory =
-  | "ui-ux" | "css-styling" | "theming"
-  | "refactoring" | "code-cleanup"
-  | "test-writing" | "test-infrastructure"
-  | "documentation" | "comments"
-  | "new-feature" | "feature-enhancement"
-  | "bug-investigation" | "bug-fix"
-  | "code-review" | "security-review"
-  | "performance" | "optimization"
-  | "ci-cd" | "deployment"
-  | "infrastructure" | "networking"
-  | "build-setup" | "linting"
-  | "scripting" | "automation"
+  | "ui-ux"
+  | "css-styling"
+  | "theming"
+  | "refactoring"
+  | "code-cleanup"
+  | "test-writing"
+  | "test-infrastructure"
+  | "documentation"
+  | "comments"
+  | "new-feature"
+  | "feature-enhancement"
+  | "bug-investigation"
+  | "bug-fix"
+  | "code-review"
+  | "security-review"
+  | "performance"
+  | "optimization"
+  | "ci-cd"
+  | "deployment"
+  | "infrastructure"
+  | "networking"
+  | "build-setup"
+  | "linting"
+  | "scripting"
+  | "automation"
   | "charts-visualization"
-  | "database" | "api"
+  | "database"
+  | "api"
   | "general"
 
 export type TaskComplexity = "simple" | "moderate" | "complex"
@@ -42,56 +56,201 @@ interface KeywordEntry {
 
 const KEYWORD_MAP: Record<TaskCategory, KeywordEntry> = {
   "ui-ux": {
-    primary: ["ui", "ux", "user interface", "user experience", "layout", "responsive", "accessibility", "a11y", "aria"],
-    secondary: ["component", "modal", "dialog", "tooltip", "sidebar", "navbar", "menu", "dropdown", "popover", "drawer"],
+    primary: [
+      "ui",
+      "ux",
+      "user interface",
+      "user experience",
+      "layout",
+      "responsive",
+      "accessibility",
+      "a11y",
+      "aria",
+    ],
+    secondary: [
+      "component",
+      "modal",
+      "dialog",
+      "tooltip",
+      "sidebar",
+      "navbar",
+      "menu",
+      "dropdown",
+      "popover",
+      "drawer",
+    ],
   },
   "css-styling": {
-    primary: ["css", "scss", "sass", "style", "stylesheet", "tailwind", "className", "classname"],
-    secondary: ["margin", "padding", "flexbox", "grid", "border", "shadow", "font", "color", "opacity", "transition", "animation"],
+    primary: [
+      "css",
+      "scss",
+      "sass",
+      "style",
+      "stylesheet",
+      "tailwind",
+      "className",
+      "classname",
+    ],
+    secondary: [
+      "margin",
+      "padding",
+      "flexbox",
+      "grid",
+      "border",
+      "shadow",
+      "font",
+      "color",
+      "opacity",
+      "transition",
+      "animation",
+    ],
   },
   theming: {
-    primary: ["theme", "dark mode", "light mode", "color scheme", "color palette"],
-    secondary: ["brand", "accent", "primary color", "secondary color", "tokens", "css variable", "css variables"],
+    primary: [
+      "theme",
+      "dark mode",
+      "light mode",
+      "color scheme",
+      "color palette",
+    ],
+    secondary: [
+      "brand",
+      "accent",
+      "primary color",
+      "secondary color",
+      "tokens",
+      "css variable",
+      "css variables",
+    ],
   },
   refactoring: {
     primary: ["refactor", "restructure", "reorganize", "extract", "decouple"],
-    secondary: ["split", "merge", "move", "rename", "simplify", "modularize", "abstract"],
+    secondary: [
+      "split",
+      "merge",
+      "move",
+      "rename",
+      "simplify",
+      "modularize",
+      "abstract",
+    ],
   },
   "code-cleanup": {
     primary: ["cleanup", "clean up", "dead code", "unused", "remove unused"],
     secondary: ["tidy", "format", "prettier", "organize imports", "lint fix"],
   },
   "test-writing": {
-    primary: ["test", "unit test", "integration test", "e2e", "spec", "coverage"],
-    secondary: ["jest", "vitest", "playwright", "cypress", "testing-library", "assert", "expect", "mock", "stub"],
+    primary: [
+      "test",
+      "unit test",
+      "integration test",
+      "e2e",
+      "spec",
+      "coverage",
+    ],
+    secondary: [
+      "jest",
+      "vitest",
+      "playwright",
+      "cypress",
+      "testing-library",
+      "assert",
+      "expect",
+      "mock",
+      "stub",
+    ],
   },
   "test-infrastructure": {
-    primary: ["test setup", "test config", "test runner", "test pipeline", "test infrastructure"],
-    secondary: ["fixtures", "test util", "test helper", "snapshot", "test environment"],
+    primary: [
+      "test setup",
+      "test config",
+      "test runner",
+      "test pipeline",
+      "test infrastructure",
+    ],
+    secondary: [
+      "fixtures",
+      "test util",
+      "test helper",
+      "snapshot",
+      "test environment",
+    ],
   },
   documentation: {
-    primary: ["docs", "documentation", "readme", "jsdoc", "tsdoc", "wiki", "guide"],
+    primary: [
+      "docs",
+      "documentation",
+      "readme",
+      "jsdoc",
+      "tsdoc",
+      "wiki",
+      "guide",
+    ],
     secondary: ["explain", "document", "write docs", "api docs", "changelog"],
   },
   comments: {
-    primary: ["comment", "add comment", "code comment", "annotate", "todo comment"],
+    primary: [
+      "comment",
+      "add comment",
+      "code comment",
+      "annotate",
+      "todo comment",
+    ],
     secondary: ["todo", "fixme", "note", "describe"],
   },
   "new-feature": {
     primary: ["new feature", "implement", "create", "build", "add new"],
-    secondary: ["from scratch", "introduce", "scaffold", "bootstrap", "new component", "new page"],
+    secondary: [
+      "from scratch",
+      "introduce",
+      "scaffold",
+      "bootstrap",
+      "new component",
+      "new page",
+    ],
   },
   "feature-enhancement": {
-    primary: ["enhance", "improve", "upgrade", "extend", "add to", "update feature"],
+    primary: [
+      "enhance",
+      "improve",
+      "upgrade",
+      "extend",
+      "add to",
+      "update feature",
+    ],
     secondary: ["better", "more", "also", "additionally", "support for"],
   },
   "bug-investigation": {
-    primary: ["investigate", "debug", "diagnose", "why does", "why is", "not working", "broken"],
-    secondary: ["trace", "root cause", "reproduce", "unexpected", "strange", "weird"],
+    primary: [
+      "investigate",
+      "debug",
+      "diagnose",
+      "why does",
+      "why is",
+      "not working",
+      "broken",
+    ],
+    secondary: [
+      "trace",
+      "root cause",
+      "reproduce",
+      "unexpected",
+      "strange",
+      "weird",
+    ],
   },
   "bug-fix": {
     primary: ["fix", "bug", "patch", "resolve", "hotfix", "regression"],
-    secondary: ["error", "crash", "issue", "wrong", "incorrect", "fails", "failure", "exception"],
+    secondary: [
+      "error",
+      "crash",
+      "issue",
+      "wrong",
+      "incorrect",
+      "fails",
+      "failure",
+      "exception",
+    ],
   },
   "code-review": {
     primary: ["review", "code review", "pr review", "feedback", "critique"],
@@ -99,15 +258,39 @@ const KEYWORD_MAP: Record<TaskCategory, KeywordEntry> = {
   },
   "security-review": {
     primary: ["security", "vulnerability", "xss", "csrf", "injection", "auth"],
-    secondary: ["sanitize", "escape", "encrypt", "token", "permission", "cors", "csp"],
+    secondary: [
+      "sanitize",
+      "escape",
+      "encrypt",
+      "token",
+      "permission",
+      "cors",
+      "csp",
+    ],
   },
   performance: {
     primary: ["performance", "slow", "fast", "speed", "latency", "render time"],
-    secondary: ["lazy", "memo", "cache", "bundle size", "lighthouse", "profiler", "bottleneck"],
+    secondary: [
+      "lazy",
+      "memo",
+      "cache",
+      "bundle size",
+      "lighthouse",
+      "profiler",
+      "bottleneck",
+    ],
   },
   optimization: {
     primary: ["optimize", "optimization", "efficient", "reduce", "minimize"],
-    secondary: ["tree shake", "code split", "chunk", "compress", "minify", "debounce", "throttle"],
+    secondary: [
+      "tree shake",
+      "code split",
+      "chunk",
+      "compress",
+      "minify",
+      "debounce",
+      "throttle",
+    ],
   },
   "ci-cd": {
     primary: ["ci", "cd", "ci/cd", "pipeline", "github actions", "workflow"],
@@ -115,18 +298,60 @@ const KEYWORD_MAP: Record<TaskCategory, KeywordEntry> = {
   },
   deployment: {
     primary: ["deploy", "deployment", "release", "publish", "ship"],
-    secondary: ["vercel", "netlify", "docker", "kubernetes", "k8s", "staging", "production", "rollback"],
+    secondary: [
+      "vercel",
+      "netlify",
+      "docker",
+      "kubernetes",
+      "k8s",
+      "staging",
+      "production",
+      "rollback",
+    ],
   },
   infrastructure: {
-    primary: ["infrastructure", "infra", "server", "cloud", "aws", "gcp", "azure"],
+    primary: [
+      "infrastructure",
+      "infra",
+      "server",
+      "cloud",
+      "aws",
+      "gcp",
+      "azure",
+    ],
     secondary: ["terraform", "pulumi", "iam", "vpc", "bucket", "lambda", "ec2"],
   },
   networking: {
-    primary: ["network", "dns", "ssl", "tls", "http", "https", "websocket", "proxy"],
-    secondary: ["cors", "header", "request", "response", "endpoint", "socket", "port"],
+    primary: [
+      "network",
+      "dns",
+      "ssl",
+      "tls",
+      "http",
+      "https",
+      "websocket",
+      "proxy",
+    ],
+    secondary: [
+      "cors",
+      "header",
+      "request",
+      "response",
+      "endpoint",
+      "socket",
+      "port",
+    ],
   },
   "build-setup": {
-    primary: ["build", "vite", "webpack", "esbuild", "rollup", "bundler", "tsconfig"],
+    primary: [
+      "build",
+      "vite",
+      "webpack",
+      "esbuild",
+      "rollup",
+      "bundler",
+      "tsconfig",
+    ],
     secondary: ["config", "plugin", "alias", "resolve", "loader", "transpile"],
   },
   linting: {
@@ -143,15 +368,49 @@ const KEYWORD_MAP: Record<TaskCategory, KeywordEntry> = {
   },
   "charts-visualization": {
     primary: ["chart", "graph", "visualization", "dashboard", "plot"],
-    secondary: ["recharts", "d3", "bar chart", "line chart", "pie chart", "legend", "axis", "data viz"],
+    secondary: [
+      "recharts",
+      "d3",
+      "bar chart",
+      "line chart",
+      "pie chart",
+      "legend",
+      "axis",
+      "data viz",
+    ],
   },
   database: {
-    primary: ["database", "db", "sql", "nosql", "migration", "schema", "prisma", "drizzle"],
+    primary: [
+      "database",
+      "db",
+      "sql",
+      "nosql",
+      "migration",
+      "schema",
+      "prisma",
+      "drizzle",
+    ],
     secondary: ["query", "table", "column", "index", "relation", "seed", "orm"],
   },
   api: {
-    primary: ["api", "rest", "graphql", "endpoint", "route handler", "fetch", "trpc"],
-    secondary: ["get", "post", "put", "delete", "middleware", "response", "status code"],
+    primary: [
+      "api",
+      "rest",
+      "graphql",
+      "endpoint",
+      "route handler",
+      "fetch",
+      "trpc",
+    ],
+    secondary: [
+      "get",
+      "post",
+      "put",
+      "delete",
+      "middleware",
+      "response",
+      "status code",
+    ],
   },
   general: {
     primary: [],
@@ -164,32 +423,66 @@ const KEYWORD_MAP: Record<TaskCategory, KeywordEntry> = {
 // ---------------------------------------------------------------------------
 
 const COMPLEXITY_ESCALATORS = [
-  "complex", "complicated", "large", "big", "multi-file", "multifile",
-  "entire", "whole", "all files", "every file", "across the",
-  "refactor everything", "rewrite", "overhaul", "redesign",
-  "architecture", "migrate", "migration",
+  "complex",
+  "complicated",
+  "large",
+  "big",
+  "multi-file",
+  "multifile",
+  "entire",
+  "whole",
+  "all files",
+  "every file",
+  "across the",
+  "refactor everything",
+  "rewrite",
+  "overhaul",
+  "redesign",
+  "architecture",
+  "migrate",
+  "migration",
 ]
 
 const COMPLEXITY_REDUCERS = [
-  "simple", "small", "quick", "tiny", "just", "only", "one file",
-  "single", "minor", "trivial", "easy",
+  "simple",
+  "small",
+  "quick",
+  "tiny",
+  "just",
+  "only",
+  "one file",
+  "single",
+  "minor",
+  "trivial",
+  "easy",
 ]
 
 // ---------------------------------------------------------------------------
 // classifyTask
 // ---------------------------------------------------------------------------
 
+const CLASSIFY_CACHE_MAX = 512
+const classifyTaskCache = new Map<string, ClassificationResult>()
+
 export function classifyTask(userMessage: string): ClassificationResult {
+  const cached = classifyTaskCache.get(userMessage)
+  if (cached) return cached
   const msg = userMessage.toLowerCase()
   const words = msg.split(/\s+/)
   const wordCount = words.length
 
   // --- Score every category ---
-  const scores: Record<TaskCategory, number> = {} as Record<TaskCategory, number>
+  const scores: Record<TaskCategory, number> = {} as Record<
+    TaskCategory,
+    number
+  >
   let bestCategory: TaskCategory = "general"
   let bestScore = 0
 
-  for (const [cat, entry] of Object.entries(KEYWORD_MAP) as [TaskCategory, KeywordEntry][]) {
+  for (const [cat, entry] of Object.entries(KEYWORD_MAP) as [
+    TaskCategory,
+    KeywordEntry,
+  ][]) {
     let score = 0
     for (const kw of entry.primary) {
       if (msg.includes(kw)) score += 3
@@ -206,9 +499,10 @@ export function classifyTask(userMessage: string): ClassificationResult {
 
   // --- Determine confidence ---
   const totalScore = Object.values(scores).reduce((a, b) => a + b, 0)
-  const confidence = totalScore > 0
-    ? Math.min(Math.round((bestScore / totalScore) * 100) / 100, 1)
-    : 0.1
+  const confidence =
+    totalScore > 0
+      ? Math.min(Math.round((bestScore / totalScore) * 100) / 100, 1)
+      : 0.1
 
   // --- Determine complexity ---
   let complexitySignal = 0
@@ -224,14 +518,20 @@ export function classifyTask(userMessage: string): ClassificationResult {
 
   // Explicit complexity keywords
   for (const kw of COMPLEXITY_ESCALATORS) {
-    if (msg.includes(kw)) { complexitySignal += 1; break }
+    if (msg.includes(kw)) {
+      complexitySignal += 1
+      break
+    }
   }
   for (const kw of COMPLEXITY_REDUCERS) {
-    if (msg.includes(kw)) { complexitySignal -= 1; break }
+    if (msg.includes(kw)) {
+      complexitySignal -= 1
+      break
+    }
   }
 
   // Multiple categories scored high → likely complex
-  const highScoring = Object.values(scores).filter(s => s >= 2).length
+  const highScoring = Object.values(scores).filter((s) => s >= 2).length
   if (highScoring >= 3) complexitySignal += 1
 
   let complexity: TaskComplexity
@@ -240,31 +540,41 @@ export function classifyTask(userMessage: string): ClassificationResult {
   else complexity = "simple"
 
   // --- Map to mode & model ---
-  const suggestedMode = complexity === "complex"
-    ? "plan"
-    : complexity === "moderate"
-      ? "agent"
-      : "chat"
+  const suggestedMode =
+    complexity === "complex"
+      ? "plan"
+      : complexity === "moderate"
+        ? "agent"
+        : "chat"
 
-  const suggestedModel = complexity === "complex"
-    ? "flagship"
-    : complexity === "moderate"
-      ? "balanced"
-      : "fast"
+  const suggestedModel =
+    complexity === "complex"
+      ? "flagship"
+      : complexity === "moderate"
+        ? "balanced"
+        : "fast"
 
   // Override: reasoning model for investigation/debug tasks regardless of length
-  const reasoning = bestCategory === "bug-investigation"
-    || bestCategory === "performance"
-    || bestCategory === "security-review"
-  const finalModel = reasoning && complexity !== "simple" ? "reasoning" : suggestedModel
+  const reasoning =
+    bestCategory === "bug-investigation" ||
+    bestCategory === "performance" ||
+    bestCategory === "security-review"
+  const finalModel =
+    reasoning && complexity !== "simple" ? "reasoning" : suggestedModel
 
-  return {
+  const result: ClassificationResult = {
     category: bestCategory,
     complexity,
     suggestedMode,
     suggestedModel: finalModel,
     confidence,
   }
+  if (classifyTaskCache.size >= CLASSIFY_CACHE_MAX) {
+    const oldest = classifyTaskCache.keys().next().value
+    if (oldest !== undefined) classifyTaskCache.delete(oldest)
+  }
+  classifyTaskCache.set(userMessage, result)
+  return result
 }
 
 // ---------------------------------------------------------------------------

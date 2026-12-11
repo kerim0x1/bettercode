@@ -18,6 +18,7 @@ import { reportDroppedRealtimeEvent } from "@/services/backend/wsClient"
 import { remoteTitleChange } from "@/lib/thread-metadata-sync"
 import { storedThreadSettingsChange } from "@/lib/thread-settings-sync"
 import { applyThreadResumePush } from "@/lib/chat-resume-store"
+import { applyCrossChatBridgeActivity } from "@/lib/chat/cross-chat-sync"
 
 /**
  * Wires up every "inbound event from a provider" subscription the app
@@ -120,6 +121,7 @@ export function useChatEventBus({
           useChatStore
             .getState()
             .upsertThreadActivity(activity.threadId, activity)
+          applyCrossChatBridgeActivity(activity)
           if (activity.kind === PROVIDER_HANDOFF_ACTIVITY) {
             const progress = providerHandoffProgressSchema.safeParse(
               activity.payload

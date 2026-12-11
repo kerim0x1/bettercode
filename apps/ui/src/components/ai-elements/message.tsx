@@ -8,6 +8,7 @@ import {
   TooltipContent,
   TooltipProvider,
   TooltipTrigger,
+  useHasTooltipProvider,
 } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 import { sanitizeSvg } from "@/lib/sanitize"
@@ -33,6 +34,7 @@ import {
 } from "lucide-react"
 import { getFileIconUrl } from "@/lib/file-icons"
 import { openSourceTarget } from "@/lib/source-opener"
+import { ChatMarkdownImage } from "@/components/chat/chat-image-gallery"
 import {
   parseSourceReference,
   type SourceOpenTarget,
@@ -59,6 +61,7 @@ import { defaultRehypePlugins, Streamdown } from "streamdown"
 import { MessageTable } from "./message-table"
 import { emphasizeListLeadIns } from "@/lib/markdown-lead-ins"
 import { rehypeFigures } from "@/lib/rehype-figures"
+import { localLinkPath, rehypeLocalLinks } from "@/lib/rehype-local-links"
 import "./message-response.css"
 
 // Visual replies load with the first page an answer shows.
@@ -82,9 +85,10 @@ export const Message = ({ className, from, ...props }: MessageProps) => (
     className={cn(
       "group flex w-full flex-col gap-2",
       // The user's own messages sit on the right, without a box; the meta
-      // line and the actions follow them there.
+      // line and the actions follow them there. 44rem keeps a long prompt
+      // at a readable line length.
       from === "user"
-        ? "is-user ml-auto max-w-[85%] items-end"
+        ? "is-user ml-auto max-w-[min(85%,44rem)] items-end"
         : "is-assistant max-w-full",
       className
     )}
@@ -101,7 +105,7 @@ export const MessageContent = ({
 }: MessageContentProps) => (
   <div
     className={cn(
-      // Settings → Chat → Message Text Size (18px by default).
+      // Settings → Chat → Message Text Size (15px by default).
       "is-user:dark flex w-fit max-w-full min-w-0 flex-col gap-2 overflow-hidden text-[length:var(--message-font-size)]",
       "group-[.is-user]:text-foreground",
       "group-[.is-assistant]:text-foreground",
@@ -138,6 +142,7 @@ export const MessageAction = ({
   size = "icon-sm",
   ...props
 }: MessageActionProps) => {
+  const hasTooltipProvider = useHasTooltipProvider()
   const button = (
     <Button size={size} type="button" variant={variant} {...props}>
       {children}
@@ -146,15 +151,18 @@ export const MessageAction = ({
   )
 
   if (tooltip) {
-    return (
-      <TooltipProvider>
-        <Tooltip>
-          <TooltipTrigger asChild>{button}</TooltipTrigger>
-          <TooltipContent>
-            <p>{tooltip}</p>
-          </TooltipContent>
-        </Tooltip>
-      </TooltipProvider>
+    const wrapped = (
+      <Tooltip>
+        <TooltipTrigger asChild>{button}</TooltipTrigger>
+        <TooltipContent>
+          <p>{tooltip}</p>
+        </TooltipContent>
+      </Tooltip>
+    )
+    return hasTooltipProvider ? (
+      wrapped
+    ) : (
+      <TooltipProvider>{wrapped}</TooltipProvider>
     )
   }
 
@@ -811,7 +819,11 @@ function SourceMarkdownLink({
   node: _node,
 }: ComponentProps<"a"> & { node?: unknown }) {
   const { workspaceRoot } = useContext(MessageResponseRenderContext)
-  const target = typeof href === "string" ? parseSourceReference(href) : null
+  // A file link `rehypeLocalLinks` carried past sanitize and harden.
+  const localPath = localLinkPath(href)
+  const reference = localPath ?? href
+  const target =
+    typeof reference === "string" ? parseSourceReference(reference) : null
   const linkClassName = cn(
     "font-medium wrap-anywhere text-primary underline decoration-primary/40 decoration-1 underline-offset-[3px] transition-colors hover:decoration-primary",
     className
@@ -825,10 +837,18 @@ function SourceMarkdownLink({
         onClick={() => {
           void openSourceTarget(target, { workspacePath: workspaceRoot })
         }}
-        title={href}
+        title={reference}
       >
         {children}
       </button>
+    )
+  }
+
+  if (localPath) {
+    return (
+      <span className={linkClassName} title={localPath}>
+        {children}
+      </span>
     )
   }
 
@@ -874,15 +894,29 @@ function SourceInlineCode({
   )
 }
 
+function MarkdownImage({
+  src,
+  alt,
+  node: _node,
+}: ComponentProps<"img"> & { node?: unknown }) {
+  const { workspaceRoot } = useContext(MessageResponseRenderContext)
+  return <ChatMarkdownImage src={src} alt={alt} workspaceRoot={workspaceRoot} />
+}
+
 const streamdownComponents = {
   a: SourceMarkdownLink,
+  img: MarkdownImage,
   code: KiboCodeBlockComponent,
   inlineCode: SourceInlineCode,
   table: MessageTable,
 }
 
-/** Streamdown's own steps (raw HTML, sanitize, harden), then the figures. */
+/**
+ * Local file links first (sanitize and harden would block them), then
+ * Streamdown's own steps (raw HTML, sanitize, harden), then the figures.
+ */
 const responseRehypePlugins = [
+  rehypeLocalLinks,
   ...Object.values(defaultRehypePlugins),
   rehypeFigures,
 ]

@@ -247,7 +247,7 @@ describe("forkThread through a message", () => {
     const fork = useChatStore
       .getState()
       .threads.find((candidate) => candidate.id === forkId)
-    expect(fork?.parentThreadId).toBe("parent")
+    expect(fork?.parentThreadId).toBeNull()
     expect(fork?.messages.map((entry) => entry.content)).toEqual(["user-1"])
     expect(useChatStore.getState().activeThreadId).toBe(forkId)
   })

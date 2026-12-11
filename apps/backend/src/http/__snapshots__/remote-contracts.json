@@ -14641,6 +14641,9 @@
                 "type": "string"
               }
             },
+            "refreshing": {
+              "type": "boolean"
+            },
             "error": {
               "type": "string"
             }
