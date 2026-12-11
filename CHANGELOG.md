@@ -167,6 +167,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 - **Faster cold start, CLI detection, chat switching, and Git/folder discovery.** Startup defers non-critical probes, caches CLI versions and executable paths, pre-warms provider runtimes, uses fast paths for Git branch/status/folder detection, and eliminates redundant re-renders and fetches when switching chats.
 - **Forked chats open as standalone duplicates.** Forking a chat creates a standalone top-level duplicate in the sidebar instead of nesting it under the original chat, while orchestration workers remain nested under their lead chat.
 - **Chat folders in Compact list and Task cards.** Sidebar chat folders are available in both Compact list and Task cards, stay visible under project filters, and expand automatically when dropping a chat onto a collapsed folder.
+- Packaging size budgets rose to 685 MB installed (from 650 MB) and 130 MB for `app.asar` (from 100 MB) to include the 25.6 MB offline ONNX Runtime WASM binary for local speech-to-text without CDN downloads.
 
 ## [0.1.0-beta.3] - 2026-09-25
 
