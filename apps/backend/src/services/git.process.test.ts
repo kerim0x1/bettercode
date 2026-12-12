@@ -5,10 +5,13 @@ import path from "node:path"
 import type { ChildProcessWithoutNullStreams } from "node:child_process"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
+  captureCheckpoint,
   deleteCheckpointRefs,
   GitProcessService,
+  invalidateStatusCache,
   setDefaultGitProcessService,
   stageAll,
+  status as gitStatus,
   type GitAdmissionLimits,
   type GitProcessDependencies,
 } from "./git"
@@ -519,5 +522,137 @@ describe("repository helper probe", () => {
     await expect(stageAll(root)).rejects.toMatchObject({ exitCode: 2 })
     expect(calls).toHaveLength(1)
     expect(isProbe(calls[0]!.args)).toBe(true)
+  })
+
+  it("enables core.longpaths on Windows commands", async () => {
+    const calls = fakeGit(() => ({ output: "", code: 1 }))
+    await stageAll(root)
+    expect(calls.at(-1)!.args).toContain("core.longpaths=true")
+  })
+})
+
+describe("git status output-limit fallback and checkpoint lock cleanup", () => {
+  let root: string
+
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "bc0de-git-resilience-"))
+    fs.mkdirSync(path.join(root, ".git", "objects"), { recursive: true })
+    fs.writeFileSync(path.join(root, ".git", "HEAD"), "ref: refs/heads/main\n")
+  })
+
+  afterEach(async () => {
+    await invalidateStatusCache(root)
+    setDefaultGitProcessService(new GitProcessService())
+    fs.rmSync(root, { recursive: true, force: true })
+  })
+
+  it("falls back to --untracked-files=normal when --untracked-files=all exceeds the output limit", async () => {
+    const observedArgs: Array<readonly string[]> = []
+    let nextPid = 71_000
+    const spawn = vi.fn((_command: string, args: readonly string[]) => {
+      observedArgs.push([...args])
+      const child = createFakeChild(nextPid++)
+      queueMicrotask(() => {
+        if (args.includes("--untracked-files=all")) {
+          // Exceed GIT_OUTPUT_MAX_BYTES (32 MiB) so process.ts stops with outputExceeded.
+          child.process.stdout.emit("data", Buffer.alloc(33 * 1024 * 1024))
+          child.close(null, "SIGKILL")
+          return
+        }
+        child.process.stdout.emit(
+          "data",
+          Buffer.from("# branch.head main\0? node_modules/\0")
+        )
+        child.close(0)
+      })
+      return child.process
+    })
+    useFakeGitProcesses({
+      platform: "linux",
+      spawn: spawn as unknown as typeof import("node:child_process").spawn,
+    })
+
+    const result = await gitStatus(root)
+    expect(result.branch).toBe("main")
+    expect(result.untracked).toEqual(["node_modules/"])
+    expect(observedArgs.map((args) => args.at(-1))).toEqual([
+      "--untracked-files=all",
+      "--untracked-files=normal",
+    ])
+  })
+
+  it("clears a stale temp index lock left after git add --ignore-errors exits 1", async () => {
+    let lockObservedByWriteTree: boolean | null = null
+    let nextPid = 72_000
+    const spawn = vi.fn(
+      (
+        _command: string,
+        args: readonly string[],
+        options?: { env?: NodeJS.ProcessEnv }
+      ) => {
+        const child = createFakeChild(nextPid++)
+        const tempIndex = options?.env?.GIT_INDEX_FILE
+        queueMicrotask(() => {
+          if (args.includes("check-ref-format")) {
+            child.close(0)
+            return
+          }
+          if (args.includes("--git-common-dir")) {
+            child.process.stdout.emit(
+              "data",
+              Buffer.from(`${path.join(root, ".git")}\n`)
+            )
+            child.close(0)
+            return
+          }
+          if (args.includes("rev-parse") && args.includes("HEAD")) {
+            child.close(1)
+            return
+          }
+          if (args.includes("add") && args.includes("--ignore-errors")) {
+            if (tempIndex) fs.writeFileSync(`${tempIndex}.lock`, "")
+            child.process.stderr.emit(
+              "data",
+              Buffer.from("error: unable to index file 'broken/path'\n")
+            )
+            child.close(1)
+            return
+          }
+          if (args.includes("write-tree")) {
+            lockObservedByWriteTree = tempIndex
+              ? fs.existsSync(`${tempIndex}.lock`)
+              : null
+            child.process.stdout.emit(
+              "data",
+              Buffer.from("4b825dc642cb6eb9a060e54bf8d69288fbee4904\n")
+            )
+            child.close(0)
+            return
+          }
+          if (args.includes("commit-tree")) {
+            child.process.stdout.emit(
+              "data",
+              Buffer.from("0123456789abcdef0123456789abcdef01234567\n")
+            )
+            child.close(0)
+            return
+          }
+          child.close(0)
+        })
+        return child.process
+      }
+    )
+    useFakeGitProcesses({
+      platform: "win32",
+      spawn: spawn as unknown as typeof import("node:child_process").spawn,
+    })
+
+    await expect(
+      captureCheckpoint({
+        cwd: root,
+        checkpointRef: "refs/betterc0de/checkpoints/thread-1/turn/0",
+      })
+    ).resolves.toBeUndefined()
+    expect(lockObservedByWriteTree).toBe(false)
   })
 })
