@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button"
 import { ProviderIcon } from "@/components/provider-icon"
 import { OrchestratorContext } from "./orchestrator-context"
 import { useProviders } from "@/hooks/use-providers"
-import { useChatStore, useThreadById } from "@/lib/chat-store"
+import { useChatStore } from "@/lib/chat-store"
 import { HttpError } from "@/lib/errors"
 import {
   restoreOrchestrationSelection,
@@ -35,15 +35,31 @@ const JOB_LABELS = {
   interrupted: "Interrupted",
 } satisfies Record<OrchestratorJob["status"], string>
 
+const NEGATIVE_STATUS_CACHE_TTL_MS = 60_000
+const IDLE_PROBE_DELAY_MS = 250
+const negativeStatusCheckedAt = new Map<string, number>()
+
 /** Poll only while this team is visible. Worker output stays in worker chats/MCP results. */
 export function OrchestratorTeamStatus({ threadId }: { threadId: string }) {
-  const thread = useThreadById(threadId)
+  const parentThreadId = useChatStore(
+    (state) =>
+      state.threads.find((candidate) => candidate.id === threadId)
+        ?.parentThreadId ?? null
+  )
   const [snapshot, setSnapshot] = useState<OrchestratorSession | null>(null)
+  const [snapshotThreadId, setSnapshotThreadId] = useState(threadId)
+  if (snapshotThreadId !== threadId) {
+    setSnapshotThreadId(threadId)
+    setSnapshot(null)
+  }
   const isWorker =
     snapshot?.jobs.some((job) => job.threadId === threadId) === true
   const rootId = isWorker ? snapshot.threadId : threadId
   const wantsOrchestration = useChatStore(
     (state) => state.settingsByThread[rootId]?.orchestration?.enabled === true
+  )
+  const isKnownOrchestrationWorker = useChatStore(
+    (state) => state.settingsByThread[threadId]?.orchestrationWorker === true
   )
   // Streaming only matters while orchestration is on: it keeps the team
   // status fresh during a turn. Without it, a start/stop must not refetch.
@@ -59,6 +75,10 @@ export function OrchestratorTeamStatus({ threadId }: { threadId: string }) {
   const revision = useRef(0)
   const mounted = useRef(false)
   useEffect(() => {
+    setError(null)
+    setStopping(false)
+  }, [threadId])
+  useEffect(() => {
     if (session) restoreOrchestrationSelection(session)
     if (
       isWorker &&
@@ -73,19 +93,41 @@ export function OrchestratorTeamStatus({ threadId }: { threadId: string }) {
     mounted.current = true
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
+    let pendingOnVisible = false
+
+    const isHidden = () =>
+      typeof document !== "undefined" && document.visibilityState === "hidden"
+
+    const scheduleRefresh = (delayMs: number) => {
+      if (controller.signal.aborted) return
+      clearTimeout(timer)
+      timer = undefined
+      if (isHidden()) {
+        pendingOnVisible = true
+        return
+      }
+      pendingOnVisible = false
+      timer = setTimeout(() => void refresh(), delayMs)
+    }
+
     async function refresh() {
       const current = ++revision.current
       try {
         let next = await getOrchestratorStatus(rootId, controller.signal)
-        if (!next && thread?.parentThreadId) {
+        if (!next && parentThreadId) {
           const parent = await getOrchestratorStatus(
-            thread.parentThreadId,
+            parentThreadId,
             controller.signal
           )
           if (parent?.jobs.some((job) => job.threadId === threadId))
             next = parent
         }
         if (controller.signal.aborted || current !== revision.current) return
+        if (!next && !wantsOrchestration && !isKnownOrchestrationWorker) {
+          negativeStatusCheckedAt.set(threadId, Date.now())
+        } else if (next) {
+          negativeStatusCheckedAt.delete(threadId)
+        }
         setSnapshot(next)
         setError(null)
         if (
@@ -95,27 +137,66 @@ export function OrchestratorTeamStatus({ threadId }: { threadId: string }) {
             ["running", "waiting", "cancelling"].includes(job.status)
           )
         )
-          timer = setTimeout(() => void refresh(), 2500)
+          scheduleRefresh(2500)
       } catch (failure) {
         if (failure instanceof HttpError && failure.status === 403) return
         if (!controller.signal.aborted && current === revision.current) {
           setError("Team status unavailable. Retrying…")
-          timer = setTimeout(() => void refresh(), 5000)
+          scheduleRefresh(5000)
         }
       }
     }
-    void refresh()
+
+    const onVisibility = () => {
+      if (isHidden()) {
+        if (timer !== undefined) {
+          clearTimeout(timer)
+          timer = undefined
+          pendingOnVisible = true
+        }
+      } else if (pendingOnVisible && !controller.signal.aborted) {
+        pendingOnVisible = false
+        void refresh()
+      }
+    }
+
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibility)
+    }
+    const eager =
+      wantsOrchestration ||
+      isKnownOrchestrationWorker ||
+      pollWhileStreaming ||
+      reload > 0
+    const lastNegative = negativeStatusCheckedAt.get(threadId)
+    const recentlyVerifiedEmpty =
+      !eager &&
+      lastNegative !== undefined &&
+      Date.now() - lastNegative < NEGATIVE_STATUS_CACHE_TTL_MS
+    if (!recentlyVerifiedEmpty) {
+      if (eager) {
+        void refresh()
+      } else {
+        // Defer background check for non-orchestrated chats so switching chats
+        // never steals an HTTP/1.1 connection slot from transcript hydration.
+        scheduleRefresh(IDLE_PROBE_DELAY_MS)
+      }
+    }
     return () => {
       mounted.current = false
       controller.abort()
       clearTimeout(timer)
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibility)
+      }
     }
   }, [
     rootId,
     reload,
     wantsOrchestration,
+    isKnownOrchestrationWorker,
     pollWhileStreaming,
-    thread?.parentThreadId,
+    parentThreadId,
     threadId,
   ])
 

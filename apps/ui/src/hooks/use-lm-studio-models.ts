@@ -55,22 +55,28 @@ export function useLmStudioModelsSync(
         const result = await listLmStudioModels()
         if (!activeRef.current) return
         if (result.error || !result.data) {
-          setLmModels([])
+          setLmModels((prev) => (prev.length === 0 ? prev : []))
           return
         }
-        setLmModels(
-          result.data.map((m) => ({
-            id: m.id,
-            name: m.id.split("/").pop() || m.id,
-            context: "Local",
-            tier: "Local",
-          }))
+        const next: LmStudioModel[] = result.data.map((m) => ({
+          id: m.id,
+          name: m.id.split("/").pop() || m.id,
+          context: "Local",
+          tier: "Local",
+        }))
+        setLmModels((prev) =>
+          prev.length === next.length &&
+          prev.every((entry, idx) => entry.id === next[idx]?.id)
+            ? prev
+            : next
         )
       } catch {
-        if (activeRef.current) setLmModels([])
+        if (activeRef.current) {
+          setLmModels((prev) => (prev.length === 0 ? prev : []))
+        }
       }
     },
     120000,
-    { enabled: lmStudioContextActive, runOnVisible: true },
+    { enabled: lmStudioContextActive, runOnVisible: true }
   )
 }

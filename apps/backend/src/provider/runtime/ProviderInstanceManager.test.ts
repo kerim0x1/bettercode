@@ -185,6 +185,7 @@ describe("ProviderInstanceManager", () => {
       "claude",
       "cursor",
       "grok-cli",
+      "antigravity",
       "codex-work",
     ])
     expect(
@@ -231,6 +232,7 @@ describe("ProviderInstanceManager", () => {
       "codex",
       "cursor",
       "grok-cli",
+      "antigravity",
     ])
     expect(
       configs.find((config) => config.instanceId === "claude")
@@ -594,6 +596,7 @@ describe("ProviderInstanceManager", () => {
       "claude",
       "cursor",
       "grok-cli",
+      "antigravity",
     ])
 
     const enabled = deriveProviderInstanceConfigs(
@@ -611,6 +614,7 @@ describe("ProviderInstanceManager", () => {
       "cursor",
       "betterc0de",
       "grok-cli",
+      "antigravity",
     ])
   })
 

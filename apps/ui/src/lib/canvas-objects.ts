@@ -21,7 +21,7 @@ export const CANVAS_OBJECT_KINDS = [
 ] as const
 export type CanvasObjectKind = (typeof CANVAS_OBJECT_KINDS)[number]
 
-export const TEXT_SIZES = ["s", "m", "l", "xl"] as const
+export const TEXT_SIZES = ["s", "m", "l", "xl", "xxl"] as const
 export type TextSize = (typeof TEXT_SIZES)[number]
 
 export const TEXT_ALIGNS = ["left", "center", "right"] as const
@@ -29,29 +29,59 @@ export type TextAlign = (typeof TEXT_ALIGNS)[number]
 
 export const OBJECT_COLORS = [
   "default",
+  "muted",
   "amber",
-  "sky",
-  "emerald",
+  "orange",
   "rose",
   "violet",
+  "sky",
+  "emerald",
 ] as const
 export type ObjectColor = (typeof OBJECT_COLORS)[number]
 
 export const SHAPE_FORMS = ["rect", "rounded", "ellipse", "diamond"] as const
 export type ShapeForm = (typeof SHAPE_FORMS)[number]
 
+/** Typefaces a text can be set in. */
+export const TEXT_FONTS = ["sans", "serif", "mono"] as const
+export type TextFont = (typeof TEXT_FONTS)[number]
+
+/**
+ * What fills a frame: nothing, a quiet tint the board shows through, white
+ * paper like an artboard, or one of the board's colours.
+ */
+export const FRAME_FILLS = [
+  "subtle",
+  "none",
+  "paper",
+  "amber",
+  "orange",
+  "rose",
+  "violet",
+  "sky",
+  "emerald",
+] as const
+export type FrameFill = (typeof FRAME_FILLS)[number]
+
 /** Shared by everything that shows words the user can style. */
 export interface CanvasTextStyle {
   size: TextSize
   bold: boolean
   italic: boolean
+  /** Monospace. Wins over `serif`; kept as a flag for boards saved before
+   *  the font choice existed. */
   mono: boolean
+  serif: boolean
+  underline: boolean
+  strike: boolean
   align: TextAlign
   color: ObjectColor
 }
 
 interface CanvasObjectBase extends CanvasRect {
   id: string
+  /** A locked object stays where it is: no move, resize or typing. */
+  locked?: boolean
 }
 
 export interface CanvasTextObject extends CanvasObjectBase, CanvasTextStyle {
@@ -94,6 +124,7 @@ export interface CanvasEmbedObject extends CanvasObjectBase {
 export interface CanvasFrameObject extends CanvasObjectBase {
   kind: "frame"
   title: string
+  fill: FrameFill
 }
 
 export interface CanvasTaskObject extends CanvasObjectBase {
@@ -146,8 +177,25 @@ export const DEFAULT_TEXT_STYLE: CanvasTextStyle = {
   bold: false,
   italic: false,
   mono: false,
+  serif: false,
+  underline: false,
+  strike: false,
   align: "left",
   color: "default",
+}
+
+/** The typeface a style is set in. */
+export function textFont(
+  style: Pick<CanvasTextStyle, "mono" | "serif">
+): TextFont {
+  return style.mono ? "mono" : style.serif ? "serif" : "sans"
+}
+
+/** The flags that set a typeface. */
+export function fontFlags(
+  font: TextFont
+): Pick<CanvasTextStyle, "mono" | "serif"> {
+  return { mono: font === "mono", serif: font === "serif" }
 }
 
 /** A new object of the given kind, its top-left corner at `point`. */
@@ -183,7 +231,7 @@ export function createCanvasObject(
       case "embed":
         return { ...base, kind, source: "web", title: "", url: "" }
       case "frame":
-        return { ...base, kind, title: "Frame" }
+        return { ...base, kind, title: "Frame", fill: "subtle" }
       case "task":
         return {
           ...base,
@@ -273,6 +321,9 @@ function readStyle(entry: Record<string, unknown>): CanvasTextStyle {
     bold: bool(entry.bold),
     italic: bool(entry.italic),
     mono: bool(entry.mono),
+    serif: bool(entry.serif),
+    underline: bool(entry.underline),
+    strike: bool(entry.strike),
     align: pick(entry.align, TEXT_ALIGNS, DEFAULT_TEXT_STYLE.align),
     color: pick(entry.color, OBJECT_COLORS, DEFAULT_TEXT_STYLE.color),
   }
@@ -305,6 +356,7 @@ export function readCanvasObjects(raw: string | null): CanvasObject[] {
       y: typeof entry.y === "number" && Number.isFinite(entry.y) ? entry.y : 0,
       width: typeof entry.width === "number" ? entry.width : size.width,
       height: typeof entry.height === "number" ? entry.height : size.height,
+      ...(entry.locked === true ? { locked: true } : {}),
     }
     let object: CanvasObject
     switch (kind) {
@@ -359,7 +411,12 @@ export function readCanvasObjects(raw: string | null): CanvasObject[] {
         break
       }
       case "frame":
-        object = { ...base, kind, title: text(entry.title, "Frame") }
+        object = {
+          ...base,
+          kind,
+          title: text(entry.title, "Frame"),
+          fill: pick(entry.fill, FRAME_FILLS, "subtle"),
+        }
         break
       case "task":
         object = {
@@ -391,4 +448,71 @@ export function referencedAssets(
     if (object.kind === "image" && object.assetId) ids.add(object.assetId)
   }
   return ids
+}
+
+/** Whether `inner` lies wholly inside `outer`. */
+export function rectInside(inner: CanvasRect, outer: CanvasRect): boolean {
+  return (
+    inner.x >= outer.x &&
+    inner.y >= outer.y &&
+    inner.x + inner.width <= outer.x + outer.width &&
+    inner.y + inner.height <= outer.y + outer.height
+  )
+}
+
+/**
+ * The objects a frame holds: everything lying wholly inside it, frames
+ * included, so a frame drags its contents along the way a section does.
+ */
+export function frameContents(
+  frame: CanvasFrameObject,
+  objects: readonly CanvasObject[]
+): CanvasObject[] {
+  return objects.filter(
+    (object) => object.id !== frame.id && rectInside(object, frame)
+  )
+}
+
+/** Frames paint first, so a frame never covers what was put on it. */
+export function paintOrder(objects: readonly CanvasObject[]): CanvasObject[] {
+  return [
+    ...objects.filter((object) => object.kind === "frame"),
+    ...objects.filter((object) => object.kind !== "frame"),
+  ]
+}
+
+/** Moves one object to the top or the bottom of the stack. */
+export function restack(
+  objects: readonly CanvasObject[],
+  id: string,
+  where: "front" | "back"
+): CanvasObject[] {
+  const target = objects.find((object) => object.id === id)
+  if (!target) return [...objects]
+  const rest = objects.filter((object) => object.id !== id)
+  return where === "front" ? [...rest, target] : [target, ...rest]
+}
+
+/**
+ * The frame resized to wrap the given rectangles with even padding, or null
+ * when there is nothing to wrap.
+ */
+export function fitFrame(
+  frame: CanvasFrameObject,
+  rects: readonly CanvasRect[],
+  padding = 32
+): CanvasFrameObject | null {
+  if (!rects.length) return null
+  const left = Math.min(...rects.map((rect) => rect.x)) - padding
+  const top = Math.min(...rects.map((rect) => rect.y)) - padding
+  const right = Math.max(...rects.map((rect) => rect.x + rect.width)) + padding
+  const bottom =
+    Math.max(...rects.map((rect) => rect.y + rect.height)) + padding
+  return clampObject({
+    ...frame,
+    x: left,
+    y: top,
+    width: right - left,
+    height: bottom - top,
+  }) as CanvasFrameObject
 }

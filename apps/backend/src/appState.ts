@@ -51,6 +51,7 @@ import type { WorkspaceRecoveryGate } from "./services/workspace-recovery-gate"
  */
 export interface AppState {
   readonly orchestrator: import("./services/orchestrator/service").OrchestratorService
+  readonly chatBridge?: import("./services/chat-bridge/service").ChatBridgeService
   readonly config: ServerConfig
   readonly db: Db
   readonly eventStore: EventStore

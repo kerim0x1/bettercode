@@ -15,6 +15,7 @@ export interface ProviderBrand {
 const BRANDS: Record<string, ProviderBrand> = {
   claude: { logo: "icons/providers/claude.svg", invertDark: false },
   codex: { logo: "icons/providers/openai.svg", invertDark: true },
+  antigravity: { logo: "icons/providers/antigravity.svg", invertDark: true },
   cursor: { logo: "icons/providers/cursor.svg", invertDark: true },
   "grok-cli": { logo: "icons/providers/grok.svg", invertDark: true },
   // The orchestrator and runtime spell the Grok CLI driver this way.

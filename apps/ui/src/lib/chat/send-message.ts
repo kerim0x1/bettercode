@@ -504,6 +504,10 @@ const BUILTIN_PROVIDER_KINDS = new Set([
   "grok_cli",
   "grok-cli",
   "grokcli",
+  "antigravity",
+  "antigravity-cli",
+  "antigravity_cli",
+  "agy",
   "openrouter",
   "lmstudio",
 ])

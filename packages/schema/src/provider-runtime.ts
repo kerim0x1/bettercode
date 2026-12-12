@@ -48,6 +48,8 @@ export const providerKindSchema = z.enum([
   // xAI's Grok Build CLI (`grok agent stdio`, ACP). Distinct from "grok",
   // which is the legacy xAI API-key adapter.
   "grok_cli",
+  // Google Antigravity CLI (`agy acp`, ACP).
+  "antigravity",
   "google",
   "lmstudio",
 ])

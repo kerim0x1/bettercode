@@ -200,7 +200,8 @@ export class WsHub {
   private readonly clients = new Set<ReplayClient>()
   /** Upgraded sockets still waiting for their in-band `auth` frame. */
   private pendingAuthSockets = 0
-  private readonly providerReplayJournal: ReplayJournalEntry[] = []
+  private providerReplayJournal: ReplayJournalEntry[] = []
+  private providerReplayHead = 0
   private readonly providerReplayJournalId = randomUUID()
   private readonly replayCapacity: number
   private readonly replayMaxBytes: number
@@ -474,12 +475,26 @@ export class WsHub {
 
   private trimProviderReplayJournal(): void {
     while (
-      this.providerReplayJournal.length > this.replayCapacity ||
+      this.providerReplayJournal.length - this.providerReplayHead >
+        this.replayCapacity ||
       this.providerReplayBytes > this.replayMaxBytes
     ) {
-      const removed = this.providerReplayJournal.shift()
+      const removed = this.providerReplayJournal[this.providerReplayHead]
       if (!removed) break
+      this.providerReplayHead += 1
       this.providerReplayBytes -= removed.bytes
+    }
+    // Amortized O(1) compaction instead of O(n) shift() on every streaming token.
+    if (
+      this.providerReplayHead > 0 &&
+      (this.providerReplayHead === this.providerReplayJournal.length ||
+        (this.providerReplayHead >= 256 &&
+          this.providerReplayHead * 2 >= this.providerReplayJournal.length))
+    ) {
+      this.providerReplayJournal = this.providerReplayJournal.slice(
+        this.providerReplayHead
+      )
+      this.providerReplayHead = 0
     }
   }
 
@@ -1037,7 +1052,8 @@ export class WsHub {
     const journalChanged = request.journalId !== this.providerReplayJournalId
     const requestedAfter = !journalChanged ? request.afterSequence : 0
     const earliestAvailable =
-      this.providerReplayJournal[0]?.sequence ?? this.providerSequence + 1
+      this.providerReplayJournal[this.providerReplayHead]?.sequence ??
+      this.providerSequence + 1
     const retainedPrefixMissing = requestedAfter < earliestAvailable - 1
     const unavailableFrameMissing =
       this.lastUnavailableProviderSequence > requestedAfter
@@ -1060,7 +1076,12 @@ export class WsHub {
       requestedAfter,
       client.lastDeliveredProviderSequence
     )
-    for (const entry of this.providerReplayJournal) {
+    for (
+      let i = this.providerReplayHead;
+      i < this.providerReplayJournal.length;
+      i += 1
+    ) {
+      const entry = this.providerReplayJournal[i]!
       if (entry.sequence > afterSequence) {
         this.sendProviderFrame(client, entry.sequence, entry.serialized)
       }

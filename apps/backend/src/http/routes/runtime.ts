@@ -195,9 +195,16 @@ export function registerRuntimeRoutes(api: Hono, state: AppState): void {
   })
 }
 
+const livenessStatements = new WeakMap<AppState["db"], { get(): unknown }>()
+
 function databaseLiveness(state: AppState): "ok" | "error" {
   try {
-    state.db.prepare("SELECT 1").get()
+    let stmt = livenessStatements.get(state.db)
+    if (!stmt) {
+      stmt = state.db.prepare("SELECT 1")
+      livenessStatements.set(state.db, stmt)
+    }
+    stmt.get()
     return "ok"
   } catch {
     return "error"

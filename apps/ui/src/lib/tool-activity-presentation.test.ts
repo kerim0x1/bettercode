@@ -9,34 +9,66 @@ import {
 describe("normalizeProviderToolCommandValue", () => {
   it("keeps script quotes verbatim when the provider supplies argv", () => {
     const script = 'Write-Output "hello world"; $value = "C:\\work"'
-    expect(normalizeProviderToolCommandValue(["pwsh", "-NoProfile", "-Command", script])).toBe(script)
+    expect(
+      normalizeProviderToolCommandValue([
+        "pwsh",
+        "-NoProfile",
+        "-Command",
+        script,
+      ])
+    ).toBe(script)
   })
 
   it("finds the script after options with their own values", () => {
-    expect(normalizeProviderToolCommandValue('"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -ExecutionPolicy Bypass -Command "Get-ChildItem"')).toBe("Get-ChildItem")
-    expect(normalizeProviderToolCommandValue(["bash", "-o", "pipefail", "-c", "npm test"])).toBe("npm test")
+    expect(
+      normalizeProviderToolCommandValue(
+        '"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -ExecutionPolicy Bypass -Command "Get-ChildItem"'
+      )
+    ).toBe("Get-ChildItem")
+    expect(
+      normalizeProviderToolCommandValue([
+        "bash",
+        "-o",
+        "pipefail",
+        "-c",
+        "npm test",
+      ])
+    ).toBe("npm test")
   })
 
   it("retains argument boundaries when more arguments follow the command switch", () => {
-    expect(normalizeProviderToolCommandValue(["pwsh", "-Command", "Get-Item", "C:\\My Folder"])).toBe('Get-Item "C:\\My Folder"')
-    expect(normalizeProviderToolCommandValue(["bash", "-c", "echo $0", "task name"])).toBe('"echo $0" "task name"')
+    expect(
+      normalizeProviderToolCommandValue([
+        "pwsh",
+        "-Command",
+        "Get-Item",
+        "C:\\My Folder",
+      ])
+    ).toBe('Get-Item "C:\\My Folder"')
+    expect(
+      normalizeProviderToolCommandValue(["bash", "-c", "echo $0", "task name"])
+    ).toBe('"echo $0" "task name"')
   })
 
   it.each([
     'pwsh -WorkingDirectory "a -Command b" -File task.ps1',
-    'pwsh -File task.ps1 -Command literal',
-    'bash script.sh -c literal',
-    'cmd /k echo /c literal',
-    'bash -- -c literal',
-    'bash -c',
+    "pwsh -File task.ps1 -Command literal",
+    "bash script.sh -c literal",
+    "cmd /k echo /c literal",
+    "bash -- -c literal",
+    "bash -c",
     '"unfinished executable -c echo ok',
-  ])("leaves ambiguous or non-script invocations intact: %s", command => {
+  ])("leaves ambiguous or non-script invocations intact: %s", (command) => {
     expect(normalizeProviderToolCommandValue(command)).toBe(command)
   })
 
   it("preserves separately quoted expressions and incomplete streamed scripts", () => {
-    expect(normalizeProviderToolCommandValue('pwsh -Command "hello" + "world"')).toBe('"hello" + "world"')
-    expect(normalizeProviderToolCommandValue('bash -c "echo unfinished')).toBe('"echo unfinished')
+    expect(
+      normalizeProviderToolCommandValue('pwsh -Command "hello" + "world"')
+    ).toBe('"hello" + "world"')
+    expect(normalizeProviderToolCommandValue('bash -c "echo unfinished')).toBe(
+      '"echo unfinished'
+    )
   })
 
   it("ignores absent and malformed command values", () => {
@@ -72,25 +104,42 @@ describe("normalizeProviderToolCommandValue", () => {
 
 describe("deriveProviderToolActivityPresentation", () => {
   it("chooses the first valid path in provider priority order, including nested locations", () => {
-    expect(deriveProviderToolActivityPresentation({
-      title: "Read File",
-      data: { path: "not-a-path", locations: [{ file_path: "src/first.ts" }], input: { path: "src/later.ts" } },
-    })).toEqual({ summary: "Read file", detail: "src/first.ts" })
+    expect(
+      deriveProviderToolActivityPresentation({
+        title: "Read File",
+        data: {
+          path: "not-a-path",
+          locations: [{ file_path: "src/first.ts" }],
+          input: { path: "src/later.ts" },
+        },
+      })
+    ).toEqual({ summary: "Read file", detail: "src/first.ts" })
   })
 
   it("bounds cyclic location data and still reaches a usable fallback", () => {
     const locations: Record<string, unknown> = {}
     locations.locations = locations
-    expect(deriveProviderToolActivityPresentation({
-      title: "Read File", data: { locations, input: { path: "src/fallback.ts" } },
-    })).toEqual({ summary: "Read file", detail: "src/fallback.ts" })
+    expect(
+      deriveProviderToolActivityPresentation({
+        title: "Read File",
+        data: { locations, input: { path: "src/fallback.ts" } },
+      })
+    ).toEqual({ summary: "Read file", detail: "src/fallback.ts" })
   })
 
   it("does not enumerate unused locations after finding the primary path", () => {
     const locations = [{ path: "src/first.ts" }]
-    Object.defineProperty(locations, 1, { get() { throw new Error("Unused location was evaluated") } })
-    expect(deriveProviderToolActivityPresentation({ title: "Read File", data: { locations } }))
-      .toEqual({ summary: "Read file", detail: "src/first.ts" })
+    Object.defineProperty(locations, 1, {
+      get() {
+        throw new Error("Unused location was evaluated")
+      },
+    })
+    expect(
+      deriveProviderToolActivityPresentation({
+        title: "Read File",
+        data: { locations },
+      })
+    ).toEqual({ summary: "Read file", detail: "src/first.ts" })
   })
 
   it("humanizes MCP tool names and surfaces the save path", () => {
@@ -201,7 +250,11 @@ describe("describeProviderToolActivity", () => {
         toolName: "read_file",
         title: "Read `C:\\repo\\a.tsx`",
         kind: "read",
-        input: { variant: "ReadFile", target_file: "C:\\repo\\a.tsx", limit: 100 },
+        input: {
+          variant: "ReadFile",
+          target_file: "C:\\repo\\a.tsx",
+          limit: 100,
+        },
       })
     ).toEqual({
       action: "read",
@@ -238,7 +291,12 @@ describe("describeProviderToolActivity", () => {
         toolName: "grep",
         title: "readFile",
         kind: "search",
-        input: { variant: "Grep", pattern: "readFile", path: null, glob: "apps/**/*.ts" },
+        input: {
+          variant: "Grep",
+          pattern: "readFile",
+          path: null,
+          glob: "apps/**/*.ts",
+        },
       })
     ).toEqual({
       action: "search",
@@ -260,7 +318,10 @@ describe("describeProviderToolActivity", () => {
     expect(
       describeProviderToolActivity({
         toolName: "isSlashCommand",
-        input: { pattern: "isSlashCommand", path: "C:\\repo\\slash-command-runtime.ts" },
+        input: {
+          pattern: "isSlashCommand",
+          path: "C:\\repo\\slash-command-runtime.ts",
+        },
       })
     ).toMatchObject({ action: "search" })
     expect(
@@ -268,7 +329,10 @@ describe("describeProviderToolActivity", () => {
         toolName: "Read `C:\\repo\\slash-command-runtime.ts`",
         input: { target_file: "C:\\repo\\slash-command-runtime.ts" },
       })
-    ).toMatchObject({ action: "read", path: "C:\\repo\\slash-command-runtime.ts" })
+    ).toMatchObject({
+      action: "read",
+      path: "C:\\repo\\slash-command-runtime.ts",
+    })
   })
 
   it("lists a directory even when the provider only says 'other'", () => {
@@ -277,7 +341,10 @@ describe("describeProviderToolActivity", () => {
         toolName: "list_dir",
         title: "List `C:\\repo\\apps\\shell`",
         kind: "other",
-        input: { variant: "ListDir", target_directory: "C:\\repo\\apps\\shell" },
+        input: {
+          variant: "ListDir",
+          target_directory: "C:\\repo\\apps\\shell",
+        },
       })
     ).toEqual({
       action: "list",
@@ -293,7 +360,11 @@ describe("describeProviderToolActivity", () => {
         toolName: "bash",
         title: "Execute `npm test`",
         kind: "execute",
-        input: { variant: "Bash", command: "npm test", description: "run tests" },
+        input: {
+          variant: "Bash",
+          command: "npm test",
+          description: "run tests",
+        },
       })
     ).toEqual({
       action: "command",
@@ -313,7 +384,10 @@ describe("describeProviderToolActivity", () => {
       })
     ).toEqual({ action: "other", summary: "Updating plan" })
     expect(
-      describeProviderToolActivity({ toolName: "TodoWrite", input: { todos: [] } })
+      describeProviderToolActivity({
+        toolName: "TodoWrite",
+        input: { todos: [] },
+      })
     ).toEqual({ action: "other", summary: "TodoWrite" })
   })
 
@@ -329,7 +403,10 @@ describe("describeProviderToolActivity", () => {
 
   it("still classifies Claude's native tools from their inputs", () => {
     expect(
-      describeProviderToolActivity({ toolName: "Read", input: { file_path: "src/a.ts" } })
+      describeProviderToolActivity({
+        toolName: "Read",
+        input: { file_path: "src/a.ts" },
+      })
     ).toMatchObject({ action: "read", path: "src/a.ts" })
     expect(
       describeProviderToolActivity({
@@ -344,7 +421,10 @@ describe("describeProviderToolActivity", () => {
       })
     ).toMatchObject({ action: "file_change" })
     expect(
-      describeProviderToolActivity({ toolName: "Glob", input: { pattern: "**/*.ts", path: "src" } })
+      describeProviderToolActivity({
+        toolName: "Glob",
+        input: { pattern: "**/*.ts", path: "src" },
+      })
     ).toEqual({
       action: "search",
       summary: "Searched files",
@@ -353,8 +433,99 @@ describe("describeProviderToolActivity", () => {
       scope: "src",
     })
     expect(
-      describeProviderToolActivity({ toolName: "Bash", input: { command: "npm test" } })
+      describeProviderToolActivity({
+        toolName: "Bash",
+        input: { command: "npm test" },
+      })
     ).toMatchObject({ action: "command", command: "npm test" })
+  })
+
+  it("classifies Codex, Claude, Antigravity, image, web, subagent, and cross-chat SDK tools accurately", () => {
+    expect(
+      describeProviderToolActivity({
+        toolName: "WebSearch",
+        input: { query: "electron cold start" },
+      })
+    ).toEqual({
+      action: "web_search",
+      summary: "Searched the web",
+      detail: "electron cold start",
+      pattern: "electron cold start",
+    })
+    expect(
+      describeProviderToolActivity({
+        toolName: "WebFetch",
+        input: { url: "https://betterc0de.dev/docs" },
+      })
+    ).toEqual({
+      action: "web_fetch",
+      summary: "Fetched web page",
+      detail: "https://betterc0de.dev/docs",
+    })
+    expect(
+      describeProviderToolActivity({
+        toolName: "mcp__betterc0de_chats__send_to_chat",
+        input: { targetThreadId: "t-2", message: "Hallo!" },
+      })
+    ).toEqual({
+      action: "chat_bridge",
+      summary: "Messaged chat",
+      detail: "Hallo!",
+    })
+    expect(
+      describeProviderToolActivity({
+        toolName: "image_generation",
+        input: { prompt: "a blue rocket", save_path: "assets/rocket.png" },
+      })
+    ).toMatchObject({
+      action: "image",
+      summary: "Generate image",
+      detail: "assets/rocket.png",
+    })
+    expect(
+      describeProviderToolActivity({
+        toolName: "view_image",
+        input: { path: "assets/rocket.png" },
+      })
+    ).toMatchObject({
+      action: "image",
+      summary: "Viewed image",
+      path: "assets/rocket.png",
+    })
+    expect(
+      describeProviderToolActivity({
+        toolName: "invoke_subagent",
+        input: { TypeName: "image-generator", Prompt: "studio render" },
+      })
+    ).toMatchObject({
+      action: "image",
+      summary: "Generate image",
+      detail: "studio render",
+    })
+    expect(
+      describeProviderToolActivity({
+        toolName: "invoke_subagent",
+        input: {
+          TypeName: "research",
+          Role: "Codebase Researcher",
+          Prompt: "Audit adapters",
+        },
+      })
+    ).toEqual({
+      action: "agent",
+      summary: "Subagent · Codebase Researcher",
+      detail: "Audit adapters",
+    })
+    expect(
+      describeProviderToolActivity({
+        toolName: "run_command",
+        input: { CommandLine: "npm run build" },
+      })
+    ).toMatchObject({
+      action: "command",
+      summary: "Ran command",
+      command: "npm run build",
+    })
   })
 })
 
@@ -364,33 +535,137 @@ describe("extractToolOutputText", () => {
       extractToolOutputText({
         toolCallId: "c1",
         rawInput: { target_file: "a.ts" },
-        content: [{ type: "content", content: { type: "text", text: "1→export {}" } }],
-        rawOutput: { type: "ReadFile", FileContent: { content: "1→export {}" } },
+        content: [
+          { type: "content", content: { type: "text", text: "1→export {}" } },
+        ],
+        rawOutput: {
+          type: "ReadFile",
+          FileContent: { content: "1→export {}" },
+        },
       })
     ).toBe("1→export {}")
   })
 
   it("reads Grok result envelopes that carry no content blocks", () => {
     expect(
-      extractToolOutputText({ rawOutput: { type: "ListDir", Content: { content: "- a/\n- b/" } } })
+      extractToolOutputText({
+        rawOutput: { type: "ListDir", Content: { content: "- a/\n- b/" } },
+      })
     ).toBe("- a/\n- b/")
     expect(
-      extractToolOutputText({ type: "Bash", output: [55, 10], output_for_prompt: "exit: 0\n7\n", exit_code: 0 })
+      extractToolOutputText({
+        type: "Bash",
+        output: [55, 10],
+        output_for_prompt: "exit: 0\n7\n",
+        exit_code: 0,
+      })
     ).toBe("exit: 0\n7\n")
   })
 
   it("ignores byte arrays and joins stdout with stderr", () => {
-    expect(extractToolOutputText({ stdout: [60, 61], stderr: [] })).toBeUndefined()
-    expect(extractToolOutputText({ stdout: "ok", stderr: "warn" })).toBe("ok\nwarn")
+    expect(
+      extractToolOutputText({ stdout: [60, 61], stderr: [] })
+    ).toBeUndefined()
+    expect(extractToolOutputText({ stdout: "ok", stderr: "warn" })).toBe(
+      "ok\nwarn"
+    )
     expect(extractToolOutputText({ stdout: "ok\n", stderr: "" })).toBe("ok\n")
   })
 
   it("handles MCP content blocks, plain strings and text-free results", () => {
     expect(
-      extractToolOutputText({ content: [{ type: "text", text: "hi" }], is_error: false })
+      extractToolOutputText({
+        content: [{ type: "text", text: "hi" }],
+        is_error: false,
+      })
     ).toBe("hi")
     expect(extractToolOutputText("plain")).toBe("plain")
     expect(extractToolOutputText({ exit_code: 0 })).toBeUndefined()
     expect(extractToolOutputText(undefined)).toBeUndefined()
+  })
+})
+
+describe("Codex, Claude, and Antigravity SDK tool classification", () => {
+  it("classifies web search, web fetch, image, subagent, edit, and cross-chat tools distinctly", () => {
+    expect(
+      describeProviderToolActivity({
+        toolName: "WebSearch",
+        input: { query: "vitest benchmarks" },
+      })
+    ).toMatchObject({
+      action: "web_search",
+      summary: "Searched the web",
+      detail: "vitest benchmarks",
+    })
+
+    expect(
+      describeProviderToolActivity({
+        toolName: "read_url_content",
+        kind: "fetch",
+        input: { Url: "https://example.com/docs" },
+      })
+    ).toMatchObject({
+      action: "web_fetch",
+      summary: "Fetched web page",
+      detail: "https://example.com/docs",
+    })
+
+    expect(
+      describeProviderToolActivity({
+        toolName: "view_image",
+        input: { path: "assets/preview.png" },
+      })
+    ).toMatchObject({
+      action: "image",
+      summary: "Viewed image",
+      path: "assets/preview.png",
+    })
+
+    expect(
+      describeProviderToolActivity({
+        toolName: "invoke_subagent",
+        input: { TypeName: "image-generator", Prompt: "draw a studio render" },
+      })
+    ).toMatchObject({
+      action: "image",
+      summary: "Generate image",
+    })
+
+    expect(
+      describeProviderToolActivity({
+        toolName: "invoke_subagent",
+        input: {
+          TypeName: "research",
+          Role: "Code Auditor",
+          Prompt: "audit api",
+        },
+      })
+    ).toMatchObject({
+      action: "agent",
+      summary: "Subagent · Code Auditor",
+      detail: "audit api",
+    })
+
+    expect(
+      describeProviderToolActivity({
+        toolName: "replace_file_content",
+        input: { TargetFile: "src/app.ts" },
+      })
+    ).toMatchObject({
+      action: "file_change",
+      summary: "Changed files",
+      path: "src/app.ts",
+    })
+
+    expect(
+      describeProviderToolActivity({
+        toolName: "mcp__betterc0de_chats__send_to_chat",
+        input: { targetThreadId: "thread-2", message: "status update" },
+      })
+    ).toMatchObject({
+      action: "chat_bridge",
+      summary: "Messaged chat",
+      detail: "status update",
+    })
   })
 })

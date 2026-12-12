@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import {
   borderPoint,
   createCanvasNote,
+  duplicateNote,
   moveNote,
   noteConnectors,
   NOTE_DEFAULT_HEIGHT,
@@ -162,5 +163,26 @@ describe("noteConnectors", () => {
   it("skips a note whose card left the canvas", () => {
     const pinned = pinNote(note(), CARD, "thread-1", cards)
     expect(noteConnectors([pinned], new Map())).toEqual([])
+  })
+})
+
+describe("note sizes and copies", () => {
+  it("defaults the text size and reads a stored one", () => {
+    const [plain, large] = readCanvasNotes(
+      JSON.stringify([{ id: "a" }, { id: "b", size: "xl", color: "violet" }])
+    )
+    expect(plain.size).toBe("m")
+    expect(large).toMatchObject({ size: "xl", color: "violet" })
+  })
+
+  it("places a copy just below and keeps its pin", () => {
+    const pinned = pinNote(note({ x: 40, y: 60 }), CARD, "thread-1", cards)
+    const copy = duplicateNote(pinned)
+    expect(copy.id).not.toBe(pinned.id)
+    expect(copy.pinnedTo).toBe("thread-1")
+    expect(copy.pinOffset).toEqual({
+      x: pinned.pinOffset!.x + 24,
+      y: pinned.pinOffset!.y + 24,
+    })
   })
 })

@@ -11,10 +11,15 @@ import {
   type CanvasPoint,
 } from "@/lib/project-canvas"
 
-/** Capture on an overlay so crossing a guest iframe cannot strand a drag. */
+/**
+ * Capture on an overlay so crossing a guest iframe cannot strand a drag.
+ * `adjust`, when given, gets the last word on every point the drag passes
+ * through and on the one it drops at; the board snaps with it.
+ */
 export function useCanvasProjectDrag(
   zoom: number,
-  onCommit: (id: string, point: CanvasPoint) => void
+  onCommit: (id: string, point: CanvasPoint) => void,
+  adjust?: (id: string, point: CanvasPoint) => CanvasPoint
 ) {
   const [preview, setPreview] = useState<CanvasPlacement | null>(null)
   const drag = useRef<{
@@ -67,7 +72,7 @@ export function useCanvasProjectDrag(
   const move = (event: PointerEvent) => {
     const current = drag.current
     if (!current || current.pointerId !== event.pointerId) return
-    current.point = moveOnCanvas(
+    const raw = moveOnCanvas(
       current.origin,
       {
         x: event.clientX - current.start.x,
@@ -75,12 +80,13 @@ export function useCanvasProjectDrag(
       },
       current.zoom
     )
+    current.point = adjust ? adjust(current.origin.threadId, raw) : raw
     setPreview({ threadId: current.origin.threadId, ...current.point })
   }
   const end = (event: PointerEvent) => {
     const current = drag.current
     if (!current || current.pointerId !== event.pointerId) return
-    const point = moveOnCanvas(
+    const raw = moveOnCanvas(
       current.origin,
       {
         x: event.clientX - current.start.x,
@@ -88,7 +94,10 @@ export function useCanvasProjectDrag(
       },
       current.zoom
     )
-    onCommit(current.origin.threadId, point)
+    onCommit(
+      current.origin.threadId,
+      adjust ? adjust(current.origin.threadId, raw) : raw
+    )
     cancel()
   }
   return {

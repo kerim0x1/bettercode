@@ -252,6 +252,8 @@ export function OrchestrationProviderGroup({
     : selected.filter(
         (model) => !availableModels.has(orchestratorModelKey(model))
       )
+  // The count beside the row already says how many models exist; the
+  // second line names the chosen ones or explains an empty group.
   const summary = loading
     ? "Loading models…"
     : selected.length
@@ -262,7 +264,7 @@ export function OrchestrationProviderGroup({
           )
           .join(", ")
       : choices.length
-        ? `${choices.length} ${choices.length === 1 ? "model" : "models"} available`
+        ? null
         : "No models available"
   const allSelected =
     choices.length > 0 &&
@@ -342,12 +344,14 @@ export function OrchestrationProviderGroup({
           <span className="block truncate text-[12px] leading-4 font-medium">
             {label}
           </span>
-          <span
-            title={summary}
-            className="block truncate text-[10px] leading-3.5 font-normal text-muted-foreground"
-          >
-            {summary}
-          </span>
+          {summary && (
+            <span
+              title={summary}
+              className="block truncate text-[10px] leading-3.5 font-normal text-muted-foreground"
+            >
+              {summary}
+            </span>
+          )}
         </span>
         <span
           className={cn(

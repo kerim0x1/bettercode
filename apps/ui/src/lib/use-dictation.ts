@@ -1,0 +1,115 @@
+import { useCallback, useEffect, useRef, useState } from "react"
+import { useVoiceStore, getEffectiveApiKey } from "./voice-store"
+import { createDeepgramAccessToken } from "@/services/backend/coreApi"
+import {
+  DeepgramSession,
+  type DeepgramCallbacks,
+  type DictationPhase,
+} from "./deepgram-session"
+import { findLocalSpeechModel } from "./local-speech/catalog"
+import { whisperLanguage } from "./local-speech/languages"
+import { LocalDictationSession } from "./local-speech/local-dictation-session"
+import { useLocalSpeechStore } from "./local-speech/speech-engine"
+
+export type { DeepgramCallbacks } from "./deepgram-session"
+
+interface DictationSession {
+  start(): Promise<void>
+  stop(): void
+  cancel(): void
+}
+
+/**
+ * Dictation for the composer, on this device (a local Whisper model) or
+ * through Deepgram, as the voice settings choose.
+ */
+export function useDictation() {
+  const [phase, setPhase] = useState<DictationPhase>("idle")
+  const [error, setError] = useState<string | null>(null)
+  const session = useRef<DictationSession | null>(null)
+  const mounted = useRef(true)
+  const preparing = useLocalSpeechStore((s) => s.preparing)
+
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      session.current?.cancel()
+      session.current = null
+    }
+  }, [])
+
+  const start = useCallback(async (callbacks: DeepgramCallbacks) => {
+    if (session.current || !mounted.current) return
+    const voice = useVoiceStore.getState()
+    let next: DictationSession | null = null
+    const onPhase = (nextPhase: DictationPhase) => {
+      if (session.current !== next) return
+      if (nextPhase === "idle") session.current = null
+      if (mounted.current) setPhase(nextPhase)
+    }
+    const onError = (message: string) => {
+      if (mounted.current && session.current === next) setError(message)
+    }
+
+    if (voice.voiceEngine === "local") {
+      next = new LocalDictationSession({
+        modelId: voice.localModelId,
+        language: whisperLanguage(voice.voiceLanguage),
+        deviceId: voice.micDeviceId,
+        callbacks,
+        onPhase,
+        onError,
+      })
+    } else {
+      const apiKey = getEffectiveApiKey()
+      if (!apiKey && !voice.deepgramConfigured) {
+        setError("No Deepgram API key configured")
+        callbacks.onEnd?.()
+        return
+      }
+      next = new DeepgramSession({
+        language: voice.voiceLanguage,
+        getStream: () =>
+          navigator.mediaDevices.getUserMedia({
+            audio: voice.micDeviceId
+              ? { deviceId: { exact: voice.micDeviceId } }
+              : true,
+          }),
+        getAuth: async () =>
+          apiKey
+            ? { protocol: "token", credential: apiKey }
+            : {
+                protocol: "bearer",
+                credential: (await createDeepgramAccessToken()).accessToken,
+              },
+        callbacks,
+        onPhase,
+        onError,
+      })
+    }
+    setError(null)
+    session.current = next
+    await next.start()
+  }, [])
+
+  const stop = useCallback(() => session.current?.stop(), [])
+  const cancel = useCallback(() => session.current?.cancel(), [])
+  const clearError = useCallback(() => setError(null), [])
+  const preparingModel = preparing ? findLocalSpeechModel(preparing) : undefined
+
+  return {
+    isRecording: phase !== "idle",
+    isFinalizing: phase === "finishing",
+    error,
+    /** Shown while a local model loads for the first words. */
+    notice:
+      phase !== "idle" && preparingModel
+        ? `Loading ${preparingModel.name}…`
+        : null,
+    start,
+    stop,
+    cancel,
+    clearError,
+  }
+}

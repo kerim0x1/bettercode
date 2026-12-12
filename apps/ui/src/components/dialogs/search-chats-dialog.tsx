@@ -9,7 +9,7 @@ import {
 import { cn } from "@/lib/utils"
 import { useChatStore } from "@/lib/chat-store"
 import { timeAgo } from "@/lib/format"
-import { listProjects } from "@/services/backend/coreApi"
+import { getCachedProjects, loadProjectsCached } from "@/lib/projects-store"
 
 interface ProjectSearchItem {
   id?: string
@@ -42,12 +42,14 @@ export function SearchChatsDialog({
   const threads = useChatStore((state) => state.threads)
   const setActiveThread = useChatStore((state) => state.setActiveThread)
   const createThread = useChatStore((state) => state.createThread)
-  const [projects, setProjects] = useState<ProjectSearchItem[]>([])
+  const [projects, setProjects] = useState<ProjectSearchItem[]>(() =>
+    normalizeProjects(getCachedProjects())
+  )
 
   useEffect(() => {
     if (!open) return
     let cancelled = false
-    listProjects()
+    loadProjectsCached()
       .then((items) => {
         if (cancelled) return
         setProjects(normalizeProjects(items))

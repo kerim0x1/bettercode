@@ -44,7 +44,16 @@ export type {
 
 export type SettingsResponse = Record<string, unknown>
 
-export const getSettings = () => invokeContract("getSettings")
+let inFlightSettingsRequest: Promise<SettingsResponse> | null = null
+
+export const getSettings = (): Promise<SettingsResponse> => {
+  if (inFlightSettingsRequest) return inFlightSettingsRequest
+  const request = invokeContract("getSettings").finally(() => {
+    if (inFlightSettingsRequest === request) inFlightSettingsRequest = null
+  })
+  inFlightSettingsRequest = request
+  return request
+}
 
 export const getWsPort = async () => {
   const config = getConfig()
@@ -52,12 +61,14 @@ export const getWsPort = async () => {
   return invokeContract("wsPort").catch(() => config.port || 3773)
 }
 
-export const updateSettings = (patch: Record<string, unknown>) =>
-  invokeContract("updateSettings", {
+export const updateSettings = (patch: Record<string, unknown>) => {
+  inFlightSettingsRequest = null
+  return invokeContract("updateSettings", {
     args: { patch },
     method: "PATCH",
     body: { patch },
   })
+}
 
 /**
  * The user's rules (`rules.md`), to read: how a paired browser shows them.
@@ -203,12 +214,17 @@ export const loadThreadStats = (
   return invokeContract("threadStats", { query: query ? `?${query}` : "" })
 }
 
-/** Usage read from each provider CLI's own local store. */
+/**
+ * Usage read from each provider CLI's own local store. The backend answers at
+ * once once it has reports; the very first read on a machine decompresses
+ * every Codex session log and can take a minute or more.
+ */
 export const loadProviderUsage = (
   options: { refresh?: boolean } = {}
 ): Promise<ProviderUsageReport[]> =>
   invokeContract("providerUsage", {
     query: options.refresh ? "?refresh=1" : "",
+    timeoutMs: 300_000,
   })
 
 /**

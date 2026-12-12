@@ -33,7 +33,7 @@ import {
   getAutomationWebhookEndpoints,
   listAutomations,
 } from "@/services/backend/automations-api"
-import { listProjects } from "@/services/backend/coreApi"
+import { loadProjectsCached } from "@/lib/projects-store"
 import { isRemoteRuntime } from "@/services/backend/runtime"
 import { AutomationDetail } from "./automation-detail"
 import { AutomationEditor } from "./automation-editor"
@@ -224,7 +224,7 @@ export function AutomationsPage({ onClose }: { onClose: () => void }) {
     if (remote) return
     void load()
     void loadEndpoints()
-    listProjects().then(
+    loadProjectsCached().then(
       (list) => setProjects(list.map((project) => project.path)),
       () => undefined
     )

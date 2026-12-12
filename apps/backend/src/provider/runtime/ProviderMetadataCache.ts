@@ -236,8 +236,7 @@ export class ProviderMetadataCache {
       if (!instanceIds.has(key.split("\u0000", 1)[0])) this.cache.delete(key)
     }
     for (const key of this.inFlight.keys()) {
-      if (!instanceIds.has(key.split("\u0000", 1)[0]))
-        this.inFlight.delete(key)
+      if (!instanceIds.has(key.split("\u0000", 1)[0])) this.inFlight.delete(key)
     }
   }
 
@@ -264,7 +263,10 @@ export class ProviderMetadataCache {
   }
 }
 
-function withProbeDeadline<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+function withProbeDeadline<T>(
+  promise: Promise<T>,
+  timeoutMs: number
+): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
   let settled = false
   return new Promise<T>((resolve, reject) => {
@@ -330,7 +332,10 @@ async function readAdapterMetadata(
     readonly previous?: ProviderMetadataCacheEntry
   }
 ): Promise<ProviderMetadataCacheEntry> {
-  const probe = <T>(operation: Promise<T> | undefined, fallback: T): Promise<T> =>
+  const probe = <T>(
+    operation: Promise<T> | undefined,
+    fallback: T
+  ): Promise<T> =>
     withProbeDeadline(operation ?? Promise.resolve(fallback), options.timeoutMs)
   const [
     providerCatalogResult,
@@ -425,6 +430,37 @@ export function toSnapshotMetadata(
  * remembering. Without a cache dir the snapshot passes through untouched.
  * The write is best-effort: a full disk must not fail provider listing.
  */
+function providerSnapshotCacheSignature(
+  provider: CacheableProviderSnapshot
+): string {
+  const {
+    updateState: _updateState,
+    checkedAt: _checkedAt,
+    versionAdvisory,
+    metadata,
+    ...rest
+  } = provider
+  return JSON.stringify({
+    ...rest,
+    ...(versionAdvisory
+      ? {
+          versionAdvisory: {
+            ...versionAdvisory,
+            checkedAt: null,
+          },
+        }
+      : {}),
+    ...(metadata
+      ? {
+          metadata: {
+            ...metadata,
+            checkedAt: "",
+          },
+        }
+      : {}),
+  })
+}
+
 export async function hydrateAndPersistInstanceSnapshot<
   T extends CacheableProviderSnapshot,
 >(statusCacheDir: string | null, fallbackProvider: T): Promise<T> {
@@ -443,7 +479,10 @@ export async function hydrateAndPersistInstanceSnapshot<
   if (
     hydratedProvider.enabled &&
     hydratedProvider.configured &&
-    !hydratedProvider.unavailableReason
+    !hydratedProvider.unavailableReason &&
+    (!cachedProvider ||
+      providerSnapshotCacheSignature(cachedProvider) !==
+        providerSnapshotCacheSignature(hydratedProvider))
   ) {
     await writeProviderStatusCache({
       filePath,

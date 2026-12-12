@@ -56,9 +56,17 @@ describe("provider driver registry", () => {
 
   it("derives the hub-served provider kinds", () => {
     expect([...HUB_PROVIDER_KINDS].sort()).toEqual(
-      ["betterc0de", "claude", "codex", "cursor", "grok_cli"].sort()
+      [
+        "antigravity",
+        "betterc0de",
+        "claude",
+        "codex",
+        "cursor",
+        "grok_cli",
+      ].sort()
     )
     expect(isHubProviderKind("grok_cli")).toBe(true)
+    expect(isHubProviderKind("antigravity")).toBe(true)
     // The API-key providers still run on the legacy stack.
     for (const legacy of ["anthropic", "openai", "grok", "openrouter"]) {
       expect(isHubProviderKind(legacy)).toBe(false)
@@ -68,6 +76,7 @@ describe("provider driver registry", () => {
   it("gives only the ACP drivers the ACP session budgets", () => {
     expect(isAcpProviderDriver("cursor")).toBe(true)
     expect(isAcpProviderDriver("grok-cli")).toBe(true)
+    expect(isAcpProviderDriver("antigravity")).toBe(true)
     expect(isAcpProviderDriver("codex")).toBe(false)
     expect(isAcpProviderDriver("claude")).toBe(false)
     expect(isAcpProviderDriver("unknown")).toBe(false)
@@ -104,6 +113,7 @@ describe("provider driver registry", () => {
     )
     expect(Object.keys(defaults).sort()).toEqual(
       [
+        "antigravity",
         "betterc0de",
         "claude",
         "claude-terminal",

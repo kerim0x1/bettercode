@@ -147,24 +147,24 @@
 /* Chat content typography — clean spacing */
 .chat-prose {
   font-size: var(--message-font-size, 12px);
-  line-height: 1.7;
+  line-height: 1.55;
   color: var(--foreground);
   word-wrap: break-word;
   overflow-wrap: break-word;
 }
 .chat-prose.chat-prose--compact {
   font-size: var(--message-font-size, 11.5px);
-  line-height: 1.65;
+  line-height: 1.5;
 }
 .chat-prose.chat-prose--editor {
   font-size: var(--message-font-size, 11px);
-  line-height: 1.55;
+  line-height: 1.45;
 }
 .chat-prose.chat-prose--editor p {
   margin: 0.45em 0;
 }
 .chat-prose p {
-  margin: 0.6em 0;
+  margin: 0.5em 0;
 }
 .chat-prose h1 {
   font-size: 1.5em;
@@ -321,7 +321,7 @@
 .chat-prose sup {
   font-size: 0.8em;
 }
-.chat-prose img {
+.chat-prose img:where(:not(.not-prose, .not-prose *)) {
   max-width: 100%;
   height: auto;
   border-radius: 0.5em;
@@ -1123,14 +1123,14 @@
 :root {
   --chat-max-width: 1200px;
   --chat-scale: 1;
-  --message-font-size: 13px;
+  --message-font-size: 15px;
   --sidebar-width: 300px;
 }
 
 /* Compact mode — tighter lines and less space between messages (the
    transcript is a flex column; its own gap is 1rem) */
 .compact-mode .chat-prose {
-  line-height: 1.5;
+  line-height: 1.4;
   row-gap: 0.5rem;
 }
 

@@ -446,6 +446,12 @@ const useOptionalProviderAttachments = () =>
 
 export type PromptInputProviderProps = PropsWithChildren<{
   initialInput?: string
+  /**
+   * When this key changes (for example on thread switch), the provider resets
+   * its controlled text input to `initialInput` and clears pending attachments
+   * in place — avoiding a full React subtree unmount/remount of the composer.
+   */
+  resetKey?: string
 }>
 
 /**
@@ -454,6 +460,7 @@ export type PromptInputProviderProps = PropsWithChildren<{
  */
 export const PromptInputProvider = ({
   initialInput: initialTextInput = "",
+  resetKey,
   children,
 }: PromptInputProviderProps) => {
   // ----- textInput state
@@ -461,9 +468,28 @@ export const PromptInputProvider = ({
   const clearInput = useCallback(() => setTextInput(""), [])
 
   // ----- attachments state (global when wrapped)
-  const [attachmentFiles, setAttachmentFiles] = useState<InternalAttachmentItem[]>(
-    []
-  )
+  const [attachmentFiles, setAttachmentFiles] = useState<
+    InternalAttachmentItem[]
+  >([])
+  const [prevResetKey, setPrevResetKey] = useState(resetKey)
+  const revokedUrlsRef = useRef<string[]>([])
+  if (resetKey !== prevResetKey) {
+    setPrevResetKey(resetKey)
+    setTextInput(initialTextInput)
+    if (attachmentFiles.length > 0) {
+      for (const f of attachmentFiles) {
+        if (f.url) revokedUrlsRef.current.push(f.url)
+      }
+      setAttachmentFiles([])
+    }
+  }
+  useEffect(() => {
+    if (revokedUrlsRef.current.length === 0) return
+    const urls = revokedUrlsRef.current.splice(0)
+    for (const url of urls) {
+      URL.revokeObjectURL(url)
+    }
+  }, [resetKey])
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   // oxlint-disable-next-line eslint(no-empty-function)
   const openRef = useRef<() => void>(() => {})
@@ -1130,7 +1156,16 @@ export const PromptInput = ({
         setSubmitting(false)
       }
     },
-    [usingProvider, controller, files, imageAttachmentPolicy, onError, onSubmit, remove, clearReferencedSources]
+    [
+      usingProvider,
+      controller,
+      files,
+      imageAttachmentPolicy,
+      onError,
+      onSubmit,
+      remove,
+      clearReferencedSources,
+    ]
   )
 
   // Render with or without local provider
@@ -1182,9 +1217,7 @@ export const PromptInputBody = ({
   <div className={cn("contents", className)} {...props} />
 )
 
-export type PromptInputTextareaProps = ComponentProps<
-  typeof InputGroupTextarea
->
+export type PromptInputTextareaProps = ComponentProps<typeof InputGroupTextarea>
 
 export const PromptInputTextarea = ({
   onChange,
@@ -1530,7 +1563,7 @@ export const PromptInputSubmit = ({
       disabled={props.disabled || (submitting && !isGenerating)}
       aria-busy={submitting || undefined}
     >
-      {submitting && !isGenerating ? <Spinner /> : children ?? Icon}
+      {submitting && !isGenerating ? <Spinner /> : (children ?? Icon)}
     </InputGroupButton>
   )
 }

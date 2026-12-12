@@ -44,10 +44,11 @@ export function useUiSounds({
   uiSoundVolume: number
 }) {
   useEffect(() => {
+    if (!uiSoundEnabled) return
     preloadUiSoundThemes(uiSoundKeyboardTheme, uiSoundMouseTheme).catch(
       () => {}
     )
-  }, [uiSoundKeyboardTheme, uiSoundMouseTheme])
+  }, [uiSoundEnabled, uiSoundKeyboardTheme, uiSoundMouseTheme])
 
   useEffect(() => {
     if (!uiSoundEnabled || !uiSoundTypingEnabled) return
@@ -59,7 +60,9 @@ export function useUiSounds({
         keyboardThemeId: uiSoundKeyboardTheme,
         volume: uiSoundVolume,
         phase: "down",
-      }).catch(() => { /* Expected: audio playback may fail (autoplay policy, missing asset) */ })
+      }).catch(() => {
+        /* Expected: audio playback may fail (autoplay policy, missing asset) */
+      })
     }
 
     const handleTypingUp = (event: KeyboardEvent) => {
@@ -70,7 +73,9 @@ export function useUiSounds({
         keyboardThemeId: uiSoundKeyboardTheme,
         volume: uiSoundVolume,
         phase: "up",
-      }).catch(() => { /* Expected: audio playback may fail (autoplay policy, missing asset) */ })
+      }).catch(() => {
+        /* Expected: audio playback may fail (autoplay policy, missing asset) */
+      })
     }
 
     window.addEventListener("keydown", handleTypingDown, true)
@@ -98,13 +103,17 @@ export function useUiSounds({
           mouseThemeId: uiSoundMouseTheme,
           volume: uiSoundVolume,
           kind: "left-down",
-        }).catch(() => { /* Expected: audio playback is best-effort */ })
+        }).catch(() => {
+          /* Expected: audio playback is best-effort */
+        })
       } else if (event.button === 2) {
         playUiClickSound({
           mouseThemeId: uiSoundMouseTheme,
           volume: uiSoundVolume,
           kind: "right-down",
-        }).catch(() => { /* Expected: audio playback is best-effort */ })
+        }).catch(() => {
+          /* Expected: audio playback is best-effort */
+        })
       }
     }
 
@@ -115,13 +124,17 @@ export function useUiSounds({
           mouseThemeId: uiSoundMouseTheme,
           volume: uiSoundVolume,
           kind: "left-up",
-        }).catch(() => { /* Expected: audio playback is best-effort */ })
+        }).catch(() => {
+          /* Expected: audio playback is best-effort */
+        })
       } else if (event.button === 2) {
         playUiClickSound({
           mouseThemeId: uiSoundMouseTheme,
           volume: uiSoundVolume,
           kind: "right-up",
-        }).catch(() => { /* Expected: audio playback is best-effort */ })
+        }).catch(() => {
+          /* Expected: audio playback is best-effort */
+        })
       }
     }
 
@@ -132,10 +145,5 @@ export function useUiSounds({
       document.removeEventListener("mousedown", handleMouseDown, true)
       document.removeEventListener("mouseup", handleMouseUp, true)
     }
-  }, [
-    uiSoundEnabled,
-    uiSoundClicksEnabled,
-    uiSoundMouseTheme,
-    uiSoundVolume,
-  ])
+  }, [uiSoundEnabled, uiSoundClicksEnabled, uiSoundMouseTheme, uiSoundVolume])
 }

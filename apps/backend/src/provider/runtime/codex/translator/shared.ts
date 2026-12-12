@@ -1,6 +1,7 @@
 import type { CodexNativeEvent } from "../CodexSessionRuntime"
 import type { ProviderRuntimeEvent } from "../../contracts"
 import { randomUUID } from "node:crypto"
+import { saveInlineBase64Image } from "../../../../services/chat-images"
 
 /**
  * Field readers, normalisers and the event `base()` every translator family
@@ -418,12 +419,40 @@ export function normalizePlanSteps(
     )
 }
 
+const MAX_INLINE_IMAGE_BASE64_CHARS = 44_000
+
 export function normalizeCodexToolName(item: Record<string, unknown>): string {
+  const type = normalizeCodexItemType(item.type ?? item.itemType)
+  if (type.includes("mcp")) {
+    const server = readOptionalString(item, [
+      "server",
+      "serverName",
+      "server_name",
+    ])
+    const tool = readOptionalString(item, [
+      "tool",
+      "toolName",
+      "tool_name",
+      "name",
+    ])
+    if (server && tool) {
+      return tool.startsWith("mcp__") ? tool : `mcp__${server}__${tool}`
+    }
+  }
   for (const key of ["tool", "name", "toolName", "tool_name", "kind"]) {
     const value = item[key]
     if (typeof value === "string" && value.trim()) return value.trim()
   }
-  const type = normalizeCodexItemType(item.type ?? item.itemType)
+  if (type.includes("image generation")) return "image_generation"
+  if (
+    type.includes("image view") ||
+    type.includes("view image") ||
+    type === "local image"
+  ) {
+    return "view_image"
+  }
+  if (type.includes("web search")) return "web_search"
+  if (type.includes("collab agent")) return "collab_agent"
   if (type.includes("command")) return "shell"
   if (type.includes("file change") || type.includes("patch")) return "file_edit"
   if (type.includes("file read") || type.includes("read")) return "file_read"
@@ -450,6 +479,12 @@ export function isCodexToolItem(item: Record<string, unknown>): boolean {
     type.includes("command") ||
     type.includes("file change") ||
     type.includes("file read") ||
+    type.includes("image generation") ||
+    type.includes("image view") ||
+    type.includes("view image") ||
+    type === "local image" ||
+    type.includes("web search") ||
+    type.includes("collab agent") ||
     type.includes("tool") ||
     type.includes("function_call")
   )
@@ -465,18 +500,186 @@ export function compactCodexToolPayload(
     item.command ??
     item.changes ??
     item.path
-  if (input && typeof input === "object")
+  if (input && typeof input === "object" && !Array.isArray(input))
     return input as Record<string, unknown>
   const out: Record<string, unknown> = {}
   if (typeof item.command === "string") out.command = item.command
   if (typeof item.cwd === "string") out.cwd = item.cwd
   if (typeof item.path === "string") out.path = item.path
   if (item.changes !== undefined) out.changes = item.changes
+  for (const key of [
+    "prompt",
+    "revisedPrompt",
+    "revised_prompt",
+    "query",
+    "queries",
+    "url",
+    "savedPath",
+    "saved_path",
+    "imagePath",
+    "image_path",
+    "server",
+    "tool",
+    "receiverThreadIds",
+    "receiver_thread_ids",
+    "action",
+  ]) {
+    if (item[key] !== undefined) out[key] = item[key]
+  }
   if (Object.keys(out).length > 0) return out
   return item
 }
 
+function compactCodexImageOutput(
+  item: Record<string, unknown>
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  const status = readOptionalString(item, ["status"])
+  if (status) out.status = status
+  const savedPath = readOptionalString(item, [
+    "savedPath",
+    "saved_path",
+    "path",
+    "imagePath",
+    "image_path",
+    "filePath",
+    "file_path",
+  ])
+  if (savedPath) {
+    out.savedPath = savedPath
+    out.path = savedPath
+  }
+  const revisedPrompt = readOptionalString(item, [
+    "revisedPrompt",
+    "revised_prompt",
+    "prompt",
+  ])
+  if (revisedPrompt) out.revisedPrompt = revisedPrompt
+  const mimeType =
+    readOptionalString(item, ["mimeType", "mime_type", "mediaType"]) ??
+    "image/png"
+  const rawResult =
+    typeof item.result === "string"
+      ? item.result.trim()
+      : typeof item.image === "string"
+        ? item.image.trim()
+        : null
+  const images: Array<Record<string, unknown>> = []
+  if (rawResult) {
+    const saved = saveInlineBase64Image({ data: rawResult, mimeType })
+    if (saved) {
+      out.ok = true
+      out.path = saved.path
+      out.mimeType = saved.mimeType
+      out.bytes = saved.bytes
+      images.push({
+        path: saved.path,
+        mimeType: saved.mimeType,
+        bytes: saved.bytes,
+        ...(revisedPrompt ? { prompt: revisedPrompt } : {}),
+      })
+    } else if (rawResult.startsWith("data:image/")) {
+      if (rawResult.length <= MAX_INLINE_IMAGE_BASE64_CHARS) {
+        out.imageDataUrl = rawResult
+        images.push({
+          dataUrl: rawResult,
+          mimeType,
+          ...(revisedPrompt ? { prompt: revisedPrompt } : {}),
+        })
+      } else {
+        out.imageOmitted = true
+        out.imageBytes = Math.floor((rawResult.length * 3) / 4)
+      }
+    } else if (/^[A-Za-z0-9+/=\s]{64,}$/.test(rawResult)) {
+      const compactB64 = rawResult.replace(/\s+/g, "")
+      if (compactB64.length <= MAX_INLINE_IMAGE_BASE64_CHARS) {
+        const dataUrl = `data:${mimeType};base64,${compactB64}`
+        out.imageDataUrl = dataUrl
+        images.push({
+          dataUrl,
+          mimeType,
+          ...(revisedPrompt ? { prompt: revisedPrompt } : {}),
+        })
+      } else {
+        out.imageOmitted = true
+        out.imageBytes = Math.floor((compactB64.length * 3) / 4)
+      }
+    } else if (!savedPath) {
+      out.result = rawResult
+    }
+  }
+  if (savedPath && images.length === 0) {
+    out.ok = true
+    images.push({
+      path: savedPath,
+      mimeType,
+      ...(revisedPrompt ? { prompt: revisedPrompt } : {}),
+    })
+  }
+  if (images.length > 0) out.images = images
+  if (!out.mimeType) out.mimeType = mimeType
+  return out
+}
+
+function extractMcpContentImages(result: unknown): unknown {
+  if (!result || typeof result !== "object" || Array.isArray(result)) {
+    return result
+  }
+  const record = result as Record<string, unknown>
+  if (!Array.isArray(record.content)) return result
+  const images: Array<Record<string, unknown>> = []
+  let replaced = false
+  const nextContent = record.content.map((entry) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      return entry
+    }
+    const block = entry as Record<string, unknown>
+    if (block.type === "image" && typeof block.data === "string") {
+      const mimeType =
+        readOptionalString(block, ["mimeType", "mime_type", "mediaType"]) ??
+        "image/png"
+      const saved = saveInlineBase64Image({ data: block.data, mimeType })
+      if (saved) {
+        replaced = true
+        images.push({ ...saved })
+        return {
+          type: "image",
+          path: saved.path,
+          mimeType: saved.mimeType,
+          bytes: saved.bytes,
+        }
+      }
+    }
+    return entry
+  })
+  if (!replaced) return result
+  return { ...record, content: nextContent, images }
+}
+
 export function readToolOutput(item: Record<string, unknown>): unknown {
+  const type = normalizeCodexItemType(item.type ?? item.itemType)
+  if (type.includes("image generation")) {
+    return compactCodexImageOutput(item)
+  }
+  if (
+    type.includes("image view") ||
+    type.includes("view image") ||
+    type === "local image"
+  ) {
+    const imagePath = readOptionalString(item, [
+      "path",
+      "imagePath",
+      "image_path",
+      "filePath",
+      "file_path",
+    ])
+    if (imagePath && item.output === undefined && item.result === undefined) {
+      return {
+        path: imagePath,
+        images: [{ path: imagePath }],
+      }
+    }
+  }
   for (const key of [
     "output",
     "result",
@@ -487,7 +690,14 @@ export function readToolOutput(item: Record<string, unknown>): unknown {
     "stdout",
     "stderr",
   ]) {
-    if (item[key] !== undefined) return item[key]
+    if (item[key] !== undefined) return extractMcpContentImages(item[key])
+  }
+  if (Array.isArray(item.changes) && item.changes.length > 0) {
+    return {
+      ...(typeof item.path === "string" ? { path: item.path } : {}),
+      changes: item.changes,
+      ...(typeof item.status === "string" ? { status: item.status } : {}),
+    }
   }
   return item
 }

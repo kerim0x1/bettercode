@@ -343,5 +343,7 @@ describe("buildLaunchInvocation", () => {
     const inv = await buildLaunchInvocation("explorer", SPACE_PATH, winDeps())
     expect(inv.command.toLowerCase()).toContain("explorer.exe")
     expect(inv.args).toEqual([SPACE_PATH])
+    // explorer.exe exits 1 even after opening the window.
+    expect(inv.acknowledgement).toBe("spawn")
   })
 })

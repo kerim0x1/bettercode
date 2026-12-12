@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useState } from "react"
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -7,30 +7,11 @@ import {
   RefreshCwIcon,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { gitInit, gitStatus, isGitRepo } from "@/services/backend/gitApi"
-import { useChatStore, getThreadStream } from "@/lib/chat-store"
-import { useVisibilityInterval } from "@/hooks/use-visibility-interval"
+import { gitInit } from "@/services/backend/gitApi"
+import { useWorkspaceGit } from "@/lib/workspace-git-store"
 import { createLogger } from "@/lib/logger"
 
 const log = createLogger("workspace-status-bar")
-
-interface RepoState {
-  isRepo: boolean | null
-  branch: string
-  changes: number
-  ahead: number
-  behind: number
-  upstream: string | null
-}
-
-const EMPTY_STATE: RepoState = {
-  isRepo: null,
-  branch: "",
-  changes: 0,
-  ahead: 0,
-  behind: 0,
-  upstream: null,
-}
 
 /**
  * Status bar pinned to the bottom of the workspace panel.
@@ -41,85 +22,31 @@ const EMPTY_STATE: RepoState = {
  * repository yet it offers a one-click `git init` instead of going blank —
  * that's the one case where the bar is actionable rather than informational.
  *
- * Refresh strategy mirrors the git panel: poll while the window is visible,
- * plus an immediate refresh whenever an agent turn finishes (that's when the
- * working tree most likely changed).
+ * Backed by the shared workspace git store so all visible git surfaces stay
+ * in sync from a single visibility-aware poller and event subscription.
  */
 export function WorkspaceStatusBar({
   projectName,
   projectPath,
   isWorktree,
+  active = true,
 }: {
   projectName: string
   projectPath: string | null
   isWorktree: boolean
+  active?: boolean
 }) {
-  const [state, setState] = useState<RepoState>(EMPTY_STATE)
   const [initializing, setInitializing] = useState(false)
-  const inFlight = useRef(false)
-
-  const refresh = useCallback(async () => {
-    if (!projectPath || inFlight.current) return
-    inFlight.current = true
-    try {
-      let repo = false
-      try {
-        repo = await isGitRepo(projectPath)
-      } catch {
-        setState({ ...EMPTY_STATE, isRepo: false })
-        return
-      }
-      if (!repo) {
-        setState({ ...EMPTY_STATE, isRepo: false })
-        return
-      }
-      const status = await gitStatus(projectPath).catch(() => null)
-      if (!status) {
-        setState((prev) => ({ ...prev, isRepo: true }))
-        return
-      }
-      setState({
-        isRepo: true,
-        branch: status.branch,
-        changes:
-          status.staged.length +
-          status.modified.length +
-          status.untracked.length,
-        ahead: status.ahead,
-        behind: status.behind,
-        upstream: status.upstream,
-      })
-    } finally {
-      inFlight.current = false
-    }
-  }, [projectPath])
-
-  useEffect(() => {
-    setState(EMPTY_STATE)
-    void refresh()
-  }, [refresh])
-
-  useVisibilityInterval(() => void refresh(), 8000, {
-    enabled: !!projectPath,
+  const { isRepo, status, refresh } = useWorkspaceGit(projectPath, {
+    enabled: active,
   })
-
-  // An agent turn that just ended almost always touched files — refresh once
-  // on the streaming → idle edge instead of waiting out the poll interval.
-  const isStreaming = useChatStore(
-    (s) => getThreadStream(s, s.activeThreadId).isStreaming
-  )
-  const prevStreaming = useRef(false)
-  useEffect(() => {
-    if (prevStreaming.current && !isStreaming) void refresh()
-    prevStreaming.current = isStreaming
-  }, [isStreaming, refresh])
 
   const handleInit = async () => {
     if (!projectPath || initializing) return
     setInitializing(true)
     try {
       await gitInit(projectPath)
-      await refresh()
+      await refresh({ force: true })
     } catch (error) {
       log.warn("Failed to initialize git repository", error)
     } finally {
@@ -127,7 +54,13 @@ export function WorkspaceStatusBar({
     }
   }
 
-  const { isRepo, branch, changes, ahead, behind, upstream } = state
+  const branch = status?.branch ?? ""
+  const changes = status
+    ? status.staged.length + status.modified.length + status.untracked.length
+    : 0
+  const ahead = status?.ahead ?? 0
+  const behind = status?.behind ?? 0
+  const upstream = status?.upstream ?? null
   const clean = isRepo === true && changes === 0
 
   return (

@@ -59,6 +59,14 @@ export function contractJson<K extends HttpContractName>(
   return c.json(httpContracts[name].response.parse(value), status)
 }
 
+/** Validate against the contract and serialize once so hot read routes can cache the wire body. */
+export function serializeContractJson<K extends HttpContractName>(
+  name: K,
+  value: unknown
+): string {
+  return JSON.stringify(httpContracts[name].response.parse(value))
+}
+
 /**
  * A response the route builds itself: its type is checked against the
  * contract when the backend compiles and its value when it is sent. `status`

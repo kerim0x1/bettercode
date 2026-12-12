@@ -37,7 +37,7 @@ function effortOptionIdForProvider(providerKind: string): string {
   if (provider === "codex") {
     return "reasoningEffort"
   }
-  if (provider === "cursor") return "reasoning"
+  if (provider === "cursor" || provider === "antigravity") return "reasoning"
   return "effort"
 }
 

@@ -9,13 +9,16 @@ const releaseDirFromArg = releaseDirArgIndex >= 0 ? args[releaseDirArgIndex + 1]
 
 const releaseDir = path.resolve(process.cwd(), releaseDirFromArg || process.env.PACKAGE_RELEASE_DIR || "release");
 // Total package budget accommodates the bundled Anthropic Claude CLI binary
-// (~242 MB inside app.asar.unpacked) plus the Electron/Chromium runtime
-// (~212 MB BetterC0de.exe + ~80 MB DLLs/locales). Lower this only after
-// `claude.exe` is migrated to a download-on-first-run flow in
-// apps/shell/claude-provider.cjs — at which point ~280 MB total becomes
-// the realistic target.
-const sizeBudgetMb = Number(process.env.SIZE_BUDGET_MB || "650");
-const asarBudgetMb = Number(process.env.ASAR_BUDGET_MB || "100");
+// (~242 MB inside app.asar.unpacked), the Electron/Chromium runtime (~212 MB
+// BetterC0de.exe + ~80 MB DLLs/locales), and the offline ONNX Runtime WASM
+// binary (~25.6 MB in app.asar for local speech-to-text, avoiding CDN loads).
+// Lower this once `claude.exe` is migrated to a download-on-first-run flow in
+// apps/shell/claude-provider.cjs.
+const sizeBudgetMb = Number(process.env.SIZE_BUDGET_MB || "685");
+// Raised from 100 MB to accommodate the offline ONNX Runtime WASM binary
+// (~25.6 MB) shipped for local Whisper dictation alongside the renderer and
+// backend bundles (~112.5 MB total).
+const asarBudgetMb = Number(process.env.ASAR_BUDGET_MB || "130");
 const topFileCount = Number(process.env.SIZE_AUDIT_TOP_FILES || "15");
 
 function bytesToMb(bytes) {

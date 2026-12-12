@@ -57,6 +57,12 @@ export interface DrivesResult {
 // ────────────────────────────────────────────────────────────────────────────
 
 const LIST_ENTRY_CAP = 5000
+const LIST_STAT_CONCURRENCY = 16
+
+const caseInsensitiveCollator = new Intl.Collator(undefined, {
+  sensitivity: "base",
+})
+const exactCollator = new Intl.Collator()
 
 export async function listDirectory(
   rawPath: unknown,
@@ -95,8 +101,8 @@ export async function listDirectory(
   ).sort((a, b) => {
     if (a.isDirectory() !== b.isDirectory()) return a.isDirectory() ? -1 : 1
     return (
-      a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) ||
-      a.name.localeCompare(b.name)
+      caseInsensitiveCollator.compare(a.name, b.name) ||
+      exactCollator.compare(a.name, b.name)
     )
   })
 
@@ -105,35 +111,63 @@ export async function listDirectory(
   const nextOffset = offset + slice.length
   const truncated = nextOffset < visible.length
 
-  // Stat each entry in parallel; swallow per-entry errors (EACCES on a single
-  // file shouldn't break the listing).
-  const entries: ListEntry[] = await Promise.all(
-    slice.map(async (d) => {
-      const abs = path.join(target, d.name)
-      let isDir = d.isDirectory()
-      const isSymlink = d.isSymbolicLink()
-      let size: number | null = null
-      let mtime: number | null = null
-      try {
-        const st = await fs.stat(abs)
-        size = st.isFile() ? st.size : null
-        mtime = st.mtimeMs
-        // If dirent was a symlink, stat() follows it — use the target's isDir
-        // so the UI shows the right icon for symlinked dirs.
-        if (isSymlink) isDir = st.isDirectory()
-      } catch {
-        // Broken symlink, permission denied on target, race delete. Keep the
-        // entry visible with nulls so the user can still see its name exists.
+  // Stat each entry with bounded concurrency so large directories don't flood
+  // libuv's thread pool; swallow per-entry errors (EACCES on a single file
+  // shouldn't break the listing).
+  const entries = new Array<ListEntry>(slice.length)
+  let needsResort = false
+  let nextIndex = 0
+  const workerCount = Math.min(LIST_STAT_CONCURRENCY, slice.length)
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < slice.length) {
+        const index = nextIndex
+        nextIndex += 1
+        const d = slice[index]!
+        const abs = path.join(target, d.name)
+        let isDir = d.isDirectory()
+        const isSymlink = d.isSymbolicLink()
+        let size: number | null = null
+        let mtime: number | null = null
+        try {
+          const st = await fs.stat(abs)
+          size = st.isFile() ? st.size : null
+          mtime = st.mtimeMs
+          // If dirent was a symlink, stat() follows it — use the target's isDir
+          // so the UI shows the right icon for symlinked dirs.
+          if (isSymlink) {
+            const targetIsDir = st.isDirectory()
+            if (targetIsDir !== isDir) {
+              isDir = targetIsDir
+              needsResort = true
+            }
+          }
+        } catch {
+          // Broken symlink, permission denied on target, race delete. Keep the
+          // entry visible with nulls so the user can still see its name exists.
+        }
+        entries[index] = {
+          name: d.name,
+          path: abs,
+          isDir,
+          isSymlink,
+          size,
+          mtime,
+        }
       }
-      return { name: d.name, path: abs, isDir, isSymlink, size, mtime }
     })
   )
 
-  // Dirs first, then files; case-insensitive alphabetical within each group.
-  entries.sort((a, b) => {
-    if (a.isDir !== b.isDir) return a.isDir ? -1 : 1
-    return a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
-  })
+  // Only re-sort if a symlink resolved to a directory and changed group order.
+  if (needsResort) {
+    entries.sort((a, b) => {
+      if (a.isDir !== b.isDir) return a.isDir ? -1 : 1
+      return (
+        caseInsensitiveCollator.compare(a.name, b.name) ||
+        exactCollator.compare(a.name, b.name)
+      )
+    })
+  }
 
   const parent = path.dirname(target)
   return {
@@ -304,7 +338,7 @@ export async function searchTree(
   hits.sort((a, b) => {
     if (a.score !== b.score) return b.score - a.score
     if (a.name.length !== b.name.length) return a.name.length - b.name.length
-    return a.name.localeCompare(b.name)
+    return exactCollator.compare(a.name, b.name)
   })
 
   const tookMs = Date.now() - start

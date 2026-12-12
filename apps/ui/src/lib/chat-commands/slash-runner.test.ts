@@ -256,6 +256,6 @@ describe("runRegisteredSlashCommand", () => {
     expect(
       state.threads.find((thread) => thread.id === state.activeThreadId)
         ?.parentThreadId
-    ).toBe(sourceId)
+    ).toBeNull()
   })
 })

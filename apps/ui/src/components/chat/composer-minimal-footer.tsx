@@ -10,31 +10,32 @@
  *   Shift+Tab, so the one thing left to choose in the input row is how far
  *   the agent may act on its own.
  * - Permission chip: label from the shared table, red when Bypass is on.
- * - Model chip: one dropdown with Model / Reasoning / Speed sub-rows
- *   (Speed = Fast Mode, only for models that support it).
+ * - Model chip: one panel (`composer-model-panel.tsx`) with search,
+ *   providers beside their models, and Reasoning / Fast mode in place
+ *   (Fast mode only for models that support it).
+ *
+ * The Simple input style (`simple`) keeps only "+", the model chip (logo,
+ * name, the Fast/Ultrafast light), mic and send. Permissions, orchestration,
+ * the reasoning level and the context meter step aside; states that need a
+ * way back stay: a Plan/Ask mode chip, and the permission chip while Bypass
+ * is on.
  *
  * Extracted from `chat-composer.tsx` to keep the main file under 500 LOC.
  */
 
-import React, { useMemo } from "react"
+import React from "react"
 import { cn } from "@/lib/utils"
 import { chatModeLabel } from "@/lib/chat-mode-labels"
 import type { ComposerFooterProps } from "./chat-composer-types"
 import { ComposerOrchestrationMenu } from "./composer-orchestration"
+import { CompareChipModels, useComposerCompare } from "./composer-compare"
 import {
-  CompareChipModels,
-  ComposerCompareHint,
-  ComposerCompareMenuRows,
-  useComposerCompare,
-} from "./composer-compare"
+  ComposerModelPanel,
+  ComposerSpeedIcon,
+  MODEL_PANEL_CLASS,
+} from "./composer-model-panel"
 import { ProviderIcon } from "@/components/provider-icon"
-import { mapSortedModelsByProvider } from "@/lib/model-ordering"
 import { modelIconProvider } from "@/lib/model-vendor-logo"
-import {
-  isProviderUnconfigured,
-  resolveProviderSetupHint,
-} from "@/lib/provider-status-hint"
-import { LockIcon } from "lucide-react"
 import { VoiceInputControl } from "@/components/chat/voice-input-control"
 import {
   PERMISSION_LEVELS,
@@ -52,9 +53,10 @@ import { useConfirm } from "@/components/dialogs/confirm-provider"
 import {
   getModelThinkingOptions,
   getThinkingModeLabel,
+  modelUltrafastOption,
   supportsModelFastMode,
 } from "@/lib/model-capabilities"
-import { ThinkingEffortSlider } from "@/components/chat/thinking-effort-slider"
+import { useComposerUltrafastMode } from "@/lib/composer-speed"
 import { ReasoningLevelIcon } from "@/components/chat/reasoning-level-icon"
 import { reasoningColorClass } from "@/lib/reasoning-appearance"
 import { resolveProviderModelSwitchSelection } from "@/lib/provider-model-selection"
@@ -70,34 +72,31 @@ import { ComposerSubmit } from "@/components/chat/composer-submit"
 import { ComposerContextMeter } from "@/components/chat/composer-context-meter"
 import {
   SimpleDropdown,
-  SimpleDropdownSub,
   SimpleDropdownSubItem,
   SimpleDropdownSeparator,
   SimpleDropdownLabel,
 } from "@/components/ui/simple-dropdown"
 
 import {
-  CheckIcon,
   ChevronDownIcon,
   PlusIcon,
   PaperclipIcon,
   ArrowUpIcon,
-  ZapIcon,
   GitBranchIcon,
   PauseIcon,
   PlayIcon,
   SquareIcon,
-  TerminalIcon,
 } from "lucide-react"
 import { HugeiconsIcon } from "@hugeicons/react"
-import {
-  FlashIcon as FlashHugeIcon,
-  BotIcon,
-  ClipboardIcon,
-  ChatBotIcon,
-} from "@hugeicons/core-free-icons"
+import { BotIcon, ClipboardIcon, ChatBotIcon } from "@hugeicons/core-free-icons"
 
-export function ComposerMinimalFooter(props: ComposerFooterProps) {
+export function ComposerMinimalFooter({
+  simple = false,
+  ...props
+}: ComposerFooterProps & {
+  /** The Simple input style: only the controls a message needs. */
+  simple?: boolean
+}) {
   const confirm = useConfirm()
   const {
     handleStop,
@@ -148,27 +147,28 @@ export function ComposerMinimalFooter(props: ComposerFooterProps) {
   //     `ClaudeQueryOptions` (per Anthropic's SDK).
   // Runtime `capabilities.optionDescriptors` decide per-model visibility once
   // loaded; until then we use the provider-level fallback.
-  const providerKey = (
-    currentProvider?.providerKind ??
-    currentProvider?.id ??
-    ""
-  ).toLowerCase()
   const showFastMode =
     Boolean(selectedModel) &&
     supportsModelFastMode(currentProvider, selectedModel)
-  const sortedModelsByProviderId = useMemo(
-    () => mapSortedModelsByProvider(providers, isFavorite),
-    [providers, isFavorite]
+  // Codex models with OpenAI's Ultrafast tier (`serviceTier: "ultrafast"`).
+  const ultrafastChosen = useComposerUltrafastMode(
+    threadId,
+    currentProvider?.id
   )
+  const ultrafastOn =
+    ultrafastChosen &&
+    Boolean(selectedModel) &&
+    modelUltrafastOption(currentProvider, selectedModel) !== null
   const selectProviderModel = (
     provider: (typeof providers)[number],
     modelId: string,
-    nextContextWindow: string = "1m"
+    nextContextWindow: string = "1m",
+    nextThinkingMode: string | null = thinkingMode
   ) => {
     const nextSelection = resolveProviderModelSwitchSelection({
       provider,
       modelId,
-      thinkingMode,
+      thinkingMode: nextThinkingMode,
       contextWindow: nextContextWindow,
     })
     setSelectedProviderId(nextSelection.providerId)
@@ -179,108 +179,6 @@ export function ComposerMinimalFooter(props: ComposerFooterProps) {
 
   const buildThinkingOptions = () =>
     getModelThinkingOptions(currentProvider, selectedModel)
-
-  const renderThinkingItems = () => (
-    <ThinkingEffortSlider
-      options={buildThinkingOptions()}
-      thinkingMode={thinkingMode}
-      modelName={currentModelName}
-      selectionKey={JSON.stringify([
-        threadId,
-        currentProvider?.id,
-        selectedModel,
-      ])}
-      onSelect={(mode) => setThinkingMode(mode, currentProvider?.id)}
-    />
-  )
-
-  const renderModelItems = () =>
-    providers.map((provider) => {
-      // `configured === false` means the backend explicitly reported the
-      // provider as unconfigured (no API key / no logged-in CLI / no
-      // running local server). `undefined` means the status hasn't been
-      // fetched yet and we MUST NOT pre-emptively disable the entry —
-      // see resolveProviderSetupHint / isProviderUnconfigured for the
-      // shared rule.
-      const isDisabled = isProviderUnconfigured(provider)
-      const tooltip = resolveProviderSetupHint(provider)
-      return (
-        <SimpleDropdownSub
-          key={provider.id}
-          disabled={isDisabled}
-          tooltip={tooltip}
-          trigger={
-            <>
-              <ProviderIcon
-                provider={provider}
-                className={cn("!size-3.5 shrink-0", isDisabled && "grayscale")}
-              />
-              <span className="flex-1">{provider.name}</span>
-              {isDisabled ? (
-                <LockIcon className="mr-1 size-3 text-muted-foreground" />
-              ) : (
-                <span className="mr-1 text-xs text-muted-foreground">
-                  {provider.models.length > 0 ? provider.models.length : "—"}
-                </span>
-              )}
-            </>
-          }
-          className="max-h-[350px]"
-        >
-          {provider.models.length === 0 ? (
-            // LM Studio (and any other provider whose model list is fetched
-            // dynamically) starts with `models: []` — render a placeholder so
-            // the entry stays visible in the dropdown instead of being filtered
-            // out before the live list arrives. Click is a no-op via
-            // pointer-events-none so the item reads as informational.
-            <SimpleDropdownSubItem className="pointer-events-none opacity-60">
-              <span className="flex-1 text-xs text-muted-foreground">
-                No models available
-              </span>
-            </SimpleDropdownSubItem>
-          ) : (
-            (sortedModelsByProviderId.get(provider.id) ?? provider.models).map(
-              (model) => {
-                // While comparing, every chosen model is checked.
-                const isSelected = compare.isRowSelected(provider.id, model.id)
-                return (
-                  <SimpleDropdownSubItem
-                    key={model.id}
-                    onClick={(event) => {
-                      if (compare.handleModelClick(event, provider, model.id))
-                        return
-                      selectProviderModel(provider, model.id)
-                    }}
-                    active={isSelected}
-                  >
-                    <ProviderIcon
-                      provider={modelIconProvider(provider, model)}
-                      className="!size-3.5 shrink-0"
-                    />
-                    <span
-                      className="min-w-0 flex-1 text-left"
-                      title={model.name !== model.id ? model.id : undefined}
-                    >
-                      <span className="block truncate">{model.name}</span>
-                      {/* A readable name over an OpenRouter slug keeps the
-                          exact id in reach, so a typo still shows. */}
-                      {model.name !== model.id && model.id.includes("/") ? (
-                        <span className="block truncate font-mono text-[10px] text-muted-foreground/70">
-                          {model.id}
-                        </span>
-                      ) : null}
-                    </span>
-                    {isSelected && (
-                      <CheckIcon className="size-3 shrink-0 text-primary" />
-                    )}
-                  </SimpleDropdownSubItem>
-                )
-              }
-            )
-          )}
-        </SimpleDropdownSub>
-      )
-    })
 
   // The per-level icon moved into `permission-menu-row.tsx` so both footers
   // draw the same row.
@@ -456,30 +354,37 @@ export function ComposerMinimalFooter(props: ComposerFooterProps) {
             It carries the icon of the ACTIVE preset, not a generic shield:
             the chip and the checked row in its own menu must show the same
             thing. Bypass Permission announces itself in red. ── */}
-        <div className="order-2 flex shrink-0 items-center gap-1">
-          <ComposerOrchestrationMenu {...props} />
-          <SimpleDropdown
-            align="start"
-            trigger={
-              <PromptInputButton
-                tooltip="Permissions"
-                size="xs"
-                className={cn(
-                  "gap-1 rounded-md px-1.5 text-[12.5px] text-muted-foreground",
-                  permissionLevel === "bypass" && "text-destructive"
-                )}
-              >
-                <PermissionChipIcon className="size-3.5" strokeWidth={1.75} />
-                <span className="text-[12.5px] @max-[400px]:hidden">
-                  {permissionLabel}
-                </span>
-              </PromptInputButton>
-            }
-            className="min-w-[310px] p-1"
-          >
-            {renderPermissionItems()}
-          </SimpleDropdown>
-        </div>
+        {(!simple || permissionLevel === "bypass") && (
+          <div className="order-2 flex shrink-0 items-center gap-1">
+            {!simple && <ComposerOrchestrationMenu {...props} />}
+            <SimpleDropdown
+              align="start"
+              trigger={
+                <PromptInputButton
+                  tooltip="Permissions"
+                  size="xs"
+                  className={cn(
+                    "gap-1 rounded-md px-1.5 text-[12.5px] text-muted-foreground",
+                    permissionLevel === "bypass" && "text-destructive"
+                  )}
+                >
+                  <PermissionChipIcon className="size-3.5" strokeWidth={1.75} />
+                  <span
+                    className={cn(
+                      "text-[12.5px] @max-[400px]:hidden",
+                      simple && "sr-only"
+                    )}
+                  >
+                    {permissionLabel}
+                  </span>
+                </PromptInputButton>
+              }
+              className="min-w-[310px] p-1"
+            >
+              {renderPermissionItems()}
+            </SimpleDropdown>
+          </div>
+        )}
 
         {/* ── Multiagent dropdown — lives with the turn controls, not the
             editor ActivityBar. Starting a run allocates one git worktree per
@@ -594,19 +499,23 @@ export function ComposerMinimalFooter(props: ComposerFooterProps) {
             >
               {/* The bolt is a Fast-Mode STATUS light, not a decoration —
                   it only mounts while Fast Mode is actually on (#60), filled
-                  in the purple of the top reasoning levels. */}
-              {showFastMode && fastMode && !compare.active && (
+                  in Fast mode's blue. */}
+              {ultrafastOn && !compare.active ? (
                 <>
-                  {/* The Speed row's own bolt, so chip and menu match. */}
-                  <HugeiconsIcon
-                    icon={FlashHugeIcon}
-                    aria-hidden="true"
-                    strokeWidth={1.75}
-                    fill="currentColor"
-                    className="size-4 shrink-0 text-purple-700 dark:text-purple-400"
-                  />
-                  <span className="sr-only">Fast mode on</span>
+                  {/* The Speed row's rocket, so chip and panel match. */}
+                  <ComposerSpeedIcon speed="ultrafast" on />
+                  <span className="sr-only">Ultrafast on</span>
                 </>
+              ) : (
+                showFastMode &&
+                fastMode &&
+                !compare.active && (
+                  <>
+                    {/* The Fast mode row's own bolt, so chip and panel match. */}
+                    <ComposerSpeedIcon speed="fast" on />
+                    <span className="sr-only">Fast mode on</span>
+                  </>
+                )
               )}
               {/* Comparing: the chosen models' logos stacked and their count
                   in place of one model and its level. */}
@@ -627,7 +536,7 @@ export function ComposerMinimalFooter(props: ComposerFooterProps) {
                   {currentModelName}
                 </span>
               )}
-              {!isLmStudio && !compare.active && (
+              {!isLmStudio && !compare.active && !simple && (
                 <>
                   {/* The same stepped level icon as the Reasoning row; it
                       stays when a narrow column hides the label. */}
@@ -649,132 +558,40 @@ export function ComposerMinimalFooter(props: ComposerFooterProps) {
               <ChevronDownIcon className="size-3.5 text-muted-foreground/60" />
             </PromptInputButton>
           }
-          className="min-w-[240px] p-1"
+          className={MODEL_PANEL_CLASS}
         >
-          {/* Codex-style rows (#59): 13px label, grey value right, roomy
-              36px rows. */}
-          <SimpleDropdownSub
-            triggerClassName="min-h-8 gap-2.5 rounded-lg px-2.5 text-[12px]"
-            trigger={
-              <>
-                {currentProvider ? (
-                  <ProviderIcon
-                    provider={currentModelIconProvider ?? currentProvider}
-                    className="!size-4 shrink-0"
-                  />
-                ) : (
-                  <TerminalIcon aria-hidden="true" className="size-5" />
-                )}
-                <span className="flex-1">Model</span>
-                <span className="mr-1 max-w-[120px] truncate text-[11px] text-muted-foreground">
-                  {compare.active
-                    ? `${compare.models.length} models`
-                    : currentModelName}
-                </span>
-              </>
-            }
-            className="max-h-[300px] min-w-[210px]"
-          >
-            {renderModelItems()}
-            <ComposerCompareHint compare={compare} />
-          </SimpleDropdownSub>
-
-          {/* While comparing, each model gets its own reasoning row. */}
-          <ComposerCompareMenuRows compare={compare} />
-          {!isLmStudio && !compare.active && (
-            <SimpleDropdownSub
-              triggerClassName="min-h-8 gap-2.5 rounded-lg px-2.5 text-[12px]"
-              trigger={
-                <>
-                  <ReasoningLevelIcon
-                    options={buildThinkingOptions()}
-                    mode={thinkingMode}
-                    className="size-4 shrink-0 text-muted-foreground"
-                  />
-                  <span className="flex-1">Reasoning</span>
-                  <span
-                    className={cn(
-                      "mr-1 text-[11px] font-medium",
-                      reasoningColorClass(thinkingMode)
-                    )}
-                  >
-                    {thinkingLabel}
-                  </span>
-                </>
-              }
-              className="min-w-[258px]"
-            >
-              {renderThinkingItems()}
-            </SimpleDropdownSub>
-          )}
-
-          {showFastMode && (
-            <SimpleDropdownSub
-              triggerClassName="min-h-8 gap-2.5 rounded-lg px-2.5 text-[12px]"
-              trigger={
-                <>
-                  <HugeiconsIcon
-                    icon={FlashHugeIcon}
-                    strokeWidth={1.75}
-                    className="size-4 shrink-0 text-muted-foreground"
-                  />
-                  <span className="flex-1">Speed</span>
-                  <span className="mr-1 text-[11px] text-muted-foreground">
-                    {fastMode ? "Fast" : "Standard"}
-                  </span>
-                </>
-              }
-              className="min-w-[200px]"
-            >
-              <SimpleDropdownSubItem
-                keepOpen
-                onClick={() => setFastMode(true)}
-                active={fastMode}
-              >
-                <ZapIcon
-                  className="size-3.5 text-foreground"
-                  strokeWidth={2}
-                  fill={fastMode ? "currentColor" : "none"}
-                />
-                <div className="flex flex-1 flex-col">
-                  <span className="text-xs">Fast</span>
-                  <span className="text-[10px] text-muted-foreground">
-                    {providerKey === "codex"
-                      ? "OpenAI priority compute — faster responses, costs 1.5× more."
-                      : "Priority compute — faster responses, costs 1.5× more."}
-                  </span>
-                </div>
-                {fastMode && <CheckIcon className="size-3 text-primary" />}
-              </SimpleDropdownSubItem>
-              <SimpleDropdownSubItem
-                keepOpen
-                onClick={() => setFastMode(false)}
-                active={!fastMode}
-              >
-                <ZapIcon
-                  className="size-3.5 text-muted-foreground/60"
-                  strokeWidth={2}
-                />
-                <div className="flex flex-1 flex-col">
-                  <span className="text-xs">Standard</span>
-                  <span className="text-[10px] text-muted-foreground">
-                    Default routing at standard cost.
-                  </span>
-                </div>
-                {!fastMode && <CheckIcon className="size-3 text-primary" />}
-              </SimpleDropdownSubItem>
-            </SimpleDropdownSub>
-          )}
-        </SimpleDropdown>
-
-        <div className="contents @max-[300px]:hidden">
-          <ComposerContextMeter
+          {/* One panel, no flyouts: search, providers beside their models,
+              then Reasoning and Speed in place. */}
+          <ComposerModelPanel
             threadId={threadId}
+            providers={providers}
+            isFavorite={isFavorite}
             currentProvider={currentProvider}
             selectedModel={selectedModel}
-            providers={providers}
+            currentModelName={currentModelName}
+            thinkingMode={thinkingMode}
+            setThinkingMode={setThinkingMode}
+            fastMode={fastMode}
+            setFastMode={setFastMode}
+            showFastMode={showFastMode}
+            isLmStudio={isLmStudio}
+            compare={compare}
+            onSelectModel={(provider, modelId, mode) =>
+              selectProviderModel(provider, modelId, "1m", mode)
+            }
           />
-        </div>
+        </SimpleDropdown>
+
+        {!simple && (
+          <div className="contents @max-[300px]:hidden">
+            <ComposerContextMeter
+              threadId={threadId}
+              currentProvider={currentProvider}
+              selectedModel={selectedModel}
+              providers={providers}
+            />
+          </div>
+        )}
 
         {!hideSubmit && (
           <>

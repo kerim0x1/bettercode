@@ -1,4 +1,4 @@
-import OpenAI from "openai"
+import type OpenAI from "openai"
 import { ApiModelCatalog } from "./apiModelCatalog"
 import { randomUUID } from "node:crypto"
 import type {
@@ -14,6 +14,10 @@ import type {
   ProviderSendTurnInput,
 } from "../types"
 import { logger } from "../../observability/logger"
+import {
+  CHAT_BRIDGE_SYSTEM_HINT,
+  isChatBridgeReadToolName,
+} from "../../services/chat-bridge/contracts"
 import { cancelPendingApprovals, normalizeLevel } from "../permissions"
 import { probeLmStudioBaseUrl } from "../../constants"
 import { BaseProviderAdapter } from "./baseAdapter"
@@ -179,8 +183,21 @@ function isToolsUnsupportedError(err: unknown): boolean {
   )
 }
 
+let openAiCtorPromise: Promise<typeof import("openai").default> | null = null
+
+function loadOpenAI(): Promise<typeof import("openai").default> {
+  openAiCtorPromise ??= import("openai")
+    .then((mod) => mod.default)
+    .catch((err) => {
+      openAiCtorPromise = null
+      throw err
+    })
+  return openAiCtorPromise
+}
+
 export class OpenAiCompatAdapter extends BaseProviderAdapter {
   private client: OpenAI | null = null
+  private clientKey: string | null = null
   private apiKey: string | null = null
   private forceCatalogRefresh = false
   private readonly abortControllers = new Map<string, AbortController>()
@@ -217,13 +234,18 @@ export class OpenAiCompatAdapter extends BaseProviderAdapter {
     if (this.apiKey !== apiKey) this.forceCatalogRefresh = true
     this.apiKey = apiKey
     if (apiKey || this.config.providerKind === "lmstudio") {
-      this.client = new OpenAI({
-        apiKey: apiKey ?? "lm-studio",
-        baseURL: this.config.baseUrl,
-      })
+      const nextKey = apiKey ?? "lm-studio"
+      if (
+        this.clientKey !== nextKey ||
+        this.activeBaseUrl !== this.config.baseUrl
+      ) {
+        this.client = null
+        this.clientKey = null
+      }
       this.activeBaseUrl = this.config.baseUrl
     } else {
       this.client = null
+      this.clientKey = null
       this.activeBaseUrl = undefined
     }
   }
@@ -255,7 +277,7 @@ export class OpenAiCompatAdapter extends BaseProviderAdapter {
     const kind = this.config.providerKind
     return this.apiKeyPool && (kind === "openai" || kind === "grok")
       ? this.apiKeyPool.isReady(kind)
-      : this.client !== null
+      : Boolean(this.apiKey) || kind === "lmstudio"
   }
   authMeta(): { authType: string; hint?: string } {
     if (this.config.providerKind === "lmstudio") {
@@ -278,13 +300,14 @@ export class OpenAiCompatAdapter extends BaseProviderAdapter {
 
   async sendMessage(input: ProviderSendTurnInput): Promise<void> {
     // A settings change applies to subsequent turns, preserving this turn's account.
-    let client = this.client
+    const apiKey = this.apiKey
     const kind = this.config.providerKind
     const keySession =
       this.apiKeyPool && (kind === "openai" || kind === "grok")
         ? this.apiKeyPool.snapshot(kind)
         : undefined
-    if (!client && !keySession) {
+    const configuredWithoutPool = Boolean(apiKey) || kind === "lmstudio"
+    if (!configuredWithoutPool && !keySession) {
       throw new Error(`${this.config.displayName} not configured`)
     }
     const controller = new AbortController()
@@ -293,14 +316,39 @@ export class OpenAiCompatAdapter extends BaseProviderAdapter {
 
     try {
       // Register cancellation before probing, so Stop during a slow probe cannot
-      // start a model turn after the probe completes.
+      // start a model turn after the probe completes. Overlap the LM Studio probe
+      // with lazy-loading the OpenAI SDK.
+      const probedPromise =
+        this.config.providerKind === "lmstudio"
+          ? probeLmStudioBaseUrl()
+          : Promise.resolve(null)
+      const [probed, OpenAICtor] = await Promise.all([
+        probedPromise,
+        loadOpenAI(),
+      ])
+      if (controller.signal.aborted) return
+      let client = this.client
+      if (!keySession && configuredWithoutPool) {
+        const resolvedKey = apiKey ?? "lm-studio"
+        if (!client || this.clientKey !== resolvedKey) {
+          const baseURL = this.activeBaseUrl ?? this.config.baseUrl
+          client = new OpenAICtor({
+            apiKey: resolvedKey,
+            baseURL,
+          })
+          if (this.apiKey === apiKey) {
+            this.client = client
+            this.clientKey = resolvedKey
+            this.activeBaseUrl = baseURL
+          }
+        }
+      }
       if (this.config.providerKind === "lmstudio") {
-        const probed = await probeLmStudioBaseUrl()
-        if (controller.signal.aborted) return
         if (probed && probed !== this.activeBaseUrl) {
           this.activeBaseUrl = probed
-          client = new OpenAI({ apiKey: "lm-studio", baseURL: probed })
+          client = new OpenAICtor({ apiKey: "lm-studio", baseURL: probed })
           this.client = client
+          this.clientKey = "lm-studio"
         }
       }
       const level = normalizeLevel(input.permission_level)
@@ -311,6 +359,7 @@ export class OpenAiCompatAdapter extends BaseProviderAdapter {
       if (cwd.trim()) {
         mcpSession = await DirectMcpToolSession.open({
           cwd,
+          threadId: input.thread_id,
           signal: controller.signal,
           resolver: directMcpEnabledForTurn(mode, input.permission_level)
             ? this.agentTools.mcpServerResolver
@@ -334,9 +383,19 @@ export class OpenAiCompatAdapter extends BaseProviderAdapter {
           }))
         : { maxLines: 2000, maxBytes: 50 * 1024 }
 
+      const hasChatBridgeTools =
+        mcpSession
+          ?.definitions()
+          .some((tool) => isChatBridgeReadToolName(tool.name)) ?? false
+      const effectiveSystemText = [
+        input.system_instruction,
+        hasChatBridgeTools ? CHAT_BRIDGE_SYSTEM_HINT : null,
+      ]
+        .filter((part): part is string => Boolean(part?.trim()))
+        .join("\n\n")
       const messages: ChatCompletionMessageParam[] = [
-        ...(input.system_instruction
-          ? [{ role: "system" as const, content: input.system_instruction }]
+        ...(effectiveSystemText
+          ? [{ role: "system" as const, content: effectiveSystemText }]
           : []),
         ...this.decodeHistory(input.history),
         { role: "user", content: buildOpenAiUserContent(input) },
@@ -453,7 +512,7 @@ export class OpenAiCompatAdapter extends BaseProviderAdapter {
                 withTransientRetry(
                   (attemptStarted) =>
                     requestCompletion(
-                      new OpenAI({
+                      new OpenAICtor({
                         apiKey: key.key,
                         baseURL: this.config.baseUrl,
                         maxRetries: 0,
@@ -560,6 +619,7 @@ export class OpenAiCompatAdapter extends BaseProviderAdapter {
                 mode,
                 toolName: call.name,
                 input: parsedInput,
+                signal: controller.signal,
                 projectPermissionRules: projectToolPolicy.permissionRules,
               })
 

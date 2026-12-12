@@ -19,6 +19,8 @@ import {
   useCheckpointStore,
 } from "@/lib/checkpoint-store"
 import { resolveThreadRuntimePath } from "@/lib/thread-context"
+import { prefetchWorkspaceGit } from "@/lib/workspace-git-store"
+import { invalidateProjectsCache } from "@/lib/projects-store"
 import { parseQuestionsFromText } from "@/lib/question-parser"
 import { createLogger } from "@/lib/logger"
 import type {
@@ -60,6 +62,7 @@ import {
   messageHasOmittedPayload,
   withFullMessagePayloads,
 } from "./chat/message-payloads"
+import { readVisualThreadOrder } from "./chat/visual-order-bridge"
 
 const log = createLogger("chat-store")
 
@@ -80,6 +83,13 @@ function sidebarNeighbourIds(
   threads: ReadonlyArray<{ id: string }>,
   threadId: string
 ): [string | undefined, string | undefined] {
+  const visualOrder = readVisualThreadOrder()
+  if (visualOrder && visualOrder.length > 0) {
+    const visualIndex = visualOrder.indexOf(threadId)
+    if (visualIndex >= 0) {
+      return [visualOrder[visualIndex - 1], visualOrder[visualIndex + 1]]
+    }
+  }
   const index = threads.findIndex((thread) => thread.id === threadId)
   if (index < 0) return [undefined, undefined]
   return [threads[index - 1]?.id, threads[index + 1]?.id]
@@ -263,10 +273,14 @@ export { emptyStreamState }
 export {
   getThreadStream,
   useActiveThread,
+  useActiveThreadMeta,
   useThreadById,
+  useThreadMetaById,
   useThreadMessages,
   useThreadActivities,
   useActiveMessages,
+  useSidebarThreads,
+  type ThreadMeta,
 } from "./chat/selectors"
 
 // ── Persistence helpers (store-coupled; kept here so they can read
@@ -355,9 +369,9 @@ function compareThreadActivities(a: ThreadActivity, b: ThreadActivity): number {
   const bSeq =
     typeof b.sequence === "number" ? b.sequence : Number.NEGATIVE_INFINITY
   if (aSeq !== bSeq) return aSeq - bSeq
-  const created = a.createdAt.localeCompare(b.createdAt)
-  if (created !== 0) return created
-  return a.id.localeCompare(b.id)
+  if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? -1 : 1
+  if (a.id !== b.id) return a.id < b.id ? -1 : 1
+  return 0
 }
 
 function isProposedPlanActivity(activity: ThreadActivity): boolean {
@@ -639,6 +653,9 @@ function loadPersistedThreadSettings(): Record<
 }
 
 let threadSettingsSaveTimer: ReturnType<typeof setTimeout> | null = null
+let pendingNeighbourPrefetchTimer: ReturnType<typeof setTimeout> | null = null
+const NEIGHBOUR_PREFETCH_DELAY_MS = 80
+const threadPinCounts = new Map<string, number>()
 const activityHydrationInFlight = new Map<string, Promise<void>>()
 const forcedMessageHydrationQueued = new Map<string, Promise<void>>()
 const forcedActivityHydrationQueued = new Map<string, Promise<void>>()
@@ -708,6 +725,160 @@ function applyQuestionsToThread(threadId: string, text: string) {
   if (updatedMessage) persistMessage(threadId, updatedMessage)
 }
 
+/**
+ * Hydrates a thread's initial message page and activity log together in a
+ * single atomic store update when both are unloaded. This avoids the 2-phase
+ * transcript render (messages paint first, then activities arrive a few ms
+ * later and insert ToolCallGroups with a full layout shift).
+ */
+function hydrateThreadAtomic(
+  threadId: string,
+  set: (
+    partial:
+      | ChatState
+      | Partial<ChatState>
+      | ((state: ChatState) => ChatState | Partial<ChatState>)
+  ) => void,
+  get: () => ChatState
+): Promise<void> | null {
+  const s = get()
+  const needMessages =
+    !s.messagesLoadedByThread[threadId] ||
+    Boolean(s.messageHydrationErrorsByThread[threadId])
+  const needActivities = !s.activitiesLoadedByThread[threadId]
+  if (!needMessages && !needActivities) return null
+
+  if (
+    needMessages &&
+    needActivities &&
+    !hydrationInFlight.has(threadId) &&
+    !activityHydrationInFlight.has(threadId)
+  ) {
+    const initialActivities = s.activitiesByThread[threadId] ?? []
+    const watcher = watchLocalMessages(threadId)
+    const promise = (async () => {
+      try {
+        const [messagesResult, activitiesResult] = await Promise.allSettled([
+          loadMessages(threadId, {
+            limit: INITIAL_MESSAGE_PAGE_SIZE,
+            light: true,
+          }) as Promise<ChatMessage[] | null>,
+          loadThreadActivities(threadId),
+        ])
+
+        const page =
+          messagesResult.status === "fulfilled" &&
+          Array.isArray(messagesResult.value)
+            ? messagesResult.value
+            : null
+        if (page) noteServerMessages(threadId, page)
+        const msgError =
+          messagesResult.status === "rejected"
+            ? describeError(messagesResult.reason)
+            : null
+        if (msgError) {
+          log.error(
+            "[chat-store] Failed to hydrate thread messages",
+            threadId,
+            msgError
+          )
+        }
+
+        const activities =
+          activitiesResult.status === "fulfilled"
+            ? activitiesResult.value
+            : null
+        if (activitiesResult.status === "rejected") {
+          log.error(
+            "[chat-store] Failed to hydrate thread activities",
+            threadId,
+            describeError(activitiesResult.reason)
+          )
+        }
+
+        const pageHasOlder =
+          page !== null &&
+          page.length >= INITIAL_MESSAGE_PAGE_SIZE &&
+          oldestMessageSequence(page) !== undefined
+
+        set((state) => {
+          const patch: Partial<ChatState> = {
+            messagesLoadedByThread: {
+              ...state.messagesLoadedByThread,
+              [threadId]: true,
+            },
+            activitiesLoadedByThread: {
+              ...state.activitiesLoadedByThread,
+              [threadId]: true,
+            },
+          }
+
+          if (page !== null) {
+            const messageHydrationErrorsByThread = withoutKey(
+              state.messageHydrationErrorsByThread,
+              threadId
+            )
+            const local =
+              state.threads.find((t) => t.id === threadId)?.messages ?? []
+            const merged = mergeMessageSnapshot({
+              local,
+              page: keepLoadedMessagePayloads(page, local),
+              pageHasOlder,
+              previousCursor: state.olderMessagesCursorByThread[threadId],
+              keepLocalIds: localMessageIdsToKeep(threadId, watcher.ids),
+            })
+            patch.threads = state.threads.map((t) =>
+              t.id === threadId ? { ...t, messages: merged.messages } : t
+            )
+            patch.messageHydrationErrorsByThread =
+              messageHydrationErrorsByThread
+            patch.olderMessagesCursorByThread = withCursor(
+              state.olderMessagesCursorByThread,
+              threadId,
+              merged.olderCursor
+            )
+          } else if (msgError !== null) {
+            patch.messageHydrationErrorsByThread = {
+              ...state.messageHydrationErrorsByThread,
+              [threadId]: msgError,
+            }
+          }
+
+          if (activitiesResult.status === "fulfilled") {
+            patch.activitiesByThread = {
+              ...state.activitiesByThread,
+              [threadId]: Array.isArray(activities)
+                ? capThreadActivities(
+                    mergeHandoffSnapshot(
+                      activities,
+                      state.activitiesByThread[threadId] ?? [],
+                      initialActivities
+                    )
+                  )
+                : [],
+            }
+          }
+
+          return patch
+        })
+      } finally {
+        watcher.stop()
+        hydrationInFlight.delete(threadId)
+        activityHydrationInFlight.delete(threadId)
+      }
+    })()
+    hydrationInFlight.set(threadId, promise)
+    activityHydrationInFlight.set(threadId, promise)
+    return promise
+  }
+
+  const tasks: Promise<void>[] = []
+  if (needMessages) tasks.push(s.hydrateThreadMessages(threadId))
+  if (needActivities) tasks.push(s.hydrateThreadActivities(threadId))
+  if (tasks.length === 0) return null
+  return tasks.length === 1 ? tasks[0]! : Promise.all(tasks).then(() => {})
+}
+
 // ── Store ────────────────────────────────────────────────────────────────
 
 export const useChatStore = create<ChatState>((set, get) => ({
@@ -734,35 +905,64 @@ export const useChatStore = create<ChatState>((set, get) => ({
   autonomyByThread: {},
 
   setActiveThread: (id) => {
+    if (pendingNeighbourPrefetchTimer !== null) {
+      clearTimeout(pendingNeighbourPrefetchTimer)
+      pendingNeighbourPrefetchTimer = null
+    }
     if (!id) {
+      if (get().activeThreadId === null) return
       set({ activeThreadId: null })
       return
     }
-    set((s) => {
-      // The sidebar neighbours are prefetched below. Keeping the resident
-      // ones avoids evicting a thread only to read it again a moment later.
-      const neighbours = sidebarNeighbourIds(s.threads, id)
-      const base = lruOptionsFor(s)
-      return {
-        activeThreadId: id,
-        ...applyLru({ ...s, activeThreadId: id }, id, {
-          keepResident: (threadId) =>
-            neighbours.includes(threadId) ||
-            base.keepResident?.(threadId) === true,
-        }),
-      }
-    })
-    const state = get()
-    void state.hydrateThreadMessages(id)
-    void state.hydrateThreadActivities(id)
-    const idx = state.threads.findIndex((t) => t.id === id)
-    if (idx >= 0) {
-      const [prev, next] = sidebarNeighbourIds(state.threads, id)
-      if (prev) void state.hydrateThreadMessages(prev)
-      if (next) void state.hydrateThreadMessages(next)
-      if (prev) void state.hydrateThreadActivities(prev)
-      if (next) void state.hydrateThreadActivities(next)
+    const before = get()
+    if (before.activeThreadId !== id || before.lruOrder[0] !== id) {
+      set((s) => {
+        // The sidebar neighbours are prefetched below. Keeping the resident
+        // ones avoids evicting a thread only to read it again a moment later.
+        const neighbours = sidebarNeighbourIds(s.threads, id)
+        const base = lruOptionsFor(s)
+        return {
+          activeThreadId: id,
+          ...applyLru({ ...s, activeThreadId: id }, id, {
+            keepResident: (threadId) =>
+              neighbours.includes(threadId) ||
+              base.keepResident?.(threadId) === true,
+          }),
+        }
+      })
     }
+    // Hydrate the active thread alone first so it gets 100% of Chromium's
+    // 6-connection HTTP/1.1 pool and commits messages + activities atomically.
+    const activeHydration = hydrateThreadAtomic(id, set, get)
+    const scheduleNeighbourPrefetch = () => {
+      if (get().activeThreadId !== id) return
+      if (pendingNeighbourPrefetchTimer !== null) {
+        clearTimeout(pendingNeighbourPrefetchTimer)
+      }
+      pendingNeighbourPrefetchTimer = setTimeout(() => {
+        pendingNeighbourPrefetchTimer = null
+        const current = get()
+        if (current.activeThreadId !== id) return
+        const [prev, next] = sidebarNeighbourIds(current.threads, id)
+        if (prev) current.prefetchThread(prev)
+        if (next) current.prefetchThread(next)
+      }, NEIGHBOUR_PREFETCH_DELAY_MS)
+    }
+    if (activeHydration) {
+      void activeHydration.finally(scheduleNeighbourPrefetch)
+    } else {
+      scheduleNeighbourPrefetch()
+    }
+  },
+
+  prefetchThread: (threadId) => {
+    if (!threadId) return
+    const thread = get().threads.find((candidate) => candidate.id === threadId)
+    const runtimePath = thread ? resolveThreadRuntimePath(thread) : null
+    if (runtimePath) {
+      prefetchWorkspaceGit(runtimePath)
+    }
+    void hydrateThreadAtomic(threadId, set, get)
   },
 
   hydrateThreadMessages: async (threadId, force = false) => {
@@ -1215,21 +1415,31 @@ export const useChatStore = create<ChatState>((set, get) => ({
       return { settingsByThread }
     }),
 
-  pinThread: (threadId) =>
+  pinThread: (threadId) => {
+    const nextCount = (threadPinCounts.get(threadId) ?? 0) + 1
+    threadPinCounts.set(threadId, nextCount)
     set((state) => {
       if (state.pinnedThreadIds.has(threadId)) return state
       const next = new Set(state.pinnedThreadIds)
       next.add(threadId)
       return { pinnedThreadIds: next }
-    }),
+    })
+  },
 
-  unpinThread: (threadId) =>
+  unpinThread: (threadId) => {
+    const currentCount = threadPinCounts.get(threadId) ?? 0
+    if (currentCount > 1) {
+      threadPinCounts.set(threadId, currentCount - 1)
+      return
+    }
+    threadPinCounts.delete(threadId)
     set((state) => {
       if (!state.pinnedThreadIds.has(threadId)) return state
       const next = new Set(state.pinnedThreadIds)
       next.delete(threadId)
       return { pinnedThreadIds: next }
-    }),
+    })
+  },
 
   createThread: (title, projectName, projectPath, options) => {
     const id = generateId()
@@ -1286,6 +1496,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
       get().settingsByThread as Record<string, Record<string, unknown>>
     )
     persistThreadNow(id)
+    if (projectPath?.trim()) {
+      invalidateProjectsCache()
+    }
     // After the chat is saved: the backend keeps its model selection too.
     queueThreadSettingsChange(
       id,
@@ -1345,7 +1558,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
       worktreeState: into
         ? "none"
         : (source.worktreeState ?? (source.worktreePath ? "ready" : "none")),
-      parentThreadId: source.id,
+      // A fork is a standalone duplicate, not nested under the source chat.
+      parentThreadId: null,
       codexThreadId: null,
       messages,
       messageCount: messages.length,
@@ -1499,6 +1713,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
             ...sealed,
             isStreaming: true,
             isReasoning: false,
+            turnStartedAt: cur.turnStartedAt ?? Date.now(),
             lastBoundaryAt: Date.now(),
             streamingText: cur.streamingText + delta,
           },
@@ -1562,6 +1777,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
             ...cur,
             isStreaming: true,
             isReasoning: true,
+            turnStartedAt: cur.turnStartedAt ?? now,
             reasoningText: cur.reasoningText + delta,
             // A block delivered in one piece starts at the last boundary,
             // not at its own arrival — see `lastBoundaryAt`.
@@ -1629,7 +1845,18 @@ export const useChatStore = create<ChatState>((set, get) => ({
     set((state) => {
       const existing = state.streamingByThread[threadId]
       if (!existing && turnId === null) return state
+      // Short-circuit when the turn is already active and streaming. Every
+      // `content_delta` carries `turn_id`; mutating the store on each token
+      // would defeat rAF delta coalescing and trigger per-token re-renders.
+      if (
+        existing &&
+        existing.activeTurnId === turnId &&
+        (turnId === null || existing.isStreaming)
+      ) {
+        return state
+      }
       const cur = existing ?? emptyStreamState
+      const now = Date.now()
       return {
         streamingByThread: {
           ...state.streamingByThread,
@@ -1637,7 +1864,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
             ...cur,
             isStreaming: turnId !== null || cur.isStreaming,
             activeTurnId: turnId,
-            ...(turnId !== null ? { lastBoundaryAt: Date.now() } : {}),
+            ...(turnId !== null
+              ? {
+                  turnStartedAt: cur.turnStartedAt ?? now,
+                  lastBoundaryAt: now,
+                }
+              : {}),
           },
         },
       }
@@ -2044,6 +2276,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
         ? Math.max(0, reasoningEndedAt - reasoningStartedAt)
         : 0)
 
+    const workingDurationMs =
+      threadStream.turnStartedAt !== null
+        ? Math.max(0, Date.now() - threadStream.turnStartedAt)
+        : 0
+
     if (
       !threadStream.isPlanStreaming &&
       (streamingText || reasoningText || streamingTools.length > 0)
@@ -2059,6 +2296,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
         toolCalls: streamingTools.length > 0 ? [...streamingTools] : undefined,
         diffs: streamingDiffs.length > 0 ? [...streamingDiffs] : undefined,
         modelId: streamingModelId || undefined,
+        usage:
+          workingDurationMs > 0 ? { durationMs: workingDurationMs } : undefined,
         createdAt: new Date().toISOString(),
       }
       if (options?.persist === false) {
@@ -2118,6 +2357,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
           isStreaming: true,
           activeTurnId,
           streamingModelId,
+          turnStartedAt: threadStream.turnStartedAt ?? Date.now(),
           lastBoundaryAt: Date.now(),
         }
       } else {

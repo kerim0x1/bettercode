@@ -10,34 +10,10 @@ import {
   ComposerSuggestionItem,
   ComposerSuggestionPanel,
 } from "@/components/chat/composer-suggestion-panel"
-import { HugeiconsIcon } from "@hugeicons/react"
 import {
-  AiBrain01Icon,
-  AiIdeaIcon,
-  ArchiveIcon,
-  CommandIcon,
-  CommandLineIcon,
-  Comment01Icon,
-  ConnectIcon,
-  CubeIcon,
-  Delete02Icon,
-  GitBranchIcon,
-  GitCompareIcon,
-  GitForkIcon,
-  GitPullRequestIcon,
-  InformationCircleIcon,
-  Note01Icon,
-  PauseCircleIcon,
-  PencilEdit02Icon,
-  PinIcon,
-  RedoIcon,
-  SearchList01Icon,
-  SparklesIcon,
-  StarIcon,
-  Target02Icon,
-  UndoIcon,
-  WorkHistoryIcon,
-} from "@hugeicons/core-free-icons"
+  slashCommandIcon,
+  splitSlashCommandDescription,
+} from "@/lib/slash-command-display"
 import type { UiProvider } from "@/lib/provider-types"
 import { searchProviderSkills } from "@/lib/provider-skill-search"
 import {
@@ -87,47 +63,6 @@ export {
   projectSkillSlashCommands,
   providerSkillCommands,
 } from "@/lib/slash-command-query"
-
-/**
- * Per-command icon for the palette (Codex-style: every row carries a
- * meaningful, distinctive glyph — Hugeicons, same set the composer
- * chips use). Keyword-matched on the command id so project/provider
- * commands with recognizable names get a fitting icon too; unknown ids
- * fall back per category.
- */
-function slashCommandIconFor(cmd: SlashCommand) {
-  const id = cmd.id.toLowerCase()
-  const has = (...keys: string[]) => keys.some((key) => id.includes(key))
-  if (cmd.category === "skill") return SparklesIcon
-  if (has("pr")) return GitPullRequestIcon
-  if (has("review")) return SearchList01Icon
-  if (has("feedback")) return Comment01Icon
-  if (has("init", "agents")) return Note01Icon
-  if (has("diff")) return GitCompareIcon
-  if (has("mcp")) return ConnectIcon
-  if (has("plan")) return AiIdeaIcon
-  if (has("goal")) return Target02Icon
-  if (has("reason", "think")) return AiBrain01Icon
-  if (has("favorite")) return StarIcon
-  if (has("model")) return CubeIcon
-  if (has("undo", "checkpoint")) return UndoIcon
-  if (has("redo")) return RedoIcon
-  if (has("interrupt", "stop")) return PauseCircleIcon
-  if (has("fork", "parent", "child", "sibling", "merge-back"))
-    return GitForkIcon
-  if (has("worktree", "branch")) return GitBranchIcon
-  if (has("pin")) return PinIcon
-  if (has("delete")) return Delete02Icon
-  if (has("archive")) return ArchiveIcon
-  if (has("status")) return InformationCircleIcon
-  if (has("session", "resume", "history")) return WorkHistoryIcon
-  if (has("new", "clear")) return PencilEdit02Icon
-  if (has("palette")) return CommandIcon
-  if (cmd.category === "provider" || cmd.category === "project") {
-    return CommandLineIcon
-  }
-  return CommandIcon
-}
 
 interface SlashCommandMenuProps {
   query: string // the text after "/" or "$"
@@ -291,16 +226,19 @@ export function SlashCommandMenu({
 
   if (!visible) return null
 
+  // Every row is a skill under "$" or the Skills filter; the label only
+  // tells skills apart where both kinds share the list.
+  const showSkillLabel = trigger === "/" && categoryFilter === "all"
+
   return (
     <div ref={menuRef} className="z-50 mb-2 min-w-0" data-slash-command-menu>
       <ComposerSuggestionPanel
-        symbol={trigger}
         title={trigger === "$" ? "Skills" : "Commands"}
         detail={`${filtered.length} ${filtered.length === 1 ? "result" : "results"}`}
         toolbar={
           trigger === "/" && (
             <div
-              className="flex items-center gap-1 border-b border-border/50 px-2 py-1.5"
+              className="flex items-center gap-0.5"
               role="group"
               aria-label="Show commands or skills"
               data-slash-command-filter
@@ -317,10 +255,10 @@ export function SlashCommandMenu({
                   type="button"
                   aria-pressed={categoryFilter === value}
                   className={cn(
-                    "rounded-md px-2.5 py-1 text-[11px] transition-colors focus-visible:outline-2 focus-visible:outline-foreground/40",
+                    "h-6 rounded-md px-2.5 text-[11px] font-medium transition-colors duration-100 focus-visible:outline-2 focus-visible:outline-foreground/40",
                     categoryFilter === value
-                      ? "bg-foreground/[0.08] font-medium text-foreground"
-                      : "text-muted-foreground hover:bg-foreground/[0.04]"
+                      ? "bg-foreground/[0.08] text-foreground"
+                      : "text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground"
                   )}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => setCategoryFilter(value)}
@@ -340,36 +278,48 @@ export function SlashCommandMenu({
             {slashCommandEmptyStateText(trigger, categoryFilter)}
           </div>
         ) : null}
-        {filtered.map((cmd, i) => (
-          <ComposerSuggestionItem
-            key={cmd.id}
-            selected={i === activeIndex}
-            title={`${cmd.name}: ${cmd.description}`}
-            onClick={() => handleSelect(cmd)}
-            onMouseDown={(event) => event.preventDefault()}
-            onMouseEnter={() => setSelectedIndex(i)}
-            data-command-id={cmd.id}
-            data-command-index={i}
-            aria-label={`${cmd.name}${cmd.category === "skill" ? " skill" : ""}: ${cmd.description}`}
-          >
-            <HugeiconsIcon
-              icon={slashCommandIconFor(cmd)}
-              strokeWidth={1.75}
-              className="size-4 shrink-0 text-muted-foreground"
-            />
-            <span className="max-w-[55%] min-w-0 truncate text-[13px] font-medium tracking-[-0.01em] text-foreground/95">
-              {cmd.name}
-            </span>
-            {cmd.category === "skill" && (
-              <span className="shrink-0 rounded bg-muted/70 px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                Skill
+        {filtered.map((cmd, i) => {
+          const Icon = slashCommandIcon(cmd)
+          const { summary, usage } = splitSlashCommandDescription(
+            cmd.description
+          )
+          const active = i === activeIndex
+          return (
+            <ComposerSuggestionItem
+              key={cmd.id}
+              selected={active}
+              title={`${cmd.name}: ${cmd.description}`}
+              onClick={() => handleSelect(cmd)}
+              onMouseDown={(event) => event.preventDefault()}
+              onMouseEnter={() => setSelectedIndex(i)}
+              data-command-id={cmd.id}
+              data-command-index={i}
+              aria-label={`${cmd.name}${cmd.category === "skill" ? " skill" : ""}: ${cmd.description}`}
+            >
+              <Icon
+                aria-hidden="true"
+                strokeWidth={1.75}
+                className="size-4 shrink-0 text-muted-foreground transition-colors duration-100 group-data-[selected]:text-foreground"
+              />
+              <span className="max-w-[60%] min-w-[min(11rem,40%)] shrink-0 truncate text-[13px] font-medium tracking-[-0.01em] text-foreground">
+                {cmd.name}
               </span>
-            )}
-            <span className="min-w-0 flex-1 truncate text-right text-xs text-muted-foreground">
-              {cmd.description}
-            </span>
-          </ComposerSuggestionItem>
-        ))}
+              <span className="min-w-0 flex-1 truncate text-[12.5px] text-muted-foreground">
+                {summary}
+              </span>
+              {usage && active && (
+                <span className="shrink-0 font-mono text-[11px] text-muted-foreground/70">
+                  {usage}
+                </span>
+              )}
+              {showSkillLabel && cmd.category === "skill" && (
+                <span className="shrink-0 text-[11px] text-muted-foreground/70">
+                  Skill
+                </span>
+              )}
+            </ComposerSuggestionItem>
+          )
+        })}
       </ComposerSuggestionPanel>
     </div>
   )

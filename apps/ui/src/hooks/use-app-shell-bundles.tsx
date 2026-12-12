@@ -3,7 +3,7 @@ import { displayModelName } from "@/lib/model-display-name"
 import { AppModals } from "@/components/layout/app-modals"
 import {
   getThreadStream,
-  useActiveThread,
+  useActiveThreadMeta,
   useChatStore,
 } from "@/lib/chat-store"
 import { useThreadProviderLock } from "@/lib/chat/thread-derived"
@@ -72,7 +72,7 @@ export function useAppShellBundles() {
   useAttentionNotifications()
   useApprovalAttention()
 
-  const activeThread = useActiveThread()
+  const activeThread = useActiveThreadMeta()
   const { gitUserName, gitHubUser } = useStartupInit(
     activeThread?.projectPath ?? null
   )

@@ -4,6 +4,7 @@ import { logger } from "../observability/logger"
 import { getMasterKey } from "../settings/crypto"
 import { hardenBackendProcessEnvironment } from "../security/processHardening"
 import { configureChildProcessRegistry } from "../services/child-process-registry"
+import { setChatImagesBaseDir } from "../services/chat-images"
 import { AdmissionGate } from "../lifecycle/AdmissionGate"
 import { ProviderEventBus } from "../provider/events"
 import { AgentPermissionRuntime } from "../provider/agent-permission-runtime"
@@ -42,6 +43,7 @@ export function createBootRoot(options: StartOptions): BootRoot {
     runtimeHome: options.runtimeHome,
     port: options.preferredPort,
   })
+  setChatImagesBaseDir(config.dataDir)
   // Reap process trees a crashed predecessor left running; background only.
   void configureChildProcessRegistry({ dataDir: config.dataDir })
   config.authToken = generateToken()

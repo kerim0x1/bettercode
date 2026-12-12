@@ -26,6 +26,11 @@ import { OrchestratorService } from "../services/orchestrator/service"
 import { createContextSourceReader } from "../services/orchestrator/context-sources"
 import { orchestrationModelCatalog } from "../services/orchestrator/model-catalog"
 import { OrchestratorMcpHarness } from "../services/orchestrator/mcp"
+import { ChatBridgeService } from "../services/chat-bridge/service"
+import { ChatBridgeMcpHarness } from "../services/chat-bridge/mcp"
+import { withChatBridgeServer } from "../services/chat-bridge/provider-resolver"
+import { currentThreadPermissionLevel } from "../services/chat/thread-settings"
+import { broadcastThreadActivity } from "../ws/threadActivityBroadcast"
 import { dispatchChatTurn } from "../services/chat/dispatch"
 import { interruptChatTurn } from "../services/chat/sessions"
 import { withCodeSearchServer } from "../services/code-search/provider-resolver"
@@ -200,17 +205,82 @@ export function wireProviders(
     name: "orchestrator harness",
     run: () => orchestratorHarness.close(),
   })
+  const chatBridge = new ChatBridgeService({
+    db,
+    threadActivities,
+    settings: () => settings.get(),
+    isWorkspaceAllowed: (cwd) => {
+      try {
+        return agentPermissions.getWorkspaceTrust(cwd).state === "trusted"
+      } catch {
+        return false
+      }
+    },
+    isThreadRunning: (threadId) =>
+      threadTurnCoordinator.activeOwner(threadId) !== null,
+    resolvePermissionLevel: (threadId) =>
+      currentThreadPermissionLevel(state, threadId),
+    resolveProviderKind: (instanceId) => {
+      try {
+        const direct = state.providerHub?.getInstance?.(instanceId)
+        const directProvider = direct?.provider ?? direct?.adapter.provider
+        if (directProvider) return directProvider
+        const resolved = state.providers?.resolveProviderKind?.(instanceId)
+        if (resolved) return resolved
+      } catch {
+        // Fall through to name heuristics inside ChatBridgeService.
+      }
+      return null
+    },
+    persistVisibleMessage: (input) => {
+      threads.persistUserMessageForTurn({
+        thread_id: input.threadId,
+        title: input.title,
+        project_name: input.projectName,
+        project_path: input.projectPath,
+        created_at: input.createdAt,
+        message: {
+          message_id: input.messageId,
+          turn_id: null,
+          role: "user",
+          content: input.content,
+          created_at: input.createdAt,
+          extra: {
+            ...(input.modelId ? { modelId: input.modelId } : {}),
+            ...(input.providerKind ? { providerKind: input.providerKind } : {}),
+            crossChatRelay: true,
+          },
+        },
+      })
+    },
+    dispatchTurn: (body) =>
+      dispatchChatTurn(state, body, () => null, undefined, {
+        messageHooks: false,
+      }),
+    broadcastActivity: (activity) => broadcastThreadActivity(activity),
+    reportError: (error) =>
+      logger.error({ err: error }, "Cross-chat bridge operation failed"),
+  })
+  const chatBridgeHarness = new ChatBridgeMcpHarness(chatBridge)
+  startupCleanup.push({
+    name: "chat bridge harness",
+    run: () => chatBridgeHarness.close(),
+  })
   const configuredMcpServers = (cwd: string) =>
     resolveConfiguredMcpServers(configuredMcpState, cwd)
+  const codeSearchAndConfiguredMcp = withCodeSearchServer(
+    configuredMcpServers,
+    codeSearch.resolveServer
+  )
   const directAgentTools = {
-    mcpServerResolver: withCodeSearchServer(
-      configuredMcpServers,
-      codeSearch.resolveServer
+    mcpServerResolver: withChatBridgeServer(
+      codeSearchAndConfiguredMcp,
+      chatBridgeHarness.resolveServer
     ),
     shellSessions: root.shellSessions,
   }
   const acpMcpServerResolver = async (cwd: string) =>
-    portableMcpServersToAcp(await directAgentTools.mcpServerResolver(cwd))
+    portableMcpServersToAcp(await codeSearchAndConfiguredMcp(cwd))
   let remoteAccessWasEnabled = currentSettings.remote_access_enabled === true
   // Hosting off at boot (switched off while the app was closed, or a crash
   // before the live revocation ran): nothing paired or issued earlier may
@@ -299,6 +369,7 @@ export function wireProviders(
     resolveAcpMcpServers: acpMcpServerResolver,
     resolveCodeSearchServer: codeSearch.resolveServer,
     resolveOrchestratorServer: orchestratorHarness.resolveServer,
+    resolveChatBridgeServer: chatBridgeHarness.resolveServer,
     resolveImageGenerationModel: () => settings.get().image_generation_model,
     imageGeneration: root.imageGenerations,
     getStoredProviderThreadId: ({
@@ -466,6 +537,7 @@ export function wireProviders(
     currentSettings
   const onSettingsChange = (next: Settings) => {
     codeSearch.settingsChanged()
+    chatBridgeHarness.settingsChanged()
     orchestrator.settingsChanged()
     configureBackendLogging(next)
     // The forwarded-header trust follows the serve setting without a
@@ -618,6 +690,7 @@ export function wireProviders(
   const state: AppState = {
     apiKeyPool,
     orchestrator,
+    chatBridge,
     config,
     db,
     eventStore,

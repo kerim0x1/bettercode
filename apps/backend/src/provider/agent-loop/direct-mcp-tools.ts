@@ -1,11 +1,5 @@
 import { isRecord } from "@betterc0de/schema"
 import { createHash } from "node:crypto"
-import { Client } from "@modelcontextprotocol/sdk/client/index.js"
-import {
-  StdioClientTransport,
-  getDefaultEnvironment,
-} from "@modelcontextprotocol/sdk/client/stdio.js"
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import type {
   PortableMcpServer,
   PortableMcpServerResolver,
@@ -100,6 +94,7 @@ export class DirectMcpToolSession {
 
   static async open(input: {
     readonly cwd: string
+    readonly threadId?: string
     readonly signal: AbortSignal
     readonly resolver?: PortableMcpServerResolver
     readonly clientFactory?: DirectMcpClientFactory
@@ -110,7 +105,7 @@ export class DirectMcpToolSession {
 
     let servers: ReadonlyArray<PortableMcpServer>
     try {
-      servers = await input.resolver(input.cwd)
+      servers = await input.resolver(input.cwd, input.threadId)
     } catch {
       // MCP configuration is optional. Discovery fails closed so a corrupt
       // entry cannot prevent the provider from answering without MCP tools.
@@ -323,11 +318,15 @@ export async function connectDirectMcpClient(
   cwd: string,
   signal: AbortSignal
 ): Promise<DirectMcpClient> {
-  const client = new Client({
-    name: "betterc0de-direct-agent",
-    version: "1.0.0",
-  })
+  let client:
+    | import("@modelcontextprotocol/sdk/client/index.js").Client
+    | null = null
   try {
+    const { Client } = await import("@modelcontextprotocol/sdk/client/index.js")
+    client = new Client({
+      name: "betterc0de-direct-agent",
+      version: "1.0.0",
+    })
     if (server.transport === "stdio") {
       const env = validatedEnvironment(server.env)
       if (
@@ -337,6 +336,8 @@ export async function connectDirectMcpClient(
       ) {
         throw new Error("Unsupported MCP stdio configuration.")
       }
+      const { StdioClientTransport, getDefaultEnvironment } =
+        await import("@modelcontextprotocol/sdk/client/stdio.js")
       const transport = new StdioClientTransport({
         command: server.command,
         args: [...server.args],
@@ -360,6 +361,8 @@ export async function connectDirectMcpClient(
       if (!url || !headers) {
         throw new Error("Unsupported MCP HTTP configuration.")
       }
+      const { StreamableHTTPClientTransport } =
+        await import("@modelcontextprotocol/sdk/client/streamableHttp.js")
       const transport = new StreamableHTTPClientTransport(url, {
         // Do not let a configured HTTPS endpoint redirect credentials to a
         // different or plaintext origin. Redirects must be configured as the
@@ -379,13 +382,15 @@ export async function connectDirectMcpClient(
       })
     }
 
+    const connectedClient = client
     return {
-      listTools: (options) => client.listTools(undefined, options),
-      callTool: (input, options) => client.callTool(input, undefined, options),
-      close: () => client.close(),
+      listTools: (options) => connectedClient.listTools(undefined, options),
+      callTool: (input, options) =>
+        connectedClient.callTool(input, undefined, options),
+      close: () => connectedClient.close(),
     }
   } catch {
-    await client.close().catch(() => undefined)
+    await client?.close().catch(() => undefined)
     throw new Error("MCP connection failed.")
   }
 }

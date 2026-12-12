@@ -4,10 +4,7 @@
  * at the start of a turn.
  */
 
-import {
-  useChatStore,
-  emptyStreamState,
-} from "@/lib/chat-store"
+import { useChatStore, emptyStreamState } from "@/lib/chat-store"
 import { useSettingsStore } from "@/lib/settings-store"
 import { backendOwnedFinalizeOptions } from "./payload"
 
@@ -26,7 +23,9 @@ export function readTextDelta(payload: Record<string, unknown>): string {
       : ""
 }
 
-export function traceProviderEventsEnabled(): boolean {
+let cachedTraceProviderEvents: boolean | null = null
+
+function readTraceProviderEventsFlag(): boolean {
   try {
     return (
       typeof localStorage !== "undefined" &&
@@ -35,6 +34,24 @@ export function traceProviderEventsEnabled(): boolean {
   } catch {
     return false
   }
+}
+
+if (
+  typeof window !== "undefined" &&
+  typeof window.addEventListener === "function"
+) {
+  window.addEventListener("storage", (event) => {
+    if (event.key === "betterc0de:trace-provider-events") {
+      cachedTraceProviderEvents = event.newValue === "1"
+    }
+  })
+}
+
+export function traceProviderEventsEnabled(): boolean {
+  if (cachedTraceProviderEvents === null) {
+    cachedTraceProviderEvents = readTraceProviderEventsFlag()
+  }
+  return cachedTraceProviderEvents
 }
 
 function markPlanCapturePending(threadId: string) {
@@ -96,7 +113,7 @@ let pendingDeltaFrame: number | null = null
 let pendingDeltaTimer: ReturnType<typeof setTimeout> | null = null
 /** Backstop cadence when frames are not being delivered (hidden window). */
 
-const HIDDEN_WINDOW_FLUSH_MS = 100
+const HIDDEN_WINDOW_FLUSH_MS = 40
 
 /**
  * Event types whose handling is a pure append into the coalescer. Every other
@@ -177,7 +194,7 @@ export function queueDelta(
 ): void {
   const store = useChatStore.getState()
   // An empty delta is a signal ("streaming started"), not content — applying it
-  // immediately keeps `isStreaming` responsive.
+  // immediately keeps `isStreaming` responsive without waiting for a frame.
   if (!delta || !canCoalesceDeltas()) {
     flushPendingDeltas(threadId)
     applyDelta(store, threadId, kind, delta)
@@ -305,13 +322,8 @@ export function finalizeAssistantTextAtInteractionBoundary(threadId: string) {
     return
   }
   clearContentPlanCapture(threadId)
-  useChatStore
-    .getState()
-    .finalizeStream(
-      threadId,
-      {
-        ...backendOwnedFinalizeOptions(threadId, stream.activeTurnId, true),
-        keepTurnActive: true,
-      }
-    )
+  useChatStore.getState().finalizeStream(threadId, {
+    ...backendOwnedFinalizeOptions(threadId, stream.activeTurnId, true),
+    keepTurnActive: true,
+  })
 }

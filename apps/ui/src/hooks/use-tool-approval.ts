@@ -11,6 +11,7 @@ const HTTP_APPROVAL_KINDS = new Set([
   "codex_cli",
   "grok_cli",
   "grok-cli",
+  "antigravity",
   "anthropic",
   "anthropic_cli",
   "betterc0de",

@@ -1,15 +1,18 @@
 import { memo, useMemo } from "react"
-import { CheckIcon } from "lucide-react"
+import { BrainIcon, CheckIcon, ClockIcon } from "lucide-react"
 import {
   Message,
   MessageContent,
   MessageResponse,
 } from "@/components/ai-elements/message"
 import {
+  LiveThinkingTimer,
   Reasoning,
   ReasoningContent,
   ReasoningTrigger,
 } from "@/components/ai-elements/reasoning"
+import { LiveElapsedTime } from "@/components/chat/live-elapsed-time"
+import { formatDuration } from "@/lib/format-duration"
 import { ChatFileChanges } from "@/components/chat/chat-file-changes"
 import {
   Queue,
@@ -27,6 +30,11 @@ import type { ReasoningSegment } from "@/lib/chat/types"
 import { PlanImplementationCard } from "@/components/chat/plan-implementation-card"
 import type { SetPlanModalContent } from "@/lib/plan-modal"
 import { ToolCallGroup } from "@/components/chat/tool-call-group"
+import { ChatImageGallery } from "@/components/chat/chat-image-gallery"
+import {
+  extractImagesFromTools,
+  extractMarkdownImageKeys,
+} from "@/lib/chat-images"
 import { buildReasoningSummary } from "@/lib/reasoning-summary"
 import { combineStreamingReasoning } from "@/lib/streaming-reasoning"
 
@@ -82,6 +90,8 @@ function StreamingMessageInner({
   streamingTasks,
   reasoningText,
   reasoningSegments = [],
+  reasoningStartedAt = null,
+  turnStartedAt = null,
   isReasoning,
   isPlanStreaming,
   shimmerPhase,
@@ -103,6 +113,8 @@ function StreamingMessageInner({
   streamingTasks: StreamingTask[]
   reasoningText: string
   reasoningSegments?: ReadonlyArray<ReasoningSegment>
+  reasoningStartedAt?: number | null
+  turnStartedAt?: number | null
   isReasoning: boolean
   isPlanStreaming: boolean
   chatMode: string
@@ -122,6 +134,26 @@ function StreamingMessageInner({
     () => combineStreamingReasoning(reasoningSegments, reasoningText),
     [reasoningSegments, reasoningText]
   )
+  const streamingImages = useMemo(() => {
+    const candidates = extractImagesFromTools(streamingTools, workspaceRoot, {
+      streaming: true,
+      onlyCreatedOrEdited: true,
+    })
+    if (candidates.length === 0) return candidates
+    const mdKeys = extractMarkdownImageKeys(streamingText, workspaceRoot)
+    return mdKeys.size > 0
+      ? candidates.filter((img) => !mdKeys.has(img.id))
+      : candidates
+  }, [streamingTools, streamingText, workspaceRoot])
+  const hasVisibleBody = Boolean(
+    reasoning.text ||
+    isReasoning ||
+    streamingTools.length > 0 ||
+    streamingImages.length > 0 ||
+    streamingText ||
+    isPlanStreaming ||
+    streamingPlanText
+  )
   return (
     <Message from="assistant">
       <MessageContent
@@ -136,14 +168,31 @@ function StreamingMessageInner({
             data-slot="turn-reasoning"
             isStreaming={isReasoning}
             duration={reasoning.durationSeconds}
+            startedAt={reasoningStartedAt}
             defaultOpen={false}
           >
             <ReasoningTrigger
               getThinkingMessage={
                 showReasoningSummaries && reasoning.text
-                  ? () => (
-                      <span>
-                        {buildReasoningSummary(reasoning.text) ?? "Thought"}
+                  ? (live, duration, started) => (
+                      <span className="inline-flex min-w-0 items-center gap-1.5">
+                        <span className="truncate">
+                          {buildReasoningSummary(reasoning.text) ?? "Thought"}
+                        </span>
+                        {live ? (
+                          <span className="shrink-0 text-muted-foreground/60">
+                            {" · "}
+                            <LiveThinkingTimer
+                              completedSeconds={duration}
+                              startedAt={started}
+                            />
+                          </span>
+                        ) : typeof duration === "number" && duration > 0 ? (
+                          <span className="shrink-0 text-muted-foreground/60 tabular-nums">
+                            {" · "}
+                            {formatDuration(duration * 1000)}
+                          </span>
+                        ) : null}
                       </span>
                     )
                   : undefined
@@ -162,6 +211,15 @@ function StreamingMessageInner({
             editToolPartsExpanded={editToolPartsExpanded}
             showGenericOutput={showGenericToolOutput}
             workspaceRoot={workspaceRoot}
+          />
+        )}
+
+        {streamingImages.length > 0 && (
+          <ChatImageGallery
+            images={streamingImages}
+            workspaceRoot={workspaceRoot}
+            compact={compact}
+            className="my-2"
           />
         )}
 
@@ -227,8 +285,32 @@ function StreamingMessageInner({
           <AgentActivity
             state="breathing"
             label={shimmerPhase >= 2 ? "Still working..." : "Thinking..."}
+            startedAt={turnStartedAt}
           />
         ) : null}
+
+        {hasVisibleBody && typeof turnStartedAt === "number" && (
+          <div
+            data-slot="live-working-timer"
+            className="not-prose mt-1 flex flex-wrap items-center gap-2 text-[10.5px] text-muted-foreground/75"
+          >
+            <span className="inline-flex items-center gap-1">
+              <ClockIcon className="size-3 shrink-0" aria-hidden="true" />
+              <LiveElapsedTime
+                startedAt={turnStartedAt}
+                prefix="Working"
+                className="font-medium text-muted-foreground"
+              />
+            </span>
+            {!isReasoning && reasoning.durationSeconds > 0 && (
+              <span className="inline-flex items-center gap-1 text-muted-foreground/65 tabular-nums">
+                <span aria-hidden="true">·</span>
+                <BrainIcon className="size-3 shrink-0" aria-hidden="true" />
+                Thought {formatDuration(reasoning.durationSeconds * 1000)}
+              </span>
+            )}
+          </div>
+        )}
       </MessageContent>
     </Message>
   )

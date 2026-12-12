@@ -25,11 +25,23 @@ export function PullRequestWakeBridge() {
     if (isRemoteRuntime()) return
     let stopped = false
     let running = false
+    let pausedHidden = false
     let timer: ReturnType<typeof setTimeout> | null = null
+
+    const isHidden = () =>
+      typeof document !== "undefined" && document.visibilityState === "hidden"
 
     const schedule = () => {
       if (stopped) return
-      if (timer) clearTimeout(timer)
+      if (timer) {
+        clearTimeout(timer)
+        timer = null
+      }
+      if (isHidden()) {
+        pausedHidden = true
+        return
+      }
+      pausedHidden = false
       const active = Object.values(
         usePullRequestWakeStore.getState().watches
       ).some((watch) => watch.enabled)
@@ -88,12 +100,30 @@ export function PullRequestWakeBridge() {
     }
 
     const onFocus = () => void deliver()
+    const onVisibility = () => {
+      if (isHidden()) {
+        if (timer) {
+          clearTimeout(timer)
+          timer = null
+        }
+        pausedHidden = true
+      } else if (pausedHidden) {
+        pausedHidden = false
+        void deliver()
+      }
+    }
     window.addEventListener("focus", onFocus)
-    void deliver()
+    document.addEventListener("visibilitychange", onVisibility)
+    if (isHidden()) {
+      pausedHidden = true
+    } else {
+      void deliver()
+    }
     return () => {
       stopped = true
       if (timer) clearTimeout(timer)
       window.removeEventListener("focus", onFocus)
+      document.removeEventListener("visibilitychange", onVisibility)
     }
   }, [])
   return null

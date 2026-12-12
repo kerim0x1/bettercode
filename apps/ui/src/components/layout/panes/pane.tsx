@@ -1,14 +1,19 @@
-import { useEffect } from "react"
+import { lazy, Suspense, useEffect } from "react"
 import { cn } from "@/lib/utils"
 import {
   ChatColumn,
   type ChatColumnSharedProps,
 } from "@/components/layout/chat-column"
 import { PaneTabBar } from "@/components/layout/panes/pane-tab-bar"
-import { WorkspacePanelBody } from "@/components/layout/panes/workspace-panel-body"
-import { useChatStore, useThreadById } from "@/lib/chat-store"
+import { useChatStore, useThreadMetaById } from "@/lib/chat-store"
 import { deriveThreadTitle } from "@/lib/thread-title"
 import type { Pane as PaneType, PaneTabKind } from "@/hooks/use-panes"
+
+const WorkspacePanelBody = lazy(() =>
+  import("@/components/layout/panes/workspace-panel-body").then((module) => ({
+    default: module.WorkspacePanelBody,
+  }))
+)
 
 /** Props every pane's chat column shares, plus the editor opener. */
 export type PaneChatBag = ChatColumnSharedProps & {
@@ -41,12 +46,17 @@ export function Pane({
   onCloseTab: (tabId: string) => void
   onAddTab: (kind: PaneTabKind) => void
 }) {
-  const thread = useThreadById(pane.primaryThreadId)
-  const title = deriveThreadTitle(thread, "New Chat")
+  const threadMeta = useThreadMetaById(pane.primaryThreadId)
+  const title = useChatStore((s) =>
+    deriveThreadTitle(
+      pane.primaryThreadId
+        ? s.threads.find((t) => t.id === pane.primaryThreadId)
+        : null,
+      "New Chat"
+    )
+  )
   const projectPath =
-    (thread as { worktreePath?: string | null } | undefined)?.worktreePath ||
-    thread?.projectPath ||
-    null
+    threadMeta?.worktreePath || threadMeta?.projectPath || null
 
   // Pin the pane's thread so the LRU can't evict a visible thread mid-render.
   useEffect(() => {
@@ -89,17 +99,19 @@ export function Pane({
             showHeader={false}
           />
         ) : (
-          <WorkspacePanelBody
-            kind={activeTab.kind}
-            projectPath={projectPath}
-            threadId={pane.primaryThreadId}
-            setPlanModalContent={chatBag.setPlanModalContent}
-            setEditingFile={chatBag.setEditingFile}
-            onCloseToChat={() => {
-              const chatTab = pane.tabs.find((t) => t.kind === "chat")
-              if (chatTab) onSelectTab(chatTab.id)
-            }}
-          />
+          <Suspense fallback={null}>
+            <WorkspacePanelBody
+              kind={activeTab.kind}
+              projectPath={projectPath}
+              threadId={pane.primaryThreadId}
+              setPlanModalContent={chatBag.setPlanModalContent}
+              setEditingFile={chatBag.setEditingFile}
+              onCloseToChat={() => {
+                const chatTab = pane.tabs.find((t) => t.kind === "chat")
+                if (chatTab) onSelectTab(chatTab.id)
+              }}
+            />
+          </Suspense>
         )}
       </div>
     </div>

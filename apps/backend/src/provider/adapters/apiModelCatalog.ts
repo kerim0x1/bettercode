@@ -98,7 +98,11 @@ export class ApiModelCatalog {
           typeof model.slug === "string" &&
           typeof model.name === "string"
       )
-      const entry = { models, fetchedAt: 0 }
+      const fetchedAt =
+        typeof value.fetchedAt === "number" && Number.isFinite(value.fetchedAt)
+          ? value.fetchedAt
+          : 0
+      const entry = { models, fetchedAt }
       this.entries.set(id, entry)
       return entry
     } catch {
@@ -112,7 +116,10 @@ export class ApiModelCatalog {
       fs.mkdirSync(this.directory, { recursive: true })
       const target = path.join(this.directory, `${id}.json`)
       const temporary = `${target}.${process.pid}.tmp`
-      fs.writeFileSync(temporary, JSON.stringify({ models: entry.models }))
+      fs.writeFileSync(
+        temporary,
+        JSON.stringify({ models: entry.models, fetchedAt: entry.fetchedAt })
+      )
       fs.renameSync(temporary, target)
     } catch {
       // A disk error must not hide a successful in-memory catalog.

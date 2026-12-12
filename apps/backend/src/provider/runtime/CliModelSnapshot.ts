@@ -6,7 +6,7 @@ import type { ProviderModel } from "./contracts"
 /** A credential fingerprint is used only as a cache namespace. Credential
  * bytes and account labels are never written beside model metadata. */
 export function cliAccountIdentity(
-  driver: "claude" | "codex" | "grok-cli",
+  driver: "claude" | "codex" | "grok-cli" | "antigravity",
   home: string,
   email?: string | null
 ): string | null {
@@ -15,7 +15,12 @@ export function cliAccountIdentity(
       ? [".credentials.json", "credentials.json", "auth.json"]
       : driver === "codex"
         ? ["auth.json", "credentials.json"]
-        : ["credentials.json", "auth.json", "config.toml"]
+        : driver === "antigravity"
+          ? ["credentials.json", "auth.json", "installation_id"]
+          : ["credentials.json", "auth.json", "config.toml"]
+  if (driver === "antigravity" && email?.trim()) {
+    return email.trim().toLowerCase()
+  }
   for (const name of files) {
     try {
       const contents = fs.readFileSync(path.join(home, name))

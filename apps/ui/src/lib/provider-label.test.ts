@@ -15,6 +15,12 @@ describe("formatProviderActivityLabel", () => {
     expect(formatProviderActivityLabel({ providerKind: "cursor" })).toBe(
       "Cursor"
     )
+    expect(formatProviderActivityLabel({ providerKind: "antigravity" })).toBe(
+      "Antigravity"
+    )
+    expect(formatProviderActivityLabel({ providerKind: "agy" })).toBe(
+      "Antigravity"
+    )
     expect(formatProviderActivityLabel({ providerKind: "betterc0de" })).toBe(
       "BetterC0de"
     )

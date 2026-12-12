@@ -9,6 +9,12 @@ import {
   referencedAssets,
   resizeObject,
   type CanvasObject,
+  fitFrame,
+  fontFlags,
+  frameContents,
+  paintOrder,
+  restack,
+  textFont,
 } from "@/lib/canvas-objects"
 
 const at = { x: 10.4, y: -20.6 }
@@ -179,5 +185,75 @@ describe("referencedAssets", () => {
       ])
     )
     expect([...referencedAssets(objects)]).toEqual(["keep"])
+  })
+})
+
+describe("frames", () => {
+  const frame = createCanvasObject("frame", { x: 0, y: 0 }) as Extract<
+    CanvasObject,
+    { kind: "frame" }
+  >
+  const inside = createCanvasObject("text", { x: 40, y: 40 })
+  const outside = createCanvasObject("text", { x: 600, y: 400 })
+
+  it("start with the quiet fill, and older boards get it too", () => {
+    expect(frame.fill).toBe("subtle")
+    const [restored] = readCanvasObjects(
+      JSON.stringify([{ id: "f", kind: "frame", title: "Old" }])
+    )
+    expect(restored).toMatchObject({ kind: "frame", fill: "subtle" })
+  })
+
+  it("hold what lies wholly inside them", () => {
+    expect(frameContents(frame, [frame, inside, outside])).toEqual([inside])
+  })
+
+  it("paint under everything else", () => {
+    expect(paintOrder([inside, frame]).map((item) => item.kind)).toEqual([
+      "frame",
+      "text",
+    ])
+  })
+
+  it("fit around their contents with even padding", () => {
+    expect(fitFrame(frame, [inside])).toMatchObject({
+      x: 8,
+      y: 8,
+      width: OBJECT_SIZES.text.width + 64,
+      height: OBJECT_SIZES.text.height + 64,
+    })
+    expect(fitFrame(frame, [])).toBeNull()
+  })
+})
+
+describe("restack", () => {
+  it("moves one object to the front or the back", () => {
+    const [a, b, c] = ["text", "shape", "task"].map((kind) =>
+      createCanvasObject(kind as CanvasObject["kind"], { x: 0, y: 0 })
+    )
+    expect(restack([a, b, c], a.id, "front")).toEqual([b, c, a])
+    expect(restack([a, b, c], c.id, "back")).toEqual([c, a, b])
+  })
+})
+
+describe("text style", () => {
+  it("reads older boards without the newer flags and keeps a lock", () => {
+    const [restored] = readCanvasObjects(
+      JSON.stringify([
+        { id: "t", kind: "text", text: "x", mono: true, locked: true },
+      ])
+    )
+    expect(restored).toMatchObject({
+      mono: true,
+      serif: false,
+      underline: false,
+      strike: false,
+      locked: true,
+    })
+  })
+
+  it("turns the font choice into flags and back", () => {
+    for (const font of ["sans", "serif", "mono"] as const)
+      expect(textFont(fontFlags(font))).toBe(font)
   })
 })

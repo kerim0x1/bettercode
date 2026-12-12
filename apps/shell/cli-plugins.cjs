@@ -7,10 +7,15 @@
  * which load them natively in their own sessions. BetterC0de only
  * inventories them (and, in later phases, toggles them via the CLIs).
  *
- * Claude inventory is pure file reads (registry + cache dirs); Codex
- * inventory shells out to `codex plugin list --json` because install paths
- * live in runtime-managed caches that must never be guessed, with a
- * degraded `config.toml` fallback when the binary is unavailable.
+ * Claude inventory is pure file reads (registry + cache dirs). Codex
+ * inventory is file reads too: the `[plugins."…"]` sections of `config.toml`
+ * say what is installed and enabled, and the newest version directory under
+ * `plugins/cache/<marketplace>/<name>/` supplies the manifest and components
+ * for display only (mutations still go through the CLI). `codex plugin list`
+ * syncs remote marketplaces first and can hang for minutes, so it is only
+ * asked when there is no `config.toml` to read. Available Codex plugins come
+ * from the local marketplaces' `.agents/plugins/marketplace.json` the same
+ * way, with the CLI as the fallback.
  */
 
 const fs = require("fs")
@@ -147,18 +152,21 @@ function readMcpServerComponents(mcpJsonPath) {
   return servers
 }
 
+const MAX_MARKDOWN_COMPONENT_DEPTH = 8
+
 function readMarkdownComponents(dir, { recurse = false } = {}) {
   const entries = []
-  const walk = (current, prefix) => {
+  const walk = (current, prefix, depth) => {
+    if (depth > MAX_MARKDOWN_COMPONENT_DEPTH) return
     for (const file of listFiles(current, ".md")) {
       entries.push({ name: prefix + file.replace(/\.md$/i, "") })
     }
     if (!recurse) return
     for (const sub of listDirs(current)) {
-      walk(path.join(current, sub), `${prefix}${sub}/`)
+      walk(path.join(current, sub), `${prefix}${sub}/`, depth + 1)
     }
   }
-  walk(dir, "")
+  walk(dir, "", 0)
   return entries
 }
 
@@ -434,40 +442,95 @@ async function collectClaudeInventory() {
   return { cliDetected: true, plugins }
 }
 
+/** Plugin names and marketplace names as they may appear in a cache path. */
+const SAFE_PATH_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+
+/**
+ * The newest cached install of a Codex plugin,
+ * `<codexHome>/plugins/cache/<marketplace>/<name>/<version>`. Read for
+ * display only; nothing is ever written or removed through this path.
+ */
+function findCodexCachedInstall(codexHome, plugin) {
+  if (
+    !SAFE_PATH_SEGMENT.test(plugin.name) ||
+    !SAFE_PATH_SEGMENT.test(plugin.marketplace)
+  ) {
+    return null
+  }
+  const dir = path.join(
+    codexHome,
+    "plugins",
+    "cache",
+    plugin.marketplace,
+    plugin.name
+  )
+  let newest = null
+  for (const version of listDirs(dir)) {
+    let mtimeMs = 0
+    try {
+      mtimeMs = fs.statSync(path.join(dir, version)).mtimeMs
+    } catch {
+      continue
+    }
+    if (!newest || mtimeMs > newest.mtimeMs) newest = { version, mtimeMs }
+  }
+  return newest
+    ? { installPath: path.join(dir, newest.version), version: newest.version }
+    : null
+}
+
+function readCodexConfigToml(codexHome) {
+  try {
+    return readBoundedRegularFile(
+      path.join(codexHome, "config.toml"),
+      MAX_CLI_CONFIG_BYTES
+    ).toString("utf8")
+  } catch {
+    return null
+  }
+}
+
+/** Installed Codex plugins from `config.toml` plus the plugin cache, or null without a config. */
+function readCodexInstalledPlugins(codexHome) {
+  const toml = readCodexConfigToml(codexHome)
+  if (toml === null) return null
+  return parseCodexConfigTomlPlugins(toml).map((plugin) => {
+    const cached = findCodexCachedInstall(codexHome, plugin)
+    return withComponents(
+      cached ? { ...plugin, ...cached } : plugin,
+      readCodexPluginComponents
+    )
+  })
+}
+
 async function collectCodexInventory(runCli) {
   const binaryPath = resolveCliBinary("codex")
-  const configTomlFallback = (error) => {
-    let plugins = []
-    try {
-      plugins = parseCodexConfigTomlPlugins(
-        readBoundedRegularFile(path.join(resolveCodexHome(), "config.toml"), MAX_CLI_CONFIG_BYTES).toString("utf8")
-      )
-    } catch {
-      // no config.toml either — empty inventory
-    }
-    return {
-      cliDetected: Boolean(binaryPath),
-      ...(error ? { error } : {}),
-      plugins,
-    }
+  const missingBinary = binaryPath
+    ? {}
+    : { error: "Codex CLI (`codex`) is not installed or not on PATH." }
+  const local = readCodexInstalledPlugins(resolveCodexHome())
+  if (local) {
+    return { cliDetected: Boolean(binaryPath), ...missingBinary, plugins: local }
   }
-  if (!binaryPath) {
-    return configTomlFallback(
-      "Codex CLI (`codex`) is not installed or not on PATH."
-    )
-  }
+  if (!binaryPath) return { cliDetected: false, ...missingBinary, plugins: [] }
   try {
     const result = await runCli(binaryPath, ["plugin", "list", "--json"], {
       timeoutMs: 15_000,
     })
     if (result.timedOut) {
-      return configTomlFallback("`codex plugin list` timed out.")
+      return {
+        cliDetected: true,
+        error: "`codex plugin list` timed out.",
+        plugins: [],
+      }
     }
     if (result.code !== 0) {
       const tail = (result.stderr || "").trim().split("\n").slice(-3).join("\n")
-      return configTomlFallback(
-        `\`codex plugin list\` exited with code ${result.code}${tail ? `: ${tail}` : "."}`
-      )
+      return {
+        cliDetected: true,
+        error: `\`codex plugin list\` exited with code ${result.code}${tail ? `: ${tail}` : "."}`,
+        plugins: [],
+      }
     }
     const { installed } = parseCodexPluginListJson(result.stdout)
     const plugins = installed.map((plugin) =>
@@ -475,8 +538,107 @@ async function collectCodexInventory(runCli) {
     )
     return { cliDetected: true, plugins }
   } catch (err) {
-    return configTomlFallback(err?.message || String(err))
+    return { cliDetected: true, error: err?.message || String(err), plugins: [] }
   }
+}
+
+/**
+ * `[marketplaces.<name>]` sections of `config.toml` with a `source` path.
+ * Remote marketplaces have no local path and are skipped by the caller.
+ */
+function parseCodexConfigTomlMarketplaces(tomlText) {
+  if (typeof tomlText !== "string" || !tomlText) return []
+  const marketplaces = []
+  let current = null
+  for (const line of tomlText.split("\n")) {
+    const trimmed = line.trim()
+    if (!trimmed || trimmed.startsWith("#")) continue
+    const section = trimmed.match(/^\[marketplaces\.(?:"([^"]+)"|([A-Za-z0-9._-]+))]$/)
+    if (section) {
+      current = { name: section[1] || section[2], source: "" }
+      marketplaces.push(current)
+      continue
+    }
+    if (trimmed.startsWith("[")) {
+      current = null
+      continue
+    }
+    if (!current) continue
+    const source = trimmed.match(/^source\s*=\s*(?:'([^']*)'|"([^"]*)")\s*(#.*)?$/)
+    if (source) current.source = source[1] ?? source[2] ?? ""
+  }
+  return marketplaces.filter((entry) => entry.source)
+}
+
+/**
+ * Every plugin listed by a local Codex marketplace: the ones `config.toml`
+ * names, the curated clone in `.tmp/plugins` and the bundled ones in
+ * `.tmp/bundled-marketplaces`. Each entry's own `.codex-plugin/plugin.json`
+ * fills in the description, display name and components.
+ */
+function readCodexLocalMarketplacePlugins(codexHome) {
+  const roots = new Set()
+  for (const entry of parseCodexConfigTomlMarketplaces(
+    readCodexConfigToml(codexHome) ?? ""
+  )) {
+    roots.add(path.resolve(normalizeWindowsInstallPath(entry.source)))
+  }
+  roots.add(path.join(codexHome, ".tmp", "plugins"))
+  const bundledDir = path.join(codexHome, ".tmp", "bundled-marketplaces")
+  for (const name of listDirs(bundledDir)) roots.add(path.join(bundledDir, name))
+
+  const plugins = []
+  const seen = new Set()
+  for (const root of roots) {
+    const manifest = readJson(
+      path.join(root, ".agents", "plugins", "marketplace.json")
+    )
+    if (!manifest || typeof manifest !== "object") continue
+    if (typeof manifest.name !== "string" || !manifest.name) continue
+    const entries = Array.isArray(manifest.plugins) ? manifest.plugins : []
+    for (const entry of entries) {
+      if (!entry || typeof entry !== "object" || typeof entry.name !== "string") {
+        continue
+      }
+      if (entry.policy?.installation === "NOT_AVAILABLE") continue
+      const id = `${entry.name}@${manifest.name}`
+      if (seen.has(id)) continue
+      seen.add(id)
+      let plugin = {
+        source: "codex",
+        id,
+        name: entry.name,
+        marketplace: manifest.name,
+        version: "unknown",
+        scope: "user",
+        enabled: false,
+        installPath: "",
+        ...(typeof entry.category === "string"
+          ? { interface: { category: entry.category } }
+          : {}),
+        components: emptyComponents(),
+      }
+      const localPath =
+        entry.source && typeof entry.source === "object"
+          ? resolveInsideInstall(root, entry.source.path)
+          : null
+      if (localPath && fs.existsSync(localPath)) {
+        try {
+          const detail = readCodexPluginComponents(localPath)
+          const iface = { ...(plugin.interface ?? {}), ...(detail.interface ?? {}) }
+          plugin = {
+            ...plugin,
+            ...detail,
+            ...(Object.keys(iface).length > 0 ? { interface: iface } : {}),
+          }
+        } catch {
+          // keep the marketplace entry without details
+        }
+      }
+      plugins.push(plugin)
+    }
+  }
+  return plugins
 }
 
 let inventoryCache = null
@@ -488,20 +650,31 @@ let inventoryGeneration = 0
  * @returns {Promise<{claude: object, codex: object, scannedAt: number}>}
  */
 async function getCliPluginInventory(options = {}) {
-  const { force = false, runCli = defaultRunCli } = options
+  const { force = false, runCli = defaultRunCli, refreshScope = "all" } = options
   if (
     !force &&
     inventoryCache &&
+    inventoryCache.claude &&
+    inventoryCache.codex &&
     Date.now() - inventoryCache.scannedAt < INVENTORY_CACHE_TTL_MS
   ) {
     return inventoryCache
   }
   if (!force && inventoryInFlight) return inventoryInFlight
+  const priorCache = inventoryCache
   const generation = ++inventoryGeneration
   const pending = (async () => {
+    const reuseCodex =
+      refreshScope === "claude" &&
+      priorCache?.codex &&
+      Date.now() - priorCache.scannedAt < INVENTORY_CACHE_TTL_MS
+    const reuseClaude =
+      refreshScope === "codex" &&
+      priorCache?.claude &&
+      Date.now() - priorCache.scannedAt < INVENTORY_CACHE_TTL_MS
     const [claude, codex] = await Promise.all([
-      collectClaudeInventory(),
-      collectCodexInventory(runCli),
+      reuseClaude ? Promise.resolve(priorCache.claude) : collectClaudeInventory(),
+      reuseCodex ? Promise.resolve(priorCache.codex) : collectCodexInventory(runCli),
     ])
     const inventory = { claude, codex, scannedAt: Date.now() }
     if (generation === inventoryGeneration) inventoryCache = inventory
@@ -515,10 +688,16 @@ async function getCliPluginInventory(options = {}) {
   }
 }
 
-function invalidateCliPluginInventory() {
+function invalidateCliPluginInventory(scope = "all") {
   inventoryGeneration += 1
-  inventoryCache = null
   inventoryInFlight = null
+  if (scope === "claude" && inventoryCache?.codex) {
+    inventoryCache = { ...inventoryCache, claude: null }
+  } else if (scope === "codex" && inventoryCache?.claude) {
+    inventoryCache = { ...inventoryCache, codex: null }
+  } else {
+    inventoryCache = null
+  }
 }
 
 // ── Mutations (Phase 3) ────────────────────────────────────────────────────
@@ -591,7 +770,7 @@ async function setClaudePluginEnabled(id, enabled, options = {}) {
     ["plugin", enabled ? "enable" : "disable", pluginId],
     { runCli, timeoutMs: 30_000 }
   )
-  invalidateCliPluginInventory()
+  invalidateCliPluginInventory("claude")
 }
 
 async function claudePluginInstall(id, options = {}) {
@@ -602,7 +781,7 @@ async function claudePluginInstall(id, options = {}) {
     runCli,
     timeoutMs: 180_000,
   })
-  invalidateCliPluginInventory()
+  invalidateCliPluginInventory("claude")
 }
 
 async function claudePluginUninstall(id, options = {}) {
@@ -613,7 +792,7 @@ async function claudePluginUninstall(id, options = {}) {
     runCli,
     timeoutMs: 60_000,
   })
-  invalidateCliPluginInventory()
+  invalidateCliPluginInventory("claude")
 }
 
 async function codexPluginAdd(name, options = {}) {
@@ -624,7 +803,7 @@ async function codexPluginAdd(name, options = {}) {
     runCli,
     timeoutMs: 180_000,
   })
-  invalidateCliPluginInventory()
+  invalidateCliPluginInventory("codex")
 }
 
 async function codexPluginRemove(name, options = {}) {
@@ -635,7 +814,7 @@ async function codexPluginRemove(name, options = {}) {
     runCli,
     timeoutMs: 60_000,
   })
-  invalidateCliPluginInventory()
+  invalidateCliPluginInventory("codex")
 }
 
 /**
@@ -704,7 +883,7 @@ async function setCodexPluginEnabled(pluginId, enabled) {
   fs.mkdirSync(path.dirname(configPath), { recursive: true })
   if (existing) writePrivateAtomicText(`${configPath}.bak`, tomlText)
   writePrivateAtomicText(configPath, patched)
-  invalidateCliPluginInventory()
+  invalidateCliPluginInventory("codex")
 }
 
 function writePrivateAtomicText(target, contents) {
@@ -732,89 +911,125 @@ function writePrivateAtomicText(target, contents) {
  * (`~/.claude/plugins/marketplaces/<name>/.claude-plugin/marketplace.json`).
  * Codex: `codex plugin list --json --available`.
  */
+let availableCache = null
+let availableCacheAt = 0
+let availableCacheGen = -1
+let availableInFlight = null
+
 async function getAvailableCliPlugins(options = {}) {
-  const { runCli = defaultRunCli } = options
-  const inventory = await getCliPluginInventory({ runCli })
-  const installedIds = new Set([
-    ...inventory.claude.plugins.map((plugin) => plugin.id),
-    ...inventory.codex.plugins.map((plugin) => plugin.id),
-  ])
+  const { runCli = defaultRunCli, force = false } = options
+  const usingDefaultRunner = runCli === defaultRunCli
+  if (
+    usingDefaultRunner &&
+    !force &&
+    availableCache &&
+    availableCacheGen === inventoryGeneration &&
+    Date.now() - availableCacheAt < INVENTORY_CACHE_TTL_MS
+  ) {
+    return availableCache
+  }
+  if (usingDefaultRunner && !force && availableInFlight) {
+    return availableInFlight
+  }
+  const genAtStart = inventoryGeneration
+  const run = (async () => {
+    const inventory = await getCliPluginInventory({ runCli })
+    const installedIds = new Set([
+      ...inventory.claude.plugins.map((plugin) => plugin.id),
+      ...inventory.codex.plugins.map((plugin) => plugin.id),
+    ])
 
-  const claude = []
-  const marketplacesDir = path.join(
-    resolveClaudeConfigDir(),
-    "plugins",
-    "marketplaces"
-  )
-  for (const marketplaceDirName of listDirs(marketplacesDir)) {
-    const manifest = readJson(
-      path.join(
-        marketplacesDir,
-        marketplaceDirName,
-        ".claude-plugin",
-        "marketplace.json"
-      )
+    const claude = []
+    const marketplacesDir = path.join(
+      resolveClaudeConfigDir(),
+      "plugins",
+      "marketplaces"
     )
-    if (!manifest || typeof manifest !== "object") continue
-    const marketplaceName =
-      typeof manifest.name === "string" && manifest.name
-        ? manifest.name
-        : marketplaceDirName
-    const entries = Array.isArray(manifest.plugins) ? manifest.plugins : []
-    for (const entry of entries) {
-      if (
-        !entry ||
-        typeof entry !== "object" ||
-        typeof entry.name !== "string"
-      ) {
-        continue
-      }
-      const id = `${entry.name}@${marketplaceName}`
-      if (installedIds.has(id)) continue
-      claude.push({
-        source: "claude",
-        id,
-        name: entry.name,
-        marketplace: marketplaceName,
-        version: "unknown",
-        scope: "user",
-        enabled: false,
-        installPath: "",
-        ...(typeof entry.description === "string"
-          ? { description: entry.description }
-          : {}),
-        ...(typeof entry.homepage === "string"
-          ? { homepage: entry.homepage }
-          : {}),
-        ...(typeof entry.category === "string"
-          ? { interface: { category: entry.category } }
-          : {}),
-        components: emptyComponents(),
-      })
-    }
-  }
-
-  let codex = []
-  const codexBinary = resolveCliBinary("codex")
-  if (codexBinary) {
-    try {
-      const result = await runCli(
-        codexBinary,
-        ["plugin", "list", "--json", "--available"],
-        { timeoutMs: 30_000 }
-      )
-      if (!result.timedOut && result.code === 0) {
-        const parsed = parseCodexPluginListJson(result.stdout)
-        codex = parsed.available.filter(
-          (plugin) => !installedIds.has(plugin.id)
+    for (const marketplaceDirName of listDirs(marketplacesDir)) {
+      const manifest = readJson(
+        path.join(
+          marketplacesDir,
+          marketplaceDirName,
+          ".claude-plugin",
+          "marketplace.json"
         )
+      )
+      if (!manifest || typeof manifest !== "object") continue
+      const marketplaceName =
+        typeof manifest.name === "string" && manifest.name
+          ? manifest.name
+          : marketplaceDirName
+      const entries = Array.isArray(manifest.plugins) ? manifest.plugins : []
+      for (const entry of entries) {
+        if (
+          !entry ||
+          typeof entry !== "object" ||
+          typeof entry.name !== "string"
+        ) {
+          continue
+        }
+        const id = `${entry.name}@${marketplaceName}`
+        if (installedIds.has(id)) continue
+        claude.push({
+          source: "claude",
+          id,
+          name: entry.name,
+          marketplace: marketplaceName,
+          version: "unknown",
+          scope: "user",
+          enabled: false,
+          installPath: "",
+          ...(typeof entry.description === "string"
+            ? { description: entry.description }
+            : {}),
+          ...(typeof entry.homepage === "string"
+            ? { homepage: entry.homepage }
+            : {}),
+          ...(typeof entry.category === "string"
+            ? { interface: { category: entry.category } }
+            : {}),
+          components: emptyComponents(),
+        })
       }
-    } catch {
-      // available list is best-effort
     }
-  }
 
-  return { claude, codex }
+    let codex = readCodexLocalMarketplacePlugins(resolveCodexHome()).filter(
+      (plugin) => !installedIds.has(plugin.id)
+    )
+    const codexBinary = codex.length === 0 ? resolveCliBinary("codex") : null
+    if (codexBinary) {
+      try {
+        const result = await runCli(
+          codexBinary,
+          ["plugin", "list", "--json", "--available"],
+          { timeoutMs: 30_000 }
+        )
+        if (!result.timedOut && result.code === 0) {
+          const parsed = parseCodexPluginListJson(result.stdout)
+          codex = parsed.available.filter(
+            (plugin) => !installedIds.has(plugin.id)
+          )
+        }
+      } catch {
+        // available list is best-effort
+      }
+    }
+
+    const result = { claude, codex }
+    if (usingDefaultRunner && genAtStart === inventoryGeneration) {
+      availableCache = result
+      availableCacheAt = Date.now()
+      availableCacheGen = inventoryGeneration
+    }
+    return result
+  })()
+  if (!usingDefaultRunner) return run
+  availableInFlight = run
+  try {
+    return await run
+  } finally {
+    if (availableInFlight === run) availableInFlight = null
+  }
 }
 
 module.exports = {
@@ -834,6 +1049,9 @@ module.exports = {
   readCodexPluginComponents,
   parseCodexPluginListJson,
   parseCodexConfigTomlPlugins,
+  parseCodexConfigTomlMarketplaces,
+  readCodexLocalMarketplacePlugins,
+  findCodexCachedInstall,
   patchCodexConfigTomlEnabled,
   validateCliPluginId,
   normalizeWindowsInstallPath,

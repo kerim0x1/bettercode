@@ -151,4 +151,54 @@ describe("resolveAcpConfigUpdates", () => {
       ])
     ).toEqual([{ configId: "reasoning", value: "high" }])
   })
+
+  it("discovers and maps thought_level config options including Extra -> xhigh", () => {
+    const thoughtLevelOptions: ReadonlyArray<AcpSessionConfigOption> = [
+      {
+        id: "model",
+        name: "Model",
+        category: "model",
+        type: "select",
+        currentValue: "gemini-4-neon",
+        options: [{ value: "gemini-4-neon", name: "Gemini 4 Neon" }],
+      },
+      {
+        id: "thought_level",
+        name: "Thinking Level",
+        category: "thought_level",
+        type: "select",
+        currentValue: "high",
+        options: [
+          { value: "low", name: "Low" },
+          { value: "medium", name: "Medium" },
+          { value: "high", name: "High" },
+          { value: "xhigh", name: "Extra" },
+        ],
+      },
+    ]
+
+    const models =
+      buildAcpDiscoveredModelsFromConfigOptions(thoughtLevelOptions)
+    expect(models).toHaveLength(1)
+    expect(models[0]?.capabilities?.optionDescriptors).toEqual([
+      {
+        id: "reasoning",
+        label: "Thinking Level",
+        type: "select",
+        currentValue: "high",
+        options: [
+          { id: "low", label: "Low" },
+          { id: "medium", label: "Medium" },
+          { id: "high", label: "High", isDefault: true },
+          { id: "xhigh", label: "Extra" },
+        ],
+      },
+    ])
+
+    expect(
+      resolveAcpConfigUpdates(thoughtLevelOptions, [
+        { id: "reasoning", value: "xhigh" },
+      ])
+    ).toEqual([{ configId: "thought_level", value: "xhigh" }])
+  })
 })

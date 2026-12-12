@@ -654,6 +654,14 @@ if (typeof window !== "undefined") {
   }
 }
 
+let preferencesLoadedOnce = false
+
+export function ensurePreferencesLoaded(): void {
+  if (!preferencesLoadedOnce) {
+    usePreferencesStore.getState().load()
+  }
+}
+
 export const usePreferencesStore = create<PreferencesState>((set) => ({
   ...DEFAULTS,
 
@@ -676,6 +684,7 @@ export const usePreferencesStore = create<PreferencesState>((set) => ({
   },
 
   load: () => {
+    preferencesLoadedOnce = true
     cancelPendingSave()
     try {
       // First, try to load from localStorage

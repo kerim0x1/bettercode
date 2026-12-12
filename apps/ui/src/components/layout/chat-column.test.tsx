@@ -59,6 +59,8 @@ vi.mock("@/lib/chat-store", async (original) => {
     ),
     useThreadById: (id: string) =>
       store.getState().threads.find((thread) => thread.id === id),
+    useThreadMetaById: (id: string) =>
+      store.getState().threads.find((thread) => thread.id === id) ?? null,
     useThreadMessages: () => [],
     useThreadActivities: () => [],
   }

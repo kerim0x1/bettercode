@@ -70,6 +70,7 @@ const electronAPI = {
   openPath: (p) => ipcRenderer.invoke("open-path", p),
   pickFolder: () => ipcRenderer.invoke("pick-folder"),
   openHtmlPreview: (input) => ipcRenderer.invoke("preview:open-html", input),
+  listDevServers: (input) => ipcRenderer.invoke("preview:list-dev-servers", input),
   writeClipboardText: (text) => ipcRenderer.invoke("clipboard:write-text", text),
   // The main process answers only right after real input to this window.
   readClipboardText: () => ipcRenderer.invoke("clipboard:read-text"),

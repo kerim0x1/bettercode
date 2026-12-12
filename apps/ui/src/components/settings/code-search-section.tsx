@@ -15,7 +15,13 @@ import { Switch } from "@/components/ui/switch"
  * Grok CLI over ACP, and the direct API providers (backend
  * services/code-search/README.md).
  */
-const CODE_SEARCH_BRANDS = ["claude", "codex", "cursor", "grok-cli"] as const
+const CODE_SEARCH_BRANDS = [
+  "claude",
+  "codex",
+  "antigravity",
+  "cursor",
+  "grok-cli",
+] as const
 
 interface SearchSettings {
   enabled: boolean

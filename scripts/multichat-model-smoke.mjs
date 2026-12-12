@@ -12,7 +12,7 @@ const scratch = await mkdtemp(
   path.join(tmpdir(), "betterc0de-multichat-smoke-")
 )
 const stubs = {
-  "lib/use-deepgram": "export const useDeepgram = () => ({ isRecording: false, start: callbacks => { window.fixtureVoice = callbacks }, stop: () => {} })",
+  "lib/use-dictation": "export const useDictation = () => ({ isRecording: false, start: callbacks => { window.fixtureVoice = callbacks }, stop: () => {} })",
   "components/layout/chat-top-bar": "export const ChatTopBar = () => null",
   "components/chat/chat-transcript": "export const ChatTranscript = () => null",
   "components/chat/provider-status-banner":

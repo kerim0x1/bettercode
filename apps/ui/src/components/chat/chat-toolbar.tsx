@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react"
+import React, { useCallback, useState } from "react"
 import {
   ArrowUpIcon,
   CheckIcon,
@@ -30,7 +30,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { getThreadStream, useChatStore } from "@/lib/chat-store"
+import { useChatStore } from "@/lib/chat-store"
+import { useWorkspaceGit } from "@/lib/workspace-git-store"
 import { usePrompt } from "@/components/dialogs/prompt-provider"
 import { useConfirm } from "@/components/dialogs/confirm-provider"
 import { OpenTargetIcon } from "@/components/icons/open-target-icons"
@@ -39,8 +40,6 @@ import {
   gitCommit,
   gitInit,
   gitPush,
-  gitStatus,
-  isGitRepo,
   openInEditor,
 } from "@/services/backend/gitApi"
 import { pickFolder } from "@/services/backend/runtime"
@@ -105,9 +104,6 @@ export function ChatToolbar({
   const confirm = useConfirm()
   const [commitMsg, setCommitMsg] = useState("")
   const [showCommit, setShowCommit] = useState(false)
-  const [isGit, setIsGit] = useState<boolean | null>(null)
-  const [gitDirty, setGitDirty] = useState(false)
-  const [gitChanges, setGitChanges] = useState(0)
   const [showRemoteInput, setShowRemoteInput] = useState(false)
   const [remoteUrl, setRemoteUrl] = useState("")
   const [addingRemote, setAddingRemote] = useState(false)
@@ -128,67 +124,24 @@ export function ChatToolbar({
   // the right panel's header menu).
   const { targets: openTargets } = useOpenTargets(mode === "agent" && !!cwd)
 
-  // Check git status when cwd changes
-  useEffect(() => {
-    let active = true
-    setGitDirty(false)
-    setGitChanges(0)
-    if (!cwd) {
-      setIsGit(null)
-      return
-    }
+  const {
+    isRepo,
+    status: gitStatus,
+    error: gitError,
+    refresh: refreshWorkspaceGit,
+  } = useWorkspaceGit(cwd)
+  const isGit = cwd ? (gitError && isRepo === null ? false : isRepo) : null
+  const gitChanges =
+    isGit && gitStatus
+      ? gitStatus.staged.length +
+        gitStatus.modified.length +
+        gitStatus.untracked.length
+      : 0
+  const gitDirty = gitChanges > 0
 
-    const loadGitStatus = async () => {
-      try {
-        const repo = await isGitRepo(cwd)
-        if (!active) return
-        setIsGit(repo)
-        if (!repo) return
-
-        const s = await gitStatus(cwd)
-        if (!active) return
-        const changes =
-          ((s.staged as string[])?.length || 0) +
-          ((s.modified as string[])?.length || 0) +
-          ((s.untracked as string[])?.length || 0)
-        setGitDirty(changes > 0)
-        setGitChanges(changes)
-      } catch {
-        if (!active) return
-        setIsGit(false)
-        log.warn("Failed to fetch initial git status")
-      }
-    }
-    void loadGitStatus()
-    return () => {
-      active = false
-    }
-  }, [cwd])
-
-  const refreshGit = useCallback(async () => {
-    if (!cwd) return
-    try {
-      const repo = await isGitRepo(cwd)
-      setIsGit(repo)
-      if (!repo) {
-        setGitDirty(false)
-        setGitChanges(0)
-        return
-      }
-      const s = await gitStatus(cwd)
-      const changes =
-        ((s.staged as string[])?.length || 0) +
-        ((s.modified as string[])?.length || 0) +
-        ((s.untracked as string[])?.length || 0)
-      setGitDirty(changes > 0)
-      setGitChanges(changes)
-    } catch {
-      setIsGit(false)
-      setGitDirty(false)
-      setGitChanges(0)
-      log.warn("Failed to refresh git status")
-    }
-  }, [cwd])
+  const refreshGit = useCallback(() => {
+    void refreshWorkspaceGit({ force: true })
+  }, [refreshWorkspaceGit])
 
   const confirmGitMutation = useCallback(
     (input: { title: string; description: string; action: () => void }) => {
@@ -208,18 +161,6 @@ export function ChatToolbar({
     },
     [onConfirm, confirm]
   )
-
-  // Auto-refresh git status when an AI turn completes
-  const toolbarIsStreaming = useChatStore(
-    (s) => getThreadStream(s, thread?.id ?? null).isStreaming
-  )
-  const prevStreamingRef = useRef(false)
-  useEffect(() => {
-    if (prevStreamingRef.current && !toolbarIsStreaming) {
-      refreshGit()
-    }
-    prevStreamingRef.current = toolbarIsStreaming
-  }, [toolbarIsStreaming, refreshGit])
 
   if (!thread) return null
 
@@ -339,7 +280,7 @@ export function ChatToolbar({
           ? "max-w-none gap-1 px-2 py-1 text-[11px]"
           : "gap-2 px-4 py-1.5 text-xs",
         !editorCompact &&
-          (minimal ? "max-w-[900px]" : "max-w-[var(--chat-max-width)]"),
+          (minimal ? "max-w-[1080px]" : "max-w-[var(--chat-max-width)]"),
         sideLayout &&
           "mx-0 max-w-none flex-col items-stretch gap-3 rounded-xl border border-sidebar-border/80 bg-sidebar-accent/25 px-3 py-3"
       )}

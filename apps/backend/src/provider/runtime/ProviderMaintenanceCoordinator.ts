@@ -208,9 +208,15 @@ export class ProviderMaintenanceCoordinator {
     instance: ProviderRuntimeInstance
   ): ProviderMaintenanceCapabilities {
     const config = recordConfig(instance.config)
+    const defaultBinary =
+      instance.driver === "grok-cli"
+        ? "grok"
+        : instance.driver === "antigravity"
+          ? "agy"
+          : instance.driver
     return resolveProviderMaintenanceCapabilities({
       driver: instance.driver,
-      binaryPath: readConfigString(config, "binaryPath") ?? instance.driver,
+      binaryPath: readConfigString(config, "binaryPath") ?? defaultBinary,
       env: providerEnvironmentToProcessEnv(instance.environment ?? []),
     })
   }

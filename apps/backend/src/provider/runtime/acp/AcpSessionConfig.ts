@@ -394,7 +394,8 @@ function normalizeAcpReasoningValue(
   value: string | null | undefined
 ): string | undefined {
   const label = value?.trim().toLowerCase() ?? ""
-  if (["xhigh", "extra-high", "extra high"].includes(label)) return "xhigh"
+  if (["xhigh", "extra", "extra-high", "extra high"].includes(label))
+    return "xhigh"
   return ["low", "medium", "high", "max"].find((level) => level === label)
 }
 
@@ -414,9 +415,16 @@ function optionMatches(
 }
 
 function isEffortConfigOption(option: AcpSessionConfigOption): boolean {
+  if (option.type !== "select" || isBooleanLikeConfigOption(option)) {
+    return false
+  }
   return (
-    option.type === "select" &&
-    optionMatches(option, ["effort", "reasoning"], /effort|reasoning/i)
+    getConfigOptionCategory(option) === "thought_level" ||
+    optionMatches(
+      option,
+      ["effort", "reasoning", "thought_level", "thought-level"],
+      /effort|reasoning|thinking level|thought level/i
+    )
   )
 }
 

@@ -369,6 +369,51 @@ describe("ClaudeTranscriptParser", () => {
     const transcript = parse(["{not json", user("u1", null, "Still read", 1)])
     expect(transcript.messages).toHaveLength(1)
   })
+
+  it("leaves out prompts the CLI wrote and reads the reply on from the one before", () => {
+    const notice =
+      "<task-notification>\n<task-id>b3ya3bfnh</task-id>\n<status>completed</status>\n</task-notification>"
+    const transcript = parse([
+      user("u1", null, "Start the game", 1),
+      assistant("a1", "u1", { type: "text", text: "It is loading." }, 2),
+      user("u2", "a1", notice, 3, {
+        promptSource: "system",
+        origin: { kind: "task-notification", producer: "session-task" },
+      }),
+      assistant("a2", "u2", { type: "text", text: "The map loaded." }, 4),
+      // An older CLI without `origin`, recognised by the notice itself.
+      user("u3", "a2", notice, 5),
+      user("u4", "u3", "Another session asked about the build.", 6, {
+        isMeta: false,
+        origin: { kind: "peer" },
+      }),
+      user("u5", "u4", "Thanks", 7),
+    ])
+    expect(
+      transcript.messages.map((message) => [message.role, message.text])
+    ).toEqual([
+      ["user", "Start the game"],
+      ["assistant", "It is loading.\n\nThe map loaded."],
+      ["user", "Thanks"],
+    ])
+  })
+
+  it("keeps a scheduled task's prompt without the harness's tags", () => {
+    const transcript = parse([
+      user(
+        "u1",
+        null,
+        '<scheduled-task name="daily">\nSummarise yesterday\n</scheduled-task>',
+        1,
+        { promptSource: "system", origin: { kind: "task-notification" } }
+      ),
+      assistant("a1", "u1", { type: "text", text: "Done." }, 2),
+    ])
+    expect(transcript.messages[0]).toMatchObject({
+      role: "user",
+      text: "Summarise yesterday",
+    })
+  })
 })
 
 describe("readClaudeUserText", () => {
@@ -393,5 +438,18 @@ describe("readClaudeUserText", () => {
     expect(
       readClaudeUserText("[Request interrupted by user for tool use]")
     ).toBeNull()
+    expect(
+      readClaudeUserText("<task-notification>\n<status>completed</status>")
+    ).toBeNull()
+    expect(
+      readClaudeUserText(
+        '<pasted_content id="56">\nlog line\n</pasted_content>\nwhy?'
+      )
+    ).toEqual({ text: "log line\nwhy?", command: false })
+    expect(
+      readClaudeUserText(
+        'Make it bold\n<pasted_content id="f780">\ngo crazy on this\n</pasted_content id="f780">'
+      )
+    ).toEqual({ text: "Make it bold\ngo crazy on this", command: false })
   })
 })

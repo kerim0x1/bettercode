@@ -1,6 +1,7 @@
 import { create } from "zustand"
 import { clearSnoozeOnOpen } from "@/lib/chat-list-actions"
 import { useChatStore } from "@/lib/chat-store"
+import { registerVisualThreadOrderReader } from "@/lib/chat/visual-order-bridge"
 
 /**
  * The sidebar chat list's visible order (pinned chats first, then open
@@ -27,6 +28,8 @@ export const useChatListNavStore = create<ChatListNavState>(() => ({
   hintsVisible: false,
   jumpAvailable: true,
 }))
+
+registerVisualThreadOrderReader(() => useChatListNavStore.getState().order)
 
 /** Chats the quick jump reaches. */
 export const CHAT_JUMP_SLOTS = 9

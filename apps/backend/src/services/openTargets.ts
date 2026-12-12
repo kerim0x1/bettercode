@@ -345,7 +345,9 @@ const TARGETS: readonly OpenTargetDef[] = [
           ? path.join(winDir(), "explorer.exe")
           : "/usr/bin/open"),
       args: [ctx.projectPath],
-      acknowledgement: "exit",
+      // explorer.exe exits with code 1 even when the window opens, so on
+      // Windows a started process is the only success signal there is.
+      acknowledgement: ctx.platform === "win32" ? "spawn" : "exit",
       options: { ...DETACHED },
     }),
   },

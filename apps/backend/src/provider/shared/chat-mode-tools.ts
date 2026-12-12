@@ -1,4 +1,8 @@
 import { normalizeLevel } from "../permissions"
+import {
+  isChatBridgeReadToolName,
+  isChatBridgeWriteToolName,
+} from "../../services/chat-bridge/contracts"
 
 /**
  * Shared chat-mode → available-tool mapping.
@@ -197,6 +201,8 @@ export function classifyToolPermission(
   const n = (toolName ?? "").trim().toLowerCase()
   if (!n) return "unknown"
   if (n === IMAGEGEN_TOOL_NAME.toLowerCase()) return "mutate"
+  if (isChatBridgeReadToolName(n)) return "read"
+  if (isChatBridgeWriteToolName(n)) return "mutate"
   if (READ_ONLY_TOOLS.has(n)) return "read"
   if (MUTATING_TOOLS.has(n)) return "mutate"
   return "unknown"

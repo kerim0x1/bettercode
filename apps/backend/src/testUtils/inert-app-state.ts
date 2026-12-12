@@ -65,7 +65,11 @@ function inertMembers(): Members {
       getLatestForThread: () => null,
       list: () => [],
     },
-    threadActivities: { latestByThreadKind: () => null, upsert: () => {} },
+    threadActivities: {
+      latestByThreadKind: () => null,
+      latestProviderTurnBoundary: () => null,
+      upsert: () => {},
+    },
     providerHub: {
       withThreadMaintenance: (_threadId: string, operation: () => unknown) =>
         operation(),
@@ -75,6 +79,9 @@ function inertMembers(): Members {
         operation(),
     },
     settings: { get: () => ({}) },
+    chatBridge: {
+      prepareForTurn: (_threadId: string, message: string) => message,
+    },
     taintBackend: () => {},
     // No terminal was opened: ending a workspace's or an owner's is a no-op.
     terminalPtys: {

@@ -124,10 +124,17 @@ export function chatProviderPriority(kind: string): number {
       return 1
     case "cursor":
       return 2
-    case "grokcli":
+    case "antigravity":
+    case "antigravitycli":
+    case "antigravityacp":
+    case "agy":
+    case "agycli":
+    case "agyacp":
       return 3
-    default:
+    case "grokcli":
       return 4
+    default:
+      return 5
   }
 }
 

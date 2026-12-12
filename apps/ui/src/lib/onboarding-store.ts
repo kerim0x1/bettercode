@@ -91,6 +91,7 @@ export interface CliStatusInfo {
 export interface CliStatusMap {
   claude?: CliStatusInfo
   codex?: CliStatusInfo
+  antigravity?: CliStatusInfo
   "grok-cli"?: CliStatusInfo
   cursor?: CliStatusInfo
 }
@@ -133,6 +134,7 @@ function toCliStatusMap(res: CliStatusResponse): CliStatusMap {
   return {
     claude: cli.claude ?? res.claude,
     codex: cli.codex ?? res.codex,
+    antigravity: cli.antigravity,
     "grok-cli": cli["grok-cli"],
     cursor: cli.cursor,
   }

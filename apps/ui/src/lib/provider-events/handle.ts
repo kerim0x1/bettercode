@@ -15,6 +15,7 @@ import {
 import type { SetPlanModalContent } from "@/lib/plan-modal"
 import { dispatchProviderMetadataChanged } from "@/lib/provider-metadata-events"
 import { normalizeProviderGoal } from "@/lib/thread-goal"
+import { resolveThreadRuntimePath } from "@/lib/thread-context"
 import { applyAutonomyMetadata } from "@/lib/chat/autonomy-sync"
 import { activityFromProviderEvent } from "./activities"
 import {
@@ -198,13 +199,18 @@ export function handleProviderEvent(
       if (payload.text) {
         useChatStore.setState((state) => {
           const cur = state.streamingByThread[threadId] ?? emptyStreamState
+          const now = Date.now()
           return {
             streamingByThread: {
               ...state.streamingByThread,
               [threadId]: {
                 ...cur,
                 isStreaming: true,
+                turnStartedAt: cur.turnStartedAt ?? now,
                 reasoningText: payload.text as string,
+                reasoningStartedAt:
+                  cur.reasoningStartedAt ?? cur.lastBoundaryAt ?? now,
+                reasoningEndedAt: now,
                 isReasoning: true,
               },
             },
@@ -315,11 +321,11 @@ export function handleProviderEvent(
           import("@/lib/editor-store")
             .then(({ useEditorStore }) => {
               const editorState = useEditorStore.getState()
-              // Build absolute path from project path + relative path
+              // Build absolute path from active runtime path (worktree or project) + relative path
               const thread = useChatStore
                 .getState()
                 .threads.find((t) => t.id === threadId)
-              const projectPath = thread?.projectPath || ""
+              const projectPath = resolveThreadRuntimePath(thread) || ""
               const isAbsolute =
                 relPath.includes(":") || relPath.startsWith("/")
               const absPath = isAbsolute
@@ -537,6 +543,7 @@ export function handleProviderEvent(
         const thread = useChatStore
           .getState()
           .threads.find((t) => t.id === threadId)
+        const runtimePath = resolveThreadRuntimePath(thread) || ""
         const latestAssistant = [...(thread?.messages || [])]
           .reverse()
           .find((message) => message.role === "assistant")
@@ -544,11 +551,18 @@ export function handleProviderEvent(
           new CustomEvent("betterc0de:response-complete", {
             detail: {
               threadId,
-              projectPath: thread?.projectPath || "",
+              projectPath: runtimePath,
               response: latestAssistant?.content || "",
             },
           })
         )
+        if (runtimePath) {
+          window.dispatchEvent(
+            new CustomEvent("betterc0de:workspace-turn-finished", {
+              detail: { threadId, cwd: runtimePath },
+            })
+          )
+        }
         void maybeMarkBetterC0deAutoShare(threadId)
       }
       break

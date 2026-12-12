@@ -2,6 +2,7 @@ import { nonEmptyString } from "@betterc0de/schema/json-read"
 import { asRecord } from "@betterc0de/schema"
 import { cn } from "@/lib/utils"
 import { providerHandoffMessageIds } from "@/lib/chat-context"
+import { parseCrossChatMessage } from "@/lib/cross-chat-message"
 import {
   deriveProviderHandoffs,
   type ProviderHandoffEntry,
@@ -21,7 +22,16 @@ import {
   providerKindFromActivityPayload,
   type ActivityTool,
 } from "@betterc0de/schema/activity-tools"
-import { useCallback, useEffect, useMemo, useRef, useState, useId } from "react"
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useId,
+} from "react"
+import { useStickToBottomContext } from "use-stick-to-bottom"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { CubeIcon } from "@hugeicons/core-free-icons"
 import { getModelInfo } from "@/lib/get-model-info"
@@ -92,7 +102,62 @@ import {
   TranscriptHistoryControl,
 } from "@/components/chat/transcript-history-control"
 import { ChatFindBar } from "@/components/chat/chat-find-bar"
-import { chatFindTargets } from "@/lib/chat-find"
+import { chatFindTargets, type ChatFindTarget } from "@/lib/chat-find"
+
+const EMPTY_FIND_TARGETS: ReadonlyArray<ChatFindTarget> = []
+const TIMELINE_KIND_ORDER = {
+  "model-switch": 0,
+  message: 1,
+  "context-handoff": 2,
+  "proposed-plan": 3,
+} as const
+
+function TranscriptScrollBridge({
+  threadId,
+  isVisible,
+}: {
+  threadId: string | null
+  isVisible: boolean
+}) {
+  const { scrollRef, scrollToBottom, isAtBottom } = useStickToBottomContext()
+  const savedScrollRef = useRef<{
+    scrollTop: number
+    wasAtBottom: boolean
+  } | null>(null)
+  const prevVisibleRef = useRef(isVisible)
+  const prevThreadIdRef = useRef(threadId)
+
+  useLayoutEffect(() => {
+    const scrollEl = scrollRef.current
+    if (prevThreadIdRef.current !== threadId) {
+      prevThreadIdRef.current = threadId
+      savedScrollRef.current = null
+      if (isVisible) {
+        void scrollToBottom("instant")
+      }
+      prevVisibleRef.current = isVisible
+      return
+    }
+    if (prevVisibleRef.current && !isVisible) {
+      if (scrollEl) {
+        savedScrollRef.current = {
+          scrollTop: scrollEl.scrollTop,
+          wasAtBottom: isAtBottom,
+        }
+      }
+    } else if (!prevVisibleRef.current && isVisible) {
+      const saved = savedScrollRef.current
+      if (!saved || saved.wasAtBottom) {
+        void scrollToBottom("instant")
+      } else if (scrollEl) {
+        scrollEl.scrollTop = saved.scrollTop
+      }
+    }
+    prevVisibleRef.current = isVisible
+  }, [threadId, isVisible, scrollRef, scrollToBottom, isAtBottom])
+
+  return null
+}
 import { turnDurationMs } from "@/lib/turn-duration"
 
 type StreamingTool = {
@@ -148,12 +213,15 @@ export function ChatTranscript({
   streamingTasks,
   reasoningText,
   reasoningSegments,
+  reasoningStartedAt,
+  turnStartedAt,
   isReasoning,
   isPlanStreaming,
   chatMode,
   shimmerPhase,
   selectedProvider,
   appMode = "agent",
+  isVisible = true,
 }: {
   messages: ChatMessage[]
   activities: ThreadActivity[]
@@ -171,12 +239,16 @@ export function ChatTranscript({
   streamingTasks: StreamingTask[]
   reasoningText: string
   reasoningSegments?: ReadonlyArray<ReasoningSegment>
+  reasoningStartedAt?: number | null
+  turnStartedAt?: number | null
   isReasoning: boolean
   isPlanStreaming: boolean
   chatMode: string
   shimmerPhase: number
   selectedProvider: UiProvider | undefined
   appMode?: "agent" | "editor" | "design"
+  /** False when kept warm in the column's hidden keep-alive pool. */
+  isVisible?: boolean
 }) {
   const editorCompact = false
   const showMessageTimestamps = useSettingsStore(
@@ -243,6 +315,13 @@ export function ChatTranscript({
       ? state.threads.find((thread) => thread.id === activeThreadId)?.session
       : null
   )
+  // Messages from before this time came from another CLI's session.
+  const importedAt = useChatStore((state) =>
+    activeThreadId
+      ? (state.threads.find((thread) => thread.id === activeThreadId)
+          ?.importedFrom?.importedAt ?? null)
+      : null
+  )
   const hasOlderOnServer = useChatStore((state) =>
     activeThreadId
       ? state.olderMessagesCursorByThread[activeThreadId] !== undefined
@@ -253,6 +332,17 @@ export function ChatTranscript({
       ? state.olderMessagesLoadingByThread[activeThreadId] === true
       : false
   )
+  // Avoid flashing EmptyStateHero while an existing persisted thread with
+  // stored messages is finishing its initial atomic hydration.
+  const isHydratingExistingThread = useChatStore((state) => {
+    if (!activeThreadId || state.messagesLoadedByThread[activeThreadId]) {
+      return false
+    }
+    const thread = state.threads.find(
+      (candidate) => candidate.id === activeThreadId
+    )
+    return (thread?.messageCount ?? 0) > 0
+  })
   const transcriptId = useId()
 
   // Mounted window: the newest TRANSCRIPT_WINDOW_SIZE entries until the user
@@ -317,7 +407,13 @@ export function ChatTranscript({
   // Find in chat (Ctrl/Cmd+F) searches every loaded entry, not just the
   // mounted window, and asks to mount the entry it goes to. A page loaded
   // for a match may not be in the timeline yet, so the request waits for it.
-  const findTargets = useMemo(() => chatFindTargets(timeline), [timeline])
+  // Indexing is deferred until the find bar is open so ordinary message and
+  // streaming updates do not scan the entire timeline on every change.
+  const [findOpen, setFindOpen] = useState(false)
+  const findTargets = useMemo(
+    () => (findOpen ? chatFindTargets(timeline) : EMPTY_FIND_TARGETS),
+    [findOpen, timeline]
+  )
   const [findReveal, setFindReveal] = useState<string | null>(null)
   useEffect(() => {
     if (!findReveal) return
@@ -340,6 +436,7 @@ export function ChatTranscript({
   >(null)
 
   useEffect(() => {
+    if (!isVisible) return
     const handler = (event: Event) => {
       const detail = (
         event as CustomEvent<{ target?: string; threadId?: string | null }>
@@ -373,7 +470,7 @@ export function ChatTranscript({
     window.addEventListener("betterc0de:chat-scroll-message", handler)
     return () =>
       window.removeEventListener("betterc0de:chat-scroll-message", handler)
-  }, [activeThreadId, transcriptId])
+  }, [activeThreadId, isVisible, transcriptId])
 
   // Finish a pending scroll command once the entries it needs are mounted.
   useEffect(() => {
@@ -410,19 +507,25 @@ export function ChatTranscript({
   const isEmptyThread =
     timeline.length === 0 &&
     !isStreaming &&
+    !isHydratingExistingThread &&
     pendingApprovals.length === 0 &&
     pendingPlanApprovals.length === 0
 
   return (
     <Conversation
       id={transcriptId}
-      data-betterc0de-chat-find-scope="true"
-      data-betterc0de-chat-find-thread={activeThreadId ?? ""}
+      initial="instant"
+      resize="instant"
+      data-betterc0de-chat-find-scope={isVisible ? "true" : undefined}
+      data-betterc0de-chat-find-thread={
+        isVisible ? (activeThreadId ?? "") : undefined
+      }
       className={cn(
         "min-h-0 flex-1",
         showChatScrollbar ? "chat-scrollbar-visible" : "chat-scrollbar-hidden"
       )}
     >
+      <TranscriptScrollBridge threadId={activeThreadId} isVisible={isVisible} />
       <ConversationContent
         scrollClassName={
           isEmptyThread ? "flex flex-col [scrollbar-gutter:auto]!" : undefined
@@ -441,15 +544,12 @@ export function ChatTranscript({
           isEmptyThread && "min-h-full w-full flex-1"
         )}
       >
-        {activeThreadId && (
-          <OrchestratorTeamStatus
-            key={activeThreadId}
-            threadId={activeThreadId}
-          />
+        {isVisible && activeThreadId && (
+          <OrchestratorTeamStatus threadId={activeThreadId} />
         )}
         {isEmptyThread ? (
           <EmptyStateHero variant={appMode} threadId={activeThreadId} />
-        ) : (
+        ) : isHydratingExistingThread && timeline.length === 0 ? null : (
           <>
             {/* Only at the true start of the chat, above its first message. */}
             {activeThreadId &&
@@ -493,6 +593,9 @@ export function ChatTranscript({
                       idx={entry.idx}
                       messages={messages}
                       isLastMessage={entry.idx === messages.length - 1}
+                      imported={
+                        importedAt !== null && entry.msg.createdAt <= importedAt
+                      }
                       turnDuration={
                         entry.msg.role === "assistant"
                           ? turnDurationMs(messages, entry.idx)
@@ -611,6 +714,8 @@ export function ChatTranscript({
                   streamingTasks={streamingTasks}
                   reasoningText={reasoningText}
                   reasoningSegments={reasoningSegments}
+                  reasoningStartedAt={reasoningStartedAt}
+                  turnStartedAt={turnStartedAt}
                   isReasoning={isReasoning}
                   isPlanStreaming={isPlanStreaming}
                   chatMode={chatMode}
@@ -631,13 +736,16 @@ export function ChatTranscript({
           </>
         )}
       </ConversationContent>
-      <ConversationScrollButton />
-      <ChatFindBar
-        scopeId={transcriptId}
-        threadId={activeThreadId}
-        targets={findTargets}
-        revealEntry={setFindReveal}
-      />
+      {isVisible && <ConversationScrollButton />}
+      {isVisible && (
+        <ChatFindBar
+          scopeId={transcriptId}
+          threadId={activeThreadId}
+          targets={findTargets}
+          revealEntry={setFindReveal}
+          onOpenChange={setFindOpen}
+        />
+      )}
     </Conversation>
   )
 }
@@ -988,28 +1096,27 @@ export function deriveTranscriptTimeline(
     ...proposedPlanEntries,
     ...modelSwitchEntries,
   ].sort((a, b) => {
-    const created = a.createdAt.localeCompare(b.createdAt)
-    if (created !== 0) return created
+    if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? -1 : 1
     if (a.kind === "message" && b.kind === "message") return a.idx - b.idx
-    const kindOrder = {
-      "model-switch": 0,
-      message: 1,
-      "context-handoff": 2,
-      "proposed-plan": 3,
+    if (a.kind !== b.kind) {
+      return TIMELINE_KIND_ORDER[a.kind] - TIMELINE_KIND_ORDER[b.kind]
     }
-    if (a.kind !== b.kind) return kindOrder[a.kind] - kindOrder[b.kind]
-    return a.id.localeCompare(b.id)
+    if (a.id !== b.id) return a.id < b.id ? -1 : 1
+    return 0
   })
-  return placeModelSwitchesAtTurnBoundaries(
-    timeline,
-    options.isStreaming === true
-  )
+  return placeModelSwitchesAtTurnBoundaries(timeline)
 }
 
-/** A switch belongs before the user's turn, never between its status and answer. */
+/**
+ * A switch shows only once a message goes to the new model: picking a model
+ * records the switch, but the divider waits for the next user message and
+ * then sits before it, never between a turn's status and its answer. Every
+ * pick between two messages folds into one divider, from the model that
+ * answered last to the one the message went to; picking back to the same
+ * model shows none.
+ */
 function placeModelSwitchesAtTurnBoundaries(
-  timeline: TranscriptTimelineEntry[],
-  isStreaming: boolean
+  timeline: TranscriptTimelineEntry[]
 ): TranscriptTimelineEntry[] {
   type SwitchEntry = Extract<TranscriptTimelineEntry, { kind: "model-switch" }>
   type MessageEntry = Extract<TranscriptTimelineEntry, { kind: "message" }>
@@ -1021,6 +1128,9 @@ function placeModelSwitchesAtTurnBoundaries(
   for (const entry of timeline) {
     if (entry.kind !== "message" || entry.msg.compactedContext) continue
     if (entry.msg.role === "user") {
+      // Cross-chat peer relays/replies carry sender metadata in their envelope
+      // and must never count as a user model switch on this chat.
+      if (parseCrossChatMessage(entry.msg.content)) continue
       turns.push({ user: entry, modelId: entry.msg.modelId })
     } else if (entry.msg.role === "assistant") {
       const turn = turns.at(-1)
@@ -1032,7 +1142,6 @@ function placeModelSwitchesAtTurnBoundaries(
   }
 
   const beforeTurn = new Map<string, SwitchEntry[]>()
-  const trailing: SwitchEntry[] = []
   for (const entry of timeline) {
     if (entry.kind !== "model-switch") continue
     // A delayed event can arrive after the optimistic user message. Only
@@ -1045,10 +1154,8 @@ function placeModelSwitchesAtTurnBoundaries(
       (!current.firstAnswer || entry.createdAt <= current.firstAnswer.createdAt)
         ? current
         : turns.find((turn) => turn.user.createdAt > entry.createdAt)
-    if (!target) {
-      trailing.push(entry)
-      continue
-    }
+    // Not sent with yet: the divider waits for the message.
+    if (!target) continue
     const switches = beforeTurn.get(target.user.id) ?? []
     if (
       !switches.some(
@@ -1068,33 +1175,29 @@ function placeModelSwitchesAtTurnBoundaries(
     if (entry.kind === "model-switch") continue
     if (entry.kind === "message" && !entry.msg.compactedContext) {
       if (entry.msg.role === "user") {
-        const switches = beforeTurn.get(entry.id) ?? []
-        result.push(...switches)
-        const modelId = turnsById.get(entry.id)?.modelId
-        if (
-          lastModelId &&
-          modelId &&
-          modelId !== lastModelId &&
-          !switches.some((notice) => notice.to === modelId)
-        ) {
-          result.push({
-            kind: "model-switch",
-            id: `model-switch:${entry.id}`,
-            createdAt: entry.createdAt,
-            from: lastModelId,
-            to: modelId,
-          })
+        if (!parseCrossChatMessage(entry.msg.content)) {
+          const switches = beforeTurn.get(entry.id) ?? []
+          const from = lastModelId ?? switches[0]?.from
+          const to = turnsById.get(entry.id)?.modelId ?? switches.at(-1)?.to
+          if (from && to && from !== to) {
+            const first = switches[0]
+            result.push({
+              kind: "model-switch",
+              id: first?.id ?? `model-switch:${entry.id}`,
+              createdAt: first?.createdAt ?? entry.createdAt,
+              from,
+              to,
+            })
+          }
+          lastModelId = to ?? lastModelId
         }
-        lastModelId = modelId ?? switches.at(-1)?.to ?? lastModelId
       } else if (entry.msg.role === "assistant") {
         lastModelId = entry.msg.modelId ?? lastModelId
       }
     }
     result.push(entry)
   }
-  // The streaming answer renders after this timeline. A selection for the
-  // next turn must not interrupt the response that is still being written.
-  return isStreaming ? result : [...result, ...trailing]
+  return result
 }
 
 function sourceProposedPlanKey(source: SourceProposedPlanReference): string {

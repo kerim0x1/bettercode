@@ -320,4 +320,33 @@ describe("settings-store", () => {
 
     expect(useSettingsStore.getState().diffStyle).toBe("auto")
   })
+
+  it("hydrates chatFolders on init without overwriting a newer concurrent folder update", async () => {
+    let resolveInit!: (value: Record<string, unknown>) => void
+    vi.mocked(getSettings).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveInit = resolve
+        })
+    )
+    const created = [
+      { id: "folder-new", name: "Work", thread_ids: ["thread-1"] },
+    ]
+    vi.mocked(updateSettings).mockResolvedValueOnce({
+      chat_folders: created,
+    })
+
+    const initPromise = useSettingsStore.getState().init()
+    await useSettingsStore.getState().update({ chat_folders: created })
+
+    resolveInit({
+      chat_folders: [],
+      theme: "light",
+    })
+    await initPromise
+
+    expect(useSettingsStore.getState().loaded).toBe(true)
+    expect(useSettingsStore.getState().theme).toBe("light")
+    expect(useSettingsStore.getState().chatFolders).toEqual(created)
+  })
 })

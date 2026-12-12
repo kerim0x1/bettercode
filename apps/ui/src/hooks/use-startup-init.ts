@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react"
-import { useAppearanceStore } from "@/lib/appearance-store"
+import { ensureAppearanceLoaded } from "@/lib/appearance-store"
 import { usePluginStore } from "@/lib/plugin-store"
-import { usePreferencesStore } from "@/lib/preferences-store"
+import { ensurePreferencesLoaded } from "@/lib/preferences-store"
+import { useSettingsStore } from "@/lib/settings-store"
+import { useUserIdentityStore } from "@/lib/user-identity-store"
 import { gitUserProfile } from "@/services/backend/gitApi"
 
 /**
@@ -15,8 +17,57 @@ import { gitUserProfile } from "@/services/backend/gitApi"
  *
  * Returns the two git-derived strings as `{ gitUserName, gitHubUser }` —
  * both default to empty strings so the caller can use them directly in
- * `||` fallback chains without null-checks.
+ * `||` fallback chains without null-checks. The same identity goes to
+ * `useUserIdentityStore`, which labels the user's messages in the chat.
  */
+const GIT_PROFILE_CLIENT_TTL_MS = 60_000
+const gitProfileClientCache = new Map<
+  string,
+  { checkedAt: number; displayName: string; githubUser: string }
+>()
+const gitProfileClientInFlight = new Map<
+  string,
+  Promise<{ displayName: string; githubUser: string }>
+>()
+
+function loadGitProfileCached(
+  gitCwd?: string | null
+): Promise<{ displayName: string; githubUser: string }> {
+  const key = gitCwd?.trim() || "__default__"
+  const cached = gitProfileClientCache.get(key)
+  if (cached && Date.now() - cached.checkedAt < GIT_PROFILE_CLIENT_TTL_MS) {
+    return Promise.resolve({
+      displayName: cached.displayName,
+      githubUser: cached.githubUser,
+    })
+  }
+  const existing = gitProfileClientInFlight.get(key)
+  if (existing) return existing
+  const promise = gitUserProfile(gitCwd)
+    .then((profile) => {
+      const githubUser = profile.githubUser?.trim() ?? ""
+      const displayName =
+        profile.name?.trim() ||
+        githubUser ||
+        profile.email?.split("@")[0]?.trim() ||
+        ""
+      const result = { displayName, githubUser }
+      gitProfileClientCache.set(key, { checkedAt: Date.now(), ...result })
+      return result
+    })
+    .finally(() => {
+      gitProfileClientInFlight.delete(key)
+    })
+  gitProfileClientInFlight.set(key, promise)
+  return promise
+}
+
+function applyIdentityIfChanged(displayName: string, githubUser: string): void {
+  const current = useUserIdentityStore.getState()
+  if (current.name === displayName && current.githubUser === githubUser) return
+  current.setIdentity({ name: displayName, githubUser })
+}
+
 export function useStartupInit(gitCwd?: string | null) {
   useEffect(() => {
     usePluginStore
@@ -27,34 +78,39 @@ export function useStartupInit(gitCwd?: string | null) {
       })
   }, [])
   useEffect(() => {
-    useAppearanceStore.getState().load()
+    // Hydrate persisted settings (chat folders, pins, snoozes, archived chats)
+    // on app startup so sidebar state never starts empty until Settings opens.
+    void useSettingsStore.getState().init()
   }, [])
   useEffect(() => {
-    usePreferencesStore.getState().load()
+    ensureAppearanceLoaded()
+  }, [])
+  useEffect(() => {
+    ensurePreferencesLoaded()
   }, [])
 
-  const [gitUserName, setGitUserName] = useState("")
-  const [gitHubUser, setGitHubUser] = useState("")
+  const cacheKey = gitCwd?.trim() || "__default__"
+  const initialCached = gitProfileClientCache.get(cacheKey)
+  const [gitUserName, setGitUserName] = useState(
+    initialCached?.displayName ?? ""
+  )
+  const [gitHubUser, setGitHubUser] = useState(initialCached?.githubUser ?? "")
 
   useEffect(() => {
     let cancelled = false
 
-    void gitUserProfile(gitCwd)
-      .then((profile) => {
+    void loadGitProfileCached(gitCwd)
+      .then(({ displayName, githubUser }) => {
         if (cancelled) return
-        const githubUser = profile.githubUser?.trim() ?? ""
-        const displayName =
-          profile.name?.trim() ||
-          githubUser ||
-          profile.email?.split("@")[0]?.trim() ||
-          ""
-        setGitUserName(displayName)
-        setGitHubUser(githubUser)
+        setGitUserName((prev) => (prev === displayName ? prev : displayName))
+        setGitHubUser((prev) => (prev === githubUser ? prev : githubUser))
+        applyIdentityIfChanged(displayName, githubUser)
       })
       .catch(() => {
         if (cancelled) return
-        setGitUserName("")
-        setGitHubUser("")
+        setGitUserName((prev) => (prev === "" ? prev : ""))
+        setGitHubUser((prev) => (prev === "" ? prev : ""))
+        applyIdentityIfChanged("", "")
       })
 
     return () => {

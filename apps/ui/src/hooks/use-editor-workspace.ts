@@ -8,12 +8,27 @@ const STORAGE_KEY = "betterc0de.editor.last-workspace"
 
 /** Restore a known workspace when entering the editor without a folder. */
 export function useEditorWorkspace(appMode: string, threadsReady: boolean) {
-  const threads = useChatStore((state) => state.threads)
-  const activeId = useChatStore((state) => state.activeThreadId)
+  const isEditor = appMode === "editor"
+  // Subscribe only to coarse values needed in editor mode. Subscribing to the
+  // full `threads` array at the app-shell root used to re-render the entire
+  // app on every message hydration, neighbor prefetch and LRU eviction — even
+  // in Agent and Design modes.
+  const activeRuntimePath = useChatStore((state) => {
+    if (!isEditor || !state.activeThreadId) return null
+    return resolveThreadRuntimePath(
+      state.threads.find((thread) => thread.id === state.activeThreadId)
+    )
+  })
+  const hasRestorableWorkspace = useChatStore((state) => {
+    if (!isEditor || activeRuntimePath) return false
+    return state.threads.some((thread) =>
+      Boolean(resolveThreadRuntimePath(thread))
+    )
+  })
   const entered = useRef(false)
   const remembered = useRef<string | null>(null)
   useEffect(() => {
-    if (appMode !== "editor") {
+    if (!isEditor) {
       entered.current = false
       return
     }
@@ -45,7 +60,11 @@ export function useEditorWorkspace(appMode: string, threadsReady: boolean) {
     const selectedThreadId = layout?.tabs.find(
       (tab) => tab.id === layout.activeTabId
     )?.threadId
-    const thread = selectEditorWorkspaceThread(threads, saved, selectedThreadId)
+    const thread = selectEditorWorkspaceThread(
+      store.threads,
+      saved,
+      selectedThreadId
+    )
     if (!thread) return // The initial thread list may still be loading.
     entered.current = true
     useChatStore.getState().setActiveThread(thread.id)
@@ -54,5 +73,5 @@ export function useEditorWorkspace(appMode: string, threadsReady: boolean) {
         detail: { threadId: thread.id },
       })
     )
-  }, [appMode, activeId, threads, threadsReady])
+  }, [isEditor, activeRuntimePath, hasRestorableWorkspace, threadsReady])
 }

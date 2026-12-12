@@ -146,6 +146,11 @@ export function ComposerTabs({
                     : undefined
                 }
                 draggable
+                onPointerDown={() => {
+                  if (tab.threadId && !active) {
+                    useChatStore.getState().prefetchThread(tab.threadId)
+                  }
+                }}
                 onDragStart={(e) => {
                   e.dataTransfer.effectAllowed = "move"
                   e.dataTransfer.setData("application/betterc0de-tab", tab.id)

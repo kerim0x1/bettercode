@@ -1,6 +1,7 @@
 import type { Hono } from "hono"
 import type { AppState } from "../../appState"
 import { requestIdentity } from "../../remote/http"
+import { resolveAllowedImageBinaryRoot } from "../../services/chat-images"
 import { buildWorkspaceContextArtifact } from "../../services/context-artifact"
 import { resolveAppEffectiveRules } from "../../services/effective-rules"
 import {
@@ -350,7 +351,22 @@ export function registerWorkspaceRoutes(api: Hono, state: AppState): void {
       c,
       "workspaceReadBinary",
       async (b) => {
-        const cwd = await resolveApprovedWorkspaceRoot(state, b.cwd)
+        let cwd: string
+        try {
+          cwd = await resolveApprovedWorkspaceRoot(state, b.cwd)
+        } catch (error) {
+          const isRemote = state.config
+            ? requestIdentity(c, state.config, state)?.kind === "remote"
+            : false
+          const allowedImageRoot = await resolveAllowedImageBinaryRoot({
+            dataDir: state.config?.dataDir,
+            requestedCwd: b.cwd,
+            relativePath: b.relativePath,
+            allowAntigravityBrain: !isRemote,
+          })
+          if (!allowedImageRoot) throw error
+          cwd = allowedImageRoot
+        }
         return workspace.readBinaryFile({ cwd, relative_path: b.relativePath })
       },
       { operation: "workspace binary read" }

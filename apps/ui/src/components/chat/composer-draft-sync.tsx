@@ -1,25 +1,85 @@
-import { useEffect } from "react"
+import { useEffect, useRef } from "react"
 import { usePromptInputController } from "@/components/ai-elements/prompt-input"
 import { useChatStore } from "@/lib/chat-store"
-import { RESTORE_COMPOSER_DRAFT_EVENT, type RestoreComposerDraftEventDetail } from "@/lib/composer-draft-events"
+import {
+  RESTORE_COMPOSER_DRAFT_EVENT,
+  type RestoreComposerDraftEventDetail,
+} from "@/lib/composer-draft-events"
+
+const DRAFT_SYNC_DEBOUNCE_MS = 200
 
 /** ChatComposer keys its controller by thread and initializes it from that draft. */
-export function ComposerDraftSync({ threadId, isActive }: { threadId: string | null; isActive: boolean }) {
+export function ComposerDraftSync({
+  threadId,
+  isActive,
+}: {
+  threadId: string | null
+  isActive: boolean
+}) {
   const { textInput } = usePromptInputController()
   const { value, setInput } = textInput
+  const pendingRef = useRef<{ threadId: string; value: string } | null>(null)
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const flushPending = () => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current)
+      timerRef.current = null
+    }
+    const pending = pendingRef.current
+    if (pending) {
+      pendingRef.current = null
+      useChatStore.getState().setDraft(pending.threadId, pending.value)
+    }
+  }
+
   useEffect(() => {
-    if (threadId) useChatStore.getState().setDraft(threadId, value)
+    if (pendingRef.current && pendingRef.current.threadId !== threadId) {
+      flushPending()
+    }
+    if (!threadId) return
+    // Avoid redundant store writes and debounce timers when the input already
+    // matches the persisted draft (for example right after switching threads).
+    if (useChatStore.getState().getDraft(threadId) === value) {
+      if (pendingRef.current?.threadId === threadId) {
+        pendingRef.current = null
+      }
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current)
+        timerRef.current = null
+      }
+      return
+    }
+    if (value === "") {
+      pendingRef.current = { threadId, value }
+      flushPending()
+      return
+    }
+    pendingRef.current = { threadId, value }
+    if (timerRef.current !== null) clearTimeout(timerRef.current)
+    timerRef.current = setTimeout(flushPending, DRAFT_SYNC_DEBOUNCE_MS)
   }, [threadId, value])
 
   useEffect(() => {
+    return () => {
+      flushPending()
+    }
+  }, [])
+
+  useEffect(() => {
     const onRestore = (event: Event) => {
-      const detail = (event as CustomEvent<RestoreComposerDraftEventDetail>).detail
+      const detail = (event as CustomEvent<RestoreComposerDraftEventDetail>)
+        .detail
       if (!detail || typeof detail.text !== "string") return
-      if (detail.threadId !== undefined ? detail.threadId !== threadId : !isActive) return
+      if (
+        detail.threadId !== undefined ? detail.threadId !== threadId : !isActive
+      )
+        return
       setInput(detail.text)
     }
     window.addEventListener(RESTORE_COMPOSER_DRAFT_EVENT, onRestore)
-    return () => window.removeEventListener(RESTORE_COMPOSER_DRAFT_EVENT, onRestore)
+    return () =>
+      window.removeEventListener(RESTORE_COMPOSER_DRAFT_EVENT, onRestore)
   }, [threadId, isActive, setInput])
   return null
 }

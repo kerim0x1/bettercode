@@ -1,7 +1,9 @@
+import { useEffect } from "react"
 import { create } from "zustand"
 import type { SecretPatch, Settings } from "@betterc0de/schema"
 import { getSettings, updateSettings } from "@/services/backend/coreApi"
 import { handleError } from "@/lib/errors"
+import { useLocalSpeechStore } from "@/lib/local-speech/speech-engine"
 
 /** Detect system language and map to the closest Deepgram language code */
 function detectSystemLanguage(): string {
@@ -97,24 +99,44 @@ export function getEffectiveApiKey(): string {
   return deepgramApiKey || BUILTIN_DEEPGRAM_KEY
 }
 
+export type VoiceEngine = "local" | "deepgram"
+
 export interface VoiceState {
   deepgramApiKey: string
   deepgramConfigured: boolean
   micDeviceId: string
   voiceLanguage: string
-  setupComplete: boolean
+  /** Where speech is turned into text: this device or Deepgram. */
+  voiceEngine: VoiceEngine
+  /** Hugging Face id of the local model, empty until one is chosen. */
+  localModelId: string
+  /** A Deepgram key is available, so the cloud engine can start. */
+  deepgramReady: boolean
   loaded: boolean
 
   init: () => Promise<void>
   update: (
     patch: Partial<
-      Pick<VoiceState, "deepgramApiKey" | "micDeviceId" | "voiceLanguage">
+      Pick<
+        VoiceState,
+        | "deepgramApiKey"
+        | "micDeviceId"
+        | "voiceLanguage"
+        | "voiceEngine"
+        | "localModelId"
+      >
     >
   ) => Promise<void>
 }
 
 type VoiceSettingsPatch = Partial<
-  Pick<Settings, "voice_mic_device_id" | "voice_language">
+  Pick<
+    Settings,
+    | "voice_mic_device_id"
+    | "voice_language"
+    | "voice_engine"
+    | "voice_local_model"
+  >
 > & {
   deepgram_api_key?: SecretPatch
 }
@@ -124,7 +146,9 @@ export const useVoiceStore = create<VoiceState>((set, get) => ({
   deepgramConfigured: false,
   micDeviceId: "",
   voiceLanguage: detectSystemLanguage(),
-  setupComplete: false,
+  voiceEngine: "local",
+  localModelId: "",
+  deepgramReady: !!BUILTIN_DEEPGRAM_KEY,
   loaded: false,
 
   init: async () => {
@@ -136,21 +160,31 @@ export const useVoiceStore = create<VoiceState>((set, get) => ({
         typeof settings.deepgram_api_key === "string"
           ? settings.deepgram_api_key
           : ""
+      const deepgramConfigured =
+        stored?.configured === true || customKey.length > 0
       set({
         deepgramApiKey: customKey,
-        deepgramConfigured: stored?.configured === true || customKey.length > 0,
+        deepgramConfigured,
         micDeviceId: (settings.voice_mic_device_id as string) || "",
         voiceLanguage:
           (settings.voice_language as string) || detectSystemLanguage(),
-        setupComplete: !!(
-          stored?.configured ||
-          customKey ||
-          BUILTIN_DEEPGRAM_KEY
-        ),
+        // Users who set Deepgram up before the local engine existed keep it.
+        voiceEngine:
+          settings.voice_engine === "local" ||
+          settings.voice_engine === "deepgram"
+            ? settings.voice_engine
+            : deepgramConfigured
+              ? "deepgram"
+              : "local",
+        localModelId:
+          typeof settings.voice_local_model === "string"
+            ? settings.voice_local_model
+            : "",
+        deepgramReady: deepgramConfigured || !!BUILTIN_DEEPGRAM_KEY,
         loaded: true,
       })
     } catch {
-      set({ loaded: true, setupComplete: !!BUILTIN_DEEPGRAM_KEY })
+      set({ loaded: true })
     }
   },
 
@@ -158,7 +192,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => ({
     const previous = get()
     const next: Partial<VoiceState> = { ...patch }
     if (patch.deepgramApiKey !== undefined) {
-      next.setupComplete = !!(patch.deepgramApiKey || BUILTIN_DEEPGRAM_KEY)
+      next.deepgramReady = !!(patch.deepgramApiKey || BUILTIN_DEEPGRAM_KEY)
       next.deepgramConfigured = patch.deepgramApiKey.length > 0
     }
     set(next)
@@ -173,6 +207,10 @@ export const useVoiceStore = create<VoiceState>((set, get) => ({
       backendPatch.voice_mic_device_id = patch.micDeviceId
     if (patch.voiceLanguage !== undefined)
       backendPatch.voice_language = patch.voiceLanguage
+    if (patch.voiceEngine !== undefined)
+      backendPatch.voice_engine = patch.voiceEngine
+    if (patch.localModelId !== undefined)
+      backendPatch.voice_local_model = patch.localModelId
     try {
       await updateSettings(backendPatch)
     } catch (e) {
@@ -181,13 +219,32 @@ export const useVoiceStore = create<VoiceState>((set, get) => ({
         deepgramConfigured: previous.deepgramConfigured,
         micDeviceId: previous.micDeviceId,
         voiceLanguage: previous.voiceLanguage,
-        setupComplete: previous.setupComplete,
+        voiceEngine: previous.voiceEngine,
+        localModelId: previous.localModelId,
+        deepgramReady: previous.deepgramReady,
       })
       handleError(e, { source: "voice-settings-save" })
       throw e
     }
   },
 }))
+
+/**
+ * Whether the mic can start right away: the chosen local model is
+ * downloaded, or Deepgram has a key.
+ */
+export function useVoiceReady(): boolean {
+  const engine = useVoiceStore((s) => s.voiceEngine)
+  const deepgramReady = useVoiceStore((s) => s.deepgramReady)
+  const localModelId = useVoiceStore((s) => s.localModelId)
+  const localReady = useLocalSpeechStore(
+    (s) => !!localModelId && !!s.downloaded[localModelId]
+  )
+  useEffect(() => {
+    if (engine === "local") void useLocalSpeechStore.getState().init()
+  }, [engine])
+  return engine === "local" ? localReady : deepgramReady
+}
 
 function readSecretState(
   value: unknown

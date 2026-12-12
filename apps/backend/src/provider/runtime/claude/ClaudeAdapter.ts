@@ -9,6 +9,7 @@ import {
 } from "node:child_process"
 import fs from "node:fs"
 import { CODE_SEARCH_SERVER } from "../../../services/code-search/contracts"
+import { saveInlineBase64Image } from "../../../services/chat-images"
 import os from "node:os"
 import path from "node:path"
 import {
@@ -178,9 +179,15 @@ type SdkPermissionMode =
   | "acceptEdits"
   | "bypassPermissions"
 
+import {
+  CHAT_BRIDGE_SERVER,
+  CHAT_BRIDGE_SYSTEM_HINT,
+} from "../../../services/chat-bridge/contracts"
+
 export interface ClaudeAdapterOptions {
   readonly modelCacheDir?: string
   readonly resolveOrchestratorServer?: import("../../../services/orchestrator/mcp").OrchestratorServerResolver
+  readonly resolveChatBridgeServer?: import("../../../services/chat-bridge/contracts").ChatBridgeServerResolver
   readonly resolveCodeSearchServer?: import("../../../services/code-search/contracts").CodeSearchServerResolver
   /** Configured image-generation model (settings `image_generation_model`). */
   readonly resolveImageGenerationModel?: () => string | null | undefined
@@ -327,6 +334,12 @@ interface PreparedClaudeTurn {
         ReturnType<
           NonNullable<ClaudeAdapterOptions["resolveOrchestratorServer"]>
         >
+      >
+    | null
+    | undefined
+  readonly chatBridgeServer:
+    | Awaited<
+        ReturnType<NonNullable<ClaudeAdapterOptions["resolveChatBridgeServer"]>>
       >
     | null
     | undefined
@@ -1138,21 +1151,79 @@ function makeClaudeToolUpdatedEvent(
   }
 }
 
+const MAX_INLINE_CLAUDE_IMAGE_CHARS = 44_000
+
 function readClaudeToolResult(block: Record<string, unknown>): unknown {
   const content = block.content
   if (typeof content === "string") return content
   if (Array.isArray(content)) {
-    return content
-      .map((entry) => {
-        if (typeof entry === "string") return entry
-        if (entry && typeof entry === "object") {
-          const text = (entry as Record<string, unknown>).text
-          if (typeof text === "string") return text
+    const texts: string[] = []
+    const images: Array<Record<string, unknown>> = []
+    for (const entry of content) {
+      if (typeof entry === "string") {
+        if (entry) texts.push(entry)
+        continue
+      }
+      if (!entry || typeof entry !== "object") continue
+      const record = entry as Record<string, unknown>
+      if (record.type === "image") {
+        const source = asRecord(record.source)
+        const mimeType =
+          (typeof source.media_type === "string" && source.media_type) ||
+          (typeof record.mimeType === "string" && record.mimeType) ||
+          "image/png"
+        const url =
+          (typeof source.url === "string" && source.url) ||
+          (typeof record.url === "string" && record.url) ||
+          (typeof record.uri === "string" && record.uri) ||
+          undefined
+        const rawData =
+          (typeof source.data === "string" && source.data) ||
+          (typeof record.data === "string" && record.data) ||
+          undefined
+        if (url) {
+          if (url.startsWith("data:image/")) {
+            const saved = saveInlineBase64Image({ data: url, mimeType })
+            if (saved) {
+              images.push({ ...saved })
+            } else if (url.length <= MAX_INLINE_CLAUDE_IMAGE_CHARS) {
+              images.push({ mimeType, dataUrl: url })
+            }
+          } else {
+            images.push({ mimeType, url })
+          }
+        } else if (rawData) {
+          const saved = saveInlineBase64Image({ data: rawData, mimeType })
+          if (saved) {
+            images.push({ ...saved })
+          } else {
+            const compact = rawData.replace(/\s+/g, "")
+            if (compact.length <= MAX_INLINE_CLAUDE_IMAGE_CHARS) {
+              images.push({
+                mimeType,
+                dataUrl: `data:${mimeType};base64,${compact}`,
+              })
+            } else {
+              images.push({
+                mimeType,
+                omitted: true,
+                byteLength: Math.floor((compact.length * 3) / 4),
+              })
+            }
+          }
         }
-        return ""
-      })
-      .filter(Boolean)
-      .join("\n")
+        continue
+      }
+      const text = record.text
+      if (typeof text === "string" && text) texts.push(text)
+    }
+    if (images.length > 0) {
+      return {
+        ...(texts.length > 0 ? { text: texts.join("\n") } : {}),
+        images,
+      }
+    }
+    return texts.join("\n")
   }
   return block
 }
@@ -1160,8 +1231,13 @@ function readClaudeToolResult(block: Record<string, unknown>): unknown {
 function readClaudeToolError(block: Record<string, unknown>): string | null {
   const isError = block.is_error ?? block.isError
   if (isError === true) {
-    const text = readClaudeToolResult(block)
-    return typeof text === "string" && text ? text : "Tool failed"
+    const result = readClaudeToolResult(block)
+    if (typeof result === "string" && result) return result
+    if (result && typeof result === "object") {
+      const text = (result as Record<string, unknown>).text
+      if (typeof text === "string" && text) return text
+    }
+    return "Tool failed"
   }
   const error = block.error
   if (typeof error === "string" && error) return error
@@ -1622,6 +1698,7 @@ export class ClaudeAdapter implements ProviderAdapterShape {
   private readonly sessions = new Map<string, SessionContext>()
   private readonly bus = new EventEmitter()
   private sdkCache: SdkModule | null = null
+  private sdkLoadPromise: Promise<SdkModule | null> | null = null
   private sdkLoadError: string | null = null
   private metadataStopping = false
   private readonly metadataWork = new Set<Promise<unknown>>()
@@ -1661,6 +1738,11 @@ export class ClaudeAdapter implements ProviderAdapterShape {
     /** Recorded after a probe error; retried after the short TTL. */
     readonly error?: true
   } | null = null
+  private statusInFlight: Promise<ClaudeProviderStatusProbe> | null = null
+  private readonly capabilitiesInFlight = new Map<
+    string,
+    Promise<ClaudeCapabilitiesProbe | null>
+  >()
 
   constructor(private readonly options: ClaudeAdapterOptions = {}) {
     this.modelSnapshot = new CliModelSnapshot(options.modelCacheDir)
@@ -1673,15 +1755,36 @@ export class ClaudeAdapter implements ProviderAdapterShape {
   }
 
   probeStatus(
-    input: { readonly cwd?: string | null } = {}
+    input: { readonly cwd?: string | null; readonly refresh?: boolean } = {}
   ): Promise<ClaudeProviderStatusProbe> {
-    return this.runMetadataWork(() => this.probeStatusUnderAdmission(input))
+    return this.runMetadataWork(() => {
+      if (
+        !input.refresh &&
+        this.statusCache &&
+        isClaudeMetadataCacheFresh(this.statusCache)
+      ) {
+        return Promise.resolve(this.statusCache.status)
+      }
+      if (!input.refresh && this.statusInFlight) {
+        return this.statusInFlight
+      }
+      const probe = this.probeStatusUnderAdmission(input).finally(() => {
+        if (this.statusInFlight === probe) this.statusInFlight = null
+      })
+      this.statusInFlight = probe
+      return probe
+    })
   }
 
   private async probeStatusUnderAdmission(input: {
     readonly cwd?: string | null
+    readonly refresh?: boolean
   }): Promise<ClaudeProviderStatusProbe> {
-    if (this.statusCache && isClaudeMetadataCacheFresh(this.statusCache)) {
+    if (
+      !input.refresh &&
+      this.statusCache &&
+      isClaudeMetadataCacheFresh(this.statusCache)
+    ) {
       return this.statusCache.status
     }
 
@@ -1697,29 +1800,44 @@ export class ClaudeAdapter implements ProviderAdapterShape {
       })
     }
     try {
-      const versionProbe = await runClaudeCommandProbe({
-        launch: await resolveClaudeSdkExecutable(binaryPath ?? "claude"),
-        args: ["--version"],
-        cwd: normalizeCwd(input.cwd),
-        env: this.makeEnvironment(),
-        timeoutMs: CLAUDE_COMMAND_PROBE_TIMEOUT_MS,
-        retainFailedCleanup: (child) => {
-          this.metadataChildren.add(child)
-        },
-      })
-      const version = parseClaudeCliVersion(
-        `${versionProbe.stdout}\n${versionProbe.stderr}`
-      )
-
-      if (versionProbe.code !== 0) {
-        return this.cacheStatus({
-          configured: false,
-          installed: true,
-          version,
-          status: "error",
-          auth: { status: "unknown" },
-          message: "Claude Agent CLI is installed but failed to run.",
+      const launch = await resolveClaudeSdkExecutable(binaryPath ?? "claude")
+      const cachedVersion = !input.refresh
+        ? await this.readPersistedClaudeVersion(
+            launch.pathToClaudeCodeExecutable
+          )
+        : null
+      let version = cachedVersion
+      if (version === null) {
+        const versionProbe = await runClaudeCommandProbe({
+          launch,
+          args: ["--version"],
+          cwd: normalizeCwd(input.cwd),
+          env: this.makeEnvironment(),
+          timeoutMs: CLAUDE_COMMAND_PROBE_TIMEOUT_MS,
+          retainFailedCleanup: (child) => {
+            this.metadataChildren.add(child)
+          },
         })
+        version = parseClaudeCliVersion(
+          `${versionProbe.stdout}\n${versionProbe.stderr}`
+        )
+
+        if (versionProbe.code !== 0) {
+          return this.cacheStatus({
+            configured: false,
+            installed: true,
+            version,
+            status: "error",
+            auth: { status: "unknown" },
+            message: "Claude Agent CLI is installed but failed to run.",
+          })
+        }
+        if (version) {
+          void this.writePersistedClaudeVersion(
+            launch.pathToClaudeCodeExecutable,
+            version
+          )
+        }
       }
 
       const capabilities = await this.probeCapabilities(normalizeCwd(input.cwd))
@@ -1988,7 +2106,89 @@ export class ClaudeAdapter implements ProviderAdapterShape {
     return status
   }
 
-  private async probeCapabilities(
+  private async readPersistedClaudeVersion(
+    executablePath: string
+  ): Promise<string | null> {
+    const cacheDir = this.options.modelCacheDir
+    if (!cacheDir) return null
+    try {
+      const stat = await fs.promises.stat(executablePath)
+      const cacheFile = path.join(cacheDir, "claude-version-cache.json")
+      const parsed = JSON.parse(
+        await fs.promises.readFile(cacheFile, "utf8")
+      ) as Record<
+        string,
+        { version?: unknown; mtimeMs?: unknown; size?: unknown }
+      >
+      const entry = parsed?.[executablePath]
+      if (
+        entry &&
+        typeof entry.version === "string" &&
+        entry.mtimeMs === stat.mtimeMs &&
+        entry.size === stat.size
+      ) {
+        return entry.version
+      }
+    } catch {
+      // Cache miss or unreadable cache file — fall through to live probe.
+    }
+    return null
+  }
+
+  private async writePersistedClaudeVersion(
+    executablePath: string,
+    version: string
+  ): Promise<void> {
+    const cacheDir = this.options.modelCacheDir
+    if (!cacheDir) return
+    try {
+      const stat = await fs.promises.stat(executablePath)
+      const cacheFile = path.join(cacheDir, "claude-version-cache.json")
+      let state: Record<
+        string,
+        { version: string; mtimeMs: number; size: number }
+      > = {}
+      try {
+        const existing = JSON.parse(
+          await fs.promises.readFile(cacheFile, "utf8")
+        ) as unknown
+        if (
+          existing &&
+          typeof existing === "object" &&
+          !Array.isArray(existing)
+        ) {
+          state = existing as typeof state
+        }
+      } catch {
+        // Fresh cache file.
+      }
+      state[executablePath] = {
+        version,
+        mtimeMs: stat.mtimeMs,
+        size: stat.size,
+      }
+      await fs.promises.mkdir(cacheDir, { recursive: true })
+      await fs.promises.writeFile(cacheFile, JSON.stringify(state))
+    } catch {
+      // Best-effort cache.
+    }
+  }
+
+  private probeCapabilities(
+    cwd: string
+  ): Promise<ClaudeCapabilitiesProbe | null> {
+    const inFlight = this.capabilitiesInFlight.get(cwd)
+    if (inFlight) return inFlight
+    const promise = this.probeCapabilitiesUncoalesced(cwd).finally(() => {
+      if (this.capabilitiesInFlight.get(cwd) === promise) {
+        this.capabilitiesInFlight.delete(cwd)
+      }
+    })
+    this.capabilitiesInFlight.set(cwd, promise)
+    return promise
+  }
+
+  private async probeCapabilitiesUncoalesced(
     cwd: string
   ): Promise<ClaudeCapabilitiesProbe | null> {
     const sdk = await this.loadSdk()
@@ -2153,6 +2353,10 @@ export class ClaudeAdapter implements ProviderAdapterShape {
       claudeChild: null,
       claudeStderr: null,
     })
+    // Warm SDK module & resolved executable path before the first sendTurn
+    // arrives so the user doesn't pay dynamic-import + shim-stat latency on turn 1.
+    void this.loadSdk().catch(() => undefined)
+    void this.claudeSdkLaunch().catch(() => undefined)
     return session
   }
 
@@ -2327,7 +2531,25 @@ export class ClaudeAdapter implements ProviderAdapterShape {
       (input as { planApprovalMode?: "interactive" | "capture" | null })
         .planApprovalMode ?? "interactive"
     const interactivePlan = isPlanMode && planApprovalMode === "interactive"
-    const projectToolPolicy = await loadBetterC0deProjectToolPolicy(cwd)
+    const [
+      projectToolPolicy,
+      codeSearchServer,
+      orchestratorServer,
+      chatBridgeServer,
+    ] = await Promise.all([
+      loadBetterC0deProjectToolPolicy(cwd),
+      cwd
+        ? (this.options.resolveCodeSearchServer?.(cwd) ?? Promise.resolve(null))
+        : Promise.resolve(null),
+      cwd
+        ? (this.options.resolveOrchestratorServer?.(cwd, key) ??
+          Promise.resolve(null))
+        : Promise.resolve(null),
+      cwd
+        ? (this.options.resolveChatBridgeServer?.(cwd, key) ??
+          Promise.resolve(null))
+        : Promise.resolve(null),
+    ])
     // SDK tool lists are fixed for the lifetime of query(). Interactive plans
     // continue in that same query after approval, so keep implementation tools
     // registered and enforce the current mode in PreToolUse/canUseTool.
@@ -2359,16 +2581,6 @@ export class ClaudeAdapter implements ProviderAdapterShape {
       permissionLevel: effectivePermissionLevel,
       sdkMode: permissionMode,
     }
-    // Imagegen: the MCP server registers whenever a workspace exists (so a
-    // plan→implement rollover can still reach it via the approval gate), but
-    // auto-allow + the system-prompt nudge apply only to agentish,
-    // non-read-only turns.
-    const codeSearchServer = cwd
-      ? await this.options.resolveCodeSearchServer?.(cwd)
-      : null
-    const orchestratorServer = cwd
-      ? await this.options.resolveOrchestratorServer?.(cwd, key)
-      : null
     if (
       loopAbort.signal.aborted ||
       ctx.sessionExited ||
@@ -2387,6 +2599,7 @@ export class ClaudeAdapter implements ProviderAdapterShape {
     const systemPrompt = buildSystemPromptOption(
       [
         input.systemInstruction,
+        chatBridgeServer ? CHAT_BRIDGE_SYSTEM_HINT : null,
         imagegenAdvertised ? IMAGEGEN_SYSTEM_HINT : null,
       ]
         .filter((part): part is string => Boolean(part?.trim()))
@@ -2429,6 +2642,7 @@ export class ClaudeAdapter implements ProviderAdapterShape {
       effectiveGateLevel,
       codeSearchServer,
       orchestratorServer,
+      chatBridgeServer,
       imagegenReachable,
       systemPrompt,
       fullPrompt,
@@ -2824,6 +3038,7 @@ export class ClaudeAdapter implements ProviderAdapterShape {
       effectiveGateLevel,
       codeSearchServer,
       orchestratorServer,
+      chatBridgeServer,
       imagegenReachable,
       systemPrompt,
       fullPrompt,
@@ -2880,6 +3095,9 @@ export class ClaudeAdapter implements ProviderAdapterShape {
                   : {}),
                 ...(orchestratorServer
                   ? { betterc0de_orchestrator: orchestratorServer }
+                  : {}),
+                ...(chatBridgeServer
+                  ? { [CHAT_BRIDGE_SERVER]: chatBridgeServer }
                   : {}),
                 ...(imagegenReachable
                   ? {
@@ -3060,6 +3278,7 @@ export class ClaudeAdapter implements ProviderAdapterShape {
               : {}),
           },
         })
+        terminalObserved = true
       }
     } finally {
       this.finalizeClaudeTurn(input, turn, query, activeTurn, terminalObserved)
@@ -3081,22 +3300,62 @@ export class ClaudeAdapter implements ProviderAdapterShape {
     const { key, ctx, loopAbort, turnId } = turn
     // `interruptTurn` may already have ended this turn on the user's behalf
     // when the loop would not unwind; it then owns the terminal event.
-    if (
-      !terminalObserved &&
-      loopAbort.signal.aborted &&
-      !activeTurn.forceCompleted
-    ) {
-      this.emitEvent({
-        ...eventBase(key),
-        type: "turn.aborted",
-        turnId,
-        payload: {
-          reason: "Interrupted by user.",
-          ...(input.dispatchTurnId
-            ? { dispatchTurnId: input.dispatchTurnId }
-            : {}),
-        },
-      })
+    if (!terminalObserved && !activeTurn.forceCompleted) {
+      if (loopAbort.signal.aborted) {
+        this.emitEvent({
+          ...eventBase(key),
+          type: "turn.aborted",
+          turnId,
+          payload: {
+            reason: "Interrupted by user.",
+            ...(input.dispatchTurnId
+              ? { dispatchTurnId: input.dispatchTurnId }
+              : {}),
+          },
+        })
+      } else {
+        // The SDK query iterator closed cleanly (EOF / child exit) before a
+        // `result` message arrived. Without a terminal event here, ProviderHub
+        // (`managesOwnLifecycle = true`) would leave the thread wedged in
+        // `active` until the 30-minute inactivity watchdog expires.
+        const stderrTail = ctx.claudeStderr as ProcessStderrTail | null
+        const detail = withStderrTail(
+          "Claude CLI exited before returning a final turn result.",
+          stderrTail
+        )
+        const publicMessage = "Claude provider ended unexpectedly."
+        logger.warn(
+          {
+            thread: key,
+            turn: turnId,
+            ...(stderrTail && !stderrTail.isEmpty
+              ? { stderr: stderrTail.tail(2_000) }
+              : {}),
+          },
+          "claude sdk query ended without a terminal result"
+        )
+        this.emitEvent({
+          ...eventBase(key),
+          type: "runtime.error",
+          message: publicMessage,
+          class: "provider_error",
+          detail,
+        })
+        this.emitEvent({
+          ...eventBase(key),
+          type: "turn.completed",
+          turnId,
+          status: "failed",
+          error: publicMessage,
+          payload: {
+            state: "failed",
+            errorMessage: publicMessage,
+            ...(input.dispatchTurnId
+              ? { dispatchTurnId: input.dispatchTurnId }
+              : {}),
+          },
+        })
+      }
     }
     if (ctx.activeTurn?.id === turnId) {
       ctx.activeTurn = null
@@ -3734,22 +3993,31 @@ export class ClaudeAdapter implements ProviderAdapterShape {
 
   private async loadSdk(): Promise<SdkModule | null> {
     if (this.sdkCache) return this.sdkCache
-    try {
-      const mod: SdkModule = await import("@anthropic-ai/claude-agent-sdk")
-      this.sdkCache = mod
-      this.sdkLoadError = null
-      return mod
-    } catch (error) {
-      // "Not installed" is only one reason an import fails; a broken native
-      // dependency or a syntax error inside the package are others. Keep the
-      // real reason so the surfaced error says so instead of guessing.
-      this.sdkLoadError = errorMessage(error)
-      logger.error(
-        { err: error },
-        "failed to load @anthropic-ai/claude-agent-sdk"
-      )
-      return null
-    }
+    if (this.sdkLoadPromise) return this.sdkLoadPromise
+    const pending: Promise<SdkModule | null> =
+      import("@anthropic-ai/claude-agent-sdk")
+        .then((mod) => {
+          const loaded = mod as SdkModule
+          this.sdkCache = loaded
+          this.sdkLoadError = null
+          return loaded
+        })
+        .catch((error) => {
+          // "Not installed" is only one reason an import fails; a broken native
+          // dependency or a syntax error inside the package are others. Keep the
+          // real reason so the surfaced error says so instead of guessing.
+          this.sdkLoadError = errorMessage(error)
+          logger.error(
+            { err: error },
+            "failed to load @anthropic-ai/claude-agent-sdk"
+          )
+          return null
+        })
+        .finally(() => {
+          if (this.sdkLoadPromise === pending) this.sdkLoadPromise = null
+        })
+    this.sdkLoadPromise = pending
+    return pending
   }
 
   private async fetchSkills(): Promise<ReadonlyArray<ProviderSkill>> {

@@ -1,0 +1,55 @@
+import { describe, expect, it } from "vitest"
+import { renderToStaticMarkup } from "react-dom/server"
+import { parseCrossChatMessage } from "./cross-chat-message"
+import { CrossChatMessageCard } from "@/components/chat/cross-chat-message-card"
+
+describe("parseCrossChatMessage & CrossChatMessageCard", () => {
+  it("parses structured v1 cross-chat envelopes with sender provider, AI model, project, branch and reply flag", () => {
+    const raw = [
+      '<!-- betterc0de-cross-chat:v1 {"fromThreadId":"thread-1","fromTitle":"was gehtr","fromProviderKind":"codex","fromProviderLabel":"Codex CLI","fromModelId":"gpt-6.2-sol","fromProjectName":"BetterC0de","fromBranch":"perf/faster-desktop","isReply":false} -->',
+      "**[From chat: was gehtr]**",
+      "",
+      "Hallo aus dem anderen Agent!",
+    ].join("\n")
+
+    const parsed = parseCrossChatMessage(raw)
+    expect(parsed).toMatchObject({
+      fromThreadId: "thread-1",
+      fromTitle: "was gehtr",
+      fromProviderKind: "codex",
+      fromProviderLabel: "Codex CLI",
+      fromModelId: "gpt-6.2-sol",
+      fromProjectName: "BetterC0de",
+      fromBranch: "perf/faster-desktop",
+      isReply: false,
+      body: "Hallo aus dem anderen Agent!",
+    })
+
+    const html = renderToStaticMarkup(
+      <CrossChatMessageCard message={parsed!} onOpenThread={() => {}} />
+    )
+    expect(html).toContain('data-slot="cross-chat-message-card"')
+    expect(html).toContain("Codex CLI")
+    expect(html).toContain("GPT-6.2-Sol")
+    expect(html).toContain("was gehtr")
+    expect(html).toContain("BetterC0de")
+    expect(html).toContain("perf/faster-desktop")
+    expect(html).toContain("Agent relay")
+    expect(html).toContain("Hallo aus dem anderen Agent!")
+  })
+
+  it("parses legacy **[From chat: ...]** messages gracefully", () => {
+    const parsed = parseCrossChatMessage(
+      "**[From chat: Northshore]**\n\nHallo!"
+    )
+    expect(parsed).toMatchObject({
+      fromTitle: "Northshore",
+      isReply: false,
+      body: "Hallo!",
+    })
+  })
+
+  it("returns null for ordinary user messages", () => {
+    expect(parseCrossChatMessage("Just a normal prompt")).toBeNull()
+  })
+})

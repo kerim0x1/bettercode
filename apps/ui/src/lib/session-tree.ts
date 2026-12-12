@@ -15,7 +15,8 @@ export type SessionTreeNode<T extends SessionTreeItem> = {
  * which keeps older/corrupt session records navigable and replayable.
  */
 export function buildSessionTree<T extends SessionTreeItem>(
-  sessions: readonly T[]
+  sessions: readonly T[],
+  standalone: (item: T) => boolean = () => false
 ): SessionTreeNode<T>[] {
   const nodes = new Map<string, SessionTreeNode<T>>()
   const order = new Map<string, number>()
@@ -27,7 +28,9 @@ export function buildSessionTree<T extends SessionTreeItem>(
 
   const roots: SessionTreeNode<T>[] = []
   for (const node of nodes.values()) {
-    const parentId = node.value.parentThreadId ?? undefined
+    const parentId = standalone(node.value)
+      ? undefined
+      : (node.value.parentThreadId ?? undefined)
     const parent =
       parentId &&
       parentId !== node.id &&

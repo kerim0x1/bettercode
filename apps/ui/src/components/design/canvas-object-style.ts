@@ -1,7 +1,9 @@
 import type {
+  FrameFill,
   ObjectColor,
   ShapeForm,
   TextAlign,
+  TextFont,
   TextSize,
 } from "@/lib/canvas-objects"
 
@@ -12,7 +14,9 @@ import type {
 
 export const TEXT_COLOR: Record<ObjectColor, string> = {
   default: "text-foreground",
+  muted: "text-muted-foreground",
   amber: "text-amber-300",
+  orange: "text-orange-300",
   sky: "text-sky-300",
   emerald: "text-emerald-300",
   rose: "text-rose-300",
@@ -22,7 +26,9 @@ export const TEXT_COLOR: Record<ObjectColor, string> = {
 /** A shape's body: a tint the canvas can still be read through. */
 export const FILL_SURFACE: Record<ObjectColor, string> = {
   default: "bg-foreground/[0.06] ring-border/70",
+  muted: "bg-muted ring-border",
   amber: "bg-amber-300/[0.13] ring-amber-200/25",
+  orange: "bg-orange-300/[0.13] ring-orange-200/25",
   sky: "bg-sky-300/[0.13] ring-sky-200/25",
   emerald: "bg-emerald-300/[0.13] ring-emerald-200/25",
   rose: "bg-rose-300/[0.13] ring-rose-200/25",
@@ -31,8 +37,10 @@ export const FILL_SURFACE: Record<ObjectColor, string> = {
 
 /** Solid, for swatches and status pills, where the colour has to be exact. */
 export const SOLID: Record<ObjectColor, string> = {
-  default: "bg-muted-foreground",
+  default: "bg-foreground",
+  muted: "bg-muted-foreground",
   amber: "bg-amber-400",
+  orange: "bg-orange-400",
   sky: "bg-sky-500",
   emerald: "bg-emerald-500",
   rose: "bg-rose-500",
@@ -41,7 +49,9 @@ export const SOLID: Record<ObjectColor, string> = {
 
 export const ON_SOLID: Record<ObjectColor, string> = {
   default: "text-background",
+  muted: "text-background",
   amber: "text-amber-950",
+  orange: "text-orange-950",
   sky: "text-white",
   emerald: "text-white",
   rose: "text-white",
@@ -53,6 +63,7 @@ export const TEXT_SIZE_CLASS: Record<TextSize, string> = {
   m: "text-[15px] leading-[1.45]",
   l: "text-[22px] leading-[1.3]",
   xl: "text-[32px] leading-[1.2]",
+  xxl: "text-[48px] leading-[1.1] tracking-[-0.01em]",
 }
 
 export const TEXT_SIZE_LABEL: Record<TextSize, string> = {
@@ -60,6 +71,71 @@ export const TEXT_SIZE_LABEL: Record<TextSize, string> = {
   m: "Medium",
   l: "Large",
   xl: "Display",
+  xxl: "Hero",
+}
+
+export const COLOR_LABEL: Record<ObjectColor, string> = {
+  default: "Default",
+  muted: "Grey",
+  amber: "Amber",
+  orange: "Orange",
+  rose: "Rose",
+  violet: "Violet",
+  sky: "Sky",
+  emerald: "Emerald",
+}
+
+export const FONT_CLASS: Record<TextFont, string> = {
+  sans: "font-sans",
+  serif: "font-serif",
+  mono: "font-mono",
+}
+
+export const FONT_LABEL: Record<TextFont, string> = {
+  sans: "Sans",
+  serif: "Serif",
+  mono: "Mono",
+}
+
+/**
+ * A frame's body. The tints stay faint enough to read the dot grid
+ * through; paper is the white artboard, with dark ink for what sits on it.
+ */
+export const FRAME_SURFACE: Record<FrameFill, string> = {
+  subtle: "bg-foreground/[0.035] ring-1 ring-border/70",
+  none: "border border-dashed border-border",
+  paper: "bg-white ring-1 ring-black/10",
+  amber: "bg-amber-300/[0.07] ring-1 ring-amber-200/20",
+  orange: "bg-orange-300/[0.07] ring-1 ring-orange-200/20",
+  rose: "bg-rose-300/[0.07] ring-1 ring-rose-200/20",
+  violet: "bg-violet-300/[0.07] ring-1 ring-violet-200/20",
+  sky: "bg-sky-300/[0.07] ring-1 ring-sky-200/20",
+  emerald: "bg-emerald-300/[0.07] ring-1 ring-emerald-200/20",
+}
+
+/** The swatch a frame fill shows in the format bar. */
+export const FRAME_SWATCH: Record<FrameFill, string> = {
+  subtle: "bg-foreground/15",
+  none: "bg-transparent",
+  paper: "bg-white",
+  amber: "bg-amber-400",
+  orange: "bg-orange-400",
+  rose: "bg-rose-500",
+  violet: "bg-violet-500",
+  sky: "bg-sky-500",
+  emerald: "bg-emerald-500",
+}
+
+export const FRAME_FILL_LABEL: Record<FrameFill, string> = {
+  subtle: "Subtle",
+  none: "None",
+  paper: "Paper",
+  amber: "Amber",
+  orange: "Orange",
+  rose: "Rose",
+  violet: "Violet",
+  sky: "Sky",
+  emerald: "Emerald",
 }
 
 export const ALIGN_CLASS: Record<TextAlign, string> = {
@@ -97,6 +173,8 @@ export const DIAMOND_CLIP = "polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%)"
  */
 export const KEEPS_SELECTION = [
   "[data-canvas-object]",
+  // A note picks itself on the way down; the board must not undo that.
+  "[data-canvas-note]",
   "[data-canvas-format-bar]",
   "[data-connect-handle]",
   "[data-radix-popper-content-wrapper]",

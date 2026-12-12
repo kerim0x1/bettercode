@@ -34,19 +34,24 @@ import {
 } from "@/components/ui/popover"
 import { useConfirm } from "@/components/dialogs/confirm-provider"
 import { usePrompt } from "@/components/dialogs/prompt-provider"
-import { useChatStore } from "@/lib/chat-store"
+import {
+  useChatStore,
+  useThreadMetaById,
+  type ChatThread,
+} from "@/lib/chat-store"
+
+const EMPTY_THREADS: ChatThread[] = []
 import { resolveThreadRuntimePath } from "@/lib/thread-context"
 import {
   createThreadWorktree,
-  listProjects,
   removeThreadWorktree,
 } from "@/services/backend/coreApi"
+import { gitCheckoutBranch } from "@/services/backend/gitApi"
 import {
-  gitCheckoutBranch,
-  gitListBranches,
-  gitStatus,
-  isGitRepo,
-} from "@/services/backend/gitApi"
+  loadWorkspaceBranches,
+  useWorkspaceGit,
+} from "@/lib/workspace-git-store"
+import { getCachedProjects, loadProjectsCached } from "@/lib/projects-store"
 import { pickFolder } from "@/services/backend/runtime"
 import {
   MENU_BUTTON,
@@ -126,8 +131,17 @@ function ProjectChip({
       mounted.current = false
     }
   }, [])
-  const [known, setKnown] = useState<Array<{ name: string; path: string }>>([])
-  const threads = useChatStore((s) => s.threads)
+  const [known, setKnown] = useState<Array<{ name: string; path: string }>>(
+    () =>
+      getCachedProjects()
+        .map((row) => ({
+          name: typeof row?.name === "string" ? row.name : "",
+          path: typeof row?.path === "string" ? row.path.trim() : "",
+        }))
+        .filter((row) => row.path && row.name)
+  )
+  // Subscribe to the full threads array only while the project popover is open.
+  const threads = useChatStore((s) => (open ? s.threads : EMPTY_THREADS))
   const setActiveThread = useChatStore((s) => s.setActiveThread)
 
   /**
@@ -141,7 +155,7 @@ function ProjectChip({
     let cancelled = false
     void (async () => {
       try {
-        const rows = (await listProjects()) as Array<{
+        const rows = (await loadProjectsCached()) as Array<{
           name?: unknown
           path?: unknown
         }>
@@ -415,31 +429,46 @@ function BranchChip({
   repoPath,
   projectName,
   uncommitted,
+  cachedBranches,
   onChanged,
 }: {
   branch: string
   repoPath: string
   projectName: string
   uncommitted: number
+  cachedBranches: string[] | null
   onChanged: () => void
 }) {
   const [open, setOpen] = useState(false)
-  const [branches, setBranches] = useState<string[]>([])
-  // What git says is checked out, which outranks the label we were handed:
-  // that one can be a moment stale right after a checkout.
-  const [current, setCurrent] = useState(branch)
+  const [branches, setBranches] = useState<string[]>(() => cachedBranches ?? [])
+  // Optimistic override right after checkout; always stays in sync when the
+  // checked-out branch prop or workspace changes.
+  const [optimisticCurrent, setOptimisticCurrent] = useState<{
+    repoPath: string
+    branch: string
+  } | null>(null)
   const [busy, setBusy] = useState(false)
   const prompt = usePrompt()
+
+  useEffect(() => {
+    if (cachedBranches) setBranches(cachedBranches)
+  }, [cachedBranches])
+
+  useEffect(() => {
+    setOptimisticCurrent(null)
+  }, [branch, repoPath])
+
+  const current =
+    optimisticCurrent?.repoPath === repoPath ? optimisticCurrent.branch : branch
 
   useEffect(() => {
     if (!open) return
     let cancelled = false
     void (async () => {
       try {
-        const result = await gitListBranches(repoPath)
-        if (cancelled) return
+        const result = await loadWorkspaceBranches(repoPath)
+        if (cancelled || !result) return
         setBranches(result.branches ?? [])
-        if (result.current) setCurrent(result.current)
       } catch {
         /* not a repo, or the backend is down — the list just stays empty */
       }
@@ -455,10 +484,9 @@ function BranchChip({
         setBusy(true)
         try {
           await gitCheckoutBranch(repoPath, name, create)
-          setCurrent(name)
+          setOptimisticCurrent({ repoPath, branch: name })
           setOpen(false)
-          // Tell the strip to re-read git: without this the chip kept showing
-          // the branch you switched away from.
+          // Tell the shared store to re-read git right away so all surfaces update.
           onChanged()
         } catch (err) {
           // Checkout fails routinely — uncommitted changes block it. Silence
@@ -558,60 +586,31 @@ export function ComposerContextChips({
   threadId: string | null
   activatePane?: () => void
 }) {
-  const thread = useChatStore((s) => s.threads.find((t) => t.id === threadId))
+  const thread = useThreadMetaById(threadId)
   const runtimePath = thread ? resolveThreadRuntimePath(thread) : null
   const threadBranch = thread?.branch ?? null
-  const [probed, setProbed] = useState<{
-    path?: string | null
-    branch: string | null
-    uncommitted: number
-  }>({ branch: null, uncommitted: 0 })
-  const [reloadKey, setReloadKey] = useState(0)
+  const {
+    isRepo,
+    status: gitStatus,
+    branches: gitBranches,
+    refresh: refreshWorkspaceGit,
+  } = useWorkspaceGit(runtimePath)
 
-  /**
-   * Always probe, even when the thread carries a branch: for a worktree that
-   * field records the branch it was created on, and a checkout inside it
-   * leaves the field behind. Git is the only source that cannot be stale.
-   */
-  useEffect(() => {
-    if (!runtimePath) return
-    let cancelled = false
-    void (async () => {
-      try {
-        if (!(await isGitRepo(runtimePath))) return
-        const status = (await gitStatus(runtimePath)) as {
-          branch?: string | null
-          staged?: string[]
-          modified?: string[]
-          untracked?: string[]
-        }
-        if (cancelled) return
-        setProbed({
-          path: runtimePath,
-          branch:
-            typeof status?.branch === "string" && status.branch
-              ? status.branch
-              : null,
-          uncommitted:
-            (status?.staged?.length ?? 0) +
-            (status?.modified?.length ?? 0) +
-            (status?.untracked?.length ?? 0),
-        })
-      } catch {
-        /* non-repo / backend unavailable — just omit the branch chip */
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [runtimePath, reloadKey])
-
-  const refresh = useCallback(() => setReloadKey((key) => key + 1), [])
+  const refresh = useCallback(() => {
+    void refreshWorkspaceGit({ force: true })
+  }, [refreshWorkspaceGit])
 
   if (!thread?.projectName) return null
-  // Probe first: `thread.branch` only seeds the label before git answers.
-  const branch =
-    (probed.path === runtimePath ? probed.branch : null) ?? threadBranch
+  // Live git status outranks `thread.branch`, which only seeds the label before git answers.
+  const liveBranch =
+    isRepo === true && gitStatus?.branch ? gitStatus.branch : null
+  const branch = liveBranch ?? threadBranch
+  const uncommitted =
+    isRepo === true && gitStatus
+      ? gitStatus.staged.length +
+        gitStatus.modified.length +
+        gitStatus.untracked.length
+      : 0
 
   return (
     // Sits inside the composer's outer card (see chat-composer.tsx), so the
@@ -634,7 +633,8 @@ export function ComposerContextChips({
           branch={branch}
           repoPath={runtimePath}
           projectName={thread.projectName}
-          uncommitted={probed.path === runtimePath ? probed.uncommitted : 0}
+          uncommitted={uncommitted}
+          cachedBranches={gitBranches?.branches ?? null}
           onChanged={refresh}
         />
       )}

@@ -621,7 +621,7 @@ export function SettingsSkillsSection() {
           icon={<WaypointsIcon />}
         >
           <span className="flex shrink-0 items-center gap-2 text-[12.5px] text-muted-foreground">
-            <BrandMarks ids={["cursor", "grok-cli"]} />
+            <BrandMarks ids={["antigravity", "cursor", "grok-cli"]} />
             <span>API models</span>
           </span>
         </SettingsRow>

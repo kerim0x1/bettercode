@@ -56,8 +56,8 @@ const addKeysToTokens = (lines: ThemedToken[][]): KeyedLine[] =>
     })),
   }))
 
-// Token rendering component
-const TokenSpan = ({ token }: { token: ThemedToken }) => (
+// Token rendering component; tool output uses it too.
+export const TokenSpan = ({ token }: { token: ThemedToken }) => (
   <span
     className="dark:!bg-[var(--shiki-dark-bg)] dark:!text-[var(--shiki-dark)]"
     style={
@@ -389,6 +389,42 @@ export const CodeBlockActions = ({
     {children}
   </div>
 )
+
+/**
+ * Shiki tokens for `code`, one array per line, in the chat's code theme
+ * (the imported VS Code theme when one is active). Null while the grammar
+ * loads and when `language` is null, so callers show plain text meanwhile.
+ */
+export function useHighlightedTokens(
+  code: string,
+  language: string | null
+): ThemedToken[][] | null {
+  const appearanceTemplate = useAppearanceStore((state) => state.template)
+  const themeName =
+    getCustomTheme(customThemeIdOf(appearanceTemplate))?.shiki.name ?? "github"
+  const lang = language as BundledLanguage | null
+  const key = lang ? getTokensCacheKey(code, lang, themeName) : null
+  const cached = useMemo(
+    () => (key && lang ? highlightCode(code, lang) : null),
+    [code, lang, key]
+  )
+  const [result, setResult] = useState<{
+    key: string
+    tokens: ThemedToken[][]
+  } | null>(null)
+  useEffect(() => {
+    if (!key || !lang) return
+    let cancelled = false
+    highlightCode(code, lang, (tokenized) => {
+      if (!cancelled) setResult({ key, tokens: tokenized.tokens })
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [code, lang, key])
+  if (!key) return null
+  return result?.key === key ? result.tokens : (cached?.tokens ?? null)
+}
 
 export const CodeBlockContent = ({
   code,

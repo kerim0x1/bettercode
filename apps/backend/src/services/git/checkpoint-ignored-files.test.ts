@@ -122,3 +122,26 @@ it("fails without mutation for legacy safety refs without a recorded restore tar
   expect(read("main.txt")).toBe("keep current edits")
   expect(read("new.txt")).toBe("keep untracked data")
 })
+
+it("captures checkpoints cleanly when an unborn embedded git repo exists in the worktree", async () => {
+  const { cwd, git, write } = repository()
+  const nestedRepo = path.join(cwd, "nested", "unborn-repo")
+  fs.mkdirSync(nestedRepo, { recursive: true })
+  execFileSync("git", ["init"], {
+    cwd: nestedRepo,
+    encoding: "utf8",
+    windowsHide: true,
+  })
+  write("before.txt", "before")
+  write("z-after.txt", "after")
+
+  const ref = checkpointRefForThreadTurn("unborn-embedded", 1)
+  await captureCheckpoint({ cwd, checkpointRef: ref })
+
+  const treeFiles = git("ls-tree", "-r", "--name-only", ref)
+    .split(/\r?\n/)
+    .filter(Boolean)
+  expect(treeFiles).toContain("main.txt")
+  expect(treeFiles).toContain("before.txt")
+  expect(treeFiles).toContain("z-after.txt")
+})

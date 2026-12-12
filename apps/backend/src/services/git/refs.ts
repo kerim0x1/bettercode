@@ -7,10 +7,8 @@
 import { CHECKPOINT_REFS_PREFIX } from "@betterc0de/schema"
 import fs from "node:fs"
 import path from "node:path"
-import {
-  gitRun,
-  isMissingRevisionError,
-} from "./process"
+import { gitRun, isMissingRevisionError } from "./process"
+import { headSha, locateGitWorktreeDir } from "./status"
 
 export function validateGitRefName(value: string, label = "Git ref"): string {
   const ref = value.trim()
@@ -97,11 +95,24 @@ export async function assertValidBranchName(
   return branch
 }
 
+const FAST_CHECKPOINT_REF_PATTERN = /^[A-Za-z0-9._/-]+$/
+
 export async function assertValidCheckpointRef(
   cwd: string,
   value: string
 ): Promise<string> {
   const checkpointRef = validateCheckpointRef(value)
+  // Standard BetterC0de checkpoint refs (`refs/betterc0de/checkpoints/<id>/<n>`)
+  // are pure ASCII and already checked by `validateCheckpointRef`. Checking the
+  // remaining git-check-ref-format segment rules in-process avoids spawning a
+  // `git check-ref-format` subprocess on every single turn checkpoint.
+  const segments = checkpointRef.split("/")
+  if (
+    FAST_CHECKPOINT_REF_PATTERN.test(checkpointRef) &&
+    segments.every((part) => part !== "@" && !part.startsWith("."))
+  ) {
+    return checkpointRef
+  }
   await gitRun(cwd, ["check-ref-format", checkpointRef])
   return checkpointRef
 }
@@ -190,6 +201,8 @@ export function normalizeBranchRef(value: string): string {
 }
 
 export async function resolveGitCommonDir(cwd: string): Promise<string> {
+  const located = await locateGitWorktreeDir(cwd)
+  if (located?.commonDir) return located.commonDir
   const { stdout } = await gitRun(cwd, ["rev-parse", "--git-common-dir"])
   const gitCommonDir = stdout.trim()
   return path.isAbsolute(gitCommonDir)
@@ -202,6 +215,13 @@ export async function hasHeadCommit(cwd: string): Promise<boolean> {
 }
 
 export async function resolveHeadCommit(cwd: string): Promise<string | null> {
+  // Fast pure-JS loose-ref lookup via `headSha` avoids spawning
+  // `git rev-parse --verify --quiet HEAD` on every turn checkpoint.
+  const located = await locateGitWorktreeDir(cwd)
+  if (located) {
+    const fast = await headSha(cwd)
+    if (fast) return fast
+  }
   try {
     const { stdout } = await gitRun(cwd, [
       "rev-parse",

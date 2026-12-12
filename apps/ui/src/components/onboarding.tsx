@@ -6,17 +6,41 @@ import { assetUrl } from "@/lib/asset-url"
 import { useOnboardingStore } from "@/lib/onboarding-store"
 import { CheckIcon } from "lucide-react"
 import { STEPS } from "./onboarding/shared"
-import { WelcomeStep } from "./onboarding/step-welcome"
-import { AppearanceStep } from "./onboarding/step-appearance"
-import { MarketplaceStep } from "./onboarding/step-marketplace"
-import { ImportStep } from "./onboarding/step-import"
-import { DetectStep } from "./onboarding/step-detect"
-import { DoneStep } from "./onboarding/step-done"
 
-// The conversation import loads only for the setup step that offers it.
+// All onboarding steps load on demand so returning users pay zero parse cost.
+const WelcomeStep = lazy(() =>
+  import("./onboarding/step-welcome").then((module) => ({
+    default: module.WelcomeStep,
+  }))
+)
+const AppearanceStep = lazy(() =>
+  import("./onboarding/step-appearance").then((module) => ({
+    default: module.AppearanceStep,
+  }))
+)
+const MarketplaceStep = lazy(() =>
+  import("./onboarding/step-marketplace").then((module) => ({
+    default: module.MarketplaceStep,
+  }))
+)
+const ImportStep = lazy(() =>
+  import("./onboarding/step-import").then((module) => ({
+    default: module.ImportStep,
+  }))
+)
+const DetectStep = lazy(() =>
+  import("./onboarding/step-detect").then((module) => ({
+    default: module.DetectStep,
+  }))
+)
 const ConversationsStep = lazy(() =>
   import("./onboarding/step-conversations").then((module) => ({
     default: module.ConversationsStep,
+  }))
+)
+const DoneStep = lazy(() =>
+  import("./onboarding/step-done").then((module) => ({
+    default: module.DoneStep,
   }))
 )
 
@@ -81,17 +105,15 @@ export function Onboarding() {
 
       {/* Content */}
       <div className="flex flex-1 items-center justify-center overflow-y-auto p-6">
-        {step === 0 && <WelcomeStep />}
-        {step === 1 && <AppearanceStep />}
-        {step === 2 && <MarketplaceStep />}
-        {step === 3 && <ImportStep />}
-        {step === 4 && <DetectStep />}
-        {step === 5 && (
-          <Suspense fallback={null}>
-            <ConversationsStep />
-          </Suspense>
-        )}
-        {step === 6 && <DoneStep />}
+        <Suspense fallback={null}>
+          {step === 0 && <WelcomeStep />}
+          {step === 1 && <AppearanceStep />}
+          {step === 2 && <MarketplaceStep />}
+          {step === 3 && <ImportStep />}
+          {step === 4 && <DetectStep />}
+          {step === 5 && <ConversationsStep />}
+          {step === 6 && <DoneStep />}
+        </Suspense>
       </div>
     </div>
   )

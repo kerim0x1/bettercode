@@ -54,6 +54,7 @@ export interface SettingsState {
   confirmArchive: boolean
   confirmDelete: boolean
   autoTrustWorkspaces: boolean
+  crossChatEnabled: boolean
   orchestratorEnabled: boolean
   notificationAgent: boolean
   notificationPermissions: boolean
@@ -132,6 +133,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   confirmArchive: true,
   confirmDelete: true,
   autoTrustWorkspaces: false,
+  crossChatEnabled: true,
   orchestratorEnabled: false,
   notificationAgent: true,
   notificationPermissions: true,
@@ -162,9 +164,19 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     if (get().loaded) return
     if (settingsInitPromise) return settingsInitPromise
     settingsInitPromise = (async () => {
+      const initGeneration = settingsUpdateGeneration
       try {
         const settings = await getSettings()
-        set({ ...settingsPatchToLocalState(settings), loaded: true })
+        const reconciled = settingsPatchToLocalState(settings)
+        const applicable: Partial<SettingsState> = { loaded: true }
+        for (const key of Object.keys(reconciled) as Array<
+          keyof PersistedSettingsState
+        >) {
+          if ((latestSettingsUpdateByKey.get(key) ?? 0) <= initGeneration) {
+            ;(applicable as Record<string, unknown>)[key] = reconciled[key]
+          }
+        }
+        set(applicable)
       } catch (error) {
         // Keep `loaded` false so reopening Settings or another startup caller
         // can retry after a transient backend restart.
@@ -253,6 +265,10 @@ type PersistedSettingsState = Omit<
 
 // One exhaustive mapping for startup, optimistic updates, and server responses.
 const settingsFields = {
+  crossChatEnabled: {
+    key: "cross_chat_enabled",
+    read: (value: unknown) => value !== false,
+  },
   orchestratorEnabled: {
     key: "orchestrator_enabled",
     read: (value: unknown) => value === true,

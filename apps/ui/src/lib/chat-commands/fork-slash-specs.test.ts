@@ -101,7 +101,7 @@ describe("/fork and /merge-back", () => {
     const fork = useChatStore
       .getState()
       .threads.find((thread) => thread.id === result?.threadId)
-    expect(fork?.parentThreadId).toBe(sourceId)
+    expect(fork?.parentThreadId).toBeNull()
     expect(fork?.messages.map((message) => message.content)).toEqual([
       "first",
       "answer",
@@ -128,9 +128,15 @@ describe("/fork and /merge-back", () => {
     expect(useMessageQueueStore.getState().messages).toEqual([])
   })
 
-  it("hands the fork's answer back to its parent and opens it", async () => {
+  it("hands a linked legacy fork's answer back to its parent and opens it", async () => {
     const sourceId = sourceThread()
     const forkId = (await useChatStore.getState().forkThread(sourceId))!
+    // Simulate a legacy fork that still carried a parentThreadId link.
+    useChatStore.setState((state) => ({
+      threads: state.threads.map((thread) =>
+        thread.id === forkId ? { ...thread, parentThreadId: sourceId } : thread
+      ),
+    }))
     const later = (seconds: number) =>
       new Date(Date.now() + seconds * 1000).toISOString()
     useChatStore.getState().addMessage(forkId, {

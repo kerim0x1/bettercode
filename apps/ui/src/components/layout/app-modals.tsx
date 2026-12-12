@@ -3,6 +3,8 @@ import { useShallow } from "zustand/react/shallow"
 import { ErrorBoundary } from "@/components/error-boundary"
 import { PlanModalStreamSync } from "@/components/dialogs/plan-modal-stream-sync"
 import { appUiActions, useAppUiStore } from "@/lib/app-ui-store"
+import { useApprovalModalStore } from "@/lib/approval-modal-store"
+import { useBackgroundComposerStore } from "@/lib/background-composer-store"
 import { useChatStore, type ChatThread } from "@/lib/chat-store"
 import { useMultiAgentStore } from "@/lib/multi-agent-store"
 import { buildSystemInstruction } from "@/lib/mode-instructions"
@@ -31,9 +33,9 @@ const BackgroundComposerPanel = lazy(() =>
     default: m.BackgroundComposerPanel,
   }))
 )
-const DeepgramVoiceModal = lazy(() =>
-  import("@/components/deepgram-voice-modal").then((m) => ({
-    default: m.DeepgramVoiceModal,
+const VoiceSetupModal = lazy(() =>
+  import("@/components/voice-setup/voice-setup-modal").then((m) => ({
+    default: m.VoiceSetupModal,
   }))
 )
 const FileEditorModal = lazy(() =>
@@ -306,7 +308,11 @@ function AppModalsImpl({
     setSystemBrowserIntent,
   } = appUiActions()
 
-  // ── Multi-agent state checks for conditional mount ──
+  // ── Multi-agent and on-demand modal state checks for conditional mount ──
+  const hasApprovalTarget = useApprovalModalStore((s) => s.target !== null)
+  const hasBackgroundTasks = useBackgroundComposerStore(
+    (s) => s.tasks.length > 0
+  )
   const multiAgentConfigOpen = useMultiAgentStore((s) => s.isConfigOpen)
   const multiAgentSessionActive = useMultiAgentStore(
     (s) =>
@@ -392,15 +398,19 @@ function AppModalsImpl({
         planModalContent={planModalContent}
         setPlanModalContent={setPlanModalContent}
       />
-      <ErrorBoundary label="Approval request modal">
-        <ApprovalRequestModal />
-      </ErrorBoundary>
-      {/* Stays mounted: the dialog is open while `chatSearch` is non-empty. */}
-      <SearchChatsDialog
-        chatSearch={chatSearch}
-        setChatSearch={setChatSearch}
-        minimalChat={minimalChat}
-      />
+      {hasApprovalTarget && (
+        <ErrorBoundary label="Approval request modal">
+          <ApprovalRequestModal />
+        </ErrorBoundary>
+      )}
+      {/* Mounted only when open so its chunk stays off the initial load path. */}
+      {chatSearch !== "" && (
+        <SearchChatsDialog
+          chatSearch={chatSearch}
+          setChatSearch={setChatSearch}
+          minimalChat={minimalChat}
+        />
+      )}
 
       {planModalContent !== null && (
         <PlanModal
@@ -431,14 +441,14 @@ function AppModalsImpl({
       )}
 
       {voiceModalOpen && (
-        <DeepgramVoiceModal
+        <VoiceSetupModal
           open={true}
           onOpenChange={setVoiceModalOpen}
           onSaved={startVoice}
         />
       )}
 
-      <BackgroundComposerPanel />
+      {hasBackgroundTasks && <BackgroundComposerPanel />}
 
       {multiAgentConfigOpen && (
         <MultiAgentConfigPanel
@@ -486,7 +496,6 @@ function AppModalsImpl({
           onOpenChange={setNewThreadModalOpen}
           newThreadModalPath={newThreadModalPath}
           setNewThreadModalPath={setNewThreadModalPath}
-          minimalChat={minimalChat}
         />
       )}
 

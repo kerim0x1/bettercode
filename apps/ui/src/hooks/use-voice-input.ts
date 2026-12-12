@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { useDeepgram } from "@/lib/use-deepgram"
-import { useVoiceStore } from "@/lib/voice-store"
+import { useDictation } from "@/lib/use-dictation"
+import { useVoiceReady, useVoiceStore } from "@/lib/voice-store"
 import { findComposerTextarea, setComposerInput } from "@/lib/composer-input"
-import { publishDictationPreview, updateDictationDraft, type DictationDraft } from "@/lib/dictation-preview"
+import {
+  publishDictationPreview,
+  updateDictationDraft,
+  type DictationDraft,
+} from "@/lib/dictation-preview"
 
 /** A recording owns one textarea; only its unedited provisional suffix is replaceable. */
 export function useVoiceInput() {
   const [voiceModalOpen, setVoiceModalOpen] = useState(false)
-  const voiceSetupComplete = useVoiceStore((s) => s.setupComplete)
-  const deepgram = useDeepgram()
+  const voiceSetupComplete = useVoiceReady()
+  const deepgram = useDictation()
   const { start, stop, cancel } = deepgram
   const voiceTarget = useRef<HTMLTextAreaElement | null>(null)
   const draft = useRef<DictationDraft | null>(null)
@@ -17,7 +21,10 @@ export function useVoiceInput() {
   const pendingVoiceThread = useRef<string | null | undefined>(undefined)
 
   useEffect(() => {
-    void useVoiceStore.getState().init().catch(() => {})
+    void useVoiceStore
+      .getState()
+      .init()
+      .catch(() => {})
   }, [])
 
   const releaseTarget = useCallback((discardInterim: boolean) => {
@@ -28,10 +35,17 @@ export function useVoiceInput() {
     voiceTarget.current = null
     draft.current = null
     if (!textarea?.isConnected) return
-    if (discardInterim && previous?.interimStart != null && textarea.value === previous.value) {
+    if (
+      discardInterim &&
+      previous?.interimStart != null &&
+      textarea.value === previous.value
+    ) {
       setComposerInput(textarea, previous.value.slice(0, previous.interimStart))
     }
-    publishDictationPreview(textarea, { value: textarea.value, interimStart: null })
+    publishDictationPreview(textarea, {
+      value: textarea.value,
+      interimStart: null,
+    })
   }, [])
 
   useEffect(() => () => releaseTarget(true), [releaseTarget])
@@ -40,7 +54,8 @@ export function useVoiceInput() {
     if (voiceTarget.current) return
     const textarea = findComposerTextarea(pendingVoiceThread.current)
     if (!textarea) return
-    const ownerThread = textarea.closest<HTMLElement>("[data-composer-thread]")?.dataset.composerThread
+    const ownerThread = textarea.closest<HTMLElement>("[data-composer-thread]")
+      ?.dataset.composerThread
     voiceTarget.current = textarea
     draft.current = null
 
@@ -61,13 +76,21 @@ export function useVoiceInput() {
 
     const writeTranscript = (text: string, final: boolean) => {
       if (voiceTarget.current !== textarea) return
-      if (!textarea.isConnected ||
-          textarea.closest<HTMLElement>("[data-composer-thread]")?.dataset.composerThread !== ownerThread) {
+      if (
+        !textarea.isConnected ||
+        textarea.closest<HTMLElement>("[data-composer-thread]")?.dataset
+          .composerThread !== ownerThread
+      ) {
         releaseTarget(false)
         cancel()
         return
       }
-      const next = updateDictationDraft(textarea.value, draft.current, text, final)
+      const next = updateDictationDraft(
+        textarea.value,
+        draft.current,
+        text,
+        final
+      )
       draft.current = next
       writingTranscript.current = true
       try {
@@ -85,27 +108,37 @@ export function useVoiceInput() {
     })
   }, [start, cancel, releaseTarget])
 
-  const handleVoiceClick = useCallback((threadId?: string | null) => {
-    if (voiceTarget.current) {
-      stop()
-      return
-    }
-    pendingVoiceThread.current = threadId
-    if (!voiceSetupComplete) {
-      setVoiceModalOpen(true)
-      return
-    }
-    startVoice()
-  }, [stop, voiceSetupComplete, startVoice])
+  const handleVoiceClick = useCallback(
+    (threadId?: string | null) => {
+      if (voiceTarget.current) {
+        stop()
+        return
+      }
+      pendingVoiceThread.current = threadId
+      if (!voiceSetupComplete) {
+        setVoiceModalOpen(true)
+        return
+      }
+      startVoice()
+    },
+    [stop, voiceSetupComplete, startVoice]
+  )
 
   const handleVoiceContextMenu = useCallback((event: React.MouseEvent) => {
     event.preventDefault()
-    pendingVoiceThread.current = event.currentTarget.closest<HTMLElement>("[data-composer-thread]")?.dataset.composerThread
+    pendingVoiceThread.current = event.currentTarget.closest<HTMLElement>(
+      "[data-composer-thread]"
+    )?.dataset.composerThread
     setVoiceModalOpen(true)
   }, [])
 
   return {
-    voiceModalOpen, setVoiceModalOpen, voiceSetupComplete, deepgram,
-    startVoice, handleVoiceClick, handleVoiceContextMenu,
+    voiceModalOpen,
+    setVoiceModalOpen,
+    voiceSetupComplete,
+    deepgram,
+    startVoice,
+    handleVoiceClick,
+    handleVoiceContextMenu,
   }
 }

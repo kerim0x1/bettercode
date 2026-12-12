@@ -242,10 +242,37 @@ export function registerProvidersRoutes(api: Hono, state: AppState): void {
   // LM Studio's model list comes from probing its local HTTP endpoint; if it
   // isn't running we return the `not_running` sentinel the renderer expects.
   // Probes both 1234 and 1111 (default + alt) on localhost and 127.0.0.1.
+  // Single-flight + short TTL cache scoped to this router instance avoids
+  // parallel/repeated loopback timeouts across startup hooks.
+  const LM_STUDIO_CACHE_TTL_MS = 15_000
+  let lmStudioCache: {
+    readonly models: Array<{ id: string }> | null
+    readonly ts: number
+  } | null = null
+  let lmStudioInFlight: Promise<Array<{ id: string }> | null> | null = null
   api.get("/lmstudio/models", async (c) => {
     let models: Array<{ id: string }> | null = null
     try {
-      models = await fetchLmStudioModels()
+      if (
+        lmStudioCache &&
+        Date.now() - lmStudioCache.ts < LM_STUDIO_CACHE_TTL_MS
+      ) {
+        models = lmStudioCache.models
+      } else {
+        if (!lmStudioInFlight) {
+          const probe = fetchLmStudioModels()
+            .catch(() => null)
+            .then((result) => {
+              lmStudioCache = { models: result, ts: Date.now() }
+              return result
+            })
+            .finally(() => {
+              if (lmStudioInFlight === probe) lmStudioInFlight = null
+            })
+          lmStudioInFlight = probe
+        }
+        models = await lmStudioInFlight
+      }
     } catch {
       models = null
     }
@@ -436,37 +463,48 @@ export async function resolveProviderRequestCwd(
   return resolveApprovedWorkspaceRoot(state, requested)
 }
 
-async function fetchLmStudioModels(): Promise<Array<{ id: string }> | null> {
-  for (const base of LM_STUDIO_BASE_CANDIDATES) {
-    try {
-      const response = await fetch(`${base}/models`, {
-        signal: AbortSignal.timeout(LM_STUDIO_PROBE_TIMEOUT_MS),
-      })
-      if (!response.ok) {
-        await response.body?.cancel().catch(() => undefined)
-        continue
-      }
-      const raw = await readBoundedResponseText(
-        response,
-        LM_STUDIO_MODELS_MAX_BYTES
-      )
-      const parsed = JSON.parse(raw) as unknown
-      if (!isRecord(parsed) || !Array.isArray(parsed.data)) continue
-      const models: Array<{ id: string }> = []
-      for (const item of parsed.data) {
-        if (models.length >= LM_STUDIO_MODELS_MAX_ITEMS) break
-        if (!isRecord(item) || typeof item.id !== "string") continue
-        const id = item.id.trim()
-        if (!id || id.length > LM_STUDIO_MODEL_ID_MAX_CHARS) continue
-        models.push({ id })
-      }
-      return models
-    } catch {
-      // Try the next loopback candidate. The fetch deadline remains active
-      // while the bounded response stream is consumed.
+async function fetchLmStudioModelsFromBase(
+  base: string
+): Promise<Array<{ id: string }> | null> {
+  try {
+    const response = await fetch(`${base}/models`, {
+      signal: AbortSignal.timeout(LM_STUDIO_PROBE_TIMEOUT_MS),
+    })
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined)
+      return null
     }
+    const raw = await readBoundedResponseText(
+      response,
+      LM_STUDIO_MODELS_MAX_BYTES
+    )
+    const parsed = JSON.parse(raw) as unknown
+    if (!isRecord(parsed) || !Array.isArray(parsed.data)) return null
+    const models: Array<{ id: string }> = []
+    for (const item of parsed.data) {
+      if (models.length >= LM_STUDIO_MODELS_MAX_ITEMS) break
+      if (!isRecord(item) || typeof item.id !== "string") continue
+      const id = item.id.trim()
+      if (!id || id.length > LM_STUDIO_MODEL_ID_MAX_CHARS) continue
+      models.push({ id })
+    }
+    return models
+  } catch {
+    return null
   }
-  return null
+}
+
+async function fetchLmStudioModels(): Promise<Array<{ id: string }> | null> {
+  // Try the primary loopback candidate first (1 fetch on the happy path); if
+  // that misses, probe the remaining candidates concurrently instead of paying
+  // sequential timeouts.
+  const [primary, ...fallbacks] = LM_STUDIO_BASE_CANDIDATES
+  const primaryResult = await fetchLmStudioModelsFromBase(primary)
+  if (primaryResult !== null) return primaryResult
+  const results = await Promise.all(
+    fallbacks.map((base) => fetchLmStudioModelsFromBase(base))
+  )
+  return results.find((entry) => entry !== null) ?? null
 }
 
 async function readBoundedResponseText(

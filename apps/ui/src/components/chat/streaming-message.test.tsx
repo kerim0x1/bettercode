@@ -6,15 +6,26 @@ import { ChatMessageItem } from "./chat-message-item"
 import type { ChatMessage } from "@betterc0de/schema"
 
 const base: ComponentProps<typeof StreamingMessage> = {
-  streamingText: "", streamingPlanText: "",
-  streamingTools: [], streamingDiffs: [], streamingTasks: [],
-  reasoningText: "", isReasoning: false, isPlanStreaming: false,
-  chatMode: "agent", shimmerPhase: 0,
+  streamingText: "",
+  streamingPlanText: "",
+  streamingTools: [],
+  streamingDiffs: [],
+  streamingTasks: [],
+  reasoningText: "",
+  isReasoning: false,
+  isPlanStreaming: false,
+  chatMode: "agent",
+  shimmerPhase: 0,
   onOpenPlanModal: () => {},
   reasoningSegments: [
     { id: "first", text: "Read the source.", startedAt: 0, endedAt: 0 },
     { id: "second", text: "Check the tests.", startedAt: 1000, endedAt: 3000 },
-    { id: "third", text: "Review the patch.", startedAt: 10_000, endedAt: 14_000 },
+    {
+      id: "third",
+      text: "Review the patch.",
+      startedAt: 10_000,
+      endedAt: 14_000,
+    },
   ],
 }
 
@@ -25,17 +36,33 @@ function render(patch: Partial<typeof base> = {}) {
 describe("streaming thinking disclosure", () => {
   it("shows the model once per turn, including while the answer is pending", () => {
     const userMessage: ChatMessage = {
-      id: "user-1", role: "user", content: "Hi", modelId: "test-turn-model",
+      id: "user-1",
+      role: "user",
+      content: "Hi",
+      modelId: "test-turn-model",
       createdAt: "2026-09-19T12:00:00Z",
     }
     // The streaming state still knows the model; its view must not repeat
     // metadata already owned by the persisted turn header.
-    const streamingState = { ...base, reasoningSegments: [], streamingModelId: userMessage.modelId }
-    const html = renderToStaticMarkup(<>
-      <ChatMessageItem msg={userMessage} idx={0} messages={[userMessage]}
-        activeThreadId="thread-1" onRetry={() => {}} onOpenConfirm={() => {}} onOpenPlanModal={() => {}} />
-      <StreamingMessage {...streamingState} />
-    </>)
+    const streamingState = {
+      ...base,
+      reasoningSegments: [],
+      streamingModelId: userMessage.modelId,
+    }
+    const html = renderToStaticMarkup(
+      <>
+        <ChatMessageItem
+          msg={userMessage}
+          idx={0}
+          messages={[userMessage]}
+          activeThreadId="thread-1"
+          onRetry={() => {}}
+          onOpenConfirm={() => {}}
+          onOpenPlanModal={() => {}}
+        />
+        <StreamingMessage {...streamingState} />
+      </>
+    )
     expect(html.match(/test-turn-model/g)).toHaveLength(1)
     expect(html).toContain("Thinking...")
   })
@@ -45,7 +72,10 @@ describe("streaming thinking disclosure", () => {
     expect(waiting).toContain('role="status"')
     expect(waiting).toContain('data-agent-orb="breathing"')
     expect(waiting).toContain("Thinking...")
-    const answering = render({ reasoningSegments: [], streamingText: "Here is the answer." })
+    const answering = render({
+      reasoningSegments: [],
+      streamingText: "Here is the answer.",
+    })
     expect(answering).not.toContain("data-agent-orb")
     expect(answering).toContain("Here is the answer.")
   })
@@ -82,7 +112,21 @@ describe("streaming thinking disclosure", () => {
   })
 
   it("respects hidden thinking and does not render a block for empty segments", () => {
-    expect(render({ showThinking: false })).not.toContain('data-slot="turn-reasoning"')
-    expect(render({ reasoningSegments: [], streamingText: "Done." })).not.toContain('data-slot="turn-reasoning"')
+    expect(render({ showThinking: false })).not.toContain(
+      'data-slot="turn-reasoning"'
+    )
+    expect(
+      render({ reasoningSegments: [], streamingText: "Done." })
+    ).not.toContain('data-slot="turn-reasoning"')
+  })
+
+  it("shows live working time and completed thinking time while streaming", () => {
+    const html = render({
+      turnStartedAt: Date.now() - 4500,
+      streamingText: "Working on it...",
+    })
+    expect(html).toContain('data-slot="live-working-timer"')
+    expect(html).toContain("Working")
+    expect(html).toContain("Thought 6.0s")
   })
 })

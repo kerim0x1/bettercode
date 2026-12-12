@@ -11,6 +11,7 @@ import {
   FolderIcon,
   FoldVerticalIcon,
   ListChecksIcon,
+  MessagesSquareIcon,
   RotateCcwIcon,
   ScrollTextIcon,
   ShipWheelIcon,
@@ -52,7 +53,7 @@ export function SettingsChatSection() {
         <SettingsRow
           icon={<ALargeSmallIcon />}
           label="Message Text Size"
-          description="Text size of chat messages, in every mode. 13px is the default."
+          description="Text size of chat messages, in every mode. 15px is the default."
         >
           <SettingsStepper
             label="Message text size"
@@ -205,6 +206,19 @@ export function SettingsChatSection() {
             checked={settings.visualReplies}
             onCheckedChange={(value) =>
               settings.update({ visual_replies: value })
+            }
+          />
+        </SettingsRow>
+        <SettingsRow
+          icon={<MessagesSquareIcon />}
+          label="Cross-Chat Agent Access"
+          description="Let agents see other chats in BetterC0de, pull context from them, and notify or ask agents in other chats."
+        >
+          <Switch
+            aria-label="Cross-Chat Agent Access"
+            checked={settings.crossChatEnabled}
+            onCheckedChange={(value) =>
+              settings.update({ cross_chat_enabled: value })
             }
           />
         </SettingsRow>

@@ -129,10 +129,11 @@ function trySystemClaude() {
 }
 
 async function trySystemClaudeAsync() {
-  for (const candidate of systemClaudeCandidates()) {
-    if (await isRunnableFile(candidate)) return candidate;
-  }
-  return null;
+  const candidates = systemClaudeCandidates();
+  if (candidates.length === 0) return null;
+  const checks = await Promise.all(candidates.map(isRunnableFile));
+  const firstIdx = checks.indexOf(true);
+  return firstIdx === -1 ? null : candidates[firstIdx];
 }
 
 async function tryEnvOverrideAsync() {
@@ -179,37 +180,64 @@ function tryBundledSdk() {
   return null;
 }
 
-// Called again on every backend restart, so the answer is memoized — the
-// binary does not move while the app is running. `resolveClaudeCodeBinaryPathAsync`
-// fills the same cache off the main thread's critical path (main.cjs starts it
-// before the window), so the synchronous call usually just reads the cache.
+// Called again on every backend restart, so the answer is memoized per
+// PATH/override snapshot — if macOS login-shell PATH enrichment changes PATH,
+// the cache automatically re-resolves instead of keeping a stale lookup.
 let cachedBinaryPath;
+let cachedEnvKey = null;
 let pendingResolution = null;
+let pendingEnvKey = null;
+
+function currentEnvKey() {
+  return [
+    process.platform,
+    process.env.BETTERC0DE_CLAUDE_CODE_PATH || "",
+    process.env.PATH || "",
+  ].join("\0");
+}
 
 function resolveClaudeCodeBinaryPath() {
-  if (cachedBinaryPath === undefined) {
+  const key = currentEnvKey();
+  if (cachedBinaryPath === undefined || cachedEnvKey !== key) {
     cachedBinaryPath = tryEnvOverride() ?? trySystemClaude() ?? tryBundledSdk();
+    cachedEnvKey = key;
   }
   return cachedBinaryPath;
 }
 
 function resolveClaudeCodeBinaryPathAsync() {
-  if (cachedBinaryPath !== undefined) return Promise.resolve(cachedBinaryPath);
-  pendingResolution ??= (async () => {
+  const key = currentEnvKey();
+  if (cachedBinaryPath !== undefined && cachedEnvKey === key) {
+    return Promise.resolve(cachedBinaryPath);
+  }
+  if (pendingResolution && pendingEnvKey === key) {
+    return pendingResolution;
+  }
+  pendingEnvKey = key;
+  const run = (async () => {
     const resolved =
       (await tryEnvOverrideAsync()) ?? (await trySystemClaudeAsync()) ?? tryBundledSdk();
-    // A synchronous call may have resolved meanwhile; keep its answer.
-    if (cachedBinaryPath === undefined) cachedBinaryPath = resolved;
+    if (cachedBinaryPath === undefined || cachedEnvKey !== key) {
+      cachedBinaryPath = resolved;
+      cachedEnvKey = key;
+    }
     return cachedBinaryPath;
   })().finally(() => {
-    pendingResolution = null;
+    if (pendingResolution === run) {
+      pendingResolution = null;
+      pendingEnvKey = null;
+    }
   });
-  return pendingResolution;
+  pendingResolution = run;
+  return run;
 }
 
 /** Lets a reinstall be picked up without restarting the app. */
 function clearClaudeCodeBinaryPathCache() {
   cachedBinaryPath = undefined;
+  cachedEnvKey = null;
+  pendingResolution = null;
+  pendingEnvKey = null;
 }
 
 module.exports = {

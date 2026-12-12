@@ -16,11 +16,13 @@ export const MAX_PLAUSIBLE_TURN_MS = 6 * 60 * 60 * 1000
 interface TimedMessage {
   readonly role: string
   readonly createdAt?: string
+  readonly usage?: { readonly durationMs?: number } | null
 }
 
 /**
- * Milliseconds for the assistant message at `index`, or null when there is no
- * preceding user message or the timestamps are not usable.
+ * Milliseconds for the assistant message at `index`, or null when neither an
+ * explicit persisted working duration nor a plausible user→assistant timestamp
+ * span is available.
  */
 export function turnDurationMs(
   messages: ReadonlyArray<TimedMessage>,
@@ -28,6 +30,16 @@ export function turnDurationMs(
 ): number | null {
   const message = messages[index]
   if (!message || message.role !== "assistant") return null
+
+  const recorded = message.usage?.durationMs
+  if (
+    typeof recorded === "number" &&
+    Number.isFinite(recorded) &&
+    recorded > 0 &&
+    recorded <= MAX_PLAUSIBLE_TURN_MS
+  ) {
+    return recorded
+  }
 
   let trigger: TimedMessage | undefined
   for (let cursor = index - 1; cursor >= 0; cursor -= 1) {

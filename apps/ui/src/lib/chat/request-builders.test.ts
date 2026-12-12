@@ -176,6 +176,20 @@ describe("buildModelSelection", () => {
     })
   })
 
+  it("uses the ACP reasoning option id for Antigravity CLI models", () => {
+    expect(
+      buildModelSelection({
+        modelId: "gemini-4-neon",
+        providerKind: "antigravity",
+        reasoningEffort: "Extra High",
+      })
+    ).toEqual({
+      instanceId: "antigravity",
+      model: "gemini-4-neon",
+      options: [{ id: "reasoning", value: "xhigh" }],
+    })
+  })
+
   it("omits fastMode for providers without the BetterC0de fast-mode option", () => {
     expect(
       buildModelSelection({

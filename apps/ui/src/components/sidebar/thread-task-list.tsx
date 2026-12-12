@@ -1,8 +1,17 @@
 import { copyText } from "@/lib/clipboard"
-import { memo, useCallback, useEffect, useMemo, useState } from "react"
+import {
+  Fragment,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react"
 import {
   ArchiveIcon,
   ChevronDownIcon,
+  ChevronRightIcon,
   Clock3Icon,
   CopyIcon,
   EllipsisIcon,
@@ -11,6 +20,7 @@ import {
   FolderMinusIcon,
   FolderPlusIcon,
   GitBranchIcon,
+  GitForkIcon,
   PencilIcon,
   PlusIcon,
   Trash2Icon,
@@ -31,7 +41,7 @@ import {
 import { Spinner } from "@/components/kibo-ui/spinner"
 import { AttentionBadge } from "@/components/attention/attention-badge"
 import { CompareMarker } from "@/components/chat/compare-group"
-import { useChatStore } from "@/lib/chat-store"
+import { useChatStore, useSidebarThreads } from "@/lib/chat-store"
 import { usePrompt } from "@/components/dialogs/prompt-provider"
 import {
   useThreadIsRunning,
@@ -80,6 +90,7 @@ import {
 } from "@/components/sidebar/thread-row-status"
 import {
   archiveChats,
+  createChatFolderWithChats,
   deleteChats,
   moveChatsToFolder,
   removeChatFolderWithUndo,
@@ -112,6 +123,14 @@ import { ChatOrganizeMenuItems } from "@/components/sidebar/chat-organize-menu"
 import { ChatBulkBar } from "@/components/sidebar/chat-bulk-bar"
 import { PinnedChats } from "@/components/sidebar/pinned-chats"
 import { SnoozedSection } from "@/components/sidebar/snoozed-section"
+import {
+  buildChatTree,
+  chatTreeDescendants,
+  isChatBranchOpen,
+  useChatTreeExpansion,
+} from "@/lib/chat-tree"
+import { forkChatAndOpen } from "@/lib/fork-chat"
+import { isUserFork } from "@/lib/thread-branching"
 
 /**
  * Flat "task feed" layout for the agent sidebar — an alternative to the
@@ -296,7 +315,7 @@ function threadModelId(
   return selectedModel
 }
 
-export function SidebarTaskList({
+export const SidebarTaskList = memo(function SidebarTaskList({
   search = "",
   variant = "cards",
   onConfirm,
@@ -312,8 +331,7 @@ export function SidebarTaskList({
   }) => void
   onNewThread?: () => void
 }) {
-  const threads = useChatStore((s) => s.threads)
-  const messagesLoadedByThread = useChatStore((s) => s.messagesLoadedByThread)
+  const { threads, messagesLoadedByThread } = useSidebarThreads(false)
   const settingsByThread = useChatStore((s) => s.settingsByThread)
   const archivedThreadIds = useSettingsStore((s) => s.archivedThreadIds)
   const chatFolders = useSettingsStore((s) => s.chatFolders)
@@ -372,10 +390,11 @@ export function SidebarTaskList({
       const name = raw ? chatFolderName(raw) : null
       if (!name) return
       const folderId = newChatFolderId()
-      saveFolders((folders) => addChatFolder(folders, { id: folderId, name }))
       if (threadIds && threadIds.length > 0) {
-        moveChatsToFolder(threadIds, { folderId })
+        createChatFolderWithChats({ id: folderId, name }, threadIds)
         useChatSelectionStore.getState().clear()
+      } else {
+        saveFolders((folders) => addChatFolder(folders, { id: folderId, name }))
       }
     },
     [prompt, saveFolders]
@@ -515,16 +534,45 @@ export function SidebarTaskList({
       runningIds.add(thread.id)
     }
   }
+  const waitingIds = idSet(waitingKey)
+  // Chats in a folder show there, not in the unfiled feed.
+  const filedIds = new Set(chatFolders.flatMap((folder) => folder.thread_ids))
+
+  // Orchestration agent chats hang under their lead chat. User forks are
+  // standalone duplicates, and chats the user pinned, filed or snoozed stay
+  // where they put them.
+  const branchExpansion = useChatTreeExpansion((s) => s.byId)
+  const setBranchExpanded = useChatTreeExpansion((s) => s.set)
+  const isBranchOpen = (threadId: string) =>
+    isChatBranchOpen(branchExpansion, threadId)
+  const tree = buildChatTree(
+    shown,
+    (thread) =>
+      isUserFork(thread, settingsByThread[thread.id]) ||
+      pinnedThreadIds.includes(thread.id) ||
+      Boolean(filedIds?.has(thread.id)) ||
+      snoozedThreads.some((entry) => entry.thread_id === thread.id)
+  )
+  // A branch counts as busy while any chat in it works or waits, and as
+  // new as its newest chat, so a lead stays up top while its agents run.
+  for (const [childId, rootId] of tree.rootOf) {
+    if (runningIds.has(childId)) runningIds.add(rootId)
+    if (waitingIds.has(childId)) waitingIds.add(rootId)
+  }
+  const shownById = new Map(shown.map((thread) => [thread.id, thread]))
+  const branches = tree.roots
+    .map((root) => {
+      const latest = tree.latestUpdate.get(root.id) ?? root.updatedAt
+      return latest === root.updatedAt ? root : { ...root, updatedAt: latest }
+    })
+    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
   const sectionInput = {
-    threads: shown,
+    threads: branches,
     pinnedIds: pinnedThreadIds,
-    // Chats in a folder show there, not in the feed (compact only).
-    filedIds: compact
-      ? new Set(chatFolders.flatMap((folder) => folder.thread_ids))
-      : null,
+    filedIds,
     snoozes: snoozedThreads,
     runningIds,
-    waitingIds: idSet(waitingKey),
+    waitingIds,
     now,
   }
   const firstPass = partitionChatList({
@@ -535,17 +583,36 @@ export function SidebarTaskList({
   const closedPullRequestIds = useClosedPullRequestThreadIds(
     pullRequestSettleCandidates(firstPass, sectionInput)
   )
-  const sections =
+  const partition =
     closedPullRequestIds.size > 0
       ? partitionChatList({ ...sectionInput, closedPullRequestIds })
       : firstPass
+  // Rows show each chat's own time, not its branch's.
+  const original = (thread: ChatThread) => shownById.get(thread.id) ?? thread
+  const sections = {
+    ...partition,
+    pinned: partition.pinned.map(original),
+    recent: partition.recent.map(original),
+    settled: partition.settled.map(original),
+    snoozed: partition.snoozed.map((entry) => ({
+      ...entry,
+      thread: original(entry.thread),
+    })),
+  }
 
-  // The visible order, for Ctrl/Cmd+1…9 and Shift+click ranges.
+  // The visible order, for Ctrl/Cmd+1…9 and Shift+click ranges: each row,
+  // then the open chats under it.
+  const withBranch = (thread: ChatThread) => [
+    thread.id,
+    ...chatTreeDescendants(tree, thread.id, isBranchOpen).map(
+      (child) => child.id
+    ),
+  ]
   const orderKey = [
-    ...sections.pinned.map((thread) => thread.id),
-    ...(compact ? folderOrder : []),
-    ...sections.recent.map((thread) => thread.id),
-    ...(settledOpen ? sections.settled.map((thread) => thread.id) : []),
+    ...sections.pinned.flatMap(withBranch),
+    ...folderOrder,
+    ...sections.recent.flatMap(withBranch),
+    ...(settledOpen ? sections.settled.flatMap(withBranch) : []),
   ].join("\n")
   useEffect(() => {
     publishChatListOrder(variant, orderKey ? orderKey.split("\n") : [])
@@ -582,26 +649,83 @@ export function SidebarTaskList({
     handleArchive,
     deleteThread: handleDelete,
     onConfirm,
-    ...(compact
-      ? {
-          folders: chatFolders,
-          onMoveToFolder: moveToFolder,
-          onNewFolder: newFolder,
-        }
-      : {}),
+    folders: chatFolders,
+    onMoveToFolder: moveToFolder,
+    onNewFolder: newFolder,
   })
 
-  const renderItem = (thread: ChatThread, guided = false) =>
-    compact ? (
-      <TaskRow key={thread.id} {...taskProps(thread)} guided={guided} />
-    ) : (
-      <TaskCard key={thread.id} {...taskProps(thread)} />
+  // A row with the chats nested under it. Nested chats are always compact
+  // rows (dimmed ones under an inactive chat); `indent` is the centre of
+  // the parent's status column, where their line starts.
+  const renderBranch = (
+    thread: ChatThread,
+    row: (props: TaskCardProps) => ReactNode,
+    childRow: (props: TaskCardProps) => ReactNode,
+    indent: number,
+    childIndent: number
+  ): ReactNode => {
+    const children = tree.childrenOf.get(thread.id) ?? []
+    const open = children.length > 0 && isBranchOpen(thread.id)
+    const props: TaskCardProps = {
+      ...taskProps(thread),
+      ...(children.length > 0
+        ? {
+            childCount: children.length,
+            expanded: open,
+            onToggle: () => setBranchExpanded(thread.id, !open),
+          }
+        : {}),
+    }
+    return (
+      <Fragment key={thread.id}>
+        {row(props)}
+        {open ? (
+          <ChildChats
+            indent={indent}
+            label={`Chats under ${thread.title || "New Task"}`}
+            items={children.map((child) => ({
+              id: child.id,
+              node: renderBranch(
+                child,
+                childRow,
+                childRow,
+                childIndent,
+                childIndent
+              ),
+            }))}
+          />
+        ) : null}
+      </Fragment>
     )
+  }
 
-  const filtering = Boolean(projectFilter || search.trim())
-  // Folders show even before the first chat, unless a filter hides them.
-  const empty =
-    shown.length === 0 && !(compact && chatFolders.length > 0 && !filtering)
+  const taskRow = (guided: boolean) => (props: TaskCardProps) => (
+    <TaskRow {...props} guided={guided} />
+  )
+  const renderItem = (thread: ChatThread, guided = false) =>
+    compact
+      ? renderBranch(
+          thread,
+          taskRow(guided),
+          taskRow(false),
+          TASK_ROW_INDENT,
+          TASK_ROW_INDENT
+        )
+      : renderBranch(
+          thread,
+          (props) => <TaskCard {...props} />,
+          taskRow(false),
+          TASK_CARD_INDENT,
+          TASK_ROW_INDENT
+        )
+  const settledRow = (props: TaskCardProps) => (
+    <SettledRow {...props} variant={variant} />
+  )
+  const settledIndent = compact ? SETTLED_ROW_INDENT : TASK_CARD_INDENT
+
+  const searching = Boolean(search.trim())
+  // Folders show even before the first chat, unless a text search hides them.
+  const empty = shown.length === 0 && !(chatFolders.length > 0 && !searching)
 
   const pinnedGroup = (
     <PinnedChats
@@ -613,11 +737,6 @@ export function SidebarTaskList({
 
   const feed = (
     <>
-      {!compact && sections.pinned.length > 0 ? (
-        <div className="flex h-7 items-center px-2 pt-1 text-[11px] font-medium text-sidebar-foreground/45">
-          Chats
-        </div>
-      ) : null}
       <div
         role="listbox"
         aria-label="Chats"
@@ -631,8 +750,7 @@ export function SidebarTaskList({
         <div className={sections.recent.length > 0 ? "mt-auto pt-4" : "pt-1"}>
           {sections.settled.length > 0 ? (
             <SettledSection
-              items={sections.settled.map(taskProps)}
-              variant={variant}
+              count={sections.settled.length}
               open={settledOpen}
               onToggle={() =>
                 setSettledOpen((current) => {
@@ -640,7 +758,17 @@ export function SidebarTaskList({
                   return !current
                 })
               }
-            />
+            >
+              {sections.settled.map((thread) =>
+                renderBranch(
+                  thread,
+                  settledRow,
+                  settledRow,
+                  settledIndent,
+                  settledIndent
+                )
+              )}
+            </SettledSection>
           ) : null}
           <SnoozedSection
             items={sections.snoozed}
@@ -687,19 +815,17 @@ export function SidebarTaskList({
             ))}
           </DropdownMenuContent>
         </DropdownMenu>
-        {compact ? (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="New folder"
-            title="New folder"
-            disabled={!canAddChatFolder(chatFolders)}
-            className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
-            onClick={() => void newFolder()}
-          >
-            <FolderPlusIcon className="size-4" />
-          </Button>
-        ) : null}
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label="New folder"
+          title="New folder"
+          disabled={!canAddChatFolder(chatFolders)}
+          className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+          onClick={() => void newFolder()}
+        >
+          <FolderPlusIcon className="size-4" />
+        </Button>
         {onNewThread && (
           <Button
             variant="ghost"
@@ -714,9 +840,9 @@ export function SidebarTaskList({
       </div>
 
       <ChatBulkBar
-        folders={compact ? chatFolders : undefined}
+        folders={chatFolders}
         backIds={sections.back}
-        onNewFolder={compact ? (ids) => void newFolder(ids) : undefined}
+        onNewFolder={(ids) => void newFolder(ids)}
         onConfirm={onConfirm}
       />
 
@@ -730,7 +856,7 @@ export function SidebarTaskList({
               ? `No chats matching "${search.trim()}"`
               : "No conversations yet"}
           </div>
-        ) : compact ? (
+        ) : (
           <TaskFolders
             folders={chatFolders}
             threadsById={
@@ -740,10 +866,10 @@ export function SidebarTaskList({
                   .map((thread) => [thread.id, thread])
               )
             }
-            filtering={filtering}
+            filtering={searching}
             header={pinnedGroup}
             labelFeed={sections.pinned.length > 0}
-            renderRow={(thread) => renderItem(thread, true)}
+            renderRow={(thread) => renderItem(thread, compact)}
             onPlaceThreads={placeThreads}
             onMoveFolder={(folderId, beforeId) =>
               saveFolders((folders) =>
@@ -759,16 +885,11 @@ export function SidebarTaskList({
           >
             {feed}
           </TaskFolders>
-        ) : (
-          <div className="flex min-h-full flex-col">
-            {pinnedGroup}
-            {feed}
-          </div>
         )}
       </div>
     </div>
   )
-}
+})
 
 interface TaskCardProps {
   thread: ChatThread
@@ -799,6 +920,94 @@ interface TaskCardProps {
   onNewFolder?: (threadIds?: string[]) => void
   /** Inside a folder: the status glyph masks the folder's guide line. */
   guided?: boolean
+  /** Chats nested under this one (its forks and agent chats). */
+  childCount?: number
+  expanded?: boolean
+  onToggle?: () => void
+}
+
+/*
+ * Centre of each row kind's status column, in px from its left edge, where
+ * the line to its nested chats starts: a compact row's glyph (8px padding +
+ * half of 14px), a card's logo (12px + half of 16px) and an inactive row's
+ * project tile (6px + half of 16px).
+ */
+const TASK_ROW_INDENT = 15
+const TASK_CARD_INDENT = 20
+const SETTLED_ROW_INDENT = 14
+
+/** Folds or opens the chats under a row; the count says how many. */
+function ChildChatsToggle({
+  count,
+  expanded,
+  onToggle,
+}: {
+  count: number
+  expanded: boolean
+  onToggle: () => void
+}) {
+  const Chevron = expanded ? ChevronDownIcon : ChevronRightIcon
+  return (
+    <button
+      type="button"
+      aria-label={`${expanded ? "Hide" : "Show"} ${count} sub-${count === 1 ? "chat" : "chats"}`}
+      aria-expanded={expanded}
+      className="flex h-4 shrink-0 items-center gap-0.5 rounded px-1 text-[10px] text-sidebar-foreground/50 tabular-nums transition-colors duration-75 hover:bg-foreground/[0.07] hover:text-sidebar-foreground focus-visible:outline-2 focus-visible:outline-ring"
+      onClick={(event) => {
+        event.stopPropagation()
+        onToggle()
+      }}
+    >
+      {count}
+      <Chevron aria-hidden="true" className="size-3" />
+    </button>
+  )
+}
+
+/**
+ * The chats under a parent row, joined to it by an org-chart line: a rail
+ * down from the parent's status column and an elbow into each child. The
+ * rail stops at the last child's elbow. `indent` is the x of the parent's
+ * status column centre, so the rail starts right under it.
+ */
+function ChildChats({
+  indent,
+  label,
+  items,
+}: {
+  indent: number
+  label: string
+  items: ReadonlyArray<{ id: string; node: ReactNode }>
+}) {
+  return (
+    <div
+      role="group"
+      aria-label={label}
+      className="flex flex-col gap-px pt-px"
+      style={{ marginLeft: indent }}
+    >
+      {items.map(({ id, node }, index) => {
+        // The first segment reaches up into the parent row's bottom padding;
+        // the last one ends at its elbow, 12px down (a row's title centre).
+        const top = index === 0 ? -5 : 0
+        const last = index === items.length - 1
+        return (
+          <div key={id} className="relative pl-1.5">
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute left-0 w-px bg-sidebar-border"
+              style={last ? { top, height: 13 - top } : { top, bottom: -1 }}
+            />
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute top-3 left-0 h-px w-3 bg-sidebar-border"
+            />
+            {node}
+          </div>
+        )
+      })}
+    </div>
+  )
 }
 
 /** Pin and Snooze, in the compact list Move to folder, then rename, copy,
@@ -882,6 +1091,15 @@ function TaskActionsMenuItems({
       <DropdownMenuItem
         onClick={(e) => {
           e.stopPropagation()
+          void forkChatAndOpen(threadId)
+        }}
+      >
+        <GitForkIcon className="size-3.5" />
+        Fork
+      </DropdownMenuItem>
+      <DropdownMenuItem
+        onClick={(e) => {
+          e.stopPropagation()
           handleRename(threadId, title)
         }}
       >
@@ -947,6 +1165,9 @@ const TaskCard = memo(function TaskCard({
   handleArchive,
   deleteThread,
   onConfirm,
+  childCount = 0,
+  expanded = true,
+  onToggle,
 }: TaskCardProps) {
   const active = useChatStore((s) => s.activeThreadId === threadId)
   // Includes turns the backend still holds open — a run started on another
@@ -955,11 +1176,12 @@ const TaskCard = memo(function TaskCard({
   const isStreaming = useThreadIsRunning(threadId)
   const runningFor = useThreadRunningElapsed(threadId)
   const limited = useThreadLimitLabel(threadId)
-  const { selected, menuOpen, setMenuOpen, rowProps } = useChatRowBehavior({
-    threadId,
-    title,
-    openThread,
-  })
+  const { selected, menuOpen, setMenuOpen, hoverCard, rowProps } =
+    useChatRowBehavior({
+      threadId,
+      title,
+      openThread,
+    })
   const draft = useChatHasDraft(threadId)
   const slot = useChatJumpSlot(threadId)
   useClearBackWhenActive(threadId, active, back)
@@ -976,7 +1198,7 @@ const TaskCard = memo(function TaskCard({
   )
 
   return (
-    <HoverCard openDelay={450} closeDelay={80}>
+    <HoverCard openDelay={450} closeDelay={80} {...hoverCard}>
       <HoverCardTrigger asChild>
         <div
           className={cn(
@@ -1037,14 +1259,25 @@ const TaskCard = memo(function TaskCard({
           </div>
 
           {/* Title */}
-          <p
-            className={cn(
-              "mt-1.5 truncate text-[12.5px] leading-snug font-medium",
-              active ? "text-sidebar-foreground" : "text-sidebar-foreground/90"
-            )}
-          >
-            {displayTitle}
-          </p>
+          <div className="mt-1.5 flex min-w-0 items-center gap-1.5">
+            <p
+              className={cn(
+                "min-w-0 flex-1 truncate text-[12.5px] leading-snug font-medium",
+                active
+                  ? "text-sidebar-foreground"
+                  : "text-sidebar-foreground/90"
+              )}
+            >
+              {displayTitle}
+            </p>
+            {onToggle && childCount > 0 ? (
+              <ChildChatsToggle
+                count={childCount}
+                expanded={expanded}
+                onToggle={onToggle}
+              />
+            ) : null}
+          </div>
 
           {/* Meta row: model pill + branch chip */}
           {(modelName || branch) && (
@@ -1247,17 +1480,21 @@ const TaskRow = memo(function TaskRow({
   onMoveToFolder,
   onNewFolder,
   guided = false,
+  childCount = 0,
+  expanded = true,
+  onToggle,
 }: TaskCardProps) {
   const active = useChatStore((s) => s.activeThreadId === threadId)
   const isRunning = useThreadIsRunning(threadId)
   const runningFor = useThreadRunningElapsed(threadId)
   const attention = useThreadAttention(threadId)
   const attentionEnabled = useSettingsStore((s) => s.attentionBadges)
-  const { selected, menuOpen, setMenuOpen, rowProps } = useChatRowBehavior({
-    threadId,
-    title,
-    openThread,
-  })
+  const { selected, menuOpen, setMenuOpen, hoverCard, rowProps } =
+    useChatRowBehavior({
+      threadId,
+      title,
+      openThread,
+    })
   const draft = useChatHasDraft(threadId)
   const slot = useChatJumpSlot(threadId)
   useClearBackWhenActive(threadId, active, back)
@@ -1268,7 +1505,7 @@ const TaskRow = memo(function TaskRow({
   const displayTitle = title || "New Task"
 
   return (
-    <HoverCard openDelay={450} closeDelay={80}>
+    <HoverCard openDelay={450} closeDelay={80} {...hoverCard}>
       <HoverCardTrigger asChild>
         <div
           className={cn(
@@ -1303,6 +1540,13 @@ const TaskRow = memo(function TaskRow({
             >
               {displayTitle}
             </span>
+            {onToggle && childCount > 0 ? (
+              <ChildChatsToggle
+                count={childCount}
+                expanded={expanded}
+                onToggle={onToggle}
+              />
+            ) : null}
             <CompareMarker threadId={threadId} />
             {back ? <ChatBackMark /> : null}
             {draft ? <ChatDraftMark /> : null}
@@ -1384,15 +1628,16 @@ const TaskRow = memo(function TaskRow({
  * the Ctrl/Cmd+number order).
  */
 function SettledSection({
-  items,
-  variant,
+  count,
   open,
   onToggle,
+  children,
 }: {
-  items: TaskCardProps[]
-  variant: "cards" | "compact"
+  count: number
   open: boolean
   onToggle: () => void
+  /** The rows, each with the chats nested under it. */
+  children: ReactNode
 }) {
   return (
     <section aria-label="Inactive chats">
@@ -1406,7 +1651,7 @@ function SettledSection({
           Inactive
         </span>
         <span className="text-[10px] text-sidebar-foreground/30 tabular-nums">
-          {items.length}
+          {count}
         </span>
         <span aria-hidden="true" className="h-px flex-1 bg-sidebar-border" />
         <ChevronDownIcon
@@ -1427,9 +1672,7 @@ function SettledSection({
           aria-multiselectable="true"
           className="betterc0de-settled-scroll mt-1 -mr-2 flex max-h-[300px] flex-col gap-px overflow-y-auto [scrollbar-gutter:stable]"
         >
-          {items.map((item) => (
-            <SettledRow key={item.threadId} {...item} variant={variant} />
-          ))}
+          {children}
         </div>
       ) : null}
     </section>
@@ -1461,13 +1704,17 @@ const SettledRow = memo(function SettledRow({
   folders,
   onMoveToFolder,
   onNewFolder,
+  childCount = 0,
+  expanded = true,
+  onToggle,
 }: TaskCardProps & { variant: "cards" | "compact" }) {
   const active = useChatStore((s) => s.activeThreadId === threadId)
-  const { selected, menuOpen, setMenuOpen, rowProps } = useChatRowBehavior({
-    threadId,
-    title,
-    openThread,
-  })
+  const { selected, menuOpen, setMenuOpen, hoverCard, rowProps } =
+    useChatRowBehavior({
+      threadId,
+      title,
+      openThread,
+    })
   const draft = useChatHasDraft(threadId)
   const slot = useChatJumpSlot(threadId)
   const pullRequest = useThreadPullRequest(
@@ -1477,7 +1724,7 @@ const SettledRow = memo(function SettledRow({
   const displayTitle = title || "New Task"
 
   return (
-    <HoverCard openDelay={450} closeDelay={80}>
+    <HoverCard openDelay={450} closeDelay={80} {...hoverCard}>
       <HoverCardTrigger asChild>
         <div
           className={cn(
@@ -1514,6 +1761,13 @@ const SettledRow = memo(function SettledRow({
             >
               {displayTitle}
             </span>
+            {onToggle && childCount > 0 ? (
+              <ChildChatsToggle
+                count={childCount}
+                expanded={expanded}
+                onToggle={onToggle}
+              />
+            ) : null}
             {draft ? <ChatDraftMark /> : null}
             {slot !== null ? (
               <ChatJumpHint slot={slot} />

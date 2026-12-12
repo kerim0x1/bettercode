@@ -42,6 +42,10 @@ import { getFileIconUrl } from "@/lib/file-icons"
 import { useSettingsStore } from "@/lib/settings-store"
 import { useVisibilityInterval } from "@/hooks/use-visibility-interval"
 import { useDiffFileListResize } from "@/hooks/use-diff-file-list-resize"
+import {
+  isPathInWorkspace,
+  normalizeWorkspaceGitKey,
+} from "@/lib/workspace-git-store"
 import { createLogger } from "@/lib/logger"
 import { parseGitDiff, type DiffFile, type DiffHunk } from "@/lib/git-diff"
 import { HttpError } from "@/lib/errors/types"
@@ -292,11 +296,27 @@ export function DiffPanel({
 
   useEffect(() => {
     if (!open || !cwd) return
+    const workspaceKey = normalizeWorkspaceGitKey(cwd)
     let pending: ReturnType<typeof setTimeout> | null = null
-    const onFileChanged = () => {
+    const onFileChanged = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{
+          source?: string
+          cwd?: string
+          projectPath?: string
+          path?: string
+        }>
+      ).detail
+      // Stage/unstage/hunk actions inside DiffPanel call refresh() directly;
+      // skip the redundant 300ms follow-up refresh they also broadcast.
+      if (detail?.source === "diff-review") return
+      if (workspaceKey) {
+        const eventPath = detail?.cwd || detail?.projectPath || detail?.path
+        if (eventPath && !isPathInWorkspace(workspaceKey, eventPath)) return
+      }
       if (pending) clearTimeout(pending)
       pending = setTimeout(() => {
-        refresh()
+        refresh(true)
         pending = null
       }, 300)
     }

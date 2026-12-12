@@ -73,7 +73,10 @@ export function translateItemEvents(
             ...(planItemId ? { itemId: planItemId, item_id: planItemId } : {}),
           },
         })
-    } else if (lowered.includes("agent") || lowered.includes("assistant")) {
+    } else if (
+      (lowered.includes("agent") || lowered.includes("assistant")) &&
+      !isCodexToolItem(item)
+    ) {
       const text = readItemText(item)
       if (text)
         out.push({

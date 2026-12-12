@@ -234,6 +234,10 @@ export interface ElectronAPI {
     projectPath: string
     relativePath?: string
   }) => Promise<import("@/lib/canvas-preview-source").HtmlPreviewResult>
+  /** Web pages served on this computer's localhost, the project's first. */
+  listDevServers: (input: {
+    projectPath: string | null
+  }) => Promise<import("@/lib/running-dev-servers").RunningDevServer[]>
   writeClipboardText?: (text: string) => Promise<void>
   /** Refused unless the window had a click or key press moments ago. */
   readClipboardText?: () => Promise<string>

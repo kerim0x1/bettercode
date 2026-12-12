@@ -207,10 +207,10 @@ export class ProviderStatusService {
         const environment = redactEnvironment(instance.environment ?? [])
         const maintenanceCapabilities =
           this.maintenance.capabilitiesFor(instance)
-        const latestVersion =
+        const latestVersionPromise =
           instance.enabled && installed && version
-            ? await this.maintenance.latestVersionFor(maintenanceCapabilities)
-            : null
+            ? this.maintenance.latestVersionFor(maintenanceCapabilities)
+            : Promise.resolve(null)
         const message = publicProviderStatusMessage({
           enabled: instance.enabled,
           installed,
@@ -218,12 +218,13 @@ export class ProviderStatusService {
           unavailableReason: effectiveUnavailableReason,
           probe,
         })
-        const [metadata, models] = configured
+        const [latestVersion, metadata, models] = configured
           ? await Promise.all([
+              latestVersionPromise,
               this.metadataCache.read(instance, input.cwd, { force: false }),
               readAdapterModels(instance.adapter),
             ])
-          : ([null, []] as const)
+          : ([await latestVersionPromise, null, []] as const)
         const policyModels = filterRuntimeModelsByProjectPolicy(
           instance,
           models,

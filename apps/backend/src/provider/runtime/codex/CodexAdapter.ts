@@ -38,7 +38,9 @@ import { normalizeLevel, type PermissionLevel } from "../../permissions"
 import {
   CodexSessionRuntime,
   type CodexNativeEvent,
+  type CodexTurnStartParams,
 } from "./CodexSessionRuntime"
+import { isMissingCodexThreadMessage } from "./stderr"
 import { buildCodexHistoryPrefix } from "./CodexHistory"
 import {
   buildUnsupportedAttachmentNotice,
@@ -61,6 +63,7 @@ import type { EventNdjsonLogger } from "../EventNdjsonLogger"
 export interface CodexAdapterOptions {
   readonly modelCacheDir?: string
   readonly resolveOrchestratorServer?: import("../../../services/orchestrator/mcp").OrchestratorServerResolver
+  readonly resolveChatBridgeServer?: import("../../../services/chat-bridge/contracts").ChatBridgeServerResolver
   readonly resolveCodeSearchServer?: import("../../../services/code-search/contracts").CodeSearchServerResolver
   readonly providerInstanceId: string
   readonly continuationKey: string
@@ -83,6 +86,8 @@ export interface CodexAdapterOptions {
 
 interface SessionContext {
   readonly orchestrationConfig: string
+  readonly chatBridgeConfig: string
+  readonly chatBridgeEnabled: boolean
   readonly runtime: CodexSessionRuntime
   readonly listener: (e: CodexNativeEvent) => void
   session: ProviderSession
@@ -95,9 +100,13 @@ interface SessionContext {
 interface StartupCleanupContext {
   readonly runtime: CodexSessionRuntime
   readonly listener: (e: CodexNativeEvent) => void
-  readonly startFailure: unknown
   closePromise: Promise<void> | null
-  closeFailure: unknown
+}
+
+interface SessionStartup {
+  readonly threadId: ThreadId
+  readonly controller: AbortController
+  cleanup: StartupCleanupContext | null
 }
 
 interface ProbeCleanupContext {
@@ -190,10 +199,10 @@ export function nativeCodexModelId(
  *     no-reasoning text paths" per OpenAI's `latest-model.md`).
  *   - Live `model/list` values must not be replaced by slug-based guesses.
  *
- * IMPORTANT: "Fast Mode" is NOT a reasoning effort. It is the orthogonal
- * `serviceTier: "fast"` field on the `turn/start` payload (the official
- * `ClientRequest__ServiceTier` schema allows `"fast" | "flex"`). Don't fold it
- * into this function — handle it via `serviceTier` on `CodexTurnStartParams`.
+ * IMPORTANT: "Fast Mode" and "Ultrafast" are NOT reasoning efforts. They are
+ * the orthogonal `serviceTier` field on the `turn/start` payload. Don't fold
+ * them into this function — handle them via `serviceTier` on
+ * `CodexTurnStartParams`.
  */
 export type CodexEffort =
   | "none"
@@ -241,14 +250,25 @@ export function normalizeCodexEffort(
 }
 
 /**
- * Codex `serviceTier` enum from the official schema: `"fast" | "flex"`.
- * Per-model availability comes from `additionalSpeedTiers` in the
- * `model/list` response; BetterC0de only renders the toggle when "fast" is
- * present in that array. We accept the boolean here and let the caller
- * decide whether to populate it (the renderer already passes
- * `fastMode: boolean` on the model selection).
+ * Codex `serviceTier` values BetterC0de sends. `"fast"` is priority compute
+ * (catalog id `priority`), `"ultrafast"` OpenAI's fastest tier. Per-model
+ * availability comes from `serviceTiers` (and the older
+ * `additionalSpeedTiers`) in the `model/list` response, which become the
+ * `fastMode` and `ultrafastMode` options; the renderer only shows a speed
+ * the model reports.
  */
-export type CodexServiceTier = "fast" | "flex"
+export type CodexServiceTier = "fast" | "flex" | "ultrafast"
+
+/** What a turn asks for: a speed tier, or `"default"` for standard speed. */
+export type CodexTurnServiceTier =
+  | CodexServiceTier
+  | typeof CODEX_STANDARD_SERVICE_TIER
+
+/** Model option for OpenAI's Ultrafast tier, beside `fastMode`. */
+export const CODEX_ULTRAFAST_OPTION_ID = "ultrafastMode"
+
+/** Codex's request value for standard speed, which overrides a thread's tier. */
+export const CODEX_STANDARD_SERVICE_TIER = "default"
 
 export function normalizeCodexServiceTier(
   fastMode: unknown
@@ -256,24 +276,60 @@ export function normalizeCodexServiceTier(
   if (fastMode === true) return "fast"
   if (typeof fastMode === "string") {
     const v = fastMode.trim().toLowerCase()
-    if (v === "fast" || v === "flex") return v
+    if (v === "fast" || v === "flex" || v === "ultrafast") return v
   }
   return undefined
 }
 
+function offersSpeedOption(
+  capabilities: ModelCapabilities | null | undefined,
+  optionId: string
+): boolean {
+  return (
+    capabilities?.optionDescriptors?.some(
+      (descriptor) =>
+        descriptor.type === "boolean" && descriptor.id === optionId
+    ) ?? false
+  )
+}
+
 export function serviceTierForModel(
   fastMode: unknown,
-  capabilities?: ModelCapabilities | null
+  capabilities?: ModelCapabilities | null,
+  ultrafastMode?: boolean | null
 ): CodexServiceTier | undefined {
-  const requested = normalizeCodexServiceTier(fastMode)
-  if (!requested || !capabilities) return undefined
-  return requested === "fast" &&
-    capabilities.optionDescriptors?.some(
-      (descriptor) =>
-        descriptor.type === "boolean" && descriptor.id === "fastMode"
-    )
-    ? requested
+  if (!capabilities) return undefined
+  const requested =
+    ultrafastMode === true ? "ultrafast" : normalizeCodexServiceTier(fastMode)
+  if (
+    requested === "ultrafast" &&
+    offersSpeedOption(capabilities, CODEX_ULTRAFAST_OPTION_ID)
+  )
+    return "ultrafast"
+  // Ultrafast on a model without it falls back to Fast, never to a slower or
+  // pricier surprise.
+  return (requested === "fast" || requested === "ultrafast") &&
+    offersSpeedOption(capabilities, "fastMode")
+    ? "fast"
     : undefined
+}
+
+/**
+ * The tier a turn sends. Models that offer Ultrafast come from CLIs that take
+ * any tier id, so standard speed is sent outright: leaving it out keeps the
+ * thread on whatever tier an earlier turn chose.
+ */
+export function turnServiceTierForModel(
+  fastMode: unknown,
+  capabilities?: ModelCapabilities | null,
+  ultrafastMode?: boolean | null
+): CodexTurnServiceTier | undefined {
+  return (
+    serviceTierForModel(fastMode, capabilities, ultrafastMode) ??
+    (offersSpeedOption(capabilities, CODEX_ULTRAFAST_OPTION_ID)
+      ? CODEX_STANDARD_SERVICE_TIER
+      : undefined)
+  )
 }
 
 /** Resolve an effort only against the model's live capability descriptor. */
@@ -321,7 +377,7 @@ export class CodexAdapter implements ProviderAdapterShape {
     CodexRpcClient,
     ProbeCleanupContext
   >()
-  private startupInProgress = false
+  private startup: SessionStartup | null = null
   private readonly bus = new EventEmitter()
   private lastKnownModels: ReadonlyArray<ProviderModel> | null = null
   private lastKnownAccount: string | null = null
@@ -362,15 +418,16 @@ export class CodexAdapter implements ProviderAdapterShape {
   }
 
   async probeStatus(
-    input: { readonly cwd?: string | null } = {}
+    input: { readonly cwd?: string | null; readonly refresh?: boolean } = {}
   ): Promise<CodexProviderStatusProbe> {
     if (
+      !input.refresh &&
       this.statusCache &&
       Date.now() - this.statusCache.checkedAt < PROVIDER_METADATA_CACHE_TTL_MS
     ) {
       return this.statusCache.status
     }
-    if (this.statusInFlight) return this.statusInFlight
+    if (!input.refresh && this.statusInFlight) return this.statusInFlight
     const probe = this.probeStatusUncached(input).finally(() => {
       if (this.statusInFlight === probe) this.statusInFlight = null
     })
@@ -379,7 +436,7 @@ export class CodexAdapter implements ProviderAdapterShape {
   }
 
   private async probeStatusUncached(
-    input: { readonly cwd?: string | null } = {}
+    input: { readonly cwd?: string | null; readonly refresh?: boolean } = {}
   ): Promise<CodexProviderStatusProbe> {
     if (!(await isBinaryRunnableAsync(this.options.binaryPath))) {
       return this.cacheStatus({
@@ -392,9 +449,10 @@ export class CodexAdapter implements ProviderAdapterShape {
       })
     }
 
+    const probeCwd = normalizeCwd(input.cwd)
     const client = new CodexRpcClient({
       binaryPath: this.options.binaryPath,
-      cwd: normalizeCwd(input.cwd),
+      cwd: probeCwd,
       env: this.makeEnvironment(),
       callTimeoutMs: 8_000,
     })
@@ -433,7 +491,45 @@ export class CodexAdapter implements ProviderAdapterShape {
             auth: accountStatus.auth,
             ...(message ? { message } : {}),
           }
-          return this.cacheStatus(status)
+          const cachedStatus = this.cacheStatus(status)
+          // Reuse this already-initialized app-server process to populate
+          // models and skills in the same RPC session instead of spawning two
+          // extra `codex app-server` processes right afterwards.
+          if (status.configured) {
+            const accountAtStart = this.modelAccountIdentity()
+            const [modelsResult, skillsResult] = await Promise.allSettled([
+              this.fetchModelsOnClient(trackedClient),
+              this.fetchSkillsOnClient(trackedClient, probeCwd),
+            ])
+            if (
+              modelsResult.status === "fulfilled" &&
+              this.modelAccountIdentity() === accountAtStart
+            ) {
+              const liveModels = modelsResult.value
+              this.lastKnownAccount = accountAtStart
+              this.lastKnownModels = liveModels
+              this.modelSnapshot.write(
+                "codex",
+                this.options.providerInstanceId,
+                accountAtStart,
+                liveModels
+              )
+              this.modelsCache = {
+                checkedAt: Date.now(),
+                models: mergeCustomModels(
+                  liveModels,
+                  this.options.customModels ?? []
+                ),
+              }
+            }
+            if (skillsResult.status === "fulfilled") {
+              this.skillsCache.set(probeCwd, {
+                checkedAt: Date.now(),
+                skills: skillsResult.value,
+              })
+            }
+          }
+          return cachedStatus
         } catch (error) {
           const installed = !isCommandMissingError(error)
           if (
@@ -616,7 +712,7 @@ export class CodexAdapter implements ProviderAdapterShape {
   }
 
   async startSession(input: CodexStartSessionInput): Promise<ProviderSession> {
-    if (this.startupInProgress) {
+    if (this.startup) {
       throw Object.assign(
         new Error(
           "Another Codex runtime startup or startup cleanup is already in progress."
@@ -627,18 +723,25 @@ export class CodexAdapter implements ProviderAdapterShape {
         }
       )
     }
-    this.startupInProgress = true
+    const startup: SessionStartup = {
+      threadId: input.threadId,
+      controller: new AbortController(),
+      cleanup: null,
+    }
+    this.startup = startup
     try {
-      return await this.startSessionWithAdmission(input)
+      return await this.startSessionWithAdmission(input, startup)
     } finally {
-      this.startupInProgress = false
+      this.startup = null
     }
   }
 
   private async startSessionWithAdmission(
-    input: CodexStartSessionInput
+    input: CodexStartSessionInput,
+    startup: SessionStartup
   ): Promise<ProviderSession> {
     const key = input.threadId as string
+    const { signal } = startup.controller
     try {
       await this.closeAllCleanupQuarantines()
     } catch (error) {
@@ -653,6 +756,7 @@ export class CodexAdapter implements ProviderAdapterShape {
         }
       )
     }
+    signal.throwIfAborted()
     const existing = this.sessions.get(key)
     if (existing && existing.runtime.isAlive() && !existing.unexpectedExit) {
       return existing.session
@@ -674,6 +778,7 @@ export class CodexAdapter implements ProviderAdapterShape {
       }
     }
 
+    signal.throwIfAborted()
     const runtime = new CodexSessionRuntime({
       binaryPath: this.options.binaryPath,
       cwd: input.cwd ?? undefined,
@@ -720,8 +825,6 @@ export class CodexAdapter implements ProviderAdapterShape {
         }
       }
     }
-    runtime.on("event", listener)
-
     const stored =
       providerThreadIdFromResumeCursor(input.resumeCursor) ??
       this.options.getStoredProviderThreadId(key)
@@ -730,9 +833,17 @@ export class CodexAdapter implements ProviderAdapterShape {
     const model = nativeCodexModelId(selectedModelId)
     const requestedServiceTier =
       input.serviceTier ??
-      normalizeCodexServiceTier(
-        getModelSelectionBooleanOptionValue(input.modelSelection, "fastMode")
-      )
+      (getModelSelectionBooleanOptionValue(
+        input.modelSelection,
+        CODEX_ULTRAFAST_OPTION_ID
+      ) === true
+        ? "ultrafast"
+        : normalizeCodexServiceTier(
+            getModelSelectionBooleanOptionValue(
+              input.modelSelection,
+              "fastMode"
+            )
+          ))
     const modelCapabilities = requestedServiceTier
       ? this.modelsCache?.models.find(
           (candidate) => candidate.slug === selectedModelId
@@ -748,19 +859,44 @@ export class CodexAdapter implements ProviderAdapterShape {
       | undefined
     let providerThreadId: string | null = null
     let orchestrationConfig: string
+    let chatBridgeConfig: string
+    let chatBridgeEnabled = false
+    const cleanupContext: StartupCleanupContext = {
+      runtime,
+      listener,
+      closePromise: null,
+    }
+    startup.cleanup = cleanupContext
+    runtime.on("event", listener)
     try {
-      orchestratorServer = input.cwd
-        ? await this.options.resolveOrchestratorServer?.(
-            input.cwd,
-            input.threadId
-          )
-        : null
+      const [resolvedOrchestrator, resolvedChatBridge, codeSearchServer] =
+        await Promise.all([
+          input.cwd
+            ? (this.options.resolveOrchestratorServer?.(
+                input.cwd,
+                input.threadId
+              ) ?? Promise.resolve(null))
+            : Promise.resolve(null),
+          this.options.resolveChatBridgeServer
+            ? input.cwd
+              ? this.options.resolveChatBridgeServer(input.cwd, input.threadId)
+              : Promise.resolve(null)
+            : Promise.resolve(undefined),
+          input.cwd
+            ? (this.options.resolveCodeSearchServer?.(input.cwd) ??
+              Promise.resolve(null))
+            : Promise.resolve(null),
+        ])
+      orchestratorServer = resolvedOrchestrator
       orchestrationConfig = JSON.stringify(orchestratorServer ?? null)
+      const chatBridgeServer = resolvedChatBridge
+      chatBridgeConfig = JSON.stringify(chatBridgeServer ?? null)
+      chatBridgeEnabled = Boolean(chatBridgeServer)
+      signal.throwIfAborted()
       await runtime.start({
-        codeSearchServer: input.cwd
-          ? await this.options.resolveCodeSearchServer?.(input.cwd)
-          : null,
+        codeSearchServer,
         orchestratorServer,
+        chatBridgeServer,
         cwd: input.cwd,
         storedProviderThreadId: stored,
         ...(model ? { model } : {}),
@@ -769,20 +905,13 @@ export class CodexAdapter implements ProviderAdapterShape {
         sandbox: policies.threadSandbox,
         clientInfo: this.options.clientInfo,
       })
+      // Startup can resume after stopSession has already closed the child.
+      signal.throwIfAborted()
       providerThreadId = runtime.getProviderThreadId()
       if (providerThreadId !== stored || !stored) {
         this.options.persistProviderThreadId(key, providerThreadId)
       }
     } catch (e) {
-      runtime.off("event", listener)
-      const cleanupContext: StartupCleanupContext = {
-        runtime,
-        listener,
-        startFailure: e,
-        closePromise: null,
-        closeFailure: null,
-      }
-      this.addStartupCleanupQuarantine(key, cleanupContext)
       try {
         await this.closeStartupCleanupContext(key, cleanupContext)
       } catch (cleanupError) {
@@ -816,6 +945,8 @@ export class CodexAdapter implements ProviderAdapterShape {
     }
     this.sessions.set(key, {
       orchestrationConfig,
+      chatBridgeConfig,
+      chatBridgeEnabled,
       runtime,
       listener,
       session,
@@ -848,11 +979,32 @@ export class CodexAdapter implements ProviderAdapterShape {
     cwd?: string | null
   }): Promise<boolean> {
     const context = this.sessions.get(input.threadId)
-    if (!context || !this.options.resolveOrchestratorServer) return false
-    const server = input.cwd
-      ? await this.options.resolveOrchestratorServer(input.cwd, input.threadId)
-      : null
-    return context.orchestrationConfig !== JSON.stringify(server ?? null)
+    if (!context) return false
+    const [server, bridge] = await Promise.all([
+      this.options.resolveOrchestratorServer
+        ? input.cwd
+          ? this.options.resolveOrchestratorServer(input.cwd, input.threadId)
+          : Promise.resolve(null)
+        : Promise.resolve(undefined),
+      this.options.resolveChatBridgeServer
+        ? input.cwd
+          ? this.options.resolveChatBridgeServer(input.cwd, input.threadId)
+          : Promise.resolve(null)
+        : Promise.resolve(undefined),
+    ])
+    if (
+      this.options.resolveOrchestratorServer &&
+      context.orchestrationConfig !== JSON.stringify(server ?? null)
+    ) {
+      return true
+    }
+    if (
+      this.options.resolveChatBridgeServer &&
+      context.chatBridgeConfig !== JSON.stringify(bridge ?? null)
+    ) {
+      return true
+    }
+    return false
   }
 
   async sendTurn(input: ProviderSendTurnInput): Promise<void> {
@@ -867,6 +1019,10 @@ export class CodexAdapter implements ProviderAdapterShape {
       input.reasoningEffort
     )
     const fastMode = resolveTurnBooleanOption(input, "fastMode", input.fastMode)
+    const ultrafastMode = resolveTurnBooleanOption(
+      input,
+      CODEX_ULTRAFAST_OPTION_ID
+    )
     const requestedEffort =
       normalizeCodexEffort(reasoningEffort) ?? reasoningEffort?.trim()
     const knownModels = this.modelsCache?.models ?? []
@@ -878,7 +1034,16 @@ export class CodexAdapter implements ProviderAdapterShape {
       selectedModelId,
       modelCapabilities
     )
-    const serviceTier = serviceTierForModel(fastMode, modelCapabilities)
+    const serviceTier = serviceTierForModel(
+      fastMode,
+      modelCapabilities,
+      ultrafastMode
+    )
+    const turnServiceTier = turnServiceTierForModel(
+      fastMode,
+      modelCapabilities,
+      ultrafastMode
+    )
     let ctx = this.sessions.get(key)
     if (!ctx || !ctx.runtime.isAlive()) {
       await this.startSession({
@@ -892,10 +1057,10 @@ export class CodexAdapter implements ProviderAdapterShape {
       ctx = this.sessions.get(key)
       if (!ctx) throw new Error("failed to start codex session")
     }
-    // Fast Mode (priority compute, OpenAI's `serviceTier: "fast"`).
-    // Orthogonal to reasoning effort — user can have effort=high AND
-    // serviceTier=fast simultaneously. Keep this mapping aligned with the
-    // renderer's model-selection `fastMode` flag.
+    // Fast Mode (priority compute, `serviceTier: "fast"`) and Ultrafast
+    // (`serviceTier: "ultrafast"`). Orthogonal to reasoning effort — user can
+    // have effort=high AND a speed tier simultaneously. Keep this mapping
+    // aligned with the renderer's `fastMode` and `ultrafastMode` options.
     const policies = codexNativePoliciesForTurn(
       input.permissionLevel ?? null,
       input.chatMode ?? null
@@ -906,31 +1071,57 @@ export class CodexAdapter implements ProviderAdapterShape {
           chatMode: input.chatMode,
           model: modelId ?? "Codex default",
           effort: effortForThisModel,
+          chatBridgeEnabled: ctx.chatBridgeEnabled,
         })
     const images = codexImageInputs(input.attachments)
     const imageSet = new Set(images)
     const unsupportedAttachments = (input.attachments ?? []).filter(
       (attachment) => !imageSet.has(attachment)
     )
+    const buildTurnPayload = (): CodexTurnStartParams => ({
+      ...(modelId ? { model: modelId } : {}),
+      message:
+        (ctx.runtime.requiresHistorySeed()
+          ? buildCodexHistoryPrefix(input.history)
+          : "") +
+        input.message +
+        (buildUnsupportedAttachmentNotice(unsupportedAttachments) ?? ""),
+      ...(images.length > 0
+        ? { images: images.map((attachment) => ({ url: attachment.url })) }
+        : {}),
+      effort: effortForThisModel,
+      approvalPolicy: policies.approvalPolicy,
+      sandboxPolicy: policies.turnSandboxPolicy,
+      collaborationMode,
+      ...(turnServiceTier ? { serviceTier: turnServiceTier } : {}),
+    })
     ctx.activeDispatchTurnId = input.dispatchTurnId ?? null
     try {
-      await ctx.runtime.sendTurn({
-        ...(modelId ? { model: modelId } : {}),
-        message:
-          (ctx.runtime.requiresHistorySeed()
-            ? buildCodexHistoryPrefix(input.history)
-            : "") +
-          input.message +
-          (buildUnsupportedAttachmentNotice(unsupportedAttachments) ?? ""),
-        ...(images.length > 0
-          ? { images: images.map((attachment) => ({ url: attachment.url })) }
-          : {}),
-        effort: effortForThisModel,
-        approvalPolicy: policies.approvalPolicy,
-        sandboxPolicy: policies.turnSandboxPolicy,
-        collaborationMode,
-        ...(serviceTier ? { serviceTier } : {}),
-      })
+      try {
+        await ctx.runtime.sendTurn(buildTurnPayload())
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        if (!ctx.runtime.isAlive() || !isMissingCodexThreadMessage(message)) {
+          throw error
+        }
+        logger.warn(
+          {
+            threadId: key,
+            staleProviderThreadId: ctx.session.providerThreadId,
+            reason: message,
+          },
+          "codex turn/start rejected stale thread; recovering onto fresh thread"
+        )
+        const freshThreadId = await ctx.runtime.recoverFreshThread()
+        ctx.session = {
+          ...ctx.session,
+          providerThreadId: freshThreadId,
+          resumeCursor: { threadId: freshThreadId },
+          updatedAt: Date.now(),
+        }
+        this.options.persistProviderThreadId(key, freshThreadId)
+        await ctx.runtime.sendTurn(buildTurnPayload())
+      }
     } catch (error) {
       if (ctx.activeDispatchTurnId === input.dispatchTurnId) {
         ctx.activeDispatchTurnId = null
@@ -998,15 +1189,25 @@ export class CodexAdapter implements ProviderAdapterShape {
 
   async stopSession(threadId: ThreadId): Promise<void> {
     const key = threadId as string
+    const startup = this.startup
+    if (startup?.threadId === threadId) {
+      startup.controller.abort(
+        new Error("Codex session startup was cancelled.")
+      )
+      if (startup.cleanup) {
+        await this.closeStartupCleanupContext(key, startup.cleanup)
+      }
+    }
     const ctx = this.sessions.get(key)
     if (!ctx) return
     await this.closeSessionContext(key, ctx)
   }
 
   async stopAll(): Promise<void> {
-    const all = Array.from(this.sessions.keys())
+    const all = new Set(this.sessions.keys())
+    if (this.startup) all.add(this.startup.threadId)
     const results = await Promise.allSettled(
-      all.map((key) => this.stopSession(toThreadId(key)))
+      Array.from(all, (key) => this.stopSession(toThreadId(key)))
     )
     const failures = results.flatMap((result) =>
       result.status === "rejected" ? [result.reason] : []
@@ -1164,24 +1365,22 @@ export class CodexAdapter implements ProviderAdapterShape {
     context: StartupCleanupContext
   ): Promise<void> {
     if (context.closePromise) return await context.closePromise
+    this.addStartupCleanupQuarantine(key, context)
     context.runtime.off("event", context.listener)
     const closePromise = context.runtime.close()
     context.closePromise = closePromise
     try {
       await closePromise
-      context.closeFailure = null
       const contexts = this.startupCleanupQuarantines.get(key)
       contexts?.delete(context)
       if (contexts?.size === 0) {
         this.startupCleanupQuarantines.delete(key)
       }
     } catch (error) {
-      context.closeFailure = error
+      // Retry a failed close. Keep successful closes cached for a startup that
+      // is still unwinding after stopSession closed its runtime.
+      context.closePromise = null
       throw error
-    } finally {
-      if (context.closePromise === closePromise) {
-        context.closePromise = null
-      }
     }
   }
 
@@ -1243,6 +1442,18 @@ export class CodexAdapter implements ProviderAdapterShape {
     })
   }
 
+  private async fetchSkillsOnClient(
+    trackedClient: CodexRpcClient,
+    cwd: string
+  ): Promise<ReadonlyArray<ProviderSkill>> {
+    const response = await trackedClient.call(
+      "skills/list",
+      { cwds: [cwd] },
+      8_000
+    )
+    return parseCodexSkillsListResponse(response, cwd)
+  }
+
   private async fetchSkills(
     cwd: string
   ): Promise<ReadonlyArray<ProviderSkill>> {
@@ -1262,15 +1473,38 @@ export class CodexAdapter implements ProviderAdapterShape {
           capabilities: { experimentalApi: true },
         })
         trackedClient.notify("initialized", {})
-
-        const response = await trackedClient.call(
-          "skills/list",
-          { cwds: [cwd] },
-          8_000
-        )
-        return parseCodexSkillsListResponse(response, cwd)
+        return this.fetchSkillsOnClient(trackedClient, cwd)
       }
     )
+  }
+
+  private async fetchModelsOnClient(
+    trackedClient: CodexRpcClient
+  ): Promise<ReadonlyArray<ProviderModel>> {
+    const models: ProviderModel[] = []
+    const seenCursors = new Set<string>()
+    let pages = 0
+    let cursor: string | undefined
+    do {
+      const response = await trackedClient.call(
+        "model/list",
+        cursor ? { cursor } : {},
+        8_000
+      )
+      models.push(...parseCodexModelListResponse(response))
+      const record = asRecord(response)
+      cursor = readTrimmed(record, "nextCursor")
+      pages += 1
+      if (cursor) {
+        if (seenCursors.has(cursor) || pages >= MAX_CODEX_MODEL_PAGES) {
+          throw new Error(
+            "Codex model pagination exceeded its bounded cursor sequence"
+          )
+        }
+        seenCursors.add(cursor)
+      }
+    } while (cursor)
+    return models
   }
 
   private async fetchModels(): Promise<ReadonlyArray<ProviderModel>> {
@@ -1290,31 +1524,7 @@ export class CodexAdapter implements ProviderAdapterShape {
           capabilities: { experimentalApi: true },
         })
         trackedClient.notify("initialized", {})
-
-        const models: ProviderModel[] = []
-        const seenCursors = new Set<string>()
-        let pages = 0
-        let cursor: string | undefined
-        do {
-          const response = await trackedClient.call(
-            "model/list",
-            cursor ? { cursor } : {},
-            8_000
-          )
-          models.push(...parseCodexModelListResponse(response))
-          const record = asRecord(response)
-          cursor = readTrimmed(record, "nextCursor")
-          pages += 1
-          if (cursor) {
-            if (seenCursors.has(cursor) || pages >= MAX_CODEX_MODEL_PAGES) {
-              throw new Error(
-                "Codex model pagination exceeded its bounded cursor sequence"
-              )
-            }
-            seenCursors.add(cursor)
-          }
-        } while (cursor)
-        return models
+        return this.fetchModelsOnClient(trackedClient)
       }
     )
   }
@@ -1536,6 +1746,15 @@ function mapCodexModelCapabilities(
   const additionalSpeedTiers = asArray(model.additionalSpeedTiers).filter(
     (tier): tier is string => typeof tier === "string"
   )
+  // `serviceTiers` replaced `additionalSpeedTiers`; Fast is catalog id
+  // `priority` there.
+  const serviceTiers = asArray(model.serviceTiers).map(asRecord)
+  const serviceTier = (id: string) =>
+    serviceTiers.find((tier) => readTrimmed(tier, "id") === id)
+  const ultrafastTier = serviceTier("ultrafast")
+  const ultrafastDescription = ultrafastTier
+    ? readTrimmed(ultrafastTier, "description")
+    : undefined
   const optionDescriptors: ProviderOptionDescriptor[] = []
   if (reasoningOptions.length > 0) {
     optionDescriptors.push({
@@ -1546,11 +1765,19 @@ function mapCodexModelCapabilities(
       ...(currentValue ? { currentValue } : {}),
     })
   }
-  if (additionalSpeedTiers.includes("fast")) {
+  if (additionalSpeedTiers.includes("fast") || serviceTier("priority")) {
     optionDescriptors.push({
       id: "fastMode",
       label: "Fast Mode",
       type: "boolean",
+    })
+  }
+  if (additionalSpeedTiers.includes("ultrafast") || ultrafastTier) {
+    optionDescriptors.push({
+      id: CODEX_ULTRAFAST_OPTION_ID,
+      label: "Ultrafast",
+      type: "boolean",
+      ...(ultrafastDescription ? { description: ultrafastDescription } : {}),
     })
   }
   return { attachment: true, optionDescriptors }

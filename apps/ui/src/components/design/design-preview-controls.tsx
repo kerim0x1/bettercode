@@ -28,11 +28,13 @@ import {
 
 export function ToolButton({
   active,
+  disabled,
   title,
   onClick,
   children,
 }: {
   active?: boolean
+  disabled?: boolean
   title: string
   onClick: () => void
   children: ReactNode
@@ -43,9 +45,10 @@ export function ToolButton({
       title={title}
       aria-label={title}
       aria-pressed={active}
+      disabled={disabled}
       onClick={onClick}
       className={cn(
-        "flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
+        "flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-40",
         active && "bg-primary/15 text-primary hover:bg-primary/20"
       )}
     >

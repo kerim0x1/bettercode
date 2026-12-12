@@ -1,4 +1,4 @@
-import Anthropic from "@anthropic-ai/sdk"
+import type Anthropic from "@anthropic-ai/sdk"
 import type {
   ContentBlockParam,
   MessageParam,
@@ -10,6 +10,10 @@ import type {
   ProviderSendTurnInput,
 } from "../types"
 import { logger } from "../../observability/logger"
+import {
+  CHAT_BRIDGE_SYSTEM_HINT,
+  isChatBridgeReadToolName,
+} from "../../services/chat-bridge/contracts"
 import { cancelPendingApprovals, normalizeLevel } from "../permissions"
 import { normalizeAnthropicModelId } from "./anthropicModelIds"
 import { anthropicThinkingAlwaysOn } from "./modelFamilies"
@@ -139,8 +143,24 @@ function buildClaudeUserContent(
   ]
 }
 
+let anthropicCtorPromise: Promise<
+  typeof import("@anthropic-ai/sdk").default
+> | null = null
+
+function loadAnthropic(): Promise<typeof import("@anthropic-ai/sdk").default> {
+  anthropicCtorPromise ??= import("@anthropic-ai/sdk")
+    .then((mod) => mod.default)
+    .catch((err) => {
+      anthropicCtorPromise = null
+      throw err
+    })
+  return anthropicCtorPromise
+}
+
 export class ClaudeApiAdapter extends BaseProviderAdapter {
   private client: Anthropic | null = null
+  private clientKey: string | null = null
+  private rawApiKey: string | null = null
   private apiKey: string | null = null
   private abortControllers = new Map<string, AbortController>()
   private forceCatalogRefresh = false
@@ -166,10 +186,14 @@ export class ClaudeApiAdapter extends BaseProviderAdapter {
    * unaffected — only NEW `sendMessage` calls see the swap.
    */
   setApiKey(apiKey: string | null): void {
-    if (this.apiKey !== (apiKey?.trim() || null))
-      this.forceCatalogRefresh = true
-    this.client = apiKey ? new Anthropic({ apiKey }) : null
-    this.apiKey = apiKey?.trim() || null
+    const normalized = apiKey?.trim() || null
+    if (this.apiKey !== normalized) this.forceCatalogRefresh = true
+    this.apiKey = normalized
+    this.rawApiKey = apiKey || null
+    if (!this.rawApiKey || this.rawApiKey !== this.clientKey) {
+      this.client = null
+      this.clientKey = null
+    }
   }
 
   providerKind(): ProviderKind {
@@ -198,7 +222,7 @@ export class ClaudeApiAdapter extends BaseProviderAdapter {
   isConfigured(): boolean {
     return this.apiKeyPool
       ? this.apiKeyPool.isReady("anthropic")
-      : this.client !== null
+      : this.rawApiKey !== null
   }
   authMeta(): { authType: string; hint?: string } {
     return {
@@ -214,9 +238,9 @@ export class ClaudeApiAdapter extends BaseProviderAdapter {
   }
 
   async sendMessage(input: ProviderSendTurnInput): Promise<void> {
-    const client = this.client
+    const rawApiKey = this.rawApiKey
     const keySession = this.apiKeyPool?.snapshot("anthropic")
-    if (!client && !keySession) {
+    if (!rawApiKey && !keySession) {
       throw new Error("Anthropic API key not configured")
     }
     const controller = new AbortController()
@@ -224,6 +248,18 @@ export class ClaudeApiAdapter extends BaseProviderAdapter {
     let mcpSession: DirectMcpToolSession | null = null
 
     try {
+      const AnthropicCtor = await loadAnthropic()
+      if (controller.signal.aborted) return
+      let client = this.client
+      if (!keySession && rawApiKey) {
+        if (!client || this.clientKey !== rawApiKey) {
+          client = new AnthropicCtor({ apiKey: rawApiKey })
+          if (this.rawApiKey === rawApiKey) {
+            this.client = client
+            this.clientKey = rawApiKey
+          }
+        }
+      }
       const level = normalizeLevel(input.permission_level)
       const mode = input.chat_mode ?? null
       const cwd = input.project_path ?? ""
@@ -232,6 +268,7 @@ export class ClaudeApiAdapter extends BaseProviderAdapter {
       if (cwd.trim()) {
         mcpSession = await DirectMcpToolSession.open({
           cwd,
+          threadId: input.thread_id,
           signal: controller.signal,
           resolver: directMcpEnabledForTurn(mode, input.permission_level)
             ? this.agentTools.mcpServerResolver
@@ -255,14 +292,24 @@ export class ClaudeApiAdapter extends BaseProviderAdapter {
           }))
         : { maxLines: 2000, maxBytes: 50 * 1024 }
 
+      const hasChatBridgeTools =
+        mcpSession
+          ?.definitions()
+          .some((tool) => isChatBridgeReadToolName(tool.name)) ?? false
+      const effectiveSystemText = [
+        input.system_instruction,
+        hasChatBridgeTools ? CHAT_BRIDGE_SYSTEM_HINT : null,
+      ]
+        .filter((part): part is string => Boolean(part?.trim()))
+        .join("\n\n")
       // Prompt caching: mark the system prompt (stable across turns) and the
       // current user text (via buildClaudeUserContent) with an ephemeral cache
       // breakpoint so subsequent turns read the prefix from cache.
-      const systemBlocks = input.system_instruction
+      const systemBlocks = effectiveSystemText
         ? [
             {
               type: "text" as const,
-              text: input.system_instruction,
+              text: effectiveSystemText,
               cache_control: { type: "ephemeral" as const },
             },
           ]
@@ -410,7 +457,7 @@ export class ClaudeApiAdapter extends BaseProviderAdapter {
                 withTransientRetry(
                   (attemptStarted) =>
                     requestMessage(
-                      new Anthropic({
+                      new AnthropicCtor({
                         apiKey: key.key,
                         maxRetries: 0,
                         timeout: 60_000,
@@ -539,6 +586,7 @@ export class ClaudeApiAdapter extends BaseProviderAdapter {
                 mode,
                 toolName: tu.name,
                 input: tu.input,
+                signal: controller.signal,
                 projectPermissionRules: projectToolPolicy.permissionRules,
               })
 

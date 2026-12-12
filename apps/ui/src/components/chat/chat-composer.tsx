@@ -23,6 +23,7 @@ import { ComposerAttachments } from "@/components/chat/composer-attachments"
 import { ComposerMinimalFooter } from "@/components/chat/composer-minimal-footer"
 import { ComposerFullFooter } from "@/components/chat/composer-full-footer"
 import { ComposerInlineModelTrigger } from "@/components/chat/composer-inline-model-trigger"
+import { useComposerStyle } from "@/components/chat/composer-style"
 import type {
   ChatComposerProps,
   ComposerFooterProps,
@@ -135,6 +136,10 @@ export function ChatComposer(props: ChatComposerProps) {
   const armedDelivery = useRef<WhileWorkingDelivery | undefined>(undefined)
   const deliveryBySubmit = useRef(new WeakMap<Event, WhileWorkingDelivery>())
   const fileContextEnabled = useAppearanceStore((s) => s.fileContextEnabled)
+  // The compact composer's own look, chosen in the sidebar's Appearance menu.
+  const composerStyle = useComposerStyle()
+  const simpleInput = minimalChat && composerStyle === "simple"
+  const detailedCard = minimalChat && !simpleInput
   const projectBehavior = useBetterC0deProjectBehavior(activeProjectPath)
   const handleAttachmentError = useCallback((error: { message: string }) => {
     handleError(new Error(error.message), { source: "chat-attachments" })
@@ -185,10 +190,11 @@ export function ChatComposer(props: ChatComposerProps) {
   return (
     // `PromptInputProvider` lifts the textarea state into a controller
     // context so `ComposerDraftSync` can read/write per-thread drafts.
-    // One provider per composer instance → isolated state (splitting the
-    // view into two columns still gives each its own draft buffer).
+    // `resetKey` swaps text + attachments in place on thread switch instead of
+    // keying the provider (which used to unmount and rebuild the entire
+    // composer, Radix menus, and ComposerContextChips git probe every switch).
     <PromptInputProvider
-      key={threadId ?? "new-chat"}
+      resetKey={threadId ?? "new-chat"}
       initialInput={threadId ? useChatStore.getState().getDraft(threadId) : ""}
     >
       {/* Minimal layout: ONE lighter card (bg-sidebar, #141414) holds the
@@ -196,16 +202,20 @@ export function ChatComposer(props: ChatComposerProps) {
           body tone (#0F0F0F). That two-tone step is what makes the strip read
           as its own bar rather than as the input's first line — with both on
           the same fill it just looked like a caption.
+          The Simple input style drops the strip and the step: the input is
+          that card itself.
           `display: contents` in the full layout keeps this wrapper out of the
           box model entirely, so that path is unchanged. */}
       <div
         className={cn(
-          minimalChat
+          detailedCard
             ? "w-full rounded-2xl border border-border/50 bg-sidebar p-1.5"
-            : "contents"
+            : simpleInput
+              ? "w-full"
+              : "contents"
         )}
       >
-        {minimalChat && (
+        {detailedCard && (
           <ComposerContextChips
             threadId={threadId}
             activatePane={activatePane}
@@ -229,9 +239,11 @@ export function ChatComposer(props: ChatComposerProps) {
             )
           }}
           className={cn(
-            minimalChat
-              ? "w-full [&_[data-slot=input-group]]:rounded-xl [&_[data-slot=input-group]]:border-transparent [&_[data-slot=input-group]]:bg-background [&_[data-slot=input-group]]:shadow-none [&_[data-slot=input-group]]:transition-colors [&_[data-slot=input-group]:focus-within]:border-border/60"
-              : "[&_[data-slot=input-group]]:border-ring/30 [&_[data-slot=input-group]]:ring-4 [&_[data-slot=input-group]]:ring-ring/8 [&_[data-slot=input-group]]:transition-[border-color] [&_[data-slot=input-group]]:duration-100 [&_[data-slot=input-group]:focus-within]:border-ring/50",
+            simpleInput
+              ? "w-full [&_[data-slot=input-group]]:rounded-2xl [&_[data-slot=input-group]]:border-border/50 [&_[data-slot=input-group]]:bg-sidebar [&_[data-slot=input-group]]:shadow-none [&_[data-slot=input-group]]:transition-colors [&_[data-slot=input-group]:focus-within]:border-border"
+              : minimalChat
+                ? "w-full [&_[data-slot=input-group]]:rounded-xl [&_[data-slot=input-group]]:border-transparent [&_[data-slot=input-group]]:bg-background [&_[data-slot=input-group]]:shadow-none [&_[data-slot=input-group]]:transition-colors [&_[data-slot=input-group]:focus-within]:border-border/60"
+                : "[&_[data-slot=input-group]]:border-ring/30 [&_[data-slot=input-group]]:ring-4 [&_[data-slot=input-group]]:ring-ring/8 [&_[data-slot=input-group]]:transition-[border-color] [&_[data-slot=input-group]]:duration-100 [&_[data-slot=input-group]:focus-within]:border-ring/50",
             autonomousMode &&
               autonomousStatus === "working" &&
               "ring-primary/20"
@@ -262,9 +274,11 @@ export function ChatComposer(props: ChatComposerProps) {
                   : "Message BetterC0de — / for commands and skills"
             }
             className={cn(
-              minimalChat
-                ? "min-h-28 py-3.5 pl-3 text-[13px] leading-5"
-                : "min-h-44 pt-5 pl-4 text-base"
+              simpleInput
+                ? "min-h-20 py-3.5 pl-3.5 text-[13px] leading-5"
+                : minimalChat
+                  ? "min-h-28 py-3.5 pl-3 text-[13px] leading-5"
+                  : "min-h-44 pt-5 pl-4 text-base"
             )}
             onChange={(e) => {
               checkSlash(e.target.value, e.target.selectionStart)
@@ -317,7 +331,7 @@ export function ChatComposer(props: ChatComposerProps) {
             )}
           >
             {minimalChat ? (
-              <ComposerMinimalFooter {...footerProps} />
+              <ComposerMinimalFooter {...footerProps} simple={simpleInput} />
             ) : (
               <ComposerFullFooter {...footerProps} />
             )}

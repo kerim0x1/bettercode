@@ -3,10 +3,17 @@
  */
 
 import { createHash } from "node:crypto"
+import path from "node:path"
 import { gitRun } from "./process"
 import { invalidateStatusCache } from "./status"
 
 const TEXT_DIFF_ARGS = ["--no-color", "--binary", "--full-index"] as const
+const READ_ONLY_GIT_OPTS = { env: { GIT_OPTIONAL_LOCKS: "0" } } as const
+
+function diffCacheKey(cwd: string): string {
+  const resolved = path.resolve(cwd)
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved
+}
 
 function normalizeGitPatch(value: string): string {
   const normalized = value.replace(/\r\n?/g, "\n").replace(/\n+$/g, "")
@@ -94,7 +101,7 @@ export async function inspectHunkActionState(input: {
     input.source === "staged"
       ? ["diff", "--cached", ...TEXT_DIFF_ARGS, "--", input.path]
       : ["diff", ...TEXT_DIFF_ARGS, "--", input.path]
-  const sourceDiff = await gitRun(input.cwd, sourceArgs)
+  const sourceDiff = await gitRun(input.cwd, sourceArgs, READ_ONLY_GIT_OPTS)
   if (
     extractGitHunkPatches(sourceDiff.stdout).some(
       (candidate) => candidate === normalizedPatch
@@ -108,7 +115,11 @@ export async function inspectHunkActionState(input: {
       input.action === "accept"
         ? ["diff", "--cached", ...TEXT_DIFF_ARGS, "--", input.path]
         : ["diff", ...TEXT_DIFF_ARGS, "--", input.path]
-    const destinationDiff = await gitRun(input.cwd, destinationArgs)
+    const destinationDiff = await gitRun(
+      input.cwd,
+      destinationArgs,
+      READ_ONLY_GIT_OPTS
+    )
     return extractGitHunkPatches(destinationDiff.stdout).some(
       (candidate) => candidate === normalizedPatch
     )
@@ -117,11 +128,9 @@ export async function inspectHunkActionState(input: {
   }
 
   try {
-    await gitRun(
-      input.cwd,
-      ["apply", "--whitespace=nowarn", "--check", "-"],
-      { input: normalizedPatch }
-    )
+    await gitRun(input.cwd, ["apply", "--whitespace=nowarn", "--check", "-"], {
+      input: normalizedPatch,
+    })
     return "applied"
   } catch {
     return "conflict"
@@ -165,14 +174,38 @@ export function boundDisplayDiff(raw: string): DisplayDiffResult {
   }
 }
 
+const inFlightDiff = new Map<string, Promise<DisplayDiffResult>>()
+const inFlightDiffStaged = new Map<string, Promise<DisplayDiffResult>>()
+
 export async function diff(cwd: string): Promise<DisplayDiffResult> {
-  const { stdout } = await gitRun(cwd, ["diff", ...TEXT_DIFF_ARGS])
-  return boundDisplayDiff(stdout)
+  const key = diffCacheKey(cwd)
+  const existing = inFlightDiff.get(key)
+  if (existing) return existing
+  const promise = gitRun(cwd, ["diff", ...TEXT_DIFF_ARGS], READ_ONLY_GIT_OPTS)
+    .then(({ stdout }) => boundDisplayDiff(stdout))
+    .finally(() => {
+      if (inFlightDiff.get(key) === promise) inFlightDiff.delete(key)
+    })
+  inFlightDiff.set(key, promise)
+  return promise
 }
 
 export async function diffStaged(cwd: string): Promise<DisplayDiffResult> {
-  const { stdout } = await gitRun(cwd, ["diff", "--cached", ...TEXT_DIFF_ARGS])
-  return boundDisplayDiff(stdout)
+  const key = diffCacheKey(cwd)
+  const existing = inFlightDiffStaged.get(key)
+  if (existing) return existing
+  const promise = gitRun(
+    cwd,
+    ["diff", "--cached", ...TEXT_DIFF_ARGS],
+    READ_ONLY_GIT_OPTS
+  )
+    .then(({ stdout }) => boundDisplayDiff(stdout))
+    .finally(() => {
+      if (inFlightDiffStaged.get(key) === promise)
+        inFlightDiffStaged.delete(key)
+    })
+  inFlightDiffStaged.set(key, promise)
+  return promise
 }
 
 export async function applyHunk(input: {
@@ -209,7 +242,7 @@ export async function applyHunk(input: {
     input.source === "staged"
       ? ["diff", "--cached", ...TEXT_DIFF_ARGS, "--", input.path]
       : ["diff", ...TEXT_DIFF_ARGS, "--", input.path]
-  const current = await gitRun(input.cwd, diffArgs)
+  const current = await gitRun(input.cwd, diffArgs, READ_ONLY_GIT_OPTS)
   const exactHunkExists = extractGitHunkPatches(current.stdout).some(
     (candidate) => candidate === normalizedPatch
   )
