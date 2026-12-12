@@ -271,6 +271,7 @@ function isSkippableCheckpointAddError(error: unknown): {
 
 async function stageWorktreeIntoTemporaryIndex(
   cwd: string,
+  tempIndexPath: string,
   gitOptions: { env: NodeJS.ProcessEnv; timeoutMs: number }
 ): Promise<void> {
   try {
@@ -282,6 +283,11 @@ async function stageWorktreeIntoTemporaryIndex(
       { cwd, skippedEntries: result.skippedCount },
       "git checkpoint skipped unstageable worktree entries"
     )
+    // On Windows, `git add --ignore-errors` exiting 1 after skipping
+    // unstageable entries can leave `${tempIndexPath}.lock` behind. Since
+    // `gitRun` has confirmed process exit (`!survivor && !killed`), remove any
+    // stale lockfile so the following `git write-tree` can acquire it cleanly.
+    fsRmFileQuiet(`${tempIndexPath}.lock`)
   }
 }
 
@@ -310,7 +316,7 @@ async function writeWorktreeTree(
     }
   }
   if (!options.alreadySeeded) await seedFromHead()
-  await stageWorktreeIntoTemporaryIndex(cwd, gitOptions)
+  await stageWorktreeIntoTemporaryIndex(cwd, tempIndexPath, gitOptions)
   const { stdout: treeStdout } = await gitRun(cwd, ["write-tree"], gitOptions)
   const treeOid = treeStdout.trim()
   if (!treeOid) throw new Error("git write-tree returned an empty tree oid")

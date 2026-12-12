@@ -540,6 +540,9 @@ export class GitProcessService {
         "core.fsmonitor=false",
         "log.showSignature=false",
         "protocol.ext.allow=never",
+        ...(this.dependencies.platform === "win32"
+          ? ["core.longpaths=true"]
+          : []),
         ...(config.sshCommand ? ["core.sshCommand=ssh"] : []),
         ...config.filterKeys.map(
           (key) => `${key}=${key.endsWith(".required") ? "false" : ""}`
@@ -823,6 +826,7 @@ export class GitProcessService {
                 code: survivor ? "GIT_PROCESS_SURVIVOR" : code,
                 exitCode: code,
                 killed: record.stopReason !== null,
+                outputExceeded,
                 signal,
                 stdout: stdoutText,
                 stderr: stderrText,

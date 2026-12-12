@@ -277,12 +277,27 @@ async function readStatusUncached(cwd: string): Promise<GitStatusResult> {
   // (`"\303\274 \303\244.txt"`), a tab, or a quote — and this parser would
   // then hand the renderer the quoted form. NUL-terminated records carry
   // every path verbatim.
-  const { stdout } = await gitRun(
-    cwd,
-    ["status", "--porcelain=v2", "-b", "-z", "--untracked-files=all"],
-    READ_ONLY_GIT_OPTS
-  )
-  return parsePorcelainV2Status(stdout)
+  try {
+    const { stdout } = await gitRun(
+      cwd,
+      ["status", "--porcelain=v2", "-b", "-z", "--untracked-files=all"],
+      READ_ONLY_GIT_OPTS
+    )
+    return parsePorcelainV2Status(stdout)
+  } catch (error) {
+    if (!(error as { outputExceeded?: unknown } | null)?.outputExceeded) {
+      throw error
+    }
+    // Huge unignored directory trees (e.g. accidental parent `.git` or
+    // unignored `node_modules`) can push `--untracked-files=all` past
+    // GIT_OUTPUT_MAX_BYTES; collapse untracked directories instead of 500ing.
+    const { stdout } = await gitRun(
+      cwd,
+      ["status", "--porcelain=v2", "-b", "-z", "--untracked-files=normal"],
+      READ_ONLY_GIT_OPTS
+    )
+    return parsePorcelainV2Status(stdout)
+  }
 }
 
 /**
