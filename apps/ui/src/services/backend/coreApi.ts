@@ -1,4 +1,4 @@
-import type { ThreadSettingsPatch } from "@betterc0de/schema"
+import type { ChatThread, ThreadSettingsPatch } from "@betterc0de/schema"
 import type {
   DeepgramAccessToken,
   ProjectSummary,
@@ -216,7 +216,34 @@ export const resetThreadWorktree = (
 ): Promise<ThreadWorktreeCreateResult> =>
   invokeContract("resetThreadWorktree", { id: threadId, body: input })
 
-export const loadThreads = () => invokeContract("listThreads")
+/** The sidebar, folders and Agents share the same summary index. The endpoint
+ * returns the newest 100 by default. Keep the opaque cursor out of UI state
+ * and never request an individual transcript to find an older chat. */
+export async function loadThreads(signal?: AbortSignal): Promise<ChatThread[]> {
+  const threads = new Map<string, ChatThread>()
+  const cursors = new Set<string>()
+  let cursor: string | null = null
+  for (;;) {
+    signal?.throwIfAborted()
+    const query: string = cursor
+      ? "?limit=200&cursor=" + encodeURIComponent(cursor)
+      : ""
+    cursor = null
+    const page = await invokeContract("listThreads", {
+      query,
+      signal,
+      onNextCursor: (next) => {
+        cursor = next
+      },
+    })
+    for (const thread of page) {
+      if (!threads.has(thread.id)) threads.set(thread.id, thread)
+    }
+    if (!cursor || !page.length || cursors.has(cursor)) break
+    cursors.add(cursor)
+  }
+  return [...threads.values()]
+}
 
 export const loadThreadStats = (
   options: {

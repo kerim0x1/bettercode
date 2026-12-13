@@ -81,17 +81,17 @@ export function OrchestratorContext({
   }, [])
   useEffect(() => {
     if (!adding) return
-    let cancelled = false
+    const controller = new AbortController()
     setLoadingThreads(true)
-    void loadThreads()
+    void loadThreads(controller.signal)
       .then((value) => {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setThreads(value)
           setLoadingThreads(false)
         }
       })
       .catch(() => {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setError(
             "Could not load threads. Close and reopen Share context to retry."
           )
@@ -99,7 +99,7 @@ export function OrchestratorContext({
         }
       })
     return () => {
-      cancelled = true
+      controller.abort()
     }
   }, [adding])
 

@@ -477,7 +477,11 @@ export function getRemoteBaseUrl(): string | null {
   return readLocalStorage(REMOTE_BASE_URL_STORAGE_KEY)
 }
 
-function parseJsonResponse<T>(response: Response): Promise<T> {
+function parseJsonResponse<T>(
+  response: Response,
+  options?: RequestOptions
+): Promise<T> {
+  options?.onNextCursor?.(response.headers.get("X-Next-Cursor"))
   return response.text().then((text) => {
     if (!text) return undefined as T
     return JSON.parse(text) as T
@@ -634,7 +638,7 @@ class LocalSidecarTransport implements BackendTransport {
         )
       }
 
-      return await parseJsonResponse<T>(response)
+      return await parseJsonResponse<T>(response, opts)
     } catch (err) {
       if (timedOut()) {
         throw new TimeoutError(
@@ -712,7 +716,7 @@ class RemoteHttpTransport implements BackendTransport {
         )
       }
 
-      return await parseJsonResponse<T>(response)
+      return await parseJsonResponse<T>(response, opts)
     } catch (err) {
       if (timedOut()) {
         throw new TimeoutError(
@@ -785,39 +789,13 @@ export function hasNativeFolderPicker(): boolean {
   return typeof window !== "undefined" && !!window.electronAPI?.pickFolder
 }
 
-export function httpInvoke<T>(
-  path: string,
-  opts?: {
-    method?: string
-    body?: unknown
-    signal?: AbortSignal
-    timeoutMs?: number
-    silentStatuses?: number[]
-    /** Extra request headers (e.g. `clientInstanceRequestOptions()`). */
-    headers?: Record<string, string>
-  }
-): Promise<T> {
-  return getBackendTransport().request<T>(path, {
-    method: opts?.method,
-    body: opts?.body,
-    signal: opts?.signal,
-    timeoutMs: opts?.timeoutMs,
-    silentStatuses: opts?.silentStatuses,
-    ...(opts?.headers ? { headers: opts.headers } : {}),
-  })
+export function httpInvoke<T>(path: string, opts?: RequestOptions): Promise<T> {
+  return getBackendTransport().request<T>(path, opts)
 }
 
 export function invoke<T>(
   httpPath: string,
-  opts?: {
-    args?: Record<string, unknown>
-    method?: string
-    body?: unknown
-    signal?: AbortSignal
-    timeoutMs?: number
-    silentStatuses?: number[]
-    headers?: Record<string, string>
-  }
+  opts?: RequestOptions & { args?: Record<string, unknown> }
 ): Promise<T> {
   return httpInvoke<T>(httpPath, {
     method: opts?.method,
@@ -825,6 +803,7 @@ export function invoke<T>(
     signal: opts?.signal,
     timeoutMs: opts?.timeoutMs,
     silentStatuses: opts?.silentStatuses,
+    onNextCursor: opts?.onNextCursor,
     ...(opts?.headers ? { headers: opts.headers } : {}),
   })
 }

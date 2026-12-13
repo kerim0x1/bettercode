@@ -14,6 +14,8 @@ export type RequestOptions = {
   method?: string
   body?: unknown
   headers?: Record<string, string>
+  /** Opaque continuation token on a successful paginated read. */
+  onNextCursor?: (cursor: string | null) => void
   signal?: AbortSignal
   // Milliseconds before the request is aborted locally. 0 or undefined keeps
   // the transport's default (60s for sidecar calls). Long-running streams
