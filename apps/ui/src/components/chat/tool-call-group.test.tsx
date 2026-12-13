@@ -173,6 +173,27 @@ describe("ToolCallGroup folding", () => {
     expect(html).toContain("1 step")
   })
 
+  it("uses the current web action in the closed summary and the open tool card", () => {
+    const tools = [
+      {
+        id: "weather",
+        name: "web_search",
+        input: { query: "Wetter Bocholt" },
+        state: "input-available" as const,
+      },
+    ]
+    const closed = renderToStaticMarkup(
+      <ToolCallGroup streaming tools={tools} />
+    )
+    expect(closed).toContain("Searching the web · Wetter Bocholt")
+    expect(closed).not.toContain("data-step-list")
+    const opened = renderToStaticMarkup(
+      <ToolCallGroup streaming defaultOpen tools={tools} />
+    )
+    expect(opened).toContain("Searching the web for ")
+    expect(opened).not.toContain("Searched files")
+  })
+
   it("keeps a saved group closed even with output previews enabled", () => {
     const html = renderToStaticMarkup(
       <ToolCallGroup

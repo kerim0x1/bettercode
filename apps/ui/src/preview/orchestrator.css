@@ -34,87 +34,13 @@
       font-weight: 425;
     }
   }
-  .orchestrator-finished,
-  .parallel-progress {
-    margin-top: 0.74rem;
-    line-height: 1.5rem;
-    font-size: 0.792rem;
-    color: var(--muted-foreground);
-  }
-  .orchestrator-finished > summary,
-  .parallel-progress,
-  .orchestrator-tools summary,
   .orchestrator-tasks summary,
   .orchestrator-files button {
     display: flex;
     align-items: center;
     gap: 0.47rem;
   }
-  .orchestrator-finished > summary {
-    width: fit-content;
-    svg:first-child {
-      color: var(--sample-green);
-    }
-    svg:last-child {
-      width: 0.71rem;
-      opacity: 0;
-    }
-    &:is(:hover, :focus-visible) {
-      color: var(--foreground);
-      svg:last-child {
-        opacity: 1;
-      }
-    }
-  }
-  .orchestrator-finished[open] > summary svg:last-child {
-    rotate: 90deg;
-    opacity: 1;
-  }
-  .parallel-progress {
-    justify-content: space-between;
-    > button {
-      color: var(--muted-foreground);
-      &:hover {
-        color: var(--foreground);
-      }
-    }
-  }
-  .orchestrator-tools {
-    border-left: 1px solid var(--ui-line);
-    margin: 0.17rem 0 0 0.4rem;
-    padding-left: 0.73rem;
-    summary {
-      color: var(--foreground);
-      font-size: 0.787rem;
-      line-height: 1.2rem;
-      padding-block: 0.22rem;
-      > svg,
-      small {
-        color: var(--muted-foreground);
-      }
-      small {
-        margin-left: auto;
-        font-size: 0.708rem;
-      }
-      &:hover {
-        color: var(--sample-amber);
-      }
-      &[data-done="true"] {
-        color: var(--ui-label);
-        > svg:first-child {
-          color: var(--sample-green);
-        }
-      }
-    }
-    details > p {
-      margin: 0.06rem 0 0.36rem 1.32rem;
-      font-size: 0.773rem;
-      color: var(--muted-foreground);
-      line-height: 1.5;
-    }
-  }
   summary > svg,
-  .parallel-progress button svg,
   .orchestrator-tasks svg {
     width: 0.82rem;
     height: 0.82rem;
@@ -257,24 +183,8 @@
     article + .sample-question {
       margin-top: 1rem;
     }
-    .orchestrator-finished,
-    .parallel-progress,
     article > p {
       margin-top: 0.48rem;
     }
-  }
-}
-@media (prefers-reduced-motion: no-preference) {
-  html:not(.animations-disabled)
-    .parallel-progress[data-paused="false"]
-    + .orchestrator-tools
-    summary[data-done="false"]
-    svg:first-child {
-    animation: orchestrator-spin 2.5s linear infinite;
-  }
-}
-@keyframes orchestrator-spin {
-  to {
-    transform: rotate(360deg);
   }
 }

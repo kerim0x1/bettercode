@@ -44,6 +44,7 @@ import { formatDuration } from "@/lib/format-duration"
 import { getModelInfo } from "@/lib/get-model-info"
 import { adoptOrchestratorChat } from "@/lib/orchestrator"
 import type { WorkspaceTab } from "@/lib/preferences-store"
+import { useSettingsStore } from "@/lib/settings-store"
 import { toast } from "@/lib/toast"
 import { compactStatus, lastTurnSignal, statusLabels } from "./compact-status"
 import { closeLivePage, openLivePage } from "./live-navigation"
@@ -579,6 +580,9 @@ export default function LiveWorkspaceOverview({
     showTeam && tab !== "activity" ? root : null,
     stream.running
   )
+  const showGenericOutput = useSettingsStore(
+    (state) => state.showGenericToolOutput
+  )
   if (!thread)
     return (
       <p className="p-4 text-xs text-muted-foreground">
@@ -691,6 +695,7 @@ export default function LiveWorkspaceOverview({
               className="workspace-turn-tools"
               tools={turn.tools}
               streaming={stream.running}
+              showGenericOutput={showGenericOutput}
               workspaceRoot={projectPath}
             />
           </Suspense>

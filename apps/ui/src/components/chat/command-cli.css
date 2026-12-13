@@ -29,25 +29,3 @@
 [data-folded-steps] > button [data-command-cli] {
   margin-inline-end: 0.45rem;
 }
-
-[data-step-trigger]:has(> [data-command-cli]),
-[data-turn-steps] > button:has(> [data-command-cli]) {
-  flex-wrap: wrap;
-}
-
-[data-step-trigger]:has(> [data-command-cli]) > [data-step-detail] {
-  flex: 1 1 9rem;
-}
-
-@container chat (width < 32rem) {
-  [data-live-transcript]
-    [data-turn-steps]
-    > button[data-slot]:has(> [data-command-cli]) {
-    gap: 0.26rem;
-  }
-  [data-live-transcript]
-    [data-step-trigger]:has(> [data-command-cli])
-    > [data-step-detail] {
-    flex-basis: 6rem;
-  }
-}

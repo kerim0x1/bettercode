@@ -16,7 +16,6 @@ import {
   Server,
   UsersRound,
   Workflow,
-  type LucideIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
@@ -26,37 +25,43 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { CodeBlock } from "./affect/code-block-clean"
-import { ThinkingLoader } from "./affect/thinking-loader"
+import { SampleToolCalls, type SampleCall } from "./sample-tool-calls"
 import { DotMark } from "./marks"
 import { showStudio } from "./studio-store"
 import { markSampleStatus, useDemo, useSampleId, type Example } from "./demo"
 
-type Tool = { name: string; icon: LucideIcon; seconds: string; output: string }
-
-const planning: Tool[] = [
+const planning: SampleCall[] = [
   {
     name: "Read the Northwind brief",
+    tool: "read_file",
+    input: { path: "northwind-brief.md" },
     icon: FileText,
     seconds: "0.6",
     output: "Prioritize ingest, the client dashboard and the weekly update.",
   },
   {
     name: "Checked agent availability",
+    tool: "list_agents",
+    input: { workspace: "Northwind" },
     icon: UsersRound,
     seconds: "0.7",
     output: "Builder, Reviewer, Writer and Ops are available.",
   },
   {
     name: "Assigned four tasks",
+    tool: "assign_tasks",
+    input: { project: "Northwind", tasks: 4 },
     icon: Workflow,
     seconds: "0.8",
     output:
       "The API migration can proceed alongside the three Northwind tasks.",
   },
 ]
-const testing: Tool[] = [
+const testing: SampleCall[] = [
   {
     name: "Read load-test-results.csv",
+    tool: "read_csv",
+    input: { path: "load-test-results.csv" },
     icon: FileSpreadsheet,
     seconds: "0.4",
     output:
@@ -64,27 +69,35 @@ const testing: Tool[] = [
   },
   {
     name: "Compared the target latency",
+    tool: "check_latency",
+    input: { target_ms: 100, percentile: 95 },
     icon: Search,
     seconds: "0.7",
     output:
       "The target was 100 ms at the 95th percentile. The 20,000-event run measured 94 ms.",
   },
 ]
-const staging: Tool[] = [
+const staging: SampleCall[] = [
   {
     name: "Read ingest-design.md",
+    tool: "read_file",
+    input: { path: "ingest-design.md" },
     icon: FileText,
     seconds: "1.2",
     output: "Each event needs a unique key so a retry never writes it twice.",
   },
   {
     name: "Checked the staging cluster",
+    tool: "cluster.status",
+    input: { cluster: "staging" },
     icon: Server,
     seconds: "1.3",
     output: "The sample cluster has enough capacity for a 20,000-event run.",
   },
   {
     name: "Compared Kafka, SQS and a Postgres queue",
+    tool: "queue.compare",
+    input: { options: ["Kafka", "SQS", "Postgres"] },
     icon: Database,
     seconds: "1.3",
     output:
@@ -124,52 +137,12 @@ const files = [
       "# Ingest pipeline\n\n1. Accept events with a unique key.\n2. Add each new event to the Postgres queue.\n3. Retry failed writes using the same key.\n\n## Staging target\n\nKeep p95 latency below 100 ms at 20,000 events per minute.",
   },
 ]
-const activeLabels = ["Running 3 tools in parallel"]
 export function OrchestratorName({ time }: { time: string }) {
   return (
     <header className="orchestrator-name">
       <DotMark />
       Orchestrator <time>{time}</time>
     </header>
-  )
-}
-
-function ToolList({
-  tools,
-  completed = tools.length,
-}: {
-  tools: Tool[]
-  completed?: number
-}) {
-  return (
-    <div className="orchestrator-tools">
-      {tools.map(({ name, icon: Icon, seconds, output }, i) => {
-        const done = i < completed
-        return (
-          <details key={name}>
-            <summary data-done={done}>
-              {done ? <Check /> : <CircleDashed />}
-              <Icon />
-              <span>{name}</span>
-              <small>{seconds}s</small>
-            </summary>
-            <p>{done ? output : "Waiting for the sample result."}</p>
-          </details>
-        )
-      })}
-    </div>
-  )
-}
-
-function FinishedCalls({ tools, time }: { tools: Tool[]; time: string }) {
-  return (
-    <details className="orchestrator-finished">
-      <summary>
-        <Check />
-        Ran {tools.length} tools · {time}s <ChevronRight />
-      </summary>
-      <ToolList tools={tools} />
-    </details>
   )
 }
 
@@ -285,34 +258,28 @@ function ParallelCalls() {
       : "Pause parallel tools"
   return (
     <>
-      <div className="parallel-progress" data-paused={paused}>
-        {paused ? (
-          <span role="status">Paused · {completed} of 3 tools finished</span>
-        ) : (
-          <ThinkingLoader
-            phases={activeLabels}
-            phase={0}
-            size="sm"
-            variant="plain"
-            done={done}
-            doneLabel="Ran 3 tools in parallel · 1.3s"
-          />
-        )}
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          aria-label={action}
-          title={action}
-          onClick={() => {
-            if (done) advance(0)
-            if (chatId !== null)
-              markSampleStatus(chatId, done || paused ? "working" : "paused")
-          }}
-        >
-          {done ? <RotateCcw /> : paused ? <Play /> : <Pause />}
-        </Button>
-      </div>
-      <ToolList tools={staging} completed={completed} />
+      <SampleToolCalls
+        tools={staging}
+        time="1.3"
+        completed={completed}
+        paused={paused}
+        action={
+          <Button
+            className="replay"
+            variant="ghost"
+            size="icon-xs"
+            aria-label={action}
+            title={action}
+            onClick={() => {
+              if (done) advance(0)
+              if (chatId !== null)
+                markSampleStatus(chatId, done || paused ? "working" : "paused")
+            }}
+          >
+            {done ? <RotateCcw /> : paused ? <Play /> : <Pause />}
+          </Button>
+        }
+      />
       {done && (
         <p role="status">
           The staging checks passed. The current queue can handle the test load.
@@ -330,14 +297,14 @@ export function OrchestratorThread({ chat }: { chat: Example }) {
       <div className="sample-question">{chat.prompt}</div>
       <article>
         <OrchestratorName time="2:06 AM" />
-        <FinishedCalls tools={planning} time="2.1" />
+        <SampleToolCalls tools={planning} time="2.1" />
         <p>{chat.result}</p>
         <Tasks />
       </article>
       <div className="sample-question">How did the ingest load test go?</div>
       <article>
         <OrchestratorName time="4:46 AM" />
-        <FinishedCalls tools={testing} time="1.1" />
+        <SampleToolCalls tools={testing} time="1.1" />
         <p>
           It passed. At 20k events a minute, p95 stayed under 100 ms and errors
           were at 0.02%. At 30k it starts to fall behind, well above Northwind’s

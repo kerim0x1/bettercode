@@ -5,26 +5,19 @@ import {
   ChevronRightIcon,
   CircleCheckIcon,
   LayersIcon,
-  ListChecksIcon,
   ServerIcon,
   WrenchIcon,
-  XCircleIcon,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible"
-import {
-  AgentActivityOrb,
-  agentActivityPillClassName,
-} from "@/components/ai-elements/agent-activity"
+import { ToolCallGroup as ToolCardGroup } from "@/preview/affect/tool-call-card"
+import { AgentActivityOrb } from "@/components/ai-elements/agent-activity"
+import { toolActionIcon } from "@/lib/tool-step-icon"
 import type { OrbState } from "thinking-orbs"
 import {
   ToolCallItem,
   describeTool,
   formatDuration,
+  runningToolLabel,
   toolStepState,
   type ToolCallData,
 } from "@/components/chat/tool-call-item"
@@ -37,7 +30,6 @@ import { builtinProviders } from "@/lib/builtin-providers"
 import { logoNeedsDarkInvert } from "@/lib/logo-invert"
 import { buildToolCallTree, type ToolCallTreeNode } from "@/lib/tool-call-tree"
 import { foldRepeatedToolRuns, foldedRunLabel } from "@/lib/tool-run-folding"
-import { affectUI } from "@/lib/ui-preview"
 
 import { ExecutionFailure } from "./execution-failure"
 import { ClaudeCliBadge, invokesClaudeCli } from "./command-cli"
@@ -85,16 +77,7 @@ type GroupItem =
       work: ToolCallGroupWorkEntry
     }
 
-/**
- * Collapses a turn's tool calls + work events (hooks, diffs, task progress)
- * into one slim dropdown line — "N steps · 12s" — instead of a stack of
- * full-width cards. Styled after the AI Elements Reasoning trigger so the
- * transcript reads as prose with quiet, expandable machinery between
- * messages.
- *
- * Open/close animates via the shared Radix collapsible keyframes
- * (`betterc0de-collapsible-content`); rows stagger-fade into place on open.
- * The trigger shows live progress while closed. Only the user toggles the
+/** The trigger shows live progress while closed. Only the user toggles the
  * group. Output preferences apply to individual steps inside it.
  *
  * The provider badge renders once in the header when the whole group shares
@@ -132,7 +115,7 @@ export const ToolCallGroup = memo(function ToolCallGroup({
   // Adjacent rows with the same action fold into one countable row whose
   // label spells out what differed (the files, patterns or commands), and
   // that still expands to the originals. Rows with children never fold.
-  const { foldedTree, claudeCommands } = useMemo(() => {
+  const { foldedTree, claudeCommands, descriptions } = useMemo(() => {
     const descriptions = new Map<string, ToolActivityDescription>()
     const claudeCommands = new Set<string>()
     for (const tool of tools) {
@@ -146,7 +129,7 @@ export const ToolCallGroup = memo(function ToolCallGroup({
       ...toolRowFoldKey(node, streaming, descriptions),
       hasChildren: node.children.length > 0,
     }))
-    return { foldedTree, claudeCommands }
+    return { foldedTree, claudeCommands, descriptions }
   }, [tree, tools, streaming])
   const [collapsedNodeIds, setCollapsedNodeIds] = useState<Set<string>>(() =>
     readCollapsedNodes(treeKey)
@@ -163,7 +146,7 @@ export const ToolCallGroup = memo(function ToolCallGroup({
     : undefined
   const lastWork = streaming ? work.at(-1) : undefined
   const liveLabel = runningTool
-    ? buildLiveLabel(runningTool)
+    ? buildLiveLabel(descriptions.get(runningTool.id)!)
     : lastWork?.kind === "task.started" || lastWork?.kind === "task.progress"
       ? lastWork.label
       : ""
@@ -186,7 +169,7 @@ export const ToolCallGroup = memo(function ToolCallGroup({
 
   const stepLabel = `${items.length} ${items.length === 1 ? "step" : "steps"}`
   const orbState = runningTool
-    ? TOOL_ACTIVITY_ORB[describeTool(runningTool).action]
+    ? TOOL_ACTIVITY_ORB[descriptions.get(runningTool.id)!.action]
     : "working"
 
   const renderNode = (node: GroupTreeNode) => (
@@ -213,115 +196,91 @@ export const ToolCallGroup = memo(function ToolCallGroup({
     />
   )
 
+  const icons = tools.length
+    ? tools.slice(-3).map((tool) => {
+        const Icon = toolActionIcon(
+          descriptions.get(tool.id)?.action,
+          tool.name
+        )
+        return <Icon key={tool.id} />
+      })
+    : work.slice(-3).map((entry) => {
+        const Icon = entry.kind.endsWith(".completed")
+          ? CircleCheckIcon
+          : BrainIcon
+        return <Icon key={entry.id} />
+      })
+  if (isWorking)
+    icons[icons.length - 1] = <AgentActivityOrb key="active" state={orbState} />
+  const count = tools.length
+    ? `Used ${tools.length} ${tools.length === 1 ? "tool" : "tools"}`
+    : stepLabel
   return (
-    <Collapsible
-      data-turn-steps=""
+    <ToolCardGroup
       open={open}
       onOpenChange={setOpen}
-      // No bottom margin: the transcript column already owns the vertical
-      // rhythm via its `gap`. Carrying an own `mb-3` on top of that stacked
-      // two spacings between a tool group and the text under it.
-      className={cn("not-prose", className)}
-    >
-      <CollapsibleTrigger
-        className={cn(
-          "flex min-h-7 w-full items-center gap-2 rounded-md py-1.5 text-left text-xs text-muted-foreground transition-colors duration-150 hover:text-foreground",
-          isWorking && cn(agentActivityPillClassName, "min-h-10")
-        )}
-      >
-        {isWorking ? (
-          <AgentActivityOrb state={orbState} />
-        ) : failedCount > 0 ? (
-          <XCircleIcon className="size-3.5 shrink-0 text-destructive" />
-        ) : sharedProviderLogo ? (
-          <img
-            src={sharedProviderLogo}
-            alt=""
-            className={cn(
-              "size-3.5 shrink-0 object-contain",
-              logoNeedsDarkInvert(sharedProviderLogo) && "dark:invert"
+      className={className}
+      icons={icons}
+      label={liveLabel || count}
+      title={[sharedProviderLabel, stepLabel, liveLabel]
+        .filter(Boolean)
+        .join(" · ")}
+      running={isWorking}
+      failed={failedCount}
+      time={
+        isWorking && groupStartMs !== null ? (
+          <LiveElapsedTime startedAt={groupStartMs} />
+        ) : (
+          durationLabel || null
+        )
+      }
+      badge={
+        !open &&
+        claudeCommands.size > 0 &&
+        sharedProviderLabel !== "Claude CLI" && <ClaudeCliBadge />
+      }
+      provider={
+        sharedProviderLabel && (
+          <span data-step-provider="" title={sharedProviderLabel}>
+            {sharedProviderLogo && (
+              <img
+                src={sharedProviderLogo}
+                alt=""
+                className={cn(
+                  "object-contain",
+                  logoNeedsDarkInvert(sharedProviderLogo) && "dark:invert"
+                )}
+              />
             )}
-          />
-        ) : affectUI ? (
-          <ListChecksIcon className="size-3.5 shrink-0" />
-        ) : (
-          <WrenchIcon className="size-3.5 shrink-0" />
-        )}
-        {sharedProviderLabel && (
-          <span
-            data-step-provider=""
-            title={sharedProviderLabel}
-            className="max-w-[180px] shrink-0 truncate"
+            <span>{sharedProviderLabel}</span>
+          </span>
+        )
+      }
+    >
+      {foldedTree.map((entry) =>
+        entry.type === "run" ? (
+          <FoldedToolRun
+            key={entry.id}
+            label={foldedRunLabel(
+              entry.signature,
+              entry.nodes.length,
+              entry.details
+            )}
+            count={entry.nodes.length}
+            hasClaudeCommand={entry.nodes.some(
+              (node) =>
+                node.kind === "tool" &&
+                node.value &&
+                claudeCommands.has(node.value.id)
+            )}
           >
-            {sharedProviderLabel}
-          </span>
-        )}
-        {isWorking ? (
-          <span
-            className="agent-activity-text min-w-0 truncate"
-            title={liveLabel}
-          >
-            {liveLabel}
-          </span>
+            {entry.nodes.map(renderNode)}
+          </FoldedToolRun>
         ) : (
-          <span className="font-medium">{stepLabel}</span>
-        )}
-        {!open &&
-          claudeCommands.size > 0 &&
-          sharedProviderLabel !== "Claude CLI" && <ClaudeCliBadge />}
-        {isWorking && groupStartMs !== null ? (
-          <LiveElapsedTime
-            startedAt={groupStartMs}
-            className="shrink-0 text-[10px] font-normal text-muted-foreground/70"
-          />
-        ) : durationLabel ? (
-          <span className="text-[10px] text-muted-foreground/60 tabular-nums">
-            {durationLabel}
-          </span>
-        ) : null}
-        {failedCount > 0 && (
-          <span className="text-[10px] font-medium text-destructive">
-            {failedCount} failed
-          </span>
-        )}
-        <ChevronDownIcon
-          className={cn(
-            "size-3.5 shrink-0 transition-transform duration-200",
-            open && "rotate-180"
-          )}
-        />
-      </CollapsibleTrigger>
-      <CollapsibleContent className="betterc0de-collapsible-content">
-        <div
-          data-step-list=""
-          className="mt-1.5 ml-[11px] flex flex-col gap-px border-l border-border/40 pl-2"
-        >
-          {foldedTree.map((entry) =>
-            entry.type === "run" ? (
-              <FoldedToolRun
-                key={entry.id}
-                label={foldedRunLabel(
-                  entry.signature,
-                  entry.nodes.length,
-                  entry.details
-                )}
-                count={entry.nodes.length}
-                hasClaudeCommand={entry.nodes.some(
-                  (node) =>
-                    node.kind === "tool" &&
-                    node.value &&
-                    claudeCommands.has(node.value.id)
-                )}
-              >
-                {entry.nodes.map(renderNode)}
-              </FoldedToolRun>
-            ) : (
-              renderNode(entry.node)
-            )
-          )}
-        </div>
-      </CollapsibleContent>
-    </Collapsible>
+          renderNode(entry.node)
+        )
+      )}
+    </ToolCardGroup>
   )
 })
 
@@ -352,7 +311,7 @@ function FoldedToolRun({
         className="flex w-full cursor-pointer items-center gap-1.5 rounded-md px-1 py-1 text-left text-[11px] text-muted-foreground transition-colors duration-150 hover:bg-muted/40 hover:text-foreground"
       >
         <LayersIcon className="size-3.5 shrink-0" strokeWidth={1.75} />
-        <span className="min-w-0 flex-1 wrap-anywhere">
+        <span className="min-w-0 flex-1 truncate">
           {!open && hasClaudeCommand && <ClaudeCliBadge />}
           {label}
         </span>
@@ -698,7 +657,7 @@ function groupDurationMs(
     }
   }
   for (const entry of work) push(entry.createdAt)
-  if (min !== Number.POSITIVE_INFINITY && max >= min) return max - min
+  if (min !== Number.POSITIVE_INFINITY && max > min) return max - min
   return hasSum ? sum : undefined
 }
 
@@ -781,10 +740,10 @@ function lastPathSegment(value: string): string {
   return normalized.split("/").pop() || normalized
 }
 
-function buildLiveLabel(running: ToolCallData): string {
-  const presentation = describeTool(running)
-  const detail = presentation.detail?.trim()
-  return detail
-    ? `${presentation.summary} · ${detail.slice(0, 48)}`
-    : presentation.summary
+function buildLiveLabel(presentation: ToolActivityDescription): string {
+  const label = runningToolLabel(presentation)
+  const detail = presentation.detail
+    ?.trim()
+    .replace(/^https?:\/\/(?:www\.)?/i, "")
+  return detail ? `${label} · ${detail.slice(0, 48)}` : label
 }

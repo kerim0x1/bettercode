@@ -1,10 +1,8 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react"
+import { memo, useEffect, useMemo, useState } from "react"
 import { create } from "zustand"
 import {
   CheckIcon,
-  ChevronDownIcon,
   CircleIcon,
-  CopyIcon,
   ExternalLinkIcon,
   Loader2Icon,
   MaximizeIcon,
@@ -14,7 +12,7 @@ import {
 import { cn } from "@/lib/utils"
 import { formatDuration } from "@/lib/format-duration"
 import { toolActionIcon } from "@/lib/tool-step-icon"
-import { copyText } from "@/lib/clipboard"
+import { ToolCallCard, ToolCopyButton } from "@/preview/affect/tool-call-card"
 import {
   languageForPath,
   planToolOutput,
@@ -109,6 +107,24 @@ export function toolStepState(tool: ToolCallData) {
 // Older Codex activity snapshots recorded the lifecycle item as the tool
 // name. Pass its type along so grouping, the live label and the row agree.
 const FILE_CHANGE_ITEM = /^file_?change$/i
+function normalizedCall(tool: ToolCallData): ToolCallData {
+  // Some CLI adapters stream a JSON string until the call is complete.
+  // Use the parsed object for the same summary and rich view as native input.
+  if (
+    typeof tool.input !== "string" ||
+    tool.input.length > 256_000 ||
+    !tool.input.trimStart().startsWith("{")
+  )
+    return tool
+  try {
+    const input = asRecordObj(JSON.parse(tool.input))
+    if (input) return { ...tool, input }
+  } catch {
+    // Partial JSON still belongs in the argument inspector as text.
+  }
+  return tool
+}
+
 export function describeTool(tool: ToolCallData) {
   return describeProviderToolActivity({
     toolName: tool.name,
@@ -119,14 +135,38 @@ export function describeTool(tool: ToolCallData) {
         : undefined,
     title: tool.title,
     kind: tool.kind,
-    input: tool.input,
+    input: normalizedCall(tool).input,
     output: tool.output,
     fallbackSummary: tool.name,
   })
 }
 
+export function runningToolLabel({
+  action,
+  summary,
+}: ReturnType<typeof describeTool>) {
+  switch (action) {
+    case "command":
+      return "Running command"
+    case "web_search":
+      return "Searching the web"
+    case "web_fetch":
+      return "Reading web page"
+    case "search":
+      return "Searching files"
+    case "read":
+      return "Reading file"
+    case "file_change":
+      return "Editing file"
+    case "list":
+      return "Listing files"
+    default:
+      return summary
+  }
+}
+
 /**
- * Renders a single tool call as a slim timeline row inside a
+ * Renders a single tool call as an expandable card inside a
  * {@link ToolCallGroup} dropdown.
  *
  * The row shows the tool icon, a compact summary of the most relevant input
@@ -141,7 +181,7 @@ export function describeTool(tool: ToolCallData) {
  * header carries the provider label unless a turn mixes providers.
  */
 export const ToolCallItem = memo(function ToolCallItem({
-  tc,
+  tc: record,
   defaultOpen = false,
   streaming = false,
   showGenericOutput = false,
@@ -159,6 +199,7 @@ export const ToolCallItem = memo(function ToolCallItem({
   showProviderBadge?: boolean
   workspaceRoot?: string | null
 }) {
+  const tc = useMemo(() => normalizedCall(record), [record])
   const normalizedToolName = tc.name.toLowerCase()
   const defaultExpanded = shouldExpandToolCallByDefault({
     toolName: normalizedToolName,
@@ -166,7 +207,7 @@ export const ToolCallItem = memo(function ToolCallItem({
     shellToolPartsExpanded,
     editToolPartsExpanded,
   })
-  const [expanded, setExpanded] = useState(defaultExpanded)
+  const { expanded, toggleExpanded } = useToolDisclosure(tc.id, defaultExpanded)
   const fullOutput = useToolFullOutput(tc.fullOutput)
   const inp = tc.input as Record<string, unknown> | null
   const description = describeTool(tc)
@@ -187,7 +228,14 @@ export const ToolCallItem = memo(function ToolCallItem({
   const pattern = description.pattern ?? ""
   const scope = description.scope ? displayScope(description.scope) : ""
   const fileName = lastPathSegment(filePath || directoryPath)
-  const displayName = description.summary
+  const displayName =
+    !fileName &&
+    action === "read" &&
+    !tc.kind &&
+    tc.title &&
+    tc.title !== tc.name
+      ? tc.title
+      : description.summary
   const isChatBridgeTool = action === "chat_bridge"
   const crossChatHeader = useCrossChatToolHeaderDetail({
     toolName: isChatBridgeTool ? tc.name : "",
@@ -259,39 +307,16 @@ export const ToolCallItem = memo(function ToolCallItem({
   const isGenericTool =
     !isWrite && !isEdit && !isRead && !isBash && !isSearch && !isRichSdkTool
   const canShowPreview = !isGenericTool || showGenericOutput || isError
-  const hasCodePreview =
-    canShowPreview &&
-    !!(
-      isError ||
-      inp ||
-      tc.output !== undefined ||
-      tc.outputPreview ||
-      tc.fullOutput ||
-      tc.error ||
-      checklistItems.length > 0 ||
-      toolImages.length > 0
-    )
-
-  useEffect(() => {
-    setExpanded(defaultExpanded)
-  }, [defaultExpanded])
-
-  // One step open at a time: an open step closes when another one opens.
-  // Only open steps listen, so opening one re-renders two rows, not all.
-  useEffect(() => {
-    if (!expanded) return
-    return useOpenToolStep.subscribe((state) => {
-      if (state.openId !== null && state.openId !== tc.id) setExpanded(false)
-    })
-  }, [expanded, tc.id])
-  const toggleExpanded = () => {
-    if (!hasCodePreview) return
-    const next = !expanded
-    setExpanded(next)
-    const store = useOpenToolStep.getState()
-    if (next) store.setOpenId(tc.id)
-    else if (store.openId === tc.id) store.setOpenId(null)
-  }
+  const hasCodePreview = !!(
+    isError ||
+    tc.input !== undefined ||
+    tc.output !== undefined ||
+    tc.outputPreview ||
+    tc.fullOutput ||
+    tc.error ||
+    checklistItems.length > 0 ||
+    toolImages.length > 0
+  )
 
   const outputKind: ToolOutputKind = isWrite
     ? "write"
@@ -305,159 +330,106 @@ export const ToolCallItem = memo(function ToolCallItem({
   const showInlineImageStrip =
     toolImages.length > 0 && (action === "image" || expanded)
   const showDetails = hasCodePreview && expanded
+  const detail = fileName || displayDetail || pattern
+  const summary = running
+    ? runningToolLabel(description)
+    : action === "web_fetch" && /^https?:\/\//i.test(detail)
+      ? "Read"
+      : displayName === tc.name
+        ? ""
+        : displayName
+  const shortDetail =
+    action === "web_fetch"
+      ? detail.replace(/^https?:\/\/(?:www\.)?/i, "")
+      : detail
   return (
-    <div
-      className="overflow-hidden"
-      data-tool-step={running ? "running" : state}
-    >
-      {/* Header row */}
-      <div className="flex items-center gap-0.5">
-        <button
-          type="button"
-          data-step-trigger=""
-          onClick={toggleExpanded}
-          disabled={!hasCodePreview}
-          title={[providerLabel, filePath || displayDetail || pattern]
-            .filter(Boolean)
-            .join(" · ")}
-          aria-expanded={hasCodePreview ? expanded : undefined}
-          className={cn(
-            "flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1 text-left text-[11px] transition-colors duration-150",
-            hasCodePreview
-              ? "cursor-pointer hover:bg-muted/40"
-              : "cursor-default"
-          )}
-        >
-          {affectUI && (filePath || directoryPath) && !isError ? (
-            <FileGlyph
-              name={filePath || directoryPath}
-              folder={!!directoryPath}
-            />
-          ) : (
-            <Icon
-              className={cn(
-                "size-3.5 shrink-0",
-                isError ? "text-destructive/70" : "text-muted-foreground/70"
-              )}
-            />
-          )}
+    <ToolCallCard
+      name={tc.name}
+      title={[providerLabel, displayName, filePath || detail]
+        .filter(Boolean)
+        .join(" · ")}
+      icon={
+        affectUI && (filePath || directoryPath) && !isError ? (
+          <FileGlyph
+            name={filePath || directoryPath}
+            folder={!!directoryPath}
+          />
+        ) : (
+          <Icon />
+        )
+      }
+      status={
+        running
+          ? "running"
+          : isError
+            ? "error"
+            : isDone
+              ? "success"
+              : "incomplete"
+      }
+      time={
+        hasLiveTimer ? (
+          <LiveElapsedTime startedAt={startedAtMs} />
+        ) : durationLabel ? (
+          <span>{durationLabel}</span>
+        ) : null
+      }
+      open={showDetails}
+      onOpenChange={hasCodePreview ? toggleExpanded : undefined}
+      args={
+        isChatBridgeTool || checklistItems.length || !canShowPreview
+          ? undefined
+          : tc.input
+      }
+      badge={
+        <>
           {showProviderBadge &&
+            (tc.providerKind || tc.providerInstanceId) &&
             !(claudeCommand && providerLabel === "Claude CLI") && (
               <span
                 data-step-provider=""
                 title={providerLabel}
-                className="max-w-[120px] shrink-0 truncate rounded bg-muted px-1 py-px text-[9px] font-medium text-muted-foreground"
+                className="truncate rounded bg-muted px-1 py-px text-[10px] text-muted-foreground"
               >
                 {providerLabel}
               </span>
             )}
-          <span
-            data-step-name=""
-            className={cn(
-              "shrink-0 font-medium",
-              isError ? "text-destructive" : "text-foreground/85"
-            )}
-          >
-            {displayName}
-          </span>
           {claudeCommand && <ClaudeCliBadge />}
-          {fileName && (
-            <span
-              data-step-detail=""
-              className="min-w-0 truncate rounded bg-muted/60 px-1.5 py-px font-mono text-[10px] text-muted-foreground"
-            >
-              {fileName}
-            </span>
-          )}
-          {!fileName && displayDetail && (
-            <code
-              data-step-detail=""
-              className="min-w-0 truncate rounded bg-muted/60 px-1.5 py-px font-mono text-[10px] text-muted-foreground"
-            >
-              {displayDetail}
-            </code>
-          )}
-          {!fileName && !displayDetail && pattern && (
-            <code
-              data-step-detail=""
-              className="min-w-0 truncate rounded bg-muted/60 px-1.5 py-px font-mono text-[10px] text-muted-foreground"
-            >
-              {pattern}
-            </code>
-          )}
-          {isSearch && scope && (
-            <span
-              className="min-w-0 shrink truncate text-[10px] text-muted-foreground/60"
-              title={description.scope}
-            >
-              in {scope}
-            </span>
-          )}
-          <span
-            data-step-status=""
-            className="ml-auto flex shrink-0 items-center gap-1.5 pl-2"
-          >
-            <span
-              className={
-                isDone || running
-                  ? "sr-only"
-                  : "text-[10px] text-muted-foreground"
-              }
-            >
-              {isError
-                ? "Failed"
-                : isDone
-                  ? "Completed"
-                  : running
-                    ? "Running"
-                    : "Incomplete"}
-            </span>
-            {hasLiveTimer ? (
-              <LiveElapsedTime
-                startedAt={startedAtMs}
-                className="hidden text-[10px] text-muted-foreground/60 sm:inline"
-              />
-            ) : durationLabel ? (
-              <span className="hidden text-[10px] text-muted-foreground/50 tabular-nums sm:inline">
-                {durationLabel}
-              </span>
-            ) : null}
-            {running && (
-              <Loader2Icon className="size-3 text-muted-foreground motion-safe:animate-spin" />
+        </>
+      }
+      summary={
+        summary || shortDetail || scope ? (
+          <>
+            {summary}
+            {shortDetail && shortDetail !== summary && (
+              <>
+                {summary && (action === "web_search" ? " for " : " ")}
+                <span>{shortDetail}</span>
+              </>
             )}
-            {isError ? (
-              <XCircleIcon className="size-3 text-destructive" />
-            ) : isDone ? (
-              <CheckIcon className="size-3 text-success/80" />
-            ) : null}
-            {hasCodePreview && (
-              <ChevronDownIcon
-                className={cn(
-                  "size-3 text-muted-foreground/40 transition-transform duration-200",
-                  expanded && "rotate-180"
-                )}
-              />
+            {isSearch && scope && (
+              <span title={description.scope}> in {scope}</span>
             )}
-          </span>
-        </button>
-        {filePath && (
-          <button
-            type="button"
-            className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:outline-none"
-            onClick={() => {
-              void openSourceTarget(
-                { kind: "file", filePath },
-                { workspacePath: workspaceRoot }
-              )
-            }}
-            title={`Open ${filePath}`}
-            aria-label={`Open ${filePath} in editor`}
-          >
-            <ExternalLinkIcon className="size-3" />
-          </button>
-        )}
-      </div>
-
+          </>
+        ) : null
+      }
+      action={
+        filePath && (
+          <StepFileAction filePath={filePath} workspaceRoot={workspaceRoot} />
+        )
+      }
+      preview={
+        showInlineImageStrip && (
+          <div className="px-3 pb-3">
+            <ChatImageGallery
+              images={toolImages}
+              workspaceRoot={workspaceRoot}
+              compact
+            />
+          </div>
+        )
+      }
+    >
       {/* Closed like any other step; the row's red icon and name say it
             failed, opening it shows why. */}
       {isError && showDetails && (
@@ -467,17 +439,6 @@ export const ToolCallItem = memo(function ToolCallItem({
             .filter(Boolean)
             .join("\n")}
         />
-      )}
-
-      {/* Inline image preview for image generation / inspection / image file reads */}
-      {showInlineImageStrip && (
-        <div className="mt-1.5 mb-2 ml-[22px]">
-          <ChatImageGallery
-            images={toolImages}
-            workspaceRoot={workspaceRoot}
-            compact
-          />
-        </div>
       )}
 
       {/* Structured rich card for cross-chat bridge tools (no raw UUID JSON) */}
@@ -493,56 +454,120 @@ export const ToolCallItem = memo(function ToolCallItem({
 
       {/* Structured checklist preview for TodoWrite / update_steps */}
       {showDetails && checklistItems.length > 0 && (
-        <div
-          data-step-checklist=""
-          className="mt-0.5 mb-1.5 ml-[22px] rounded-lg border border-border/50 bg-muted/20 px-3 py-2"
-        >
-          <ul className="flex flex-col gap-1 text-[11.5px]">
-            {checklistItems.map((item, index) => (
-              <li
-                key={`${index}:${item.label}`}
-                className="flex items-start gap-2 text-foreground/85"
-              >
-                {item.status === "completed" ? (
-                  <CheckIcon className="mt-0.5 size-3.5 shrink-0 text-success" />
-                ) : item.status === "in_progress" ? (
-                  <Loader2Icon className="mt-0.5 size-3.5 shrink-0 animate-spin text-primary motion-reduce:animate-none" />
-                ) : (
-                  <CircleIcon className="mt-0.5 size-3 shrink-0 text-muted-foreground/50" />
-                )}
-                <span
-                  className={cn(
-                    "min-w-0 leading-snug",
-                    item.status === "completed" &&
-                      "text-muted-foreground line-through"
-                  )}
-                >
-                  {item.label}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
+        <StepChecklist checklistItems={checklistItems} />
       )}
 
-      {showDetails && checklistItems.length === 0 && !isChatBridgeTool && (
-        <ToolStepOutput
-          tc={tc}
-          outputKind={outputKind}
-          isEdit={isEdit}
-          filePath={filePath}
-          command={command}
-          displayName={displayName}
-          Icon={Icon}
-          fullOutput={fullOutput}
-          running={running}
-          structuredDiff={structuredDiff}
-          hasImages={toolImages.length > 0}
-        />
+      {!canShowPreview && (
+        <p className="ui-tcl__pending">
+          Generic Tool Output is off in Chat settings.
+        </p>
       )}
-    </div>
+      {showDetails &&
+        canShowPreview &&
+        checklistItems.length === 0 &&
+        !isChatBridgeTool && (
+          <ToolStepOutput
+            tc={tc}
+            outputKind={outputKind}
+            isEdit={isEdit}
+            filePath={filePath}
+            command={command}
+            displayName={displayName}
+            Icon={Icon}
+            fullOutput={fullOutput}
+            running={running}
+            structuredDiff={structuredDiff}
+            hasImages={toolImages.length > 0}
+          />
+        )}
+    </ToolCallCard>
   )
 })
+
+function useToolDisclosure(id: string, defaultExpanded: boolean) {
+  const [expanded, setExpanded] = useState(defaultExpanded)
+  useEffect(() => {
+    setExpanded(defaultExpanded)
+  }, [defaultExpanded])
+
+  // One step open at a time: an open step closes when another one opens.
+  // Only open steps listen, so opening one re-renders two rows, not all.
+  useEffect(() => {
+    if (!expanded) return
+    return useOpenToolStep.subscribe((state) => {
+      if (state.openId !== null && state.openId !== id) setExpanded(false)
+    })
+  }, [expanded, id])
+  const toggleExpanded = (next: boolean) => {
+    setExpanded(next)
+    const store = useOpenToolStep.getState()
+    if (next) store.setOpenId(id)
+    else if (store.openId === id) store.setOpenId(null)
+  }
+
+  return { expanded, toggleExpanded }
+}
+
+function StepFileAction({
+  filePath,
+  workspaceRoot,
+}: {
+  filePath: string
+  workspaceRoot?: string | null
+}) {
+  return (
+    <button
+      type="button"
+      className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:outline-none"
+      onClick={() => {
+        void openSourceTarget(
+          { kind: "file", filePath },
+          { workspacePath: workspaceRoot }
+        )
+      }}
+      title={`Open ${filePath}`}
+      aria-label={`Open ${filePath} in editor`}
+    >
+      <ExternalLinkIcon className="size-3" />
+    </button>
+  )
+}
+
+function StepChecklist({
+  checklistItems,
+}: {
+  checklistItems: ChecklistEntry[]
+}) {
+  return (
+    <div data-step-checklist="" className="px-3 py-2">
+      <ul className="flex flex-col gap-1 text-[11.5px]">
+        {checklistItems.map((item, index) => (
+          <li
+            key={`${index}:${item.label}`}
+            className="flex items-start gap-2 text-foreground/85"
+          >
+            {item.status === "completed" ? (
+              <CheckIcon className="mt-0.5 size-3.5 shrink-0 text-success" />
+            ) : item.status === "in_progress" ? (
+              <Loader2Icon className="mt-0.5 size-3.5 shrink-0 animate-spin text-primary motion-reduce:animate-none" />
+            ) : (
+              <CircleIcon className="mt-0.5 size-3 shrink-0 text-muted-foreground/50" />
+            )}
+            <span
+              className={cn(
+                "min-w-0 leading-snug",
+                item.status === "completed" &&
+                  "text-muted-foreground line-through"
+              )}
+            >
+              {item.label}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
 
 /** Plan and tokenize output only when its row is open. Keep the loader in
  * the parent so collapsing a step preserves an already requested result. */
@@ -606,7 +631,7 @@ function ToolStepOutput({
         ? outputText
         : isBash
           ? outputText || command
-          : outputText || stringifyPreview(inp)
+          : outputText
 
   const oldContent = isEdit
     ? (structuredDiff?.oldText ?? String(inp?.old_string || inp?.Target || ""))
@@ -671,17 +696,17 @@ function ToolStepOutput({
   if (!codeContent && !showDiff && !tc.fullOutput) {
     if (isError || hasImages) return null
     return (
-      <div className="mb-2 ml-[22px] text-xs text-muted-foreground">
-        {running ? "Waiting for output…" : "No output was recorded."}
+      <div className="ui-tcl__section">
+        <span className="ui-tcl__label">Result</span>
+        <p className="ui-tcl__pending">
+          {running ? "Waiting for output…" : "No output was recorded."}
+        </p>
       </div>
     )
   }
   return (
     <Dialog>
-      <div
-        data-step-output=""
-        className="relative mt-0.5 mb-1.5 ml-[22px] overflow-hidden rounded-lg border border-border/50 bg-muted/20 motion-safe:animate-in motion-safe:duration-200 motion-safe:fade-in motion-safe:slide-in-from-top-1"
-      >
+      <div className="ui-tcl__section">
         <ToolOutputActions
           language={
             languageLabel ??
@@ -690,31 +715,33 @@ function ToolStepOutput({
           copyValue={copyValue}
           clipped={clipped}
         />
-        <div
-          className="max-h-[280px] overflow-y-auto"
-          tabIndex={0}
-          role="region"
-          aria-label="Tool output"
-        >
-          {showDiff ? (
-            <ToolDiffBody
-              filePath={filePath}
-              parts={clipped ? undefined : structuredDiff?.parts}
-              oldText={inlineOldText}
-              newText={inlineNewText}
-              language={diffLanguage}
-            />
-          ) : (
-            <ToolPatchBody
-              filePath={filePath}
-              parts={clipped ? undefined : structuredDiff?.parts}
-              plan={inlinePlan}
-              command={outputCommand}
-              streaming={running}
-            />
-          )}
+        <div data-step-output="" className="overflow-hidden">
+          <div
+            className="max-h-[280px] overflow-y-auto"
+            tabIndex={0}
+            role="region"
+            aria-label="Tool output"
+          >
+            {showDiff ? (
+              <ToolDiffBody
+                filePath={filePath}
+                parts={clipped ? undefined : structuredDiff?.parts}
+                oldText={inlineOldText}
+                newText={inlineNewText}
+                language={diffLanguage}
+              />
+            ) : (
+              <ToolPatchBody
+                filePath={filePath}
+                parts={clipped ? undefined : structuredDiff?.parts}
+                plan={inlinePlan}
+                command={outputCommand}
+                streaming={running}
+              />
+            )}
+          </div>
+          {!showDiff && outputNotice("border-t border-border/40 px-3 py-1.5")}
         </div>
-        {!showDiff && outputNotice("border-t border-border/40 px-3 py-1.5")}
       </div>
 
       <DialogContent
@@ -746,7 +773,7 @@ function ToolStepOutput({
               <CheckIcon className="size-3" /> Done
             </Badge>
           ) : null}
-          {copyValue && <CopyOutputButton copyValue={copyValue} />}
+          {copyValue && <ToolCopyButton text={copyValue} label="output" />}
           <DialogClose asChild>
             <Button variant="ghost" size="icon-sm" aria-label="Close output">
               <XIcon className="size-4" />
@@ -877,16 +904,6 @@ function displayScope(scope: string): string {
   return /[*?{[]/.test(scope) ? scope : lastPathSegment(scope)
 }
 
-function stringifyPreview(value: unknown): string {
-  if (typeof value === "string") return value
-  if (value === null || value === undefined) return ""
-  try {
-    return JSON.stringify(value, null, 2)
-  } catch {
-    return String(value)
-  }
-}
-
 function asRecordObj(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -961,14 +978,12 @@ function ToolOutputActions({
   clipped: boolean
 }) {
   return (
-    <div
-      data-output-actions=""
-      className="flex items-center gap-1 border-b border-border/50 bg-muted/40 py-1 pr-1.5 pl-3"
-    >
-      <span className="mr-auto min-w-0 truncate font-mono text-[11px] text-muted-foreground">
+    <div data-output-actions="" className="ui-tcl__section-head">
+      <span className="ui-tcl__label">Result</span>
+      <span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground">
         {language}
       </span>
-      {copyValue && <CopyOutputButton copyValue={copyValue} />}
+      {copyValue && <ToolCopyButton text={copyValue} label="output" />}
       <DialogTrigger asChild>
         <Button
           type="button"
@@ -977,46 +992,11 @@ function ToolOutputActions({
           aria-label="Open the full output"
           title="Full view"
         >
-          {clipped && "Full view"}
+          {clipped && <span>Full view</span>}
           <MaximizeIcon className="size-3" />
         </Button>
       </DialogTrigger>
     </div>
-  )
-}
-
-function CopyOutputButton({ copyValue }: { copyValue: string }) {
-  const [copied, setCopied] = useState(false)
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  useEffect(
-    () => () => {
-      if (timer.current) clearTimeout(timer.current)
-    },
-    []
-  )
-  return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon-xs"
-      aria-label={copied ? "Copied" : "Copy output"}
-      title="Copy"
-      onClick={(event) => {
-        event.stopPropagation()
-        void copyText(copyValue).then((ok) => {
-          if (!ok) return
-          setCopied(true)
-          if (timer.current) clearTimeout(timer.current)
-          timer.current = setTimeout(() => setCopied(false), 1500)
-        })
-      }}
-    >
-      {copied ? (
-        <CheckIcon className="size-3 text-success" />
-      ) : (
-        <CopyIcon className="size-3" />
-      )}
-    </Button>
   )
 }
 

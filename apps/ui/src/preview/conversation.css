@@ -90,84 +90,20 @@
     }
   }
   .demo-tools {
+    max-width: 32.5rem;
     margin: 0.71rem 0 1.05rem;
     position: relative;
-    summary,
-    .replay {
-      display: flex;
-      align-items: center;
-      gap: 0.48rem;
-      border-radius: var(--radius-md);
-      color: var(--muted-foreground);
-      font-size: 0.78rem;
-      &:hover {
-        color: var(--foreground);
-      }
-      svg {
-        width: 0.934rem;
-      }
-      svg:last-child {
-        width: 0.76rem;
-        transition: rotate 0.16s;
-      }
-    }
-    summary {
-      min-height: 1.76rem;
-    }
-    .call-rows details[open] summary svg:last-child {
-      rotate: 90deg;
-    }
-    .tool-group:not([open]) > summary svg:last-child {
-      rotate: -90deg;
+    .ui-tcl-group__head {
+      max-width: calc(100% - 2rem);
     }
     .replay {
       position: absolute;
       right: 0;
-      top: 0.05rem;
-      padding: 0.3rem;
+      top: 0;
+      color: var(--muted-foreground);
       &:hover {
-        background: var(--accent);
-      }
-    }
-  }
-  .call-rows {
-    margin: 0.54rem 0 0.55rem;
-    border-radius: var(--radius-xl);
-    background: var(--ui-inset);
-    border: 1px solid var(--sample-edge);
-    box-shadow: var(--ui-lift);
-    padding: 0.14rem 0.72rem;
-    summary {
-      min-height: 2.26rem;
-      gap: 0.58rem;
-      svg:nth-last-child(2) {
-        color: var(--sample-green);
-        margin-left: auto;
-        width: 0.815rem;
-      }
-      span {
-        color: var(--ui-label);
-        font-size: 0.78rem;
-      }
-      code {
-        font-size: 0.735rem;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-        color: var(--muted-foreground);
-        background: transparent;
-      }
-      &:hover span {
         color: var(--foreground);
       }
-    }
-    details + details {
-      border-top: 1px solid var(--border);
-    }
-    details > p {
-      padding: 0.1rem 1.51rem 0.74rem;
-      font-size: 0.765rem;
-      color: var(--ui-label);
     }
   }
   .answer-actions {
@@ -251,9 +187,6 @@
     }
     article {
       margin-top: 1.2rem;
-    }
-    .call-rows summary {
-      min-height: 2rem;
     }
     .demo-tools {
       margin: 0.46rem 0 0.86rem;

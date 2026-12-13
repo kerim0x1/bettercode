@@ -89,8 +89,7 @@
       max-width: 48%;
     }
   }
-  .workspace-delegates,
-  .workspace-turn-tools {
+  .workspace-delegates {
     font-size: 0.76rem;
     color: var(--muted-foreground);
     > button {
@@ -122,13 +121,8 @@
     }
   }
   .workspace-turn-tools {
-    border-radius: 0.8rem;
-    background: var(--demo-tile);
-    border: 1px solid var(--sample-edge);
-    [data-step-list] {
-      padding: 0.45rem 0.7rem 0.7rem;
-      border-top: 1px solid var(--sample-edge);
-    }
+    margin-block: 0.38rem 0.82rem;
+    min-width: 0;
   }
   .activity-filters {
     display: flex;

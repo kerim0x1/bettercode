@@ -258,7 +258,13 @@ const activityKinds: ReadonlyArray<{
     action: "web_fetch",
     items: ["web_fetch"],
     kinds: ["fetch", "web_fetch"],
-    titles: ["web fetch", "webfetch", "fetch url", "read url content"],
+    titles: [
+      "web fetch",
+      "webfetch",
+      "fetch page",
+      "fetch url",
+      "read url content",
+    ],
   },
   {
     action: "agent",
@@ -412,8 +418,9 @@ function kindFromInputVariant(
     .replace(/[\s_-]+/gu, "")
   if (!variant) return undefined
   if (variant === "readfile" || variant === "read") return "read"
+  if (variant === "websearch") return "web_search"
   if (
-    /^(?:grep|glob|search|grepsearch|globsearch|memorysearch|websearch|find)$/u.test(
+    /^(?:grep|glob|search|grepsearch|globsearch|memorysearch|find)$/u.test(
       variant
     )
   )
@@ -530,7 +537,11 @@ function kindFromLabel(label: string | undefined): string | undefined {
   if (/(?:todo|update steps)/u.test(head)) return "think"
   if (/(?:^|\s)(?:web ?search|search web)(?:$|\s)/u.test(head))
     return "web_search"
-  if (/(?:^|\s)(?:web ?fetch|fetch url|read url content)(?:$|\s)/u.test(head))
+  if (
+    /(?:^|\s)(?:web ?fetch|fetch page|fetch url|read url content)(?:$|\s)/u.test(
+      head
+    )
+  )
     return "web_fetch"
   if (
     /(?:^|\s)(?:invoke subagent|browser subagent|collab agent|spawn agent|agent|task)(?:$|\s)/u.test(
@@ -588,10 +599,25 @@ function inferToolKind(
     }
     return semanticNameKind
   }
-  // A placeholder name ("command_execution", "tool") is not evidence.
+  const variant = kindFromInputVariant(rawInput)
+  if (variant) return variant
+  const shape = kindFromInputShape(rawInput)
+  // Codex calls the actual web tool web_search. Older file searches also
+  // used that lifecycle name, so preserve any pattern or local scope.
+  if (
+    name?.toLowerCase() === "web_search" &&
+    rawInput &&
+    (!shape || shape === "search") &&
+    (asTrimmedString(rawInput.query) ||
+      asTrimmedString(rawInput.Query) ||
+      Array.isArray(rawInput.queries)) &&
+    ![...searchScopeKeys, "pattern", "Pattern", "regex"].some((key) =>
+      asTrimmedString(rawInput[key])
+    )
+  )
+    return "web_search"
   const inferred =
-    kindFromInputVariant(rawInput) ??
-    kindFromInputShape(rawInput) ??
+    shape ??
     semanticNameKind ??
     (title !== name ? kindFromLabel(title) : undefined)
   if (inferred) return inferred

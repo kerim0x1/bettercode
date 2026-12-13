@@ -7,9 +7,7 @@ import { fleetTeam, useFleet } from "./fleet-data"
 import {
   ArrowUpRight,
   Braces,
-  Check,
   ChevronDown,
-  ChevronRight,
   Clock3,
   FileDiff,
   Files,
@@ -24,13 +22,13 @@ import {
   RotateCcw,
   Search,
   SquareTerminal,
-  type LucideIcon,
 } from "lucide-react"
 import {
   DropdownMenu,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Changes } from "./changes"
+import { SampleToolCalls, type SampleCall } from "./sample-tool-calls"
 import { AnswerActions, ResearchAnswer } from "./answer"
 import { SampleMenu } from "./sidebar"
 import { ThinkingState } from "@/components/chat/thinking-state"
@@ -72,57 +70,60 @@ export function Title({ chat }: { chat: Example }) {
 }
 
 function Tools({ chat, again }: { chat: Example; again: () => void }) {
-  const calls: [LucideIcon, string, string, string][] = [
-    [
-      Search,
-      "Searched",
-      "Project files",
-      "Found " + chat.read + " and 3 related components in src/.",
-    ],
-    [
-      Files,
-      "Read",
-      chat.read,
-      "Checked how Pulse loads the current date range and model totals.",
-    ],
-    [Braces, "Edited", "2 files", ""],
-    [
-      SquareTerminal,
-      "Ran",
-      "npm test -- " + chat.test,
-      "12 tests passed · 2 suites · 1.84s",
-    ],
+  const calls: SampleCall[] = [
+    {
+      tool: "search_files",
+      icon: Search,
+      name: "Searched project files",
+      seconds: "0.6",
+      input: { query: chat.test, path: "src/" },
+      output: "Found " + chat.read + " and 3 related components in src/.",
+    },
+    {
+      tool: "read_file",
+      icon: Files,
+      name: "Read " + chat.read,
+      seconds: "0.3",
+      input: { path: "src/" + chat.read },
+      output:
+        "Checked how Pulse loads the current date range and model totals.",
+    },
+    {
+      tool: "apply_patch",
+      icon: Braces,
+      name: "Edited 2 files",
+      seconds: "1.2",
+      input: { files: [chat.file, chat.second] },
+      output: null,
+      preview: <Changes chat={chat} />,
+    },
+    {
+      tool: "run_command",
+      icon: SquareTerminal,
+      name: "Ran npm test -- " + chat.test,
+      seconds: "1.8",
+      input: { command: "npm test -- " + chat.test },
+      output: "12 tests passed · 2 suites · 1.84s",
+    },
   ]
   return (
-    <div className="demo-tools">
-      <details open className="tool-group">
-        <summary>
-          <ListChecks />4 steps completed <ChevronDown />
-        </summary>
-        <div className="call-rows">
-          {calls.map(([Icon, name, label, detail], i) => (
-            <details key={name}>
-              <summary>
-                <Icon />
-                <span>{name}</span>
-                <code>{label}</code>
-                <Check />
-                <ChevronRight />
-              </summary>
-              {i === 2 ? <Changes chat={chat} /> : <p>{detail}</p>}
-            </details>
-          ))}
-        </div>
-      </details>
-      <button
-        className="replay"
-        onClick={again}
-        title="Replay demo"
-        aria-label="Replay demo"
-      >
-        <RotateCcw />
-      </button>
-    </div>
+    <SampleToolCalls
+      tools={calls}
+      time="3.9"
+      action={
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          type="button"
+          className="replay"
+          onClick={again}
+          title="Replay demo"
+          aria-label="Replay demo"
+        >
+          <RotateCcw />
+        </Button>
+      }
+    />
   )
 }
 const phases = [

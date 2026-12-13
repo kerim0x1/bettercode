@@ -1,8 +1,6 @@
 /* The live transcript shares the sample's typography and surfaces. Keep the
    editor's dense layout and the user's message size and width preferences. */
 [data-ui="affect"] [data-live-transcript] {
-  --step-height: 2.26rem;
-  --step-gutter: 0.72rem;
   &:not(.chat-prose--editor) {
     padding-block: clamp(1.44rem, 4.4cqi, 2.4rem) 1rem;
     row-gap: 1.4rem;
@@ -93,140 +91,12 @@
     color: var(--muted-foreground);
   }
 
-  [data-turn-steps] {
-    margin: 0;
-    min-width: 0;
-    > [data-slot="collapsible-trigger"] {
-      width: 100%;
-      min-height: 1.76rem;
-      gap: 0.48rem;
-      padding: 0.18rem 0;
-      border: 0;
-      border-radius: var(--radius-md);
-      background: transparent;
-      box-shadow: none;
-      font-size: 0.78rem;
-      font-weight: 475;
-      color: var(--muted-foreground);
-      &:hover {
-        color: var(--foreground);
-      }
-      > svg:last-child {
-        rotate: -90deg;
-      }
-      &[aria-expanded="true"] > svg:last-child {
-        rotate: 0deg;
-      }
-      > .tabular-nums {
-        color: var(--muted-foreground);
-        font-size: 0.71rem;
-      }
-    }
-  }
-  :is([data-step-list], [data-turn-tasks], [data-turn-panel]) {
+  :is([data-turn-tasks], [data-turn-panel]) {
     margin: 0.54rem 0 0.55rem;
     border: 1px solid var(--sample-edge);
     border-radius: var(--radius-xl);
     background: var(--ui-inset);
     box-shadow: var(--ui-lift);
-  }
-  [data-step-list] {
-    padding: 0.14rem var(--step-gutter);
-    gap: 0;
-    > * + * {
-      border-top: 1px solid var(--border);
-    }
-  }
-  :is([data-nested-steps], [data-folded-steps] > div) {
-    border-color: var(--ui-line);
-    margin-bottom: 0.24rem;
-  }
-  [data-step-kind] > div:first-child > button {
-    align-self: flex-start;
-    margin-top: calc((var(--step-height) - 1.25rem) / 2);
-  }
-  :is(
-    [data-step-trigger],
-    [data-step-parent],
-    [data-work-event],
-    [data-folded-steps] > button
-  ) {
-    min-height: var(--step-height);
-    gap: 0.58rem;
-    padding: 0.34rem 0.18rem;
-    font-size: 0.78rem;
-    line-height: 1.4;
-    font-weight: 460;
-    color: var(--ui-label);
-    > svg:first-child {
-      opacity: 1;
-    }
-  }
-  [data-step-trigger] {
-    &:disabled {
-      opacity: 1;
-    }
-    &:enabled:hover {
-      color: var(--foreground);
-      background: var(--muted);
-    }
-    > svg:first-child {
-      color: var(--muted-foreground);
-    }
-    [data-step-name] {
-      font-weight: 500;
-      color: inherit;
-      max-width: 46%;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    [data-step-detail] {
-      padding: 0;
-      color: var(--muted-foreground);
-      background: transparent;
-      font-size: 0.735rem;
-    }
-  }
-  [data-step-provider] {
-    max-width: min(28%, 9rem);
-    font-size: 0.71rem;
-  }
-  [data-step-status] {
-    padding: 0;
-    > span:not(.sr-only) {
-      color: var(--muted-foreground);
-      font-size: 0.7rem;
-    }
-    svg {
-      width: 0.815rem;
-      height: 0.815rem;
-      color: var(--muted-foreground);
-    }
-  }
-  [data-tool-step="complete"] [data-step-status] > svg:first-of-type {
-    color: var(--sample-green);
-  }
-  [data-tool-step="running"] [data-step-status] > svg:first-of-type {
-    color: var(--sample-amber);
-  }
-  [data-tool-step="failed"] {
-    [data-step-name],
-    [data-step-trigger] > svg:first-child,
-    [data-step-status] > svg:first-of-type {
-      color: var(--destructive);
-    }
-  }
-  :is([data-step-output], [data-step-checklist]) {
-    margin: 0.12rem 0.04rem 0.66rem 1.55rem;
-    background: var(--demo-well);
-    border-color: var(--sample-edge);
-    border-radius: var(--radius-lg);
-    font-size: 0.78rem;
-  }
-  [data-step-output] [role="region"] {
-    overscroll-behavior: contain;
-    max-height: min(17.5rem, 50dvh);
   }
   [data-turn-panel="approval"] {
     border-color: color-mix(
@@ -249,11 +119,6 @@
     &[data-agent-job="running"] > span:last-of-type {
       color: var(--sample-amber);
     }
-  }
-  [data-output-actions] {
-    border-color: var(--sample-edge);
-    background: var(--ui-inset);
-    color: var(--muted-foreground);
   }
   :is([data-code-preview], [data-step-output]) pre {
     margin: 0;
@@ -375,24 +240,13 @@
 }
 @container chat (width < 32rem) {
   [data-ui="affect"] [data-live-transcript] {
-    --step-gutter: 0.44rem;
     &.chat-prose .is-user {
       max-width: 94%;
-    }
-    [data-step-trigger] {
-      gap: 0.4rem;
-    }
-    [data-step-status] > span:not(:first-child) {
-      display: none;
-    }
-    :is([data-step-output], [data-step-checklist]) {
-      margin-inline: 0;
     }
   }
 }
 @container chat (height < 48rem) {
   [data-ui="affect"] [data-live-transcript]:not(.chat-prose--editor) {
-    --step-height: 2rem;
     row-gap: 1.2rem;
     padding-block: 1.28rem 0.42rem;
   }
@@ -402,8 +256,6 @@
     .compact-mode [data-live-transcript],
     [data-live-transcript].chat-prose--editor
   ) {
-  --step-height: 1.85rem;
-  --step-gutter: 0.42rem;
   row-gap: 0.5rem;
 }
 @media (prefers-reduced-motion: reduce) {
