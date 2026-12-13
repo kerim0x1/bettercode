@@ -200,8 +200,6 @@ export async function runComposerSmoke() {
     const url = String(input)
     const body = init?.body ? JSON.parse(String(init.body)) : {}
     requests.push({ url, body })
-    if (url.endsWith("/messages") && (!init?.method || init.method === "GET"))
-      return Response.json([])
     if (url.endsWith("/settings")) return Response.json({})
     if (url.includes("/chat/send"))
       return Response.json({
@@ -209,12 +207,18 @@ export async function runComposerSmoke() {
         turnId: "fixture-autonomous-turn",
       })
     if (url.includes("/workspace/project-")) return Response.json([])
+    if (url.endsWith("/workspace/open"))
+      return Response.json({ path: body.workspacePath })
+    if (url.endsWith("/projects")) return Response.json([])
     if (url.includes("/workspace/effective-rules"))
       return Response.json({ content: "", sources: [] })
     if (url.includes("/workspace/search"))
-      return Response.json([
-        { name: "right-file.ts", path: "src/right-file.ts", is_dir: false },
-      ])
+      return Response.json({
+        entries: [
+          { name: "right-file.ts", path: "src/right-file.ts", is_dir: false },
+        ],
+        truncated: false,
+      })
     if (url.includes("/git/is-repo")) return Response.json({ isGitRepo: false })
     if (url.includes("/git/status"))
       return Response.json({
@@ -227,7 +231,11 @@ export async function runComposerSmoke() {
     if (url.includes("/permission")) return Response.json({ status: "ok" })
     return originalFetch(input, init)
   }
-  useVoiceStore.setState({ setupComplete: true, init: async () => {} })
+  useVoiceStore.setState({
+    voiceEngine: "deepgram",
+    deepgramReady: true,
+    loaded: true,
+  })
   useChatStore.setState({
     activeThreadId: "left",
     draftsByThread: {
@@ -261,9 +269,21 @@ export async function runComposerSmoke() {
         `[smoke] Checking ${minimal ? "simple" : "extended"} composer inputs`
       )
       render(minimal)
+      // The old layout can still own the textarea until React commits the
+      // replacement. Never hold a reference to a detached form.
       await until(
-        () => Boolean(findComposerTextarea("right")),
-        "Both composers must mount"
+        () =>
+          ["left", "right"].every((id) => {
+            const input = findComposerTextarea(id)
+            return (
+              input?.form &&
+              input
+                .closest("[data-composer-layout]")
+                ?.getAttribute("data-composer-layout") ===
+                (minimal ? "simple" : "full")
+            )
+          }),
+        "Both composers must mount with the requested layout"
       )
       if (minimal) {
         assert(
@@ -278,6 +298,13 @@ export async function runComposerSmoke() {
           rightScope.textContent?.includes("right-project") &&
             !rightScope.textContent?.includes("left-project"),
           "Context chips must use the pane's project"
+        )
+        assert(
+          rightScope.querySelector('[aria-label="Context window, 75% used"]') &&
+            findComposerTextarea("left")!
+              .closest("[data-composer-thread]")!
+              .querySelector('[aria-label="Context window, 10% used"]'),
+          "Simple context meters must reflect each pane's usage"
         )
       }
       const submitInput = findComposerTextarea("right")!
@@ -476,11 +503,12 @@ export async function runComposerSmoke() {
       click(document.getElementById("dictate-right")!)
       const callbacks = (
         window as unknown as {
-          fixtureVoice: { onFinal: (text: string) => void }
+          fixtureVoice: { onFinal: (text: string) => void; onEnd: () => void }
         }
       ).fixtureVoice
       assert(callbacks, "Voice capture must start")
       callbacks.onFinal("dictation")
+      callbacks.onEnd()
       await until(
         () => right.value.includes("dictation"),
         "Dictation must stay with its captured composer"
@@ -498,11 +526,16 @@ export async function runComposerSmoke() {
       click(document.getElementById("save-voice-setup")!)
       const setupCallbacks = (
         window as unknown as {
-          fixtureVoice: { onFinal: (text: string) => void }
+          fixtureVoice: { onFinal: (text: string) => void; onEnd: () => void }
         }
       ).fixtureVoice
       const rightBeforeSetup = right.value
+      assert(
+        setupCallbacks !== callbacks,
+        "Saving setup must start a new voice capture"
+      )
       setupCallbacks.onFinal("left setup dictation")
+      setupCallbacks.onEnd()
       await until(
         () =>
           findComposerTextarea("left")!.value.includes("left setup dictation"),
@@ -537,7 +570,11 @@ export async function runComposerSmoke() {
       const leftScope = findComposerTextarea("left")!.closest(
         "[data-composer-thread]"
       )!
-      click(findButton("Read-only", leftScope)!)
+      const permissions = minimal
+        ? leftScope.querySelector<HTMLElement>('button[aria-label="Add"]')
+        : findButton("Read-only", leftScope)
+      assert(permissions, "The owning composer must expose permissions")
+      click(permissions)
       await until(
         () => Boolean(findButton("Bypass Permission")),
         "Permission menu must open"
@@ -628,6 +665,15 @@ export async function runComposerSmoke() {
     )
     const beforeClosedPicker = useChatStore.getState().threads.length
     finishFolder!("C:/discarded-project")
+    await until(
+      () =>
+        requests.some(
+          ({ url, body }) =>
+            url.endsWith("/workspace/open") &&
+            body.workspacePath === "C:/discarded-project"
+        ),
+      "The closed composer's pending folder dialog must finish registering the selected folder"
+    )
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
     assert(
       useChatStore.getState().threads.length === beforeClosedPicker,
