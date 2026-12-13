@@ -164,6 +164,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 
 ### Changed
 
+- Tool steps in chat and Activity stay collapsed until you open them. Live updates preserve your choice. The model picker now lists providers without connection headings.
 - Chat answers identify their provider and distinguish quoted speakers with names and logos. Claude CLI commands keep their own mark when grouped. The transcript and composer in ongoing chats share a wider layout, and the thinking selector spells out **Extra High**.
 - **Files and folders** use Material Icon Theme across the tree, editor tabs, breadcrumbs, search, attachments and reviews. Expanded folders and light themes get dedicated variants where available.
 - **Review changes** uses consistent line highlighting, signed counts and file controls in the workspace, chat, tool output, Git and pull requests. The expanded view offers side-by-side comparison. Marking files reviewed leaves the working tree and index untouched.

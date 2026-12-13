@@ -55,7 +55,7 @@ function render(
   work: ToolCallGroupWorkEntry[] = []
 ): string {
   return renderToStaticMarkup(
-    <ToolCallGroup tools={tools} work={work} defaultOpen />
+    <ToolCallGroup tools={tools} work={work} defaultOpen showToolDetails />
   )
 }
 
@@ -160,6 +160,8 @@ describe("ToolCallGroup folding", () => {
         />
       )
       expect(html).toContain(`data-agent-orb="${orb}"`)
+      expect(html).toContain('aria-expanded="false"')
+      expect(html).not.toContain("data-step-list")
     }
   )
 
@@ -171,9 +173,35 @@ describe("ToolCallGroup folding", () => {
     expect(html).toContain("1 step")
   })
 
-  it("keeps a streaming command with partial output visible even when a sibling finished later", () => {
+  it("keeps a saved group closed even with output previews enabled", () => {
     const html = renderToStaticMarkup(
       <ToolCallGroup
+        showToolDetails
+        shellToolPartsExpanded
+        editToolPartsExpanded
+        tools={[
+          bash("complete", "npm test"),
+          {
+            id: "edit",
+            name: "Edit",
+            input: { file_path: "src/a.ts" },
+            state: "output-error",
+            error: "Failed",
+          },
+        ]}
+      />
+    )
+    expect(html).toContain("2 steps")
+    expect(html).toContain("1 failed")
+    expect(html).toContain('aria-expanded="false"')
+    expect(html).not.toContain("data-step-list")
+  })
+
+  it("shows a streaming command's partial output in opened details even when a sibling finished later", () => {
+    const html = renderToStaticMarkup(
+      <ToolCallGroup
+        defaultOpen
+        showToolDetails
         streaming
         tools={[
           bash("a", "echo 1"),

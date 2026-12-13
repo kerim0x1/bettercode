@@ -71,6 +71,7 @@ export function workspaceTurn(
   const recordedStart = startRecord ? Date.parse(startRecord.createdAt) : NaN
   const started = Number.isFinite(recordedStart) ? recordedStart : null
   return {
+    turnId: latestTurn ?? reply?.id,
     tools: steps,
     startedAt: live.running ? (live.startedAt ?? started) : null,
     recordedStart: started,

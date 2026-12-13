@@ -268,7 +268,7 @@ export function SettingsChatSection() {
         <SettingsRow
           icon={<WrenchIcon />}
           label="Tool Details"
-          description="Open tool output previews by default."
+          description="Show output previews when you open the list of steps."
         >
           <Switch
             aria-label="Tool Details"

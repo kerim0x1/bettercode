@@ -664,7 +664,7 @@ export function ChatTranscript({
                       tools={entry.tools}
                       work={entry.work}
                       workspaceRoot={activeProjectPath}
-                      defaultOpen={showToolDetails}
+                      showToolDetails={showToolDetails}
                       showGenericOutput={showGenericToolOutput}
                       shellToolPartsExpanded={shellToolPartsExpanded}
                       editToolPartsExpanded={editToolPartsExpanded}
@@ -720,6 +720,7 @@ export function ChatTranscript({
             {isStreaming && !isCompactingPreviousContext && (
               <ErrorBoundary label="Streaming message">
                 <StreamingMessage
+                  key={activeThreadId}
                   modelId={streamingModelId}
                   streamingText={streamingText}
                   streamingPlanText={streamingPlanText}

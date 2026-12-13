@@ -5,7 +5,7 @@
  *   ┌ 🔍 Search models ────────────────────────────────────┐
  *   │ Codex          │ Default (recommended)               │
  *   │ Claude       • │ CLAUDE 5.5                          │
- *   │ Grok CLI       │ Opus 5.5                         ✓  │
+ *   │ Grok           │ Opus 5.5                         ✓  │
  *   │ 🔒 Not set up 5 │ CLAUDE 5 · CLAUDE 4.5 …             │
  *   ├──────────────────────────────────────────────────────┤
  *   │ ▮ Extra High  Opus 5.5                          ↺   │
@@ -31,14 +31,10 @@ import {
   type ReactNode,
 } from "react"
 import {
-  BoxesIcon,
-  BracesIcon,
   CheckIcon,
   ChevronDownIcon,
-  HardDriveIcon,
   LockIcon,
   SearchIcon,
-  SquareTerminalIcon,
   XIcon,
 } from "lucide-react"
 import { HugeiconsIcon } from "@hugeicons/react"
@@ -264,9 +260,7 @@ function modelPanelHeight(
   modelsOf: (provider: UiProvider) => ReadonlyArray<UiProviderModel>
 ) {
   const railHeight = affectUI
-    ? ready.length * ROW_HEIGHT +
-      groupProviders(ready).length * HEADING_HEIGHT +
-      (hasLocked ? ROW_HEIGHT + 4 : 0)
+    ? ready.length * ROW_HEIGHT + (hasLocked ? ROW_HEIGHT + 4 : 0)
     : (ready.length + 1) * ROW_HEIGHT
   const tallest = Math.max(
     railHeight,
@@ -639,14 +633,9 @@ function SectionRows({
                 className="!size-3 shrink-0"
               />
               {affectUI ? (
-                <>
-                  <span className="truncate">
-                    {providerShortName(section.provider)}
-                  </span>
-                  <span className="result-channel">
-                    {providerGroup(section.provider)}
-                  </span>
-                </>
+                <span className="truncate">
+                  {providerShortName(section.provider)}
+                </span>
               ) : (
                 section.provider.name
               )}
@@ -693,21 +682,11 @@ function SectionRows({
   )
 }
 
-const channelIcons = {
-  CLI: SquareTerminalIcon,
-  API: BracesIcon,
-  Local: HardDriveIcon,
-  Other: BoxesIcon,
-}
-
-/** Drop a repeated transport suffix only when the section supplies it. */
+/** Keep named API variants distinct from their CLI counterparts in one list. */
 function providerShortName(provider: UiProvider) {
-  const channel = providerGroup(provider)
-  return channel === "CLI"
+  return providerGroup(provider) === "CLI"
     ? provider.name.replace(/\s+(?:CLI|\(CLI\))$/i, "")
-    : channel === "API"
-      ? provider.name.replace(/\s+(?:API|\(API\))$/i, "")
-      : provider.name
+    : provider.name
 }
 
 /**
@@ -826,24 +805,10 @@ function ProviderRail({
   }
 
   const renderProviders = (entries: UiProvider[], isLocked: boolean) => {
-    if (!affectUI) return entries.map((provider) => tab(provider, isLocked))
-    return groupProviders(entries).map(({ label, providers: members }) => {
-      const Icon = channelIcons[label]
-      return (
-        <div
-          className="provider-section"
-          key={label}
-          role="group"
-          aria-label={label}
-        >
-          <div className="provider-heading" aria-hidden="true">
-            <Icon size={13} strokeWidth={1.75} />
-            {label}
-          </div>
-          {members.map((provider) => tab(provider, isLocked))}
-        </div>
-      )
-    })
+    const ordered = affectUI
+      ? groupProviders(entries).flatMap((group) => group.providers)
+      : entries
+    return ordered.map((provider) => tab(provider, isLocked))
   }
 
   return (

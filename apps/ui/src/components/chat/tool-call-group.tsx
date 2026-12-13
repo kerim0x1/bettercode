@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react"
+import { memo, useMemo, useState } from "react"
 import {
   BrainIcon,
   ChevronDownIcon,
@@ -25,7 +25,6 @@ import {
   ToolCallItem,
   describeTool,
   formatDuration,
-  shouldExpandToolCallByDefault,
   toolStepState,
   type ToolCallData,
 } from "@/components/chat/tool-call-item"
@@ -95,8 +94,8 @@ type GroupItem =
  *
  * Open/close animates via the shared Radix collapsible keyframes
  * (`betterc0de-collapsible-content`); rows stagger-fade into place on open.
- * While streaming the trigger auto-opens and animates with the live label of
- * the currently running tool; a manual toggle always wins over auto-open.
+ * The trigger shows live progress while closed. Only the user toggles the
+ * group. Output preferences apply to individual steps inside it.
  *
  * The provider badge renders once in the header when the whole group shares
  * one provider, and falls back to per-row badges for mixed-provider turns.
@@ -106,6 +105,7 @@ export const ToolCallGroup = memo(function ToolCallGroup({
   work = [],
   streaming = false,
   defaultOpen = false,
+  showToolDetails = false,
   showGenericOutput = false,
   shellToolPartsExpanded = false,
   editToolPartsExpanded = false,
@@ -117,6 +117,7 @@ export const ToolCallGroup = memo(function ToolCallGroup({
   work?: ToolCallGroupWorkEntry[]
   streaming?: boolean
   defaultOpen?: boolean
+  showToolDetails?: boolean
   showGenericOutput?: boolean
   shellToolPartsExpanded?: boolean
   editToolPartsExpanded?: boolean
@@ -150,21 +151,7 @@ export const ToolCallGroup = memo(function ToolCallGroup({
   const [collapsedNodeIds, setCollapsedNodeIds] = useState<Set<string>>(() =>
     readCollapsedNodes(treeKey)
   )
-  const resolvedDefaultOpen =
-    defaultOpen ||
-    tools.some((tool) =>
-      shouldExpandToolCallByDefault({
-        toolName: tool.name,
-        shellToolPartsExpanded,
-        editToolPartsExpanded,
-      })
-    )
-
-  const [open, setOpen] = useState(resolvedDefaultOpen || streaming)
-  const userToggledRef = useRef(false)
-  useEffect(() => {
-    if (!userToggledRef.current) setOpen(resolvedDefaultOpen || streaming)
-  }, [resolvedDefaultOpen, streaming])
+  const [open, setOpen] = useState(defaultOpen)
 
   if (items.length === 0) return null
 
@@ -174,7 +161,13 @@ export const ToolCallGroup = memo(function ToolCallGroup({
   const runningTool = streaming
     ? tools.findLast((tool) => toolStepState(tool) === "pending")
     : undefined
-  const isWorking = runningTool !== undefined
+  const lastWork = streaming ? work.at(-1) : undefined
+  const liveLabel = runningTool
+    ? buildLiveLabel(runningTool)
+    : lastWork?.kind === "task.started" || lastWork?.kind === "task.progress"
+      ? lastWork.label
+      : ""
+  const isWorking = Boolean(liveLabel)
   const durationMs = groupDurationMs(tools, work)
   const groupStartMs = groupStartedAtMs(tools, work)
   const durationLabel =
@@ -190,10 +183,8 @@ export const ToolCallGroup = memo(function ToolCallGroup({
           }) === sharedProviderLabel.split(" / ")[0]
       )?.logo
     : undefined
-  const lastToolId = runningTool?.id
 
   const stepLabel = `${items.length} ${items.length === 1 ? "step" : "steps"}`
-  const liveLabel = runningTool ? buildLiveLabel(runningTool) : ""
   const orbState = runningTool
     ? TOOL_ACTIVITY_ORB[describeTool(runningTool).action]
     : "working"
@@ -212,10 +203,8 @@ export const ToolCallGroup = memo(function ToolCallGroup({
           return next
         })
       }}
-      defaultOpen={defaultOpen}
+      defaultOpen={showToolDetails}
       streaming={streaming}
-      isWorking={isWorking}
-      lastToolId={lastToolId}
       showGenericOutput={showGenericOutput}
       shellToolPartsExpanded={shellToolPartsExpanded}
       editToolPartsExpanded={editToolPartsExpanded}
@@ -228,10 +217,7 @@ export const ToolCallGroup = memo(function ToolCallGroup({
     <Collapsible
       data-turn-steps=""
       open={open}
-      onOpenChange={(next) => {
-        userToggledRef.current = true
-        setOpen(next)
-      }}
+      onOpenChange={setOpen}
       // No bottom margin: the transcript column already owns the vertical
       // rhythm via its `gap`. Carrying an own `mb-3` on top of that stacked
       // two spacings between a tool group and the text under it.
@@ -397,8 +383,6 @@ function ToolTreeNodeRow({
   onToggle,
   defaultOpen,
   streaming,
-  isWorking,
-  lastToolId,
   showGenericOutput,
   shellToolPartsExpanded,
   editToolPartsExpanded,
@@ -410,8 +394,6 @@ function ToolTreeNodeRow({
   onToggle: (nodeId: string) => void
   defaultOpen: boolean
   streaming: boolean
-  isWorking: boolean
-  lastToolId?: string
   showGenericOutput: boolean
   shellToolPartsExpanded: boolean
   editToolPartsExpanded: boolean
@@ -444,12 +426,7 @@ function ToolTreeNodeRow({
           {node.kind === "tool" && node.value ? (
             <ToolCallItem
               tc={node.value as ToolCallData}
-              defaultOpen={
-                defaultOpen ||
-                (streaming &&
-                  isWorking &&
-                  (node.value as ToolCallData).id === lastToolId)
-              }
+              defaultOpen={defaultOpen}
               streaming={streaming}
               showGenericOutput={showGenericOutput}
               shellToolPartsExpanded={shellToolPartsExpanded}
@@ -480,8 +457,6 @@ function ToolTreeNodeRow({
               onToggle={onToggle}
               defaultOpen={defaultOpen}
               streaming={streaming}
-              isWorking={isWorking}
-              lastToolId={lastToolId}
               showGenericOutput={showGenericOutput}
               shellToolPartsExpanded={shellToolPartsExpanded}
               editToolPartsExpanded={editToolPartsExpanded}

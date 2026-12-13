@@ -687,6 +687,7 @@ export default function LiveWorkspaceOverview({
           </div>
           <Suspense fallback={<p role="status">Loading tools…</p>}>
             <ToolCallGroup
+              key={`${threadId}:${turn.turnId ?? turn.startedAt}`}
               className="workspace-turn-tools"
               tools={turn.tools}
               streaming={stream.running}

@@ -88,6 +88,90 @@ describe("Thinking in the redesigned transcript", () => {
   const button = (selector: string) =>
     trail().querySelector<HTMLButtonElement>(selector)!
 
+  it("keeps hooks and tool output closed until opened and respects manual toggles during updates", () => {
+    const hook = {
+      id: "start",
+      kind: "hook.started",
+      label: "Hook started: hooks.json",
+      tone: "info" as const,
+      providerKind: "codex",
+      createdAt: "2026-12-01T10:00:00.000Z",
+    }
+    const props = {
+      ...base,
+      turnStartedAt: Date.now(),
+      streamingWork: [
+        hook,
+        {
+          ...hook,
+          id: "end",
+          kind: "hook.completed",
+          label: "Hook completed",
+          detail: "success",
+          createdAt: "2026-12-01T10:00:00.262Z",
+        },
+      ],
+    }
+    const command = {
+      id: "cmd",
+      name: "Bash",
+      input: { command: "npm test" },
+      state: "input-available" as const,
+      output: "Running suite 4",
+    }
+    const toggle = () =>
+      host.querySelector<HTMLButtonElement>("[data-turn-steps] > button")!
+    act(() => root.render(<StreamingMessage {...props} />))
+    expect(toggle().textContent).toContain("2 steps")
+    expect(toggle().textContent).toContain("262ms")
+    expect(toggle().getAttribute("aria-expanded")).toBe("false")
+    expect(host.querySelector("[data-step-list]")).toBeNull()
+    act(() => toggle().click())
+    expect(host.textContent).toContain(hook.label)
+    act(() =>
+      root.render(<StreamingMessage {...props} streamingTools={[command]} />)
+    )
+    expect(toggle().getAttribute("aria-expanded")).toBe("true")
+    const output = host.querySelector<HTMLButtonElement>("[data-step-trigger]")!
+    expect(output.getAttribute("aria-expanded")).toBe("false")
+    act(() => output.click())
+    expect(host.textContent).toContain("Running suite 4")
+    const next = [
+      { ...command, state: "output-available" as const, output: "Suite done" },
+      { ...command, id: "next", input: { command: "npm run lint" } },
+    ]
+    act(() =>
+      root.render(<StreamingMessage {...props} streamingTools={next} />)
+    )
+    expect(host.textContent).toContain("Suite done")
+    expect(host.textContent).not.toContain("Running suite 4")
+    act(() => toggle().click())
+    act(() =>
+      root.render(
+        <StreamingMessage
+          {...props}
+          streamingTools={[...next, tool]}
+          showToolDetails
+          shellToolPartsExpanded
+        />
+      )
+    )
+    expect(toggle().getAttribute("aria-expanded")).toBe("false")
+    act(() => toggle().click())
+    expect(host.textContent).toContain("Running suite 4")
+    act(() =>
+      root.render(
+        <StreamingMessage
+          {...props}
+          turnStartedAt={props.turnStartedAt + 5000}
+          streamingTools={[command]}
+          shellToolPartsExpanded
+        />
+      )
+    )
+    expect(toggle().getAttribute("aria-expanded")).toBe("false")
+  })
+
   it("counts time before any output without simulating sources or steps", () => {
     vi.useFakeTimers()
     act(() =>

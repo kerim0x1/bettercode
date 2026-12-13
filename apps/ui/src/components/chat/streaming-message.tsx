@@ -219,10 +219,11 @@ function StreamingMessageInner({
 
         {(streamingTools.length > 0 || streamingWork.length > 0) && (
           <ToolCallGroup
+            key={turnStartedAt}
             tools={streamingTools}
             work={streamingWork}
             streaming
-            defaultOpen={showToolDetails}
+            showToolDetails={showToolDetails}
             shellToolPartsExpanded={shellToolPartsExpanded}
             editToolPartsExpanded={editToolPartsExpanded}
             showGenericOutput={showGenericToolOutput}

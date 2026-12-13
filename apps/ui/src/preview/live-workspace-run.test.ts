@@ -52,6 +52,7 @@ describe("workspace turn", () => {
   })
   it("uses a completed turn's events when the transcript has not hydrated yet", () => {
     expect(workspaceTurn([], events, idle)).toMatchObject({
+      turnId: "one",
       calls: 1,
       durationMs: null,
       hasTurn: true,
@@ -90,6 +91,7 @@ describe("workspace turn", () => {
       }
     )
     expect(turn.startedAt).toBe(Date.parse("2026-03-20T01:00:06Z"))
+    expect(turn.turnId).toBe("two")
     expect(turn.calls).toBe(2)
     expect(turn.tools.map((entry) => entry.id)).toEqual(["reader", "other"])
   })

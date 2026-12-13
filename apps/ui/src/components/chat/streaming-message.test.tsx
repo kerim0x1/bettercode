@@ -62,6 +62,8 @@ describe("streaming thinking disclosure", () => {
       ],
     })
     expect(html).toContain("Checking the project")
+    expect(html).toContain('data-turn-steps=""')
+    expect(html).not.toContain("data-step-list")
     expect(html).toContain("1 of 2 tasks completed")
     expect(html).toContain('data-file-change="src/a.ts"')
     expect(html).not.toContain("Thinking...")

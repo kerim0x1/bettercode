@@ -5,7 +5,7 @@ import { ComposerModelPanel } from "./composer-model-panel"
 
 vi.mock("@/lib/ui-preview", () => ({ affectUI: true, demoAvailable: false }))
 
-function renderMenu(models: UiProviderModel[]) {
+function renderMenu(models: UiProviderModel[], others: UiProvider[] = []) {
   const provider: UiProvider = {
     id: "codex",
     logo: "codex.svg",
@@ -16,7 +16,7 @@ function renderMenu(models: UiProviderModel[]) {
   return renderToStaticMarkup(
     <ComposerModelPanel
       threadId={null}
-      providers={[provider]}
+      providers={[provider, ...others]}
       isFavorite={() => false}
       currentProvider={provider}
       selectedModel={current.id}
@@ -45,6 +45,27 @@ function renderMenu(models: UiProviderModel[]) {
 }
 
 describe("compact model menu", () => {
+  it("lists providers in the same order without connection headings", () => {
+    const models = [
+      { id: "astra", name: "Astra", tier: "Runtime", context: "runtime" },
+    ]
+    const html = renderMenu(models, [
+      { id: "lmstudio", name: "LM Studio", logo: "local.svg", models },
+      { id: "anthropic-api", name: "Claude API", logo: "claude.svg", models },
+      { id: "claude", name: "Claude CLI", logo: "claude.svg", models },
+    ])
+    expect(
+      Array.from(
+        html.matchAll(/data-provider-id="([^"]+)"/g),
+        (match) => match[1]
+      )
+    ).toEqual(["codex", "claude", "anthropic-api", "lmstudio"])
+    expect(html).toContain(">Claude<")
+    expect(html).toContain(">Claude API<")
+    expect(html).not.toContain("provider-heading")
+    expect(html).not.toMatch(/aria-label="(CLI|API|Local|Other)"/)
+  })
+
   it("keeps the names and selection while omitting redundant generation headings", () => {
     const html = renderMenu([
       {

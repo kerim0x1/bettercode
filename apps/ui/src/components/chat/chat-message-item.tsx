@@ -470,7 +470,7 @@ function ChatMessageItemInner({
             <ToolCallGroup
               tools={renderedTools}
               work={renderedWork}
-              defaultOpen={showToolDetails}
+              showToolDetails={showToolDetails}
               shellToolPartsExpanded={shellToolPartsExpanded}
               editToolPartsExpanded={editToolPartsExpanded}
               showGenericOutput={showGenericToolOutput}
