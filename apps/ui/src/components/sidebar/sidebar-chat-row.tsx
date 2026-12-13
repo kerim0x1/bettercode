@@ -37,10 +37,11 @@ import { cn } from "@/lib/utils"
 import {
   compactModel,
   shortAgo,
+  TaskHeading,
   ThreadMeta,
   type CompactWorkspace,
 } from "@/preview/compact-info"
-import { StatusPing, useThreadStatus } from "@/preview/status-ping"
+import { useThreadStatus } from "@/preview/status-ping"
 import {
   ChatBackMark,
   ChatDraftMark,
@@ -161,7 +162,7 @@ function RowTime({
       className={cn(
         "min-w-5 text-right text-[10.5px] leading-4 whitespace-nowrap tabular-nums",
         status === "working"
-          ? "text-[var(--ping-running)]"
+          ? "compact-elapsed text-[var(--ping-running)]"
           : "text-sidebar-foreground/70"
       )}
       dateTime={elapsed !== null ? undefined : thread.updatedAt}
@@ -177,7 +178,6 @@ export const SidebarChatRow = memo(function SidebarChatRow({
   thread,
   variant,
   guided,
-  settled,
   back = false,
   toggle,
   menu,
@@ -186,7 +186,6 @@ export const SidebarChatRow = memo(function SidebarChatRow({
   thread: ChatThread
   variant: "folders" | "compact" | "cards"
   guided?: boolean
-  settled?: boolean
   back?: boolean
   toggle?: ReactNode
   menu: ReactNode
@@ -208,8 +207,7 @@ export const SidebarChatRow = memo(function SidebarChatRow({
   const draft = useChatHasDraft(id)
   const slot = useChatJumpSlot(id)
   useClearBackWhenActive(id, active, back)
-  const card = variant === "cards" && !settled
-  const path = workspace.worktreePath || workspace.projectPath
+  const card = variant === "cards"
   const label = title?.replace(/^\[Swarm:[^\]]+\]\s*/, "") || "New Task"
 
   return (
@@ -217,13 +215,13 @@ export const SidebarChatRow = memo(function SidebarChatRow({
       <HoverCardTrigger asChild>
         <div
           {...rowProps}
-          data-sidebar-chat={
-            card ? "cards" : variant === "folders" ? "folders" : "compact"
-          }
+          data-task-entry={variant === "folders" ? undefined : variant}
+          aria-current={active ? "page" : undefined}
+          data-sidebar-chat={variant}
           className={cn(
             "group relative grid min-w-0 shrink-0 cursor-pointer gap-x-2 gap-y-0.5 motion-safe:transition-colors motion-safe:duration-100",
             card
-              ? "grid-cols-[16px_minmax(0,1fr)] rounded-xl border border-sidebar-border px-2.5 py-2"
+              ? "grid-cols-[minmax(0,1fr)]"
               : "grid-cols-[14px_minmax(0,1fr)] rounded-md py-1 pr-1.5 pl-2",
             ROW_FOCUS_CLASS,
             selected
@@ -233,33 +231,22 @@ export const SidebarChatRow = memo(function SidebarChatRow({
                 : "hover:bg-sidebar-foreground/[0.045]"
           )}
         >
-          <span
-            className={cn(
-              "flex h-4 items-center",
-              guided && "relative bg-sidebar"
-            )}
-          >
-            <ProviderIcon
-              provider={model.icon}
-              className={card ? "size-4" : "size-3.5"}
-            />
-          </span>
-          <div className="flex min-w-0 items-start gap-1.5">
+          {!card && (
             <span
               className={cn(
-                "min-w-0 flex-1 leading-4 group-hover:text-sidebar-foreground",
-                card
-                  ? "line-clamp-2 text-[12.5px] [overflow-wrap:anywhere]"
-                  : "truncate text-[12px]",
-                active || card
-                  ? "font-medium text-sidebar-foreground"
-                  : settled
-                    ? "text-sidebar-foreground/70"
-                    : "text-sidebar-foreground/90"
+                "flex h-4 items-center",
+                guided && "relative bg-sidebar"
               )}
             >
-              {label}
+              <ProviderIcon provider={model.icon} className="size-3.5" />
             </span>
+          )}
+          <TaskHeading
+            title={label}
+            card={card}
+            status={signal.status}
+            label={signal.label}
+          >
             {toggle}
             <CompareMarker threadId={id} />
             {back && <ChatBackMark />}
@@ -292,22 +279,15 @@ export const SidebarChatRow = memo(function SidebarChatRow({
                 </DropdownMenuContent>
               </DropdownMenu>
             </span>
-            <StatusPing status={signal.status} label={signal.label} />
-          </div>
+          </TaskHeading>
           <ThreadMeta
             thread={thread}
             workspace={workspace}
             name={model.name}
+            cardProvider={card ? model.icon : undefined}
+            showFolderIcon={variant === "folders"}
             pr={pullRequest && <PullRequestBadge pullRequest={pullRequest} />}
           />
-          {card && path && (
-            <bdi
-              className="col-start-2 truncate text-left font-mono text-[10px] text-sidebar-foreground/70"
-              dir="rtl"
-            >
-              <bdi>{path}</bdi>
-            </bdi>
-          )}
         </div>
       </HoverCardTrigger>
       <HoverCardContent

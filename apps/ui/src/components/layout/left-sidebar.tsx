@@ -233,22 +233,20 @@ function LeftSidebarImpl({
   // controls instead of threading yet another prop through the app-shell
   // bundle. An unknown stored value falls back to the folder list.
   const chatSidebarLayout = useAppearanceStore((s) => s.chatSidebarLayout)
-  const [previewCompact, setPreviewCompact] = useState(
-    () =>
-      affectUI && new URLSearchParams(location.search).get("view") === "compact"
+  const [previewLayout, setPreviewLayout] = useState<ChatSidebarLayout | null>(
+    () => {
+      const view = new URLSearchParams(location.search).get("view")
+      return affectUI && (view === "compact" || view === "cards") ? view : null
+    }
   )
   const { page: livePage, fleet } = useLiveNavigation()
   const demoFleet = useDemo((s) => s.fleetList)
   const fleetList = sample ? demoFleet : affectUI && fleet
   const layouts = affectUI ? SAMPLE_LAYOUTS : CHAT_LIST_LAYOUTS
-  const layoutId = fleetList
-    ? "fleet"
-    : previewCompact
-      ? "compact"
-      : chatSidebarLayout
+  const layoutId = fleetList ? "fleet" : (previewLayout ?? chatSidebarLayout)
   const currentLayout =
     layouts.find((layout) => layout.id === layoutId) ?? CHAT_LIST_LAYOUTS[0]
-  const showLegend = affectUI && (currentLayout.id === "compact" || fleetList)
+  const showLegend = affectUI && currentLayout.id !== "folders"
   // Held here: the tooltip on the same button overwrites the menu's
   // data-state, so the open fill cannot key off it.
   const [layoutMenuOpen, setLayoutMenuOpen] = useState(false)
@@ -427,7 +425,7 @@ function LeftSidebarImpl({
                           useLiveNavigation.setState({ fleet: false })
                           if (livePage === "fleet") closeLivePage()
                         }
-                        setPreviewCompact(false)
+                        setPreviewLayout(null)
                         setChatSidebarLayout(
                           "chatSidebarLayout",
                           value as ChatSidebarLayout
@@ -620,7 +618,6 @@ function LeftSidebarImpl({
                   search={chatSearch}
                   variant={currentLayout.id === "compact" ? "compact" : "cards"}
                   onConfirm={setConfirmAction}
-                  onNewThread={openNewThread}
                 />
                 <div className="pointer-events-none absolute inset-x-0 bottom-0 h-5 bg-gradient-to-t from-sidebar to-transparent" />
               </>

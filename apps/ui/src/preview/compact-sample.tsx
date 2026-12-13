@@ -9,13 +9,17 @@ import { ProviderIcon } from "@/components/provider-icon"
 import { parseContextTokenLabel } from "@/lib/auto-thread-compaction"
 import { formatRunningElapsed } from "@/lib/chat/running-selectors"
 import { usePreferencesStore } from "@/lib/preferences-store"
-import { CompactDetails, CompactMeta, compactModel } from "./compact-info"
+import {
+  CompactDetails,
+  CompactMeta,
+  compactModel,
+  TaskHeading,
+} from "./compact-info"
 import { statusLabels, type CompactStatus } from "./compact-status"
 import { sampleWorkspace, useDemo, type Example } from "./demo"
 import { sampleModelInfo } from "./demo-providers"
 import { useSampleSelection } from "./sample-context"
 import { sampleTab } from "./sample-panes"
-import { StatusPing } from "./status-ping"
 
 function Elapsed({ start }: { start: number }) {
   const [now, setNow] = useState(Date.now)
@@ -30,6 +34,7 @@ function Elapsed({ start }: { start: number }) {
 
 export function CompactSample({
   button,
+  card = false,
   details,
   id,
   entry,
@@ -37,6 +42,7 @@ export function CompactSample({
   start,
 }: {
   button: ComponentPropsWithoutRef<"button">
+  card?: boolean
   details?: Pick<
     ComponentPropsWithoutRef<typeof HoverCard>,
     "open" | "onOpenChange"
@@ -71,19 +77,27 @@ export function CompactSample({
   return (
     <HoverCard openDelay={420} closeDelay={100} {...details}>
       <HoverCardTrigger asChild>
-        <button {...button}>
-          <ProviderIcon
-            provider={model.icon}
-            className="compact-provider size-3.5"
-          />
-          <span className="compact-title">{entry.title}</span>
-          {status === "working" ? (
-            <Elapsed start={start} />
-          ) : (
-            <time>{entry.time}</time>
+        <button {...button} data-task-entry={card ? "cards" : "compact"}>
+          {!card && (
+            <ProviderIcon
+              provider={model.icon}
+              className="compact-provider size-3.5"
+            />
           )}
-          <StatusPing status={status} />
-          <CompactMeta name={model.name} usage={usage} workspace={workspace} />
+          <TaskHeading title={entry.title} card={card} status={status}>
+            {status === "working" ? (
+              <Elapsed start={start} />
+            ) : (
+              <time>{entry.time}</time>
+            )}
+          </TaskHeading>
+          <CompactMeta
+            name={model.name}
+            usage={usage}
+            workspace={workspace}
+            cardProvider={card ? model.icon : undefined}
+            showFolderIcon={false}
+          />
         </button>
       </HoverCardTrigger>
       <HoverCardContent

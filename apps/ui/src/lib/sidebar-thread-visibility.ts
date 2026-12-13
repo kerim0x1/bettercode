@@ -1,3 +1,5 @@
+import type { ChatThread } from "@betterc0de/schema"
+
 interface SidebarThreadSummary {
   title?: string | null
   messages?: ReadonlyArray<{ role?: string | null }>
@@ -25,4 +27,19 @@ export function shouldShowThreadInSidebar(
 
   if (hasConversation) return true
   return !AUTOMATIC_COMPOSER_PLACEHOLDER_RE.test(thread.title?.trim() ?? "")
+}
+
+/** Shared by the sidebar and Search chats. Trim and lowercase the query once
+ * before filtering. The lightweight thread summaries carry checkout details
+ * even when a chat's messages have not been opened yet. */
+export function matchesChatSearch(thread: ChatThread, query: string): boolean {
+  if (!query) return true
+  const { title, projectName, projectPath, branch, worktreePath, messages } =
+    thread
+  return (
+    [title, projectName, projectPath, branch, worktreePath].some((part) =>
+      part?.toLowerCase().includes(query)
+    ) ||
+    messages?.some((message) => message.content?.toLowerCase().includes(query))
+  )
 }

@@ -2,15 +2,8 @@ import type { SnoozedChat } from "@betterc0de/schema"
 import { snoozeStatus } from "@/lib/chat-snooze"
 
 /**
- * Splits the sidebar's chats into the sections the feed layouts show, top
- * to bottom: Pinned (in the user's order), the feed (chats back from a
- * snooze first, then newest first), Inactive and Snoozed. Folders take
- * their chats from what is left (`hidden` lists what they must skip).
- *
- * A chat settles into Inactive once it has been untouched for a day, or
- * at once when the pull request of its branch was merged or closed. A chat
- * that is working or waiting for you, pinned, filed in a folder or back
- * from a snooze never settles.
+ * Split out pins and snoozes. The live sidebar layouts opt out of settling
+ * so older chats remain visible regardless of age or pull request state.
  */
 
 /** A chat untouched this long moves to Inactive. */
@@ -25,7 +18,7 @@ export interface ChatListPartitionInput<T extends ChatListThread> {
   /** The chats the list shows (filters applied), newest first. */
   threads: readonly T[]
   pinnedIds: readonly string[]
-  /** Chats filed in a folder (Compact list), or null without folders. */
+  /** Ids to omit from the feed when the caller renders folders separately. */
   filedIds: ReadonlySet<string> | null
   snoozes: readonly SnoozedChat[]
   runningIds: ReadonlySet<string>

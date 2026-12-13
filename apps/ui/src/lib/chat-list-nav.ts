@@ -4,9 +4,9 @@ import { useChatStore } from "@/lib/chat-store"
 import { registerVisualThreadOrderReader } from "@/lib/chat/visual-order-bridge"
 
 /**
- * The sidebar chat list's visible order (pinned chats first, then open
- * folders or projects, the feed and an open Inactive section), published
- * by whichever layout is shown. Ctrl/Cmd+1…9 opens the 1st…9th chat in it,
+ * The active layout publishes its visible rows in order. Pins come first,
+ * followed by the expanded folder tree or the cross-project task feed.
+ * Ctrl/Cmd+1…9 opens the 1st…9th chat in that order,
  * and Shift+click selects ranges along it. A split pane grid keeps
  * Ctrl+1…8 for its panes, so the jump only applies with one pane
  * (`hooks/use-panes.ts`); holding Ctrl/Cmd shows the numbers on the rows.

@@ -8,6 +8,7 @@ import {
 } from "@/components/ui/dialog"
 import { cn } from "@/lib/utils"
 import { useChatStore } from "@/lib/chat-store"
+import { matchesChatSearch } from "@/lib/sidebar-thread-visibility"
 import { timeAgo } from "@/lib/format"
 import { getCachedProjects, loadProjectsCached } from "@/lib/projects-store"
 import { affectUI } from "@/lib/ui-preview"
@@ -68,17 +69,7 @@ export function SearchChatsDialog({
   const q = (chatSearch || "").trim().toLowerCase()
   const threadResults = useMemo(() => {
     if (!q) return []
-    return threads
-      .filter(
-        (thread) =>
-          thread.title?.toLowerCase().includes(q) ||
-          thread.projectName?.toLowerCase().includes(q) ||
-          thread.projectPath?.toLowerCase().includes(q) ||
-          thread.messages?.some((message) =>
-            message.content?.toLowerCase().includes(q)
-          )
-      )
-      .slice(0, 20)
+    return threads.filter((thread) => matchesChatSearch(thread, q)).slice(0, 20)
   }, [q, threads])
   const projectResults = useMemo(() => {
     if (!q) return []
@@ -242,7 +233,13 @@ export function SearchChatsDialog({
                           {thread.title || "New Chat"}
                         </p>
                         <p className="truncate text-[10px] text-muted-foreground">
-                          {thread.projectName}
+                          {[
+                            thread.projectName,
+                            thread.branch,
+                            thread.worktreePath,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
                         </p>
                         {matchMsg && (
                           <p className="mt-1 line-clamp-2 text-[11px] text-muted-foreground/60">

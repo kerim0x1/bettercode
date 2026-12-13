@@ -58,7 +58,7 @@ function items() {
   return Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
 }
 
-describe("compact folder actions", () => {
+describe("personal folder actions", () => {
   it("right-clicks the name without toggling or deleting, and forwards the full folder for confirmation", async () => {
     const trigger = await renderFolder()
     const before = trigger.getAttribute("aria-expanded")

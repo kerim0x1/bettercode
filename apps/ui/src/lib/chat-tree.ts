@@ -1,10 +1,9 @@
 import { create } from "zustand"
 
 /**
- * Chats under the chat they came from: forks under their source, an
- * orchestration's agent chats under the lead chat. The task list nests a
- * chat under its parent while both are listed; a chat the user placed
- * somewhere itself (pinned, filed, snoozed) stays where it was put.
+ * An orchestration's agent chats appear under their lead while both are
+ * visible. Forks, pins and snoozed chats can stand alone. Personal folders
+ * have no effect on the task hierarchy.
  */
 
 export interface ChatTreeThread {

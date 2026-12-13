@@ -1,34 +1,21 @@
 import { shortAgo } from "@/preview/compact-info"
+import { compactStatus } from "@/preview/compact-status"
 import { lastRecordedModelId } from "@/lib/chat/pure-helpers"
 import { affectUI } from "@/lib/ui-preview"
-import { FileGlyph } from "@/preview/patch-ui"
 import { copyText } from "@/lib/clipboard"
-import {
-  Fragment,
-  memo,
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-  type ReactNode,
-} from "react"
+import { Fragment, memo, useCallback, useEffect, type ReactNode } from "react"
 import {
   ChevronDownIcon,
   ChevronRightIcon,
   Clock3Icon,
   EllipsisIcon,
-  FolderIcon,
-  FolderPlusIcon,
   GitBranchIcon,
-  PlusIcon,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
-  DropdownMenuCheckboxItem,
   DropdownMenuContent,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Spinner } from "@/components/kibo-ui/spinner"
@@ -47,7 +34,10 @@ import {
 } from "@/lib/chat-resume-store"
 import { useSettingsStore } from "@/lib/settings-store"
 import { archiveChatDialog, runThreadAction } from "@/lib/thread-confirm"
-import { shouldShowThreadInSidebar } from "@/lib/sidebar-thread-visibility"
+import {
+  matchesChatSearch,
+  shouldShowThreadInSidebar,
+} from "@/lib/sidebar-thread-visibility"
 import { builtinProviders } from "@/lib/builtin-providers"
 import { getModelInfo } from "@/lib/get-model-info"
 import { logoNeedsDarkInvert } from "@/lib/logo-invert"
@@ -60,45 +50,20 @@ import {
 import { MENU_PANEL, MENU_WIDTH_MD } from "@/components/ui/menu-chrome"
 import { useThreadPullRequest } from "@/lib/thread-pull-request"
 import type { GitPullRequest } from "@/services/backend/gitApi"
-import {
-  addChatFolder,
-  canAddChatFolder,
-  chatFolderName,
-  moveChatFolder,
-  newChatFolderId,
-  renameChatFolder,
-  shiftChatFolder,
-  type ChatFolder,
-} from "@/lib/chat-folders"
-import {
-  TaskFolders,
-  type ChatFolderPlacement,
-} from "@/components/sidebar/task-folders"
 import { useAttentionStore, useThreadAttention } from "@/lib/attention-store"
 import {
   PullRequestBadge,
   ThreadDetailsCard,
   ThreadStatusGlyph,
 } from "@/components/sidebar/thread-row-status"
-import {
-  archiveChats,
-  createChatFolderWithChats,
-  deleteChatFolderDialog,
-  deleteChats,
-  moveChatsToFolder,
-  removeChatFolderWithUndo,
-} from "@/lib/chat-list-actions"
+import { archiveChats, deleteChats } from "@/lib/chat-list-actions"
 import {
   openChatFromList,
   publishChatListOrder,
   releaseChatListOrder,
 } from "@/lib/chat-list-nav"
 import { useChatSelectionStore } from "@/lib/chat-list-selection"
-import {
-  partitionChatList,
-  pullRequestSettleCandidates,
-} from "@/lib/chat-list-sections"
-import { useClosedPullRequestThreadIds } from "@/lib/chat-list-pull-requests"
+import { partitionChatList } from "@/lib/chat-list-sections"
 import { usePendingDeletesStore } from "@/lib/pending-thread-deletes"
 import {
   ChatBackMark,
@@ -113,7 +78,6 @@ import {
   useSnoozeWakeTick,
 } from "@/components/sidebar/chat-row-behavior"
 import { ChatRowActions } from "./chat-row-actions"
-import { sidebarProjects } from "./sidebar-projects"
 import { SidebarChatRow, SidebarCheckouts } from "./sidebar-chat-row"
 import { ChatBulkBar } from "@/components/sidebar/chat-bulk-bar"
 import { PinnedChats } from "@/components/sidebar/pinned-chats"
@@ -126,46 +90,8 @@ import {
 } from "@/lib/chat-tree"
 import { isUserFork } from "@/lib/thread-branching"
 
-/**
- * Flat "task feed" layout for the agent sidebar — an alternative to the
- * project-folder tree in {@link SidebarThreadList}, switched via the
- * `chatSidebarLayout` appearance setting.
- *
- * Each chat renders as a card echoing a code-agent task list:
- *   [model logo]  repo-name                         · 2h / Working
- *   Thread title (bold)
- *   [model name]  [⎇ branch]  [⇄ #PR]
- *   [folder] shortened working-directory path
- *
- * The model shown is the real one the thread last answered with (last
- * assistant message's `modelId`), falling back to the thread's selected
- * model — not just the provider. Cards sort newest-first and narrow to a
- * single project via the header dropdown; the active thread gets a filled
- * card, the rest a quiet hairline row. The branch's pull request comes from
- * the GitHub CLI (`lib/thread-pull-request.ts`); hovering a card opens the
- * same details card as the project list.
- *
- * The `compact` variant (`chatSidebarLayout: "compact"`) keeps the feed,
- * header and filter but draws each chat as two quiet lines: the status
- * glyph and title, then repo, branch, pull request and model beneath.
- *
- * The compact variant also keeps the user's own folders above the feed
- * (`task-folders.tsx`, stored in `settings.chat_folders`): their chats stay
- * in place, in the user's order, and never go inactive.
- *
- * Both variants start with the user's pinned chats (`pinned-chats.tsx`) and
- * leave snoozed chats out until they are due (`lib/chat-list-sections.ts`);
- * a chat back from a snooze leads the feed with a Back mark. Chats select
- * with Ctrl/Cmd+click and Shift+click for the bulk bar on top.
- *
- * In both variants a chat untouched for a day, or whose pull request was
- * merged or closed, settles: it leaves the feed for the collapsible
- * "Inactive" section at the bottom, dimmed. A chat that is working, waiting
- * for you or held by a usage limit never settles. Snoozed chats fold below
- * it.
- */
-
-const SETTLED_OPEN_STORAGE_KEY = "betterc0de:sidebar:settled-open"
+/** Both task layouts are flat across projects, including personally filed
+ * chats. Only the user's pins and the agent hierarchy have distinct places. */
 const NO_IDS: ReadonlySet<string> = new Set()
 
 type ChatState = ReturnType<typeof useChatStore.getState>
@@ -198,35 +124,53 @@ function idSet(key: string): Set<string> {
   return new Set(key ? key.split("\n") : [])
 }
 
-/** Two letters for a project's tile: the first letters of its first and
- *  last word ("Neuer Ordner (2)" → N2), or a single word's first and last
- *  letter ("Documents" → DS). */
-function projectInitials(name: string): string {
-  const words = name.split(/[^\p{L}\p{N}]+/u).filter(Boolean)
-  if (words.length === 0) return "?"
-  if (words.length > 1) {
-    return (words[0][0] + words[words.length - 1][0]).toUpperCase()
-  }
-  const word = words[0]
-  return (
-    word[0] + (word.length > 1 ? word[word.length - 1] : "")
-  ).toUpperCase()
-}
+/** Read activity before filtering. The provider can start work before a
+ * placeholder has a saved message or a local stream, including on reconnect. */
+function useVisibleTasks(search: string) {
+  const query = search.trim().toLowerCase()
+  const { threads, messagesLoadedByThread } = useSidebarThreads(Boolean(query))
+  const archivedIds = new Set(useSettingsStore((s) => s.archivedThreadIds))
+  const deletedIds = usePendingDeletesStore((s) => s.hidden)
+  const draftIds = idSet(useChatStore(draftThreadIdsKey))
+  const runningIds = idSet(useChatStore(streamingThreadIdsKey))
+  const waitingIds = idSet(useAttentionStore(waitingThreadIdsKey))
+  const autonomy = useChatStore((s) => s.autonomyByThread)
+  const resumes = useChatResumeStore((s) => s.byThread)
+  const now = Date.now()
+  const shown = threads.filter((thread) => {
+    const { id, title } = thread
+    if (
+      title?.startsWith("__inline-edit-") ||
+      deletedIds[id] ||
+      archivedIds.has(id)
+    )
+      return false
+    if (!matchesChatSearch(thread, query)) return false
 
-function readSettledOpen(): boolean {
-  try {
-    return window.localStorage.getItem(SETTLED_OPEN_STORAGE_KEY) !== "false"
-  } catch {
-    return true
-  }
-}
-
-function writeSettledOpen(open: boolean): void {
-  try {
-    window.localStorage.setItem(SETTLED_OPEN_STORAGE_KEY, String(open))
-  } catch {
-    // Storage is optional; the section still folds for this session.
-  }
+    const run = autonomy[id]
+    if (
+      thread.session?.activeTurnId ||
+      thread.session?.status === "running" ||
+      run ||
+      thread.autonomy
+    ) {
+      // Match the row's status, including a newer completion after a stale session.
+      const status = compactStatus({
+        thread: run ? { ...thread, autonomy: run } : thread,
+      })
+      if (status === "working") runningIds.add(id)
+    }
+    // A provider hold keeps the run active but isn't a user request. A
+    // pending approval wakes a snoozed chat immediately, a usage limit doesn't.
+    if (isLimitedNow(resumes[id], now)) runningIds.add(id)
+    return (
+      runningIds.has(id) ||
+      waitingIds.has(id) ||
+      draftIds.has(id) ||
+      shouldShowThreadInSidebar(thread, messagesLoadedByThread[id] === true)
+    )
+  })
+  return { threads, shown, runningIds, waitingIds, now }
 }
 
 /** Provider logo + label for a thread's session provider kind (fallback when
@@ -273,110 +217,24 @@ export const SidebarTaskList = memo(function SidebarTaskList({
   search = "",
   variant = "cards",
   onConfirm,
-  onNewThread,
 }: {
   search?: string
-  /** Cards, or two-line rows for a denser list. */
+  /** Task cards or denser compact rows. */
   variant?: "cards" | "compact"
   onConfirm?: (opts: {
     title: string
     description: string
     action: () => void
   }) => void
-  onNewThread?: () => void
 }) {
-  const { threads, messagesLoadedByThread } = useSidebarThreads(false)
+  const { threads, shown, runningIds, waitingIds, now } =
+    useVisibleTasks(search)
   const settingsByThread = useChatStore((s) => s.settingsByThread)
-  const archivedThreadIds = useSettingsStore((s) => s.archivedThreadIds)
-  const chatFolders = useSettingsStore((s) => s.chatFolders)
   const pinnedThreadIds = useSettingsStore((s) => s.pinnedThreadIds)
   const snoozedThreads = useSettingsStore((s) => s.snoozedThreads)
-  const deletedIds = usePendingDeletesStore((s) => s.hidden)
-  const draftKey = useChatStore(draftThreadIdsKey)
-  const [projectFilter, setProjectFilter] = useState<{
-    key: string
-    label: string
-  } | null>(null)
-  const [settledOpen, setSettledOpen] = useState(readSettledOpen)
-  const [folderOrder, setFolderOrder] = useState<string[]>([])
   const prompt = usePrompt()
   const compact = variant === "compact"
   useSnoozeWakeTick(snoozedThreads)
-
-  // Folder edits read the store at call time, so quick successive edits
-  // build on each other instead of on the list this render saw.
-  const saveFolders = useCallback(
-    (edit: (folders: ChatFolder[]) => ChatFolder[]) => {
-      const settings = useSettingsStore.getState()
-      const next = edit(settings.chatFolders)
-      if (next !== settings.chatFolders) {
-        void settings.update({ chat_folders: next })
-      }
-    },
-    []
-  )
-
-  // Filing goes through the undoable actions; filing a pinned chat unpins it.
-  const placeThreads = useCallback(
-    (threadIds: string[], placement: ChatFolderPlacement) =>
-      moveChatsToFolder(threadIds, placement),
-    []
-  )
-
-  const moveToFolder = useCallback(
-    (threadId: string, folderId: string | null) =>
-      moveChatsToFolder([threadId], folderId ? { folderId } : null),
-    []
-  )
-
-  const newFolder = useCallback(
-    async (threadIds?: string[]) => {
-      if (!canAddChatFolder(useSettingsStore.getState().chatFolders)) return
-      const count = threadIds?.length ?? 0
-      const raw = await prompt({
-        title: "New folder",
-        description:
-          count === 0
-            ? "Drag chats onto it, or use a chat's Move to folder."
-            : count === 1
-              ? "The chat moves into it."
-              : `The ${count} chats move into it.`,
-        inputLabel: "Folder name",
-        icon: "folder-plus",
-        confirmLabel: "Create folder",
-      })
-      const name = raw ? chatFolderName(raw) : null
-      if (!name) return
-      const folderId = newChatFolderId()
-      if (threadIds && threadIds.length > 0) {
-        createChatFolderWithChats({ id: folderId, name }, threadIds)
-        useChatSelectionStore.getState().clear()
-      } else {
-        saveFolders((folders) => addChatFolder(folders, { id: folderId, name }))
-      }
-    },
-    [prompt, saveFolders]
-  )
-
-  const renameFolder = useCallback(
-    async (folderId: string) => {
-      const folder = useSettingsStore
-        .getState()
-        .chatFolders.find((entry) => entry.id === folderId)
-      if (!folder) return
-      const raw = await prompt({
-        title: "Rename folder",
-        inputLabel: "Folder name",
-        icon: "folder",
-        defaultValue: folder.name,
-        confirmLabel: "Rename",
-      })
-      const name = raw ? chatFolderName(raw) : null
-      if (!name) return
-      saveFolders((folders) => renameChatFolder(folders, folderId, name))
-    },
-    [prompt, saveFolders]
-  )
 
   const handleRename = useCallback(
     async (threadId: string, currentTitle: string) => {
@@ -434,75 +292,8 @@ export const SidebarTaskList = memo(function SidebarTaskList({
     deleteChats([threadId])
   }, [])
 
-  // A chat that only has a draft (a new chat never sent) shows too.
-  const draftIds = useMemo(() => idSet(draftKey), [draftKey])
-  const visibleThreads = useMemo(() => {
-    const q = search.trim().toLowerCase()
-    return threads
-      .filter((t) => {
-        if (t.title?.startsWith("__inline-edit-")) return false
-        if (deletedIds[t.id]) return false
-        const isHydrated = messagesLoadedByThread[t.id] === true
-        if (!shouldShowThreadInSidebar(t, isHydrated) && !draftIds.has(t.id)) {
-          return false
-        }
-        if (archivedThreadIds.includes(t.id)) return false
-        if (t.title?.startsWith("[Swarm:")) return false
-        if (q) {
-          const matchTitle = t.title?.toLowerCase().includes(q)
-          const matchProject = t.projectName?.toLowerCase().includes(q)
-          if (!matchTitle && !matchProject) return false
-        }
-        return true
-      })
-      .sort(
-        (a, b) =>
-          new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
-      )
-  }, [
-    threads,
-    messagesLoadedByThread,
-    archivedThreadIds,
-    search,
-    deletedIds,
-    draftIds,
-  ])
-
-  const projects = useMemo(
-    () =>
-      [...sidebarProjects(visibleThreads).values()].sort((a, b) =>
-        a.label.localeCompare(b.label)
-      ),
-    [visibleThreads]
-  )
-  const selectedProject = projects.find(
-    (project) => project.key === projectFilter?.key
-  )
-  const shown = projectFilter
-    ? (selectedProject?.threads ?? [])
-    : visibleThreads
-
-  // Working and waiting chats stay in the feed however old their last
-  // update is, and so do chats a usage limit holds: they resume by
-  // themselves, and only the feed's rows show "Limited". The rest settle
-  // after a day or once their pull request is merged or closed. Pinned,
-  // filed and snoozed chats have their own place.
-  const streamingKey = useChatStore(streamingThreadIdsKey)
-  const waitingKey = useAttentionStore(waitingThreadIdsKey)
-  const resumes = useChatResumeStore((s) => s.byThread)
-  const now = Date.now()
-  const runningIds = idSet(streamingKey)
-  for (const thread of shown) {
-    if (thread.session?.activeTurnId || isLimitedNow(resumes[thread.id], now)) {
-      runningIds.add(thread.id)
-    }
-  }
-  const waitingIds = idSet(waitingKey)
-  // Chats in a folder show there, not in the unfiled feed.
-  const filedIds = new Set(chatFolders.flatMap((folder) => folder.thread_ids))
-
   // Orchestration agent chats hang under their lead chat. User forks are
-  // standalone duplicates, and chats the user pinned, filed or snoozed stay
+  // standalone duplicates, and chats the user pinned or snoozed stay
   // where they put them.
   const branchExpansion = useChatTreeExpansion((s) => s.byId)
   const setBranchExpanded = useChatTreeExpansion((s) => s.set)
@@ -513,7 +304,6 @@ export const SidebarTaskList = memo(function SidebarTaskList({
     (thread) =>
       isUserFork(thread, settingsByThread[thread.id]) ||
       pinnedThreadIds.includes(thread.id) ||
-      Boolean(filedIds?.has(thread.id)) ||
       snoozedThreads.some((entry) => entry.thread_id === thread.id)
   )
   // A branch counts as busy while any chat in it works or waits, and as
@@ -529,34 +319,28 @@ export const SidebarTaskList = memo(function SidebarTaskList({
       return latest === root.updatedAt ? root : { ...root, updatedAt: latest }
     })
     .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
-  const sectionInput = {
+  const partition = partitionChatList({
     threads: branches,
     pinnedIds: pinnedThreadIds,
-    filedIds,
+    filedIds: null,
     snoozes: snoozedThreads,
     runningIds,
     waitingIds,
     now,
-  }
-  const firstPass = partitionChatList({
-    ...sectionInput,
     closedPullRequestIds: NO_IDS,
+    settleAfterMs: Infinity,
   })
-  // Only chats a pull request could still settle are watched.
-  const closedPullRequestIds = useClosedPullRequestThreadIds(
-    pullRequestSettleCandidates(firstPass, sectionInput)
-  )
-  const partition =
-    closedPullRequestIds.size > 0
-      ? partitionChatList({ ...sectionInput, closedPullRequestIds })
-      : firstPass
+  // Both active agents and chats waiting for a reply stay in sight even
+  // when their last saved message is older than a completed task.
+  const priority = ({ id }: ChatThread) =>
+    runningIds.has(id) ? 2 : waitingIds.has(id) ? 1 : 0
+  const feed = partition.recent.sort((a, b) => priority(b) - priority(a))
   // Rows show each chat's own time, not its branch's.
   const original = (thread: ChatThread) => shownById.get(thread.id) ?? thread
   const sections = {
     ...partition,
     pinned: partition.pinned.map(original),
-    recent: partition.recent.map(original),
-    settled: partition.settled.map(original),
+    recent: feed.map(original),
     snoozed: partition.snoozed.map((entry) => ({
       ...entry,
       thread: original(entry.thread),
@@ -573,9 +357,7 @@ export const SidebarTaskList = memo(function SidebarTaskList({
   ]
   const orderKey = [
     ...sections.pinned.flatMap(withBranch),
-    ...folderOrder,
     ...sections.recent.flatMap(withBranch),
-    ...(settledOpen ? sections.settled.flatMap(withBranch) : []),
   ].join("\n")
   useEffect(() => {
     publishChatListOrder(variant, orderKey ? orderKey.split("\n") : [])
@@ -615,14 +397,10 @@ export const SidebarTaskList = memo(function SidebarTaskList({
     handleArchive,
     deleteThread: handleDelete,
     onConfirm,
-    folders: chatFolders,
-    onMoveToFolder: moveToFolder,
-    onNewFolder: newFolder,
   })
 
-  // A row with the chats nested under it. Nested chats are always compact
-  // rows (dimmed ones under an inactive chat); `indent` is the centre of
-  // the parent's status column, where their line starts.
+  // Nested chats use compact rows. Their guide starts under the parent’s
+  // status indicator or provider mark, at the supplied indent.
   const renderBranch = (
     thread: ChatThread,
     row: (props: TaskCardProps) => ReactNode,
@@ -665,21 +443,15 @@ export const SidebarTaskList = memo(function SidebarTaskList({
     )
   }
 
-  const taskRow = (guided: boolean) => (props: TaskCardProps) =>
+  const taskRow = (props: TaskCardProps) =>
     affectUI ? (
-      <LiveTaskRow {...props} variant="compact" guided={guided} />
+      <LiveTaskRow {...props} variant="compact" />
     ) : (
-      <TaskRow {...props} guided={guided} />
+      <TaskRow {...props} />
     )
-  const renderItem = (thread: ChatThread, guided = false) =>
+  const renderItem = (thread: ChatThread) =>
     compact
-      ? renderBranch(
-          thread,
-          taskRow(guided),
-          taskRow(false),
-          TASK_ROW_INDENT,
-          TASK_ROW_INDENT
-        )
+      ? renderBranch(thread, taskRow, taskRow, TASK_ROW_INDENT, TASK_ROW_INDENT)
       : renderBranch(
           thread,
           (props) =>
@@ -688,150 +460,15 @@ export const SidebarTaskList = memo(function SidebarTaskList({
             ) : (
               <TaskCard {...props} />
             ),
-          taskRow(false),
+          taskRow,
           TASK_CARD_INDENT,
           TASK_ROW_INDENT
         )
-  const settledRow = (props: TaskCardProps) =>
-    affectUI ? (
-      <LiveTaskRow {...props} variant={variant} settled />
-    ) : (
-      <SettledRow {...props} variant={variant} />
-    )
-  const settledIndent = affectUI
-    ? TASK_ROW_INDENT
-    : compact
-      ? SETTLED_ROW_INDENT
-      : TASK_CARD_INDENT
-
-  const searching = Boolean(search.trim())
-  // Folders show even before the first chat, unless a text search hides them.
-  const empty = shown.length === 0 && !(chatFolders.length > 0 && !searching)
-
-  const pinnedGroup = (
-    <PinnedChats
-      threads={sections.pinned}
-      cards={!compact}
-      renderRow={(thread) => renderItem(thread)}
-    />
-  )
-
-  const feed = (
-    <>
-      <div
-        role="listbox"
-        aria-label="Chats"
-        aria-multiselectable="true"
-        className={cn("flex flex-col", compact ? "gap-px" : "gap-1")}
-      >
-        {sections.recent.map((thread) => renderItem(thread))}
-      </div>
-      {sections.settled.length > 0 || sections.snoozed.length > 0 ? (
-        // Sits at the bottom of the column while the feed above is short.
-        <div className={sections.recent.length > 0 ? "mt-auto pt-4" : "pt-1"}>
-          {sections.settled.length > 0 ? (
-            <SettledSection
-              count={sections.settled.length}
-              open={settledOpen}
-              onToggle={() =>
-                setSettledOpen((current) => {
-                  writeSettledOpen(!current)
-                  return !current
-                })
-              }
-            >
-              {sections.settled.map((thread) =>
-                renderBranch(
-                  thread,
-                  settledRow,
-                  settledRow,
-                  settledIndent,
-                  settledIndent
-                )
-              )}
-            </SettledSection>
-          ) : null}
-          <SnoozedSection
-            items={sections.snoozed}
-            openThread={openChatFromList}
-          />
-        </div>
-      ) : null}
-    </>
-  )
+  const empty = shown.length === 0
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      {/* Header: project filter + new-thread action. */}
-      <div className="flex items-center gap-1 px-3 pt-1 pb-2">
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 min-w-0 flex-1 justify-start gap-1.5 px-1.5 text-[12px] font-medium text-sidebar-foreground hover:bg-foreground/[0.06]"
-            >
-              <span className="truncate">
-                {selectedProject?.label ??
-                  projectFilter?.label ??
-                  "All projects"}
-              </span>
-              <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="min-w-[190px]">
-            <DropdownMenuCheckboxItem
-              checked={projectFilter === null}
-              onCheckedChange={() => setProjectFilter(null)}
-            >
-              All projects
-            </DropdownMenuCheckboxItem>
-            {projects.length > 0 && <DropdownMenuSeparator />}
-            {projects.map(({ key, label, path }) => (
-              <DropdownMenuCheckboxItem
-                key={key}
-                checked={projectFilter?.key === key}
-                onCheckedChange={() => setProjectFilter({ key, label })}
-                title={path}
-              >
-                {affectUI && (
-                  <FileGlyph name={path || label} folder size={14} />
-                )}
-                <span className="truncate">{label}</span>
-              </DropdownMenuCheckboxItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="New folder"
-          title="New folder"
-          disabled={!canAddChatFolder(chatFolders)}
-          className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
-          onClick={() => void newFolder()}
-        >
-          <FolderPlusIcon className="size-4" />
-        </Button>
-        {onNewThread && (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="New chat"
-            className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
-            onClick={onNewThread}
-          >
-            <PlusIcon className="size-4" />
-          </Button>
-        )}
-      </div>
-
-      <ChatBulkBar
-        folders={chatFolders}
-        backIds={sections.back}
-        onNewFolder={(ids) => void newFolder(ids)}
-        onConfirm={onConfirm}
-      />
+    <div data-task-feed={variant} className="flex min-h-0 flex-1 flex-col">
+      <ChatBulkBar backIds={sections.back} onConfirm={onConfirm} />
 
       <div
         data-chat-list=""
@@ -848,42 +485,23 @@ export const SidebarTaskList = memo(function SidebarTaskList({
           </div>
         ) : (
           <SidebarCheckouts threads={threads} orderKey={orderKey}>
-            <TaskFolders
-              folders={chatFolders}
-              threadsById={
-                new Map(
-                  shown
-                    .filter((thread) => !sections.hidden.has(thread.id))
-                    .map((thread) => [thread.id, thread])
-                )
-              }
-              filtering={searching}
-              header={pinnedGroup}
-              labelFeed={sections.pinned.length > 0}
-              renderRow={(thread) => renderItem(thread, compact)}
-              onPlaceThreads={placeThreads}
-              onMoveFolder={(folderId, beforeId) =>
-                saveFolders((folders) =>
-                  moveChatFolder(folders, folderId, beforeId)
-                )
-              }
-              onShiftFolder={(folderId, step) =>
-                saveFolders((folders) =>
-                  shiftChatFolder(folders, folderId, step)
-                )
-              }
-              onRenameFolder={(folderId) => void renameFolder(folderId)}
-              onRemoveFolder={removeChatFolderWithUndo}
-              onDeleteFolder={
-                onConfirm
-                  ? (folder, count) =>
-                      onConfirm(deleteChatFolderDialog(folder, count))
-                  : undefined
-              }
-              onVisibleOrderChange={setFolderOrder}
+            <PinnedChats
+              threads={sections.pinned}
+              cards={!compact}
+              renderRow={renderItem}
+            />
+            <div
+              role="listbox"
+              aria-label="Chats"
+              aria-multiselectable="true"
+              className={cn("flex flex-col", compact ? "gap-1" : "gap-2")}
             >
-              {feed}
-            </TaskFolders>
+              {sections.recent.map((thread) => renderItem(thread))}
+            </div>
+            <SnoozedSection
+              items={sections.snoozed}
+              openThread={openChatFromList}
+            />
           </SidebarCheckouts>
         )}
       </div>
@@ -914,27 +532,14 @@ interface TaskCardProps {
     description: string
     action: () => void
   }) => void
-  /** Compact list: the folders, for the menu's Move to folder. */
-  folders?: ChatFolder[]
-  onMoveToFolder?: (threadId: string, folderId: string | null) => void
-  onNewFolder?: (threadIds?: string[]) => void
-  /** Inside a folder: the status glyph masks the folder's guide line. */
-  guided?: boolean
   /** Chats nested under this one (its forks and agent chats). */
   childCount?: number
   expanded?: boolean
   onToggle?: () => void
 }
 
-/*
- * Centre of each row kind's status column, in px from its left edge, where
- * the line to its nested chats starts: a compact row's glyph (8px padding +
- * half of 14px), a card's logo (12px + half of 16px) and an inactive row's
- * project tile (6px + half of 16px).
- */
 const TASK_ROW_INDENT = 15
 const TASK_CARD_INDENT = 20
-const SETTLED_ROW_INDENT = 14
 
 /** Folds or opens the chats under a row; the count says how many. */
 function ChildChatsToggle({
@@ -987,8 +592,8 @@ function ChildChats({
       style={{ marginLeft: indent }}
     >
       {items.map(({ id, node }, index) => {
-        // The first segment reaches up into the parent row's bottom padding;
-        // the last one ends at its elbow, 12px down (a row's title centre).
+        // Stop the last rail at the centre of the child row's first line.
+        const elbow = affectUI ? "1rem" : "0.75rem"
         const top = index === 0 ? -5 : 0
         const last = index === items.length - 1
         return (
@@ -996,11 +601,16 @@ function ChildChats({
             <span
               aria-hidden="true"
               className="pointer-events-none absolute left-0 w-px bg-sidebar-border"
-              style={last ? { top, height: 13 - top } : { top, bottom: -1 }}
+              style={
+                last
+                  ? { top, height: `calc(${elbow} + ${1 - top}px)` }
+                  : { top, bottom: -1 }
+              }
             />
             <span
               aria-hidden="true"
-              className="pointer-events-none absolute top-3 left-0 h-px w-3 bg-sidebar-border"
+              className="pointer-events-none absolute left-0 h-px w-3 bg-sidebar-border"
+              style={{ top: elbow }}
             />
             {node}
           </div>
@@ -1010,8 +620,10 @@ function ChildChats({
   )
 }
 
-function LiveTaskRow(
-  props: TaskCardProps & { variant: "compact" | "cards"; settled?: boolean }
+// A status change can reorder the whole feed. Skip rebuilding menus and
+// tooltips for unchanged rows when only their position changes.
+const LiveTaskRow = memo(function LiveTaskRow(
+  props: TaskCardProps & { variant: "compact" | "cards" }
 ) {
   const { childCount, expanded = true, onToggle } = props
   return (
@@ -1029,7 +641,7 @@ function LiveTaskRow(
       }
     />
   )
-}
+})
 
 // Development-only classic layout.
 const TaskCard = memo(function TaskCard({
@@ -1210,11 +822,6 @@ const TaskCard = memo(function TaskCard({
               className="mt-1 flex items-center gap-1 pr-6 text-[10px] text-muted-foreground/45"
               title={projectPath ?? undefined}
             >
-              {affectUI ? (
-                <FileGlyph name={projectPath || pathLabel} root size={14} />
-              ) : (
-                <FolderIcon className="size-3 shrink-0" strokeWidth={1.75} />
-              )}
               <span className="truncate font-mono">{pathLabel}</span>
               {isWorktree && (
                 <span className="shrink-0 rounded bg-foreground/[0.06] px-1 py-px text-[8.5px] font-medium text-muted-foreground/60">
@@ -1279,11 +886,11 @@ const TaskCard = memo(function TaskCard({
  * action menu on hover; the hover card has everything else.
  */
 /**
- * The second line of a compact or settled row: repo · branch, the pull
+ * The second line of a compact row: repo · branch, the pull
  * request number, and the model's logo and name at the end. Repo and model
  * keep their width while branch and pull request take what is left, so a
  * long branch truncates first; they keep a few characters when the sidebar
- * is narrow. `dim` is the settled tone, which brightens with its row.
+ * is narrow.
  */
 function TaskMetaLine({
   projectName,
@@ -1291,23 +898,19 @@ function TaskMetaLine({
   pullRequest,
   modelId,
   providerKind,
-  dim = false,
 }: {
   projectName: string
   branch: string | null
   pullRequest: GitPullRequest | null
   modelId?: string
   providerKind?: string | null
-  dim?: boolean
 }) {
   const model = modelPresentation(modelId, providerKind)
   return (
     <div
       className={cn(
         "col-start-2 flex min-w-0 items-center gap-1 text-[10.5px] leading-[14px] transition-colors duration-75",
-        dim
-          ? "text-sidebar-foreground/35 group-hover:text-sidebar-foreground/50"
-          : "text-sidebar-foreground/45"
+        "text-sidebar-foreground/45"
       )}
     >
       <span className="max-w-[40%] min-w-0 truncate">{projectName}</span>
@@ -1334,7 +937,7 @@ function TaskMetaLine({
               alt=""
               className={cn(
                 "size-3 shrink-0 object-contain transition-opacity duration-75",
-                dim ? "opacity-50 group-hover:opacity-80" : "opacity-80",
+                "opacity-80",
                 logoNeedsDarkInvert(model.logo) && "dark:invert"
               )}
               onError={(e) => {
@@ -1365,10 +968,6 @@ const TaskRow = memo(function TaskRow({
   handleArchive,
   deleteThread,
   onConfirm,
-  folders,
-  onMoveToFolder,
-  onNewFolder,
-  guided = false,
   childCount = 0,
   expanded = true,
   onToggle,
@@ -1415,7 +1014,7 @@ const TaskRow = memo(function TaskRow({
               pullRequest={pullRequest}
               active={active}
               threadId={threadId}
-              className={guided ? undefined : "bg-transparent"}
+              className="bg-transparent"
             />
           </span>
           <div className="flex min-w-0 items-center gap-2">
@@ -1487,9 +1086,6 @@ const TaskRow = memo(function TaskRow({
                 handleArchive={handleArchive}
                 deleteThread={deleteThread}
                 onConfirm={onConfirm}
-                folders={folders}
-                onMoveToFolder={onMoveToFolder}
-                onNewFolder={onNewFolder}
               />
             </DropdownMenuContent>
           </DropdownMenu>
@@ -1507,221 +1103,6 @@ const TaskRow = memo(function TaskRow({
           thread={thread}
           pullRequest={pullRequest}
           running={isRunning}
-        />
-      </HoverCardContent>
-    </HoverCard>
-  )
-})
-
-/**
- * Chats untouched for a day or with a merged or closed pull request, under
- * an "Inactive" rule at the bottom of the feed. The header folds the
- * section; the choice is remembered (held by the list, which needs it for
- * the Ctrl/Cmd+number order).
- */
-function SettledSection({
-  count,
-  open,
-  onToggle,
-  children,
-}: {
-  count: number
-  open: boolean
-  onToggle: () => void
-  /** The rows, each with the chats nested under it. */
-  children: ReactNode
-}) {
-  return (
-    <section aria-label="Inactive chats">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={onToggle}
-        className="group/settled flex h-6 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left focus-visible:outline-2 focus-visible:outline-ring"
-      >
-        <span className="text-[11px] font-medium text-sidebar-foreground/45 transition-colors duration-75 group-hover/settled:text-sidebar-foreground/75">
-          Inactive
-        </span>
-        <span className="text-[10px] text-sidebar-foreground/30 tabular-nums">
-          {count}
-        </span>
-        <span aria-hidden="true" className="h-px flex-1 bg-sidebar-border" />
-        <ChevronDownIcon
-          aria-hidden="true"
-          className={cn(
-            "size-3.5 text-sidebar-foreground/40 transition-transform duration-150 group-hover/settled:text-sidebar-foreground/75 motion-reduce:transition-none",
-            open && "rotate-180"
-          )}
-        />
-      </button>
-      {open ? (
-        // Scrolls on its own past 300px. The scrollbar sits in the list's
-        // 8px side padding (a stable gutter pulled out with -mr-2), so the
-        // rows keep the feed's width whether they scroll or not.
-        <div
-          role="listbox"
-          aria-label="Inactive chats"
-          aria-multiselectable="true"
-          className="betterc0de-settled-scroll mt-1 -mr-2 flex max-h-[300px] flex-col gap-px overflow-y-auto [scrollbar-gutter:stable]"
-        >
-          {children}
-        </div>
-      ) : null}
-    </section>
-  )
-}
-
-/**
- * A settled chat, dimmed until hovered: the project's initials in a grey
- * tile beside the title and its age, and the compact row's meta line
- * beneath (repo · branch, pull request, model). The action menu takes the
- * age's place on hover.
- */
-const SettledRow = memo(function SettledRow({
-  thread,
-  threadId,
-  title,
-  projectName,
-  branch,
-  providerKind,
-  modelId,
-  updatedAt,
-  variant,
-  openThread,
-  handleRename,
-  handleShare,
-  handleArchive,
-  deleteThread,
-  onConfirm,
-  folders,
-  onMoveToFolder,
-  onNewFolder,
-  childCount = 0,
-  expanded = true,
-  onToggle,
-}: TaskCardProps & { variant: "cards" | "compact" }) {
-  const active = useChatStore((s) => s.activeThreadId === threadId)
-  const { selected, menuOpen, setMenuOpen, menuPosition, hoverCard, rowProps } =
-    useChatRowBehavior({
-      threadId,
-      title,
-      openThread,
-    })
-  const draft = useChatHasDraft(threadId)
-  const slot = useChatJumpSlot(threadId)
-  const pullRequest = useThreadPullRequest(
-    thread.projectPath || thread.worktreePath,
-    thread.branch
-  )
-  const displayTitle = title || "New Task"
-
-  return (
-    <HoverCard openDelay={450} closeDelay={80} {...hoverCard}>
-      <HoverCardTrigger asChild>
-        <div
-          className={cn(
-            // Compact: the title lines up with the feed's titles; cards: the
-            // tile and title line up with a card's logo and repo name.
-            "group relative grid shrink-0 cursor-pointer grid-cols-[16px_minmax(0,1fr)] gap-x-2 gap-y-0.5 rounded-md py-1 pr-1.5 transition-colors duration-75",
-            variant === "compact" ? "pl-1.5" : "pl-3",
-            ROW_FOCUS_CLASS,
-            selected
-              ? SELECTED_ROW_CLASS
-              : active
-                ? "bg-foreground/[0.06]"
-                : "hover:bg-foreground/[0.04]"
-          )}
-          {...rowProps}
-        >
-          <span className="flex h-4 items-center">
-            <span
-              aria-hidden="true"
-              title={projectName}
-              className="grid size-4 shrink-0 place-items-center rounded-[4px] bg-foreground/[0.06] text-[7px] leading-none font-semibold text-sidebar-foreground/45"
-            >
-              {projectInitials(projectName)}
-            </span>
-          </span>
-          <div className="flex min-w-0 items-center gap-2">
-            <span
-              className={cn(
-                "min-w-0 flex-1 truncate text-[12px] leading-4 transition-colors duration-75",
-                active
-                  ? "font-medium text-sidebar-foreground"
-                  : "text-sidebar-foreground/55 group-hover:text-sidebar-foreground/90"
-              )}
-            >
-              {displayTitle}
-            </span>
-            {onToggle && childCount > 0 ? (
-              <ChildChatsToggle
-                count={childCount}
-                expanded={expanded}
-                onToggle={onToggle}
-              />
-            ) : null}
-            {draft ? <ChatDraftMark /> : null}
-            {slot !== null ? (
-              <ChatJumpHint slot={slot} />
-            ) : (
-              <span className="min-w-5 shrink-0 text-right text-[10.5px] leading-4 whitespace-nowrap text-sidebar-foreground/35 tabular-nums transition-opacity duration-75 group-hover:opacity-0 group-focus-visible:opacity-0 group-has-[:focus-visible]:opacity-0 group-has-[[data-state=open]]:opacity-0">
-                {shortAgo(updatedAt)}
-              </span>
-            )}
-          </div>
-          <TaskMetaLine
-            projectName={projectName}
-            branch={branch}
-            pullRequest={pullRequest}
-            modelId={modelId}
-            providerKind={providerKind}
-            dim
-          />
-
-          <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label={`${displayTitle} actions`}
-                className={cn(
-                  "absolute top-0.5 size-5 text-muted-foreground/60 opacity-0 transition-[color,opacity] group-hover:opacity-100 group-focus-visible:opacity-100 hover:text-foreground focus-visible:opacity-100 data-[state=open]:opacity-100",
-                  "right-1"
-                )}
-                onClick={(e) => e.stopPropagation()}
-              >
-                <EllipsisIcon className="size-3" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" side="right" {...menuPosition}>
-              <ChatRowActions
-                threadId={threadId}
-                title={title}
-                handleRename={handleRename}
-                handleShare={handleShare}
-                handleArchive={handleArchive}
-                deleteThread={deleteThread}
-                onConfirm={onConfirm}
-                folders={folders}
-                onMoveToFolder={onMoveToFolder}
-                onNewFolder={onNewFolder}
-              />
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      </HoverCardTrigger>
-      <HoverCardContent
-        side="right"
-        align="start"
-        sideOffset={10}
-        collisionPadding={12}
-        className={cn(MENU_PANEL, MENU_WIDTH_MD)}
-        onClick={(event) => event.stopPropagation()}
-      >
-        <ThreadDetailsCard
-          thread={thread}
-          pullRequest={pullRequest}
-          running={false}
         />
       </HoverCardContent>
     </HoverCard>

@@ -16,6 +16,7 @@ import {
   EllipsisIcon,
   FolderIcon,
   FolderOpenIcon,
+  FolderPlusIcon,
   Trash2Icon,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -43,7 +44,10 @@ import {
   runThreadAction,
 } from "@/lib/thread-confirm"
 import { timeAgo } from "@/lib/format"
-import { shouldShowThreadInSidebar } from "@/lib/sidebar-thread-visibility"
+import {
+  matchesChatSearch,
+  shouldShowThreadInSidebar,
+} from "@/lib/sidebar-thread-visibility"
 import { THREAD_DRAG_TYPE } from "@/components/layout/panes/pane-drop-zone"
 import { buildSessionTree, type SessionTreeNode } from "@/lib/session-tree"
 import { isUserFork } from "@/lib/thread-branching"
@@ -84,6 +88,9 @@ import {
   useSnoozeWakeTick,
 } from "@/components/sidebar/chat-row-behavior"
 import { sidebarProjects } from "./sidebar-projects"
+import { canAddChatFolder } from "@/lib/chat-folders"
+import { TaskFolders } from "./task-folders"
+import { ChatFolderMenuContext, useChatFolders } from "./use-chat-folders"
 import { ChatRowActions } from "./chat-row-actions"
 import { SidebarChatRow, SidebarCheckouts } from "./sidebar-chat-row"
 import { ChatBulkBar } from "@/components/sidebar/chat-bulk-bar"
@@ -204,6 +211,9 @@ export const SidebarThreadList = memo(function SidebarThreadList({
     search.trim().length > 0
   )
   const prompt = usePrompt()
+  const { newFolder, ...folderActions } = useChatFolders(onConfirm)
+  const { folders } = folderActions
+  const [folderOrder, setFolderOrder] = useState<string[]>([])
   const archivedThreadIds = useSettingsStore((s) => s.archivedThreadIds)
   const pinnedThreadIds = useSettingsStore((s) => s.pinnedThreadIds)
   const snoozedThreads = useSettingsStore((s) => s.snoozedThreads)
@@ -324,6 +334,7 @@ export const SidebarThreadList = memo(function SidebarThreadList({
   // are gone" bug). Workspace-scoped filtering remains where it belongs:
   // Alt+Arrow thread cycling (use-global-shortcuts) and the thread pickers
   // in use-chat-submit.
+  const query = search.trim().toLowerCase()
   const filtered = threads.filter((t) => {
     // Hide silent inline-edit threads (handleInlineEdit creates these
     // with a `__inline-edit-<timestamp>__` title prefix and deletes
@@ -351,17 +362,7 @@ export const SidebarThreadList = memo(function SidebarThreadList({
     }
     // Hide archived threads
     if (archivedThreadIds.includes(t.id)) return false
-    // Search filter — trim so the " " sentinel that opens the search
-    // dialog doesn't accidentally narrow results in the sidebar list.
-    const q = search.trim().toLowerCase()
-    if (q) {
-      const matchTitle = t.title?.toLowerCase().includes(q)
-      const matchProject = t.projectName?.toLowerCase().includes(q)
-      const matchContent = t.messages?.some((m) =>
-        m.content?.toLowerCase().includes(q)
-      )
-      if (!matchTitle && !matchProject && !matchContent) return false
-    }
+    if (!matchesChatSearch(t, query)) return false
     // Date filter
     if (dateFilter !== "all") {
       const updated = new Date(t.updatedAt).getTime()
@@ -372,11 +373,11 @@ export const SidebarThreadList = memo(function SidebarThreadList({
     return true
   })
 
-  // Separate swarm threads from regular threads
-  const swarmThreads = filtered.filter((t) => t.title?.startsWith("[Swarm:"))
-  const regularCandidates = filtered.filter(
-    (t) => !t.title?.startsWith("[Swarm:")
-  )
+  const filed = new Set(folders.flatMap((folder) => folder.thread_ids))
+  const isSwarm = (thread: ChatThread) =>
+    thread.title?.startsWith("[Swarm:") && !filed.has(thread.id)
+  const swarmThreads = filtered.filter(isSwarm)
+  const regularCandidates = filtered.filter((thread) => !isSwarm(thread))
 
   // Pinned chats lead the list and snoozed ones wait at the bottom; neither
   // shows in its project. The folder list has no Inactive section.
@@ -399,12 +400,19 @@ export const SidebarThreadList = memo(function SidebarThreadList({
     (thread) => !sections.hidden.has(thread.id)
   )
 
-  const projectGroups = sidebarProjects(regularThreads)
+  const projectGroups = sidebarProjects(
+    regularThreads.filter((thread) => !filed.has(thread.id))
+  )
+  const filtering = Boolean(query) || dateFilter !== "all"
+  const hasFolders = filtering
+    ? regularThreads.some((thread) => filed.has(thread.id))
+    : folders.length > 0
 
   // The visible order, for Ctrl/Cmd+1…9 and Shift+click ranges: pinned
-  // chats, then the rows of open projects (with their open forks).
+  // chats, filed chats, then the rows of open projects with their open forks.
   const orderKey = [
     ...sections.pinned.map((thread) => thread.id),
+    ...folderOrder,
     ...(affectUI && swarmOpen ? swarmThreads.map((thread) => thread.id) : []),
     ...Array.from(projectGroups.entries()).flatMap(
       ([key, { threads: projectThreads }]) => {
@@ -456,65 +464,98 @@ export const SidebarThreadList = memo(function SidebarThreadList({
     ]
   )
 
-  if (filtered.length === 0) {
-    return (
-      <div
-        data-empty-threads=""
-        className="px-2 py-6 text-center text-[11px] text-muted-foreground/40"
-      >
-        {search.trim()
-          ? `No chats matching "${search.trim()}"`
-          : "No conversations yet"}
-      </div>
+  const renderSingle = (thread: ChatThread) => {
+    const props = {
+      thread,
+      threadId: thread.id,
+      title: thread.title,
+      back: sections.back.has(thread.id),
+      ...rowCallbacks,
+    }
+    if (affectUI)
+      return <FolderChatRow {...props} guided={filed.has(thread.id)} />
+    return minimal ? (
+      <ThreadListRow {...props} />
+    ) : (
+      <ExtendedProjectRow {...props} updatedAt={thread.updatedAt} />
     )
   }
 
-  // Stays in view while the list scrolls under it.
-  const bulkBar = selecting ? (
-    <div className="sticky top-0 z-10 bg-sidebar pt-0.5">
-      <ChatBulkBar backIds={sections.back} onConfirm={onConfirm} />
-    </div>
-  ) : null
-
-  const snoozedSection = (
-    <SnoozedSection
-      items={sections.snoozed}
-      openThread={openThread}
-      className={minimal ? "px-2 pt-2" : "pt-2"}
-    />
+  const renderList = (projects: ReactNode) => (
+    <SidebarCheckouts threads={threads} orderKey={orderKey}>
+      <ChatFolderMenuContext.Provider value={{ folders, newFolder }}>
+        {selecting && (
+          <div className="sticky top-0 z-10 bg-sidebar pt-0.5">
+            <ChatBulkBar
+              folders={folders}
+              onNewFolder={newFolder}
+              backIds={sections.back}
+              onConfirm={onConfirm}
+            />
+          </div>
+        )}
+        <TaskFolders
+          {...folderActions}
+          inset={minimal}
+          filtering={filtering}
+          threadsById={
+            new Map(regularThreads.map((thread) => [thread.id, thread]))
+          }
+          header={
+            <>
+              <PinnedChats
+                threads={sections.pinned}
+                className={minimal ? "px-2" : undefined}
+                renderRow={renderSingle}
+              />
+              <div
+                className={cn(
+                  "flex h-8 items-center justify-between pr-1 pl-2 text-[11px] font-medium text-sidebar-foreground/65",
+                  minimal && "mx-2"
+                )}
+              >
+                {hasFolders ? "Folders" : "Projects"}
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label="New folder"
+                  title="New folder"
+                  disabled={!canAddChatFolder(folders)}
+                  onClick={() => void newFolder()}
+                >
+                  <FolderPlusIcon className="size-3.5" />
+                </Button>
+              </div>
+            </>
+          }
+          onVisibleOrderChange={setFolderOrder}
+          renderRow={renderSingle}
+        >
+          {!filtered.length && !hasFolders ? (
+            <div
+              data-empty-threads=""
+              className="px-2 py-6 text-center text-[11px] text-muted-foreground"
+            >
+              {search.trim()
+                ? `No chats matching "${search.trim()}"`
+                : "No conversations yet"}
+            </div>
+          ) : (
+            projects
+          )}
+          <SnoozedSection
+            items={sections.snoozed}
+            openThread={openThread}
+            className={minimal ? "px-2 pt-2" : "pt-2"}
+          />
+        </TaskFolders>
+      </ChatFolderMenuContext.Provider>
+    </SidebarCheckouts>
   )
 
   if (minimal) {
-    // Simple UI mode — threads grouped under their project folder as
-    // collapsible folders, but with the minimal styling from the rest
-    // of the sidebar (no dividers, clean foreground colors, compact
-    // row heights, left-aligned at 12 px to match quick actions).
-    return (
-      <SidebarCheckouts threads={threads} orderKey={orderKey}>
-        {bulkBar}
-        <PinnedChats
-          threads={sections.pinned}
-          className="px-2"
-          renderRow={(thread) =>
-            affectUI ? (
-              <FolderChatRow
-                thread={thread}
-                threadId={thread.id}
-                title={thread.title}
-                back={sections.back.has(thread.id)}
-                {...rowCallbacks}
-              />
-            ) : (
-              <ThreadListRow
-                thread={thread}
-                threadId={thread.id}
-                title={thread.title}
-                back={sections.back.has(thread.id)}
-                {...rowCallbacks}
-              />
-            )
-          }
-        />
+    return renderList(
+      <>
         {/* Swarm threads — px-2 wrapper keeps the icon column at 16px now
             that the outer list wrapper carries no horizontal padding. */}
         {swarmThreads.length > 0 && (
@@ -566,12 +607,6 @@ export const SidebarThreadList = memo(function SidebarThreadList({
             </Collapsible>
           </div>
         )}
-        {/* ── Codex-style "Projects" sections: always-visible thread
-            titles under each project, active project highlighted, long
-            lists clamped behind "Show more". ── */}
-        <div className="px-4 pt-2 pb-1 text-[10px] font-medium text-sidebar-foreground/40">
-          Projects
-        </div>
         {Array.from(projectGroups.entries()).map(
           ([key, { label: projectName, path, threads: projectThreads }]) => (
             <ProjectSection
@@ -594,36 +629,11 @@ export const SidebarThreadList = memo(function SidebarThreadList({
             />
           )
         )}
-        {snoozedSection}
-      </SidebarCheckouts>
+      </>
     )
   }
-
-  return (
-    <SidebarCheckouts threads={threads} orderKey={orderKey}>
-      {bulkBar}
-      <PinnedChats
-        threads={sections.pinned}
-        renderRow={(thread) =>
-          affectUI ? (
-            <FolderChatRow
-              thread={thread}
-              threadId={thread.id}
-              title={thread.title}
-              back={sections.back.has(thread.id)}
-              {...rowCallbacks}
-            />
-          ) : (
-            <ExtendedProjectRow
-              threadId={thread.id}
-              title={thread.title}
-              updatedAt={thread.updatedAt}
-              back={sections.back.has(thread.id)}
-              {...rowCallbacks}
-            />
-          )
-        }
-      />
+  return renderList(
+    <>
       {/* Swarm threads (extended view) */}
       {swarmThreads.length > 0 && (
         <Collapsible open={swarmOpen} onOpenChange={setSwarmOpen}>
@@ -742,8 +752,7 @@ export const SidebarThreadList = memo(function SidebarThreadList({
           </Collapsible>
         )
       )}
-      {snoozedSection}
-    </SidebarCheckouts>
+    </>
   )
 })
 

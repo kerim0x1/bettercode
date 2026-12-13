@@ -1,3 +1,4 @@
+import { useContext } from "react"
 import {
   ArchiveIcon,
   CopyIcon,
@@ -21,11 +22,9 @@ import {
   runThreadAction,
   type ThreadConfirmDialog,
 } from "@/lib/thread-confirm"
-import {
-  canAddChatFolder,
-  folderOfThread,
-  type ChatFolder,
-} from "@/lib/chat-folders"
+import { canAddChatFolder, folderOfThread } from "@/lib/chat-folders"
+import { ChatFolderMenuContext } from "./use-chat-folders"
+import { moveChatsToFolder } from "@/lib/chat-list-actions"
 import { forkChatAndOpen } from "@/lib/fork-chat"
 import { affectUI } from "@/lib/ui-preview"
 import { FileGlyph } from "@/preview/patch-ui"
@@ -39,12 +38,9 @@ interface Props {
   handleArchive: (id: string) => void
   deleteThread: (id: string) => void
   onConfirm?: (dialog: ThreadConfirmDialog) => void
-  folders?: ChatFolder[]
-  onMoveToFolder?: (threadId: string, folderId: string | null) => void
-  onNewFolder?: (threadIds?: string[]) => void
 }
 
-/** Pin and Snooze, in the compact list Move to folder, then rename, copy,
+/** Pin and Snooze, in Folder list Move to folder, then rename, copy,
  *  archive and delete; shared by the card and the rows. */
 export function ChatRowActions({
   threadId,
@@ -54,15 +50,14 @@ export function ChatRowActions({
   handleArchive,
   deleteThread,
   onConfirm,
-  folders,
-  onMoveToFolder,
-  onNewFolder,
 }: Props) {
+  const menu = useContext(ChatFolderMenuContext)
+  const folders = menu?.folders
   const current = folders ? folderOfThread(folders, threadId) : undefined
   return (
     <>
       <ChatOrganizeMenuItems threadId={threadId} />
-      {onMoveToFolder && folders ? (
+      {menu && folders ? (
         <>
           <DropdownMenuSub>
             <DropdownMenuSubTrigger onClick={(e) => e.stopPropagation()}>
@@ -76,7 +71,7 @@ export function ChatRowActions({
                   disabled={folder.id === current?.id}
                   onClick={(e) => {
                     e.stopPropagation()
-                    onMoveToFolder(threadId, folder.id)
+                    moveChatsToFolder([threadId], { folderId: folder.id })
                   }}
                 >
                   {affectUI ? (
@@ -89,10 +84,10 @@ export function ChatRowActions({
               ))}
               {folders.length > 0 ? <DropdownMenuSeparator /> : null}
               <DropdownMenuItem
-                disabled={!onNewFolder || !canAddChatFolder(folders)}
+                disabled={!canAddChatFolder(folders)}
                 onClick={(e) => {
                   e.stopPropagation()
-                  void onNewFolder?.([threadId])
+                  void menu.newFolder([threadId])
                 }}
               >
                 <FolderPlusIcon className="size-3.5" />
@@ -102,7 +97,7 @@ export function ChatRowActions({
                 <DropdownMenuItem
                   onClick={(e) => {
                     e.stopPropagation()
-                    onMoveToFolder(threadId, null)
+                    moveChatsToFolder([threadId], null)
                   }}
                 >
                   <FolderMinusIcon className="size-3.5" />

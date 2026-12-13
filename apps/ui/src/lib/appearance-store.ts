@@ -228,10 +228,8 @@ export interface AppearanceState {
   // "detailed" = project/branch strip, permissions, reasoning and context
   // meter.
   composerStyle: ComposerStyle
-  // Left sidebar chat list layout: "folders" = project-grouped tree
-  // (default), "cards" = flat task-card feed (provider avatar, branch,
-  // status per row), "compact" = the same feed as two-line rows (status,
-  // title; repo, branch and model beneath).
+  // Only Folder list groups chats by personal folder or project. Both
+  // task layouts show one feed across all projects with active chats first.
   chatSidebarLayout: "folders" | "cards" | "compact"
   animationsEnabled: boolean
   fileContextEnabled: boolean

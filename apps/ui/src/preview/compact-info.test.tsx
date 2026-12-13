@@ -23,6 +23,13 @@ describe("Compact chat metadata", () => {
     expect(icon.logo).toContain(file)
   })
 
+  it("formats raw Gemini names and respects a configured model label", () => {
+    expect(compactModel("gemini-3.8-pro").name).toBe("Gemini 3.8 Pro")
+    expect(compactModel("gemini-3.8-pro", "google", "Custom").name).toBe(
+      "Custom"
+    )
+  })
+
   it("uses the provider without claiming an unknown model or token count", () => {
     const model = compactModel(undefined, "codex")
     expect(model.icon.name).toBe("OpenAI")

@@ -46,7 +46,7 @@ import { cn } from "@/lib/utils"
 
 /**
  * The bar at the top of a chat list while chats are selected: the count,
- * then Pin/Unpin, Snooze, Move to folder (Compact list), Archive, Delete
+ * then Pin/Unpin, Snooze, Move to folder (Folder list), Archive, Delete
  * (one confirmation for all), Mark as seen when some came back from a
  * snooze, and Clear. Icon buttons with tooltips and labels; Escape or a
  * plain click on a chat also clears the selection.
@@ -57,7 +57,7 @@ export function ChatBulkBar({
   onNewFolder,
   onConfirm,
 }: {
-  /** Compact list: the folders for Move to folder. */
+  /** Folder list: the folders for Move to folder. */
   folders?: ChatFolder[]
   /** Chats back from a snooze, for Mark as seen. */
   backIds?: ReadonlySet<string>

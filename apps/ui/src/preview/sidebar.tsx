@@ -268,6 +268,7 @@ export function SampleMenu({ id }: { id: number }) {
 }
 
 export function SampleHistory({ layout }: { layout: string }) {
+  const taskFeed = layout === "cards" || layout === "compact"
   const { agents, startedAt } = useFleet()
   const {
     id,
@@ -286,22 +287,34 @@ export function SampleHistory({ layout }: { layout: string }) {
   // Mouse hover and keyboard focus can land on different chats at once.
   const [detailId, setDetailId] = useState<number | null>(null)
   const rows = examples
-    .map((_, i) => i)
-    .filter((i) => !archived.includes(i))
-    .sort((a, b) => {
-      const priority = (index: number) =>
-        examples[index]?.draft
-          ? 2
-          : layout === "compact" && examples[index]?.orchestrator
-            ? 1
-            : 0
-      return priority(b) - priority(a)
+    .map((entry, i) => {
+      const task = entry.fleetTask
+        ? findFleetAgent(agents, entry.fleetTask)
+        : undefined
+      const status =
+        replays[i] !== undefined
+          ? ("working" as const)
+          : task
+            ? fleetSignal(task)
+            : (statuses[i] ?? "idle")
+      const waiting = status === "approval" || status === "question"
+      const priority =
+        taskFeed && status === "working"
+          ? 3
+          : taskFeed && waiting
+            ? 2
+            : entry.draft
+              ? 1
+              : 0
+      return { entry, i, task, status, priority }
     })
+    .filter(({ i }) => !archived.includes(i))
+    .sort((a, b) => b.priority - a.priority)
   const groups = [
-    { label: "Pinned", items: rows.filter((i) => pinned.includes(i)) },
+    { label: "Pinned", items: rows.filter(({ i }) => pinned.includes(i)) },
     {
       label: layout === "folders" ? "Pulse" : "Recent chats",
-      items: rows.filter((i) => !pinned.includes(i)),
+      items: rows.filter(({ i }) => !pinned.includes(i)),
     },
   ]
   return (
@@ -320,18 +333,11 @@ export function SampleHistory({ layout }: { layout: string }) {
                   {label}
                   <ChevronDown />
                 </button>
-              ) : label === "Pinned" ? null : (
+              ) : label === "Pinned" && !taskFeed ? null : (
                 <h3>{label}</h3>
               )}
               {!(label === "Pulse" && folded) &&
-                items.map((i) => {
-                  const entry = examples[i]!
-                  const task = entry.fleetTask
-                    ? findFleetAgent(agents, entry.fleetTask)
-                    : undefined
-                  const status = task
-                    ? fleetSignal(task)
-                    : (statuses[i] ?? "idle")
+                items.map(({ i, entry, task, status }) => {
                   const Icon = pinned.includes(i) ? Pin : MessageSquare
                   const button: ComponentPropsWithoutRef<"button"> = {
                     draggable: true,
@@ -360,8 +366,9 @@ export function SampleHistory({ layout }: { layout: string }) {
                       key={i}
                       data-active={showCurrent && id === i}
                     >
-                      {layout === "compact" ? (
+                      {taskFeed ? (
                         <CompactSample
+                          card={layout === "cards"}
                           button={button}
                           details={{
                             open: detailId === i,
@@ -375,13 +382,7 @@ export function SampleHistory({ layout }: { layout: string }) {
                           }}
                           id={i}
                           entry={entry}
-                          status={
-                            replays[i] !== undefined
-                              ? "working"
-                              : status === "question"
-                                ? "idle"
-                                : status
-                          }
+                          status={status === "question" ? "idle" : status}
                           start={
                             runningSince[i] ??
                             (task && "restartedAt" in task
@@ -393,12 +394,7 @@ export function SampleHistory({ layout }: { layout: string }) {
                       ) : (
                         <button {...button} title={entry.title}>
                           <Icon />
-                          <span>
-                            {entry.title}
-                            {layout === "cards" && !entry.draft && (
-                              <small>{entry.file}</small>
-                            )}
-                          </span>
+                          <span>{entry.title}</span>
                           <time>{entry.time}</time>
                         </button>
                       )}

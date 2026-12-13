@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { Check, Copy, GitBranch, GitFork } from "lucide-react"
 import { FileGlyph } from "./patch-ui"
+import { StatusPing } from "./status-ping"
+import { statusLabels, type CompactStatus } from "./compact-status"
 import type { ChatThread } from "@betterc0de/schema"
 import { ProviderIcon } from "@/components/provider-icon"
 import { Button } from "@/components/ui/button"
@@ -15,6 +17,7 @@ import {
 } from "@/lib/context-usage"
 import { getModelInfo } from "@/lib/get-model-info"
 import { logoNeedsDarkInvert } from "@/lib/logo-invert"
+import { prettyModelId } from "@/lib/model-display-name"
 import { modelVendor } from "@/lib/model-vendor-logo"
 import type { UiProvider } from "@/lib/provider-types"
 
@@ -52,7 +55,11 @@ export function compactModel(
     invertDark: vendor?.invertDark ?? logoNeedsDarkInvert(logo),
     models: [],
   }
-  return { name: name.replace(/^Claude (?=[A-Z])/, ""), icon }
+  const displayName =
+    !label && name === modelId && /^gemini-/i.test(name)
+      ? prettyModelId(name)
+      : name
+  return { name: displayName.replace(/^Claude (?=[A-Z])/, ""), icon }
 }
 
 export function CompactMarks() {
@@ -110,6 +117,45 @@ export function CompactContext({ usage }: { usage: Usage }) {
   )
 }
 
+/** Task cards spell out the state and give the title a full line. Compact
+ * chats keep the timer and the status signal beside the title. */
+export function TaskHeading({
+  title,
+  card,
+  status,
+  label = statusLabels[status],
+  children,
+}: {
+  title: string
+  card: boolean
+  status: CompactStatus
+  label?: string
+  children: ReactNode
+}) {
+  const signal = <StatusPing status={status} label={label} />
+  return (
+    <>
+      <span className="task-heading flex min-w-0 items-center gap-1.5">
+        {card ? (
+          <span className="task-state" data-task-state={status}>
+            {signal}
+            <span aria-hidden="true" className="truncate">
+              {label}
+            </span>
+          </span>
+        ) : (
+          <span className="compact-title min-w-0 flex-1 truncate">{title}</span>
+        )}
+        <span className="task-indicators contents">
+          {children}
+          {!card && signal}
+        </span>
+      </span>
+      {card && <span className="compact-title line-clamp-2">{title}</span>}
+    </>
+  )
+}
+
 // Worktree folder names and Git branches are independent. If the branch is
 // unknown, show only the available folder rather than guessing a branch.
 export function CompactMeta({
@@ -117,17 +163,24 @@ export function CompactMeta({
   usage,
   workspace,
   pr,
+  cardProvider,
+  showFolderIcon = true,
 }: {
   name: string
   usage: Usage | null
   workspace: CompactWorkspace
   pr?: ReactNode
+  cardProvider?: UiProvider
+  showFolderIcon?: boolean
 }) {
   const { projectPath, projectName, branch, worktreePath } = workspace
   const repo = projectName || projectPath?.split(/[/\\]/).filter(Boolean).at(-1)
   return (
     <>
       <span className="compact-meta col-start-2">
+        {cardProvider && (
+          <ProviderIcon provider={cardProvider} className="size-3.5 shrink-0" />
+        )}
         <span className="compact-model">{name}</span>
         {typeof pr === "number" ? <span>#{pr}</span> : pr}
         {usage && <CompactContext usage={usage} />}
@@ -135,8 +188,14 @@ export function CompactMeta({
       {(repo || branch || worktreePath) && (
         <span className="compact-repo col-start-2">
           {repo && (
-            <span aria-label={projectPath || repo}>
-              <FileGlyph name={projectPath || repo} folder size={14} />
+            <span
+              className="compact-location"
+              aria-label={projectPath || repo}
+              title={projectPath || repo}
+            >
+              {showFolderIcon && (
+                <FileGlyph name={projectPath || repo} folder size={14} />
+              )}
               <span>{repo}</span>
             </span>
           )}
@@ -176,16 +235,29 @@ export function useThreadContextUsage(thread: ChatThread) {
 export function ThreadMeta({
   thread,
   workspace = thread,
+  showFolderIcon,
   name,
   pr,
+  cardProvider,
 }: {
   thread: ChatThread
   workspace?: CompactWorkspace
   name: string
   pr?: ReactNode
+  cardProvider?: UiProvider
+  showFolderIcon?: boolean
 }) {
   const usage = useThreadContextUsage(thread)
-  return <CompactMeta name={name} usage={usage} workspace={workspace} pr={pr} />
+  return (
+    <CompactMeta
+      name={name}
+      usage={usage}
+      workspace={workspace}
+      pr={pr}
+      cardProvider={cardProvider}
+      showFolderIcon={showFolderIcon}
+    />
+  )
 }
 
 function CopyWorkspaceValue({
