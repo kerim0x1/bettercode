@@ -27,6 +27,7 @@ export function useGitRepoState(cwd: string) {
   const {
     isRepo,
     status,
+    error: statusError,
     diffStats: workspaceDiffStats,
     branches: workspaceBranches,
     refresh: refreshWorkspaceGit,
@@ -126,6 +127,7 @@ export function useGitRepoState(cwd: string) {
   return {
     isRepo,
     status,
+    statusError,
     diffStats,
     branches,
     currentBranch,

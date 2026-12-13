@@ -9,6 +9,7 @@ import {
 } from "@/components/ui/tooltip"
 import { MessageResponse } from "@/components/ai-elements/message"
 import { usePlanStreamingState } from "@/hooks/use-chat-streaming-state"
+import { copyText } from "@/lib/clipboard"
 import type { SetPlanModalContent } from "@/lib/plan-modal"
 
 /**
@@ -33,7 +34,7 @@ export function PlanListBody({
         <HugeiconsIcon
           icon={ClipboardIcon}
           strokeWidth={2}
-          className="size-4 text-sky-400"
+          className="size-4 text-muted-foreground"
         />
         <span className="flex-1 text-xs font-medium text-sidebar-foreground">
           Plans
@@ -42,7 +43,9 @@ export function PlanListBody({
           {allPlans.length}
         </span>
         {isPlanStreaming && (
-          <span className="animate-pulse text-[10px] text-primary">Live</span>
+          <span className="text-[10px] text-primary motion-safe:animate-pulse">
+            Live
+          </span>
         )}
       </div>
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
@@ -59,6 +62,7 @@ export function PlanListBody({
               return (
                 <div
                   key={plan.id}
+                  data-workspace-plan=""
                   className="overflow-hidden rounded-lg border border-sidebar-border bg-sidebar"
                 >
                   <div className="flex items-center gap-2 border-b border-sidebar-border px-3 py-1.5">
@@ -66,7 +70,7 @@ export function PlanListBody({
                       Plan #{planNumber}
                     </span>
                     {plan.streaming && (
-                      <span className="animate-pulse text-[10px] text-primary">
+                      <span className="text-[10px] text-primary motion-safe:animate-pulse">
                         Live
                       </span>
                     )}
@@ -84,13 +88,8 @@ export function PlanListBody({
                         <Button
                           variant="ghost"
                           size="icon-xs"
-                          onClick={() => {
-                            navigator.clipboard
-                              .writeText(plan.content)
-                              .catch(() => {
-                                /* clipboard may be unavailable */
-                              })
-                          }}
+                          aria-label={`Copy plan #${planNumber}`}
+                          onClick={() => void copyText(plan.content)}
                           className="text-sidebar-foreground hover:text-foreground"
                         >
                           <CopyIcon className="size-3.5" strokeWidth={1.5} />

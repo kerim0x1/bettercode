@@ -1,0 +1,74 @@
+.live-agents {
+  container: live-agents / inline-size;
+  button:focus-visible {
+    outline: 2px solid var(--ui-focus);
+    outline-offset: -2px;
+  }
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+  .fleet-heading {
+    flex-wrap: wrap;
+  }
+  .fleet-lead[aria-expanded] .fleet-meta {
+    padding-right: 3.75rem;
+  }
+  [data-live-flow] {
+    height: auto;
+    .flow-stage {
+      flex: none;
+      height: clamp(16rem, 34vh, 23rem);
+    }
+    .flow-zoom {
+      max-width: calc(100% - 1.5rem);
+      overflow-x: auto;
+      white-space: nowrap;
+    }
+    .node-glyph svg,
+    .flow-zoom svg {
+      width: 0.9rem;
+      height: 0.9rem;
+    }
+    [data-state="Completed"] {
+      --state-color: var(--sample-green);
+    }
+    [data-state="Skipped"],
+    [data-state="Interrupted"],
+    [data-state="Starting"] {
+      --state-color: var(--sample-amber);
+    }
+  }
+  .agent-roster {
+    min-height: 0;
+    font-size: 0.8rem;
+    small {
+      font-size: 0.72rem;
+      color: var(--muted-foreground);
+    }
+    .agent-status {
+      flex: none;
+      &[data-status="Disabled"],
+      &[data-signal="idle"] {
+        color: var(--muted-foreground);
+      }
+      &[data-signal="error"] {
+        color: var(--destructive);
+      }
+      &[data-signal="working"],
+      &[data-signal="approval"],
+      &[data-signal="limited"] {
+        color: var(--sample-amber);
+      }
+    }
+    .roster-main header {
+      padding-left: 0;
+      > div {
+        margin-left: 0;
+        flex-wrap: wrap;
+        button {
+          border-radius: var(--radius-md);
+        }
+      }
+    }
+  }
+}

@@ -187,6 +187,7 @@ export function ProjectFileTree({
   defaultOpen = false,
   openStorageKey,
   onFileSelect,
+  renderFileStatus,
   completeRootListing = false,
 }: {
   projectPath: string
@@ -196,6 +197,7 @@ export function ProjectFileTree({
   defaultOpen?: boolean
   openStorageKey?: string
   onFileSelect?: (path: string, options?: FileTreeOpenOptions) => void
+  renderFileStatus?: (relativePath: string) => React.ReactNode
 }) {
   const confirm = useConfirm()
   const cachedTree = useMemo(
@@ -918,6 +920,7 @@ export function ProjectFileTree({
                 revealedPath={revealedPath}
                 dragState={dragState}
                 onFileSelect={onFileSelect}
+                renderFileStatus={renderFileStatus}
                 creating={creating}
                 renaming={renaming}
                 onStartCreate={startCreate}

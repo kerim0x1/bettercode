@@ -272,6 +272,7 @@ function OrchestratorTeamPanel({
   return (
     <section
       aria-label="Orchestration agents"
+      data-turn-panel="agents"
       className="not-prose rounded-xl border border-border/60 bg-muted/10 text-sm"
     >
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
@@ -348,6 +349,7 @@ function OrchestratorTeamPanel({
             return (
               <button
                 key={job.id}
+                data-agent-job={job.status}
                 type="button"
                 onClick={() =>
                   openOrchestratorChat(session, providers, job.threadId)
@@ -375,7 +377,7 @@ function OrchestratorTeamPanel({
                   </span>
                 </span>
                 <span
-                  className={`flex shrink-0 items-center gap-1.5 text-xs ${failed ? "text-amber-500" : "text-muted-foreground"}`}
+                  className={`flex shrink-0 items-center gap-1.5 text-xs ${failed ? "text-warning" : "text-muted-foreground"}`}
                 >
                   {running ? (
                     <Loader2Icon className="size-3.5 motion-safe:animate-spin" />

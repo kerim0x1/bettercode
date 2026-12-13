@@ -1,0 +1,245 @@
+/* Keep the real workbench controls, keyboard handlers and async states.
+   Only the right panel adopts the workspace chrome. */
+[data-workbench] [data-live-workspace] {
+  > [data-workspace-header] {
+    flex-shrink: 0;
+    button:focus-visible {
+      outline: 2px solid var(--ui-focus);
+      outline-offset: -2px;
+    }
+  }
+  .inspect-panel {
+    overflow-x: hidden;
+    > [data-empty-workspace] {
+      height: auto;
+      margin-top: 1rem;
+      padding: 1.3rem 0.6rem;
+      border-radius: 0.9rem;
+      background: var(--demo-face);
+      border: 1px solid var(--sample-edge);
+    }
+    .run-role {
+      min-width: 0;
+      > span:last-child {
+        padding-right: 0.35rem;
+      }
+    }
+    .run-chart-title button {
+      white-space: nowrap;
+    }
+    .run-lanes {
+      --right: 4.65rem;
+    }
+    .run-lanes .run-value {
+      white-space: nowrap;
+    }
+    .run-metrics strong {
+      font-size: clamp(0.93rem, 4.8cqi, 1.21rem);
+    }
+    .run-changes .patch-list button {
+      padding: 0.73rem 0.8rem;
+    }
+    .run-check > span {
+      min-width: 0;
+      max-width: 48%;
+    }
+  }
+  .live-activity {
+    border-left: 1px solid var(--ui-line);
+    margin-inline: 0.45rem 0;
+    > li {
+      display: flex;
+      align-items: baseline;
+      gap: 0.65rem;
+      padding: 0.25rem 0 0.76rem;
+      font-size: 0.77rem;
+      &:last-child {
+        padding-bottom: 0.1rem;
+      }
+      &::before {
+        content: "";
+        width: 0.42rem;
+        height: 0.42rem;
+        flex: none;
+        border-radius: 50%;
+        margin-left: calc(-0.21rem - 0.5px);
+        background: var(--muted-foreground);
+        box-shadow: 0 0 0 0.2rem var(--background);
+      }
+      &[data-tone="error"]::before {
+        background: var(--sample-red);
+      }
+      &[data-tone="approval"]::before {
+        background: var(--sample-amber);
+      }
+      &[data-tone="tool"]::before {
+        background: var(--demo-grape);
+      }
+      div {
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      strong {
+        font-weight: 490;
+      }
+      small,
+      time {
+        font-size: 0.69rem;
+        color: var(--muted-foreground);
+      }
+      small {
+        display: block;
+        margin-top: 0.1rem;
+      }
+      time {
+        margin-left: auto;
+        white-space: nowrap;
+      }
+    }
+  }
+  [data-workspace-plans] {
+    > div > div:first-child {
+      padding: 1rem 1rem 0;
+      border: none;
+      svg {
+        color: var(--sample-amber);
+      }
+    }
+    [data-workspace-plan] {
+      background: var(--demo-tile);
+      border: 1px solid var(--sample-edge);
+      border-radius: 0.9rem;
+      box-shadow: var(--ui-lift);
+      > div:first-child {
+        background: var(--demo-face);
+      }
+    }
+  }
+  [data-project-file-tree] {
+    [aria-label="Workspace file actions"] button {
+      width: 1.8rem;
+      height: 1.8rem;
+    }
+    [data-betterc0de-file-tree-path] {
+      min-height: 1.91rem;
+      gap: 0.41rem;
+      border-radius: 0.54rem;
+      font-size: 0.78rem;
+      > button:not(.live-file-review) {
+        font-size: inherit;
+        cursor: pointer;
+      }
+      &:hover,
+      &:focus-within {
+        background: var(--demo-tile);
+      }
+      @media (hover: hover) {
+        &:not(:hover, :focus-within) > div:last-child {
+          display: none;
+        }
+      }
+      @media (hover: none) {
+        > div:last-child {
+          opacity: 1;
+        }
+      }
+    }
+  }
+  .live-file-review {
+    padding: 0.16rem 0.28rem;
+    flex: none;
+    border-radius: 0.35rem;
+    &:hover {
+      background: var(--demo-raised);
+    }
+  }
+  .diff-panel {
+    font-family: inherit;
+    .diff-tabs,
+    .diff-filter,
+    .diff-hunk-header {
+      background-color: var(--demo-tile);
+      border-color: var(--sample-edge);
+    }
+    .diff-file-header,
+    .git-commit-form {
+      background: var(--demo-face);
+    }
+    .diff-file-row {
+      border-radius: 0.5rem;
+    }
+    .diff-toolbar,
+    .diff-file-list-header {
+      padding: 0.6rem 0.76rem;
+    }
+    .diff-file-count {
+      color: var(--ui-label);
+    }
+    .diff-stat.text-success {
+      color: var(--sample-green);
+    }
+    .diff-stat.text-destructive {
+      color: var(--sample-red);
+    }
+  }
+  .git-panel-agent {
+    overflow-y: auto;
+    .git-tab-content {
+      min-height: 8rem;
+    }
+    @media (hover: none) {
+      .git-file-row > button {
+        opacity: 1;
+      }
+    }
+  }
+  [data-workspace-terminal] .betterc0de-terminal > div:first-child {
+    background: var(--ui-inset);
+    font-family: inherit;
+  }
+  [data-workspace-status] {
+    background: var(--demo-face);
+    color: var(--ui-label);
+    font-size: 0.69rem;
+  }
+}
+@container sample-panel (width < 23rem) {
+  [data-workbench] [data-live-workspace] .inspect-panel {
+    .run-lanes {
+      --right: 3.9rem;
+    }
+    .run-value {
+      font-size: 0.65rem;
+    }
+  }
+}
+@container sample-panel (width < 19rem) {
+  [data-workbench] [data-live-workspace] {
+    > [data-workspace-header] {
+      gap: 0.08rem;
+      padding-inline: 0.33rem;
+      .view-trigger {
+        padding-inline: 0.3rem;
+        gap: 0.24rem;
+        font-size: 0.74rem;
+      }
+    }
+    .inspect-panel {
+      .run-metrics > div {
+        padding-inline: 0.33rem;
+      }
+      .run-metrics span {
+        font-size: 0.64rem;
+      }
+      .run-lanes {
+        --right: 3.3rem;
+      }
+      .run-state {
+        font-size: 0.63rem;
+      }
+      .run-ticks span:not(:first-child, :last-child) {
+        display: none;
+      }
+    }
+  }
+}

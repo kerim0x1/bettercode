@@ -6,6 +6,7 @@ import {
   pluralCommits,
   remoteSyncStatusText,
   splitGitFilePath,
+  summarizeGitChanges,
   threadMatchesPanelCwd,
 } from "./git-panel-utils"
 
@@ -15,6 +16,32 @@ const idle = {
   isCommitting: false,
   isFetching: false,
 }
+
+describe("workspace source control", () => {
+  it("counts a partially staged path once without doubling line totals", () => {
+    const summary = summarizeGitChanges(
+      { staged: ["a.ts"], modified: ["a.ts", "b.ts"], untracked: ["c.ts"] },
+      {
+        "a.ts": { additions: 2, deletions: 1 },
+        "b.ts": { additions: 3, deletions: 0 },
+      }
+    )
+    expect(summary).toEqual({
+      paths: new Set(["a.ts", "b.ts", "c.ts"]),
+      totalAdditions: 5,
+      totalDeletions: 1,
+    })
+  })
+
+  it("does not offer to publish a guessed branch", () => {
+    const state = describeRemoteSync(
+      { branch: "", upstream: null, ahead: 0, behind: 0 },
+      idle
+    )
+    expect(state.pushDisabled).toBe(true)
+    expect(state.pushTitle).toBe("No branch to publish")
+  })
+})
 
 describe("parseDiffStats", () => {
   it("counts added and removed lines per file, ignoring the file headers", () => {

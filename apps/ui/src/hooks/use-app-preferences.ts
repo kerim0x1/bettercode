@@ -4,6 +4,7 @@ import { useChatStore } from "@/lib/chat-store"
 import type {
   EditorSidebarView,
   PermissionLevel,
+  WorkspaceTab,
 } from "@/lib/preferences-store"
 import type { ProviderComposerSelection } from "@/lib/provider-composer-selection"
 import {
@@ -224,7 +225,7 @@ export function useAppPreferences(threadId?: string | null) {
     ),
     workspaceTab: prefs.workspaceTab,
     setWorkspaceTab: useCallback(
-      (v: "overview" | "plan" | "files" | "git" | "diff" | "browser") =>
+      (v: WorkspaceTab) =>
         usePreferencesStore.getState().set("workspaceTab", v),
       []
     ),

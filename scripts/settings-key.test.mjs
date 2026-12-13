@@ -7,6 +7,7 @@ import fs from "node:fs"
 import { createRequire } from "node:module"
 import os from "node:os"
 import path from "node:path"
+import { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
 
 const require = createRequire(import.meta.url)
@@ -206,4 +207,50 @@ test("legacy database validity: missing, tiny, corrupt and empty files do not co
   }
   assert.equal(containsValidLegacyDatabase(file, { Database: Empty }), false)
   assert.equal(containsValidLegacyDatabase(file, { Database: HealthyDatabase }), true)
+})
+
+test("the development SQLite reader validates real databases read-only and refuses non-files", (t) => {
+  const directory = tempDir(t, "dev-reader")
+  const file = path.join(directory, "betterc0de.db")
+  const check = (candidate) =>
+    containsValidLegacyDatabase(candidate, { useBuiltinSqlite: true })
+  assert.throws(() => check(directory), /not a regular file/)
+  assert.equal(check(file), false)
+  assert.equal(fs.existsSync(file), false)
+  fs.writeFileSync(file, Buffer.alloc(512, 1))
+  assert.equal(check(file), false)
+  fs.unlinkSync(file)
+
+  const db = new DatabaseSync(file)
+  try {
+    db.exec("VACUUM")
+    assert.equal(check(file), false, "an intact database without tables is empty")
+    db.exec("CREATE TABLE threads (id INTEGER PRIMARY KEY)")
+  } finally {
+    db.close()
+  }
+  const before = fs.readFileSync(file)
+  assert.equal(check(file), true)
+  assert.deepEqual(fs.readFileSync(file), before)
+})
+
+test("the development shell adopts the matching wrapped key from a valid WAL database", (t) => {
+  const home = tempDir(t, "dev-adoption")
+  const legacyDir = path.join(home, ".betterc0de-dev")
+  const targetDir = path.join(legacyDir, "userdata")
+  fs.mkdirSync(targetDir, { recursive: true })
+  const keyPath = path.join(targetDir, SETTINGS_KEY_FILENAME)
+  const wrapped = `wrapped:${crypto.randomBytes(32).toString("base64")}`
+  fs.writeFileSync(path.join(legacyDir, SETTINGS_KEY_FILENAME), wrapped)
+  fs.writeFileSync(path.join(legacyDir, "settings.json"), '{"key":"enc:v1:abc"}')
+  const db = new DatabaseSync(path.join(legacyDir, "betterc0de.db"))
+  try {
+    db.exec("PRAGMA journal_mode=WAL; CREATE TABLE threads (id INTEGER PRIMARY KEY)")
+    adoptLegacySettingsKeyIfNeeded(keyPath, fakeSafeStorage(), {
+      home, useBuiltinSqlite: true,
+    })
+    assert.equal(fs.readFileSync(keyPath, "utf8"), wrapped)
+  } finally {
+    db.close()
+  }
 })

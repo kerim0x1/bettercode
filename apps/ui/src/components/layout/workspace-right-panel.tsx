@@ -1,46 +1,28 @@
-import {
-  CheckIcon,
-  ChevronDownIcon,
-  CodeIcon,
-  CopyIcon,
-  ExternalLinkIcon,
-  FolderOpenIcon,
-  GitBranchIcon,
-  GlobeIcon,
-  LayoutPanelTopIcon,
-  PlayIcon,
-  SearchIcon,
-} from "lucide-react"
-import { HugeiconsIcon } from "@hugeicons/react"
-import { ClipboardIcon, LayoutAlignRightIcon } from "@hugeicons/core-free-icons"
-import { cn } from "@/lib/utils"
-import { affectUI } from "@/lib/ui-preview"
-import { Button } from "@/components/ui/button"
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip"
-import React, { lazy, Suspense, useEffect, useState } from "react"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
-import { OpenTargetIcon } from "@/components/icons/open-target-icons"
-import { useOpenTargets } from "@/hooks/use-open-targets"
-import { MessageResponse } from "@/components/ai-elements/message"
+import { FolderOpenIcon, GlobeIcon } from "lucide-react"
+import React, { lazy, Suspense, useEffect, useRef, useState } from "react"
 import { ErrorBoundary } from "@/components/error-boundary"
-import { WorkspaceStatusBar } from "@/components/layout/workspace-status-bar"
+import { PlanListBody } from "@/components/layout/panes/plan-list-body"
 import { WorkspaceOverviewCard } from "@/components/layout/workspace-overview-card"
+import { WorkspaceStatusBar } from "@/components/layout/workspace-status-bar"
+import { Button } from "@/components/ui/button"
 import { useChatStore } from "@/lib/chat-store"
-import { usePlanStreamingState } from "@/hooks/use-chat-streaming-state"
-import { openInEditor } from "@/services/backend/gitApi"
-import { pickFolder } from "@/services/backend/runtime"
+import type { EditorDiffTarget } from "@/lib/editor-diff"
+import { resolveWorkspaceFilePath } from "@/lib/editor-path"
 import type { SetPlanModalContent } from "@/lib/plan-modal"
-import type { WorkspaceTab } from "@/lib/preferences-store"
+import { usePreferencesStore, type WorkspaceTab } from "@/lib/preferences-store"
+import {
+  resolveNewThreadContext,
+  resolveThreadRuntimePath,
+} from "@/lib/thread-context"
+import { toast } from "@/lib/toast"
+import { affectUI } from "@/lib/ui-preview"
+import { cn } from "@/lib/utils"
+import { WorkspaceHeader } from "@/preview/live-workspace"
+import {
+  hasNativeFolderPicker,
+  openWorkspace,
+  pickFolder,
+} from "@/services/backend/runtime"
 
 const BrowserWorkspace = lazy(() =>
   import("@/components/browser-preview/browser-workspace").then((module) => ({
@@ -78,30 +60,214 @@ type ActiveThread = {
   worktreePath?: string | null
 }
 
-/**
- * Right-hand workspace panel in agent mode.
- *
- * Tabbed container for the plan preview, file tree, source control,
- * diff viewer, and browser preview — each tab is a thin wrapper around the
- * corresponding standalone component/panel, which keeps this file about
- * layout and tab orchestration only.
- *
- * Collapsible: when collapsed, the parent swaps us out for a thin toggle
- * tab. We get resize-handle mouse wiring via `onResizeStart` (owned by the
- * parent so the animation frame + state both live with the other sidebar
- * resize handlers).
- *
- * Persistent shell: the panel always mounts in agent mode even when there
- * is no active thread or no attached folder. The browser works without a
- * folder (its tabs, history and favorites are not tied to a project); the
- * other views then show a shared, grayed-out "No folder / Repo open" empty
- * state with an attach action that auto-creates a thread when there isn't
- * one yet, so the user can onboard from the panel itself instead of first
- * having to create a chat from elsewhere.
- *
- * Memoized: it re-renders for its own props and store subscriptions, not on
- * every app-shell render.
- */
+const TerminalPanel = lazy(() =>
+  import("@/components/terminal-panel").then((module) => ({
+    default: module.TerminalPanel,
+  }))
+)
+const LiveWorkspaceOverview = lazy(
+  () => import("@/preview/live-workspace-overview")
+)
+const LiveWorkspaceFiles = lazy(() => import("@/preview/live-workspace-files"))
+const SystemBrowserDialog = lazy(() =>
+  import("@/components/dialogs/system-browser-dialog").then((module) => ({
+    default: module.SystemBrowserDialog,
+  }))
+)
+
+function EmptyWorkspace({
+  threadId,
+  onBrowser,
+}: {
+  threadId: string | null
+  onBrowser: () => void
+}) {
+  const [picking, setPicking] = useState(false)
+  const [dialog, setDialog] = useState(false)
+  const attach = async (path?: string) => {
+    if (picking) return
+    setPicking(true)
+    try {
+      const folder = path ? await openWorkspace(path) : await pickFolder()
+      if (!folder) return
+      setDialog(false)
+      const { projectName, projectPath } = resolveNewThreadContext({
+        selectedPath: folder,
+      })
+      const store = useChatStore.getState()
+      if (threadId) {
+        store.updateThreadContext(threadId, { projectPath, projectName })
+      } else {
+        store.createThread("New Chat", projectName, projectPath)
+      }
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Could not attach the folder."
+      )
+    } finally {
+      setPicking(false)
+    }
+  }
+  return (
+    <div
+      data-empty-workspace=""
+      className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center opacity-60"
+    >
+      {affectUI ? (
+        <span data-art="folder" aria-hidden="true" />
+      ) : (
+        <FolderOpenIcon
+          className="size-8 text-muted-foreground/50"
+          strokeWidth={1.25}
+        />
+      )}
+      <div className="space-y-1">
+        <p className="text-sm font-medium text-muted-foreground">
+          {affectUI ? "Connect a folder" : "No folder / repo open"}
+        </p>
+        <p className="text-xs text-muted-foreground/70">
+          {affectUI
+            ? "Browse files, review Git changes and work in a terminal."
+            : "Attach a folder to enable Files, Git and Diff. The browser works without one."}
+        </p>
+      </div>
+      <div className="flex w-full max-w-[200px] flex-col gap-1.5">
+        <Button
+          size="xs"
+          className="w-full gap-1.5"
+          variant="outline"
+          disabled={picking}
+          onClick={() =>
+            hasNativeFolderPicker() ? void attach() : setDialog(true)
+          }
+        >
+          <FolderOpenIcon className="size-3.5" strokeWidth={1.5} />
+          {picking ? "Choosing…" : "Attach folder"}
+        </Button>
+        {dialog && (
+          <Suspense fallback={<LoadingView label="folders" />}>
+            <SystemBrowserDialog
+              open={dialog}
+              onOpenChange={setDialog}
+              onPathPicked={(path) => void attach(path)}
+            />
+          </Suspense>
+        )}
+        <Button
+          size="xs"
+          variant="ghost"
+          className="w-full gap-1.5"
+          onClick={onBrowser}
+        >
+          <GlobeIcon className="size-3.5" strokeWidth={1.5} />
+          Open browser
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+function WorkspaceBrowser({
+  showBrowser,
+  projectPath,
+  threadId,
+  onClose,
+}: {
+  showBrowser: boolean
+  projectPath: string | null
+  threadId: string | null
+  onClose: () => void
+}) {
+  const [browserOpened, setBrowserOpened] = useState(false)
+  useEffect(() => {
+    if (showBrowser) setBrowserOpened(true)
+  }, [showBrowser])
+  // Keep the guest pages alive when another workspace view is selected, so a
+  // quick look at Files or Git does not reload them. A guest is a whole
+  // renderer process, so pages left hidden for a while are released; the
+  // tabs keep their addresses.
+  useEffect(() => {
+    if (showBrowser || !browserOpened) return
+    const timer = setTimeout(
+      () => setBrowserOpened(false),
+      HIDDEN_BROWSER_RELEASE_MS
+    )
+    return () => clearTimeout(timer)
+  }, [showBrowser, browserOpened])
+  const browserMounted = showBrowser || browserOpened
+
+  if (!browserMounted) return null
+  return (
+    <div
+      className={cn("h-full min-h-0", !showBrowser && "hidden")}
+      aria-hidden={!showBrowser}
+      inert={!showBrowser}
+    >
+      <ErrorBoundary label="Browser preview">
+        <Suspense
+          fallback={
+            <div
+              className="size-full bg-muted/20"
+              aria-label="Loading browser preview"
+            />
+          }
+        >
+          <BrowserWorkspace
+            projectPath={projectPath}
+            threadId={threadId}
+            active={showBrowser}
+            onClose={onClose}
+          />
+        </Suspense>
+      </ErrorBoundary>
+    </div>
+  )
+}
+
+/** Keep Git mounted while reviewing a file so the commit draft survives. */
+function WorkspaceGit({
+  cwd,
+  threadId,
+  openFile,
+  openFiles,
+}: {
+  cwd: string
+  threadId: string | null
+  openFile: (path: string) => void
+  openFiles: () => void
+}) {
+  const [target, setTarget] = useState<EditorDiffTarget>()
+  return (
+    <>
+      <GitPanel
+        cwd={cwd}
+        appMode="agent"
+        onOpenChange={(path, source) => {
+          if (path.endsWith("/")) return openFiles()
+          if (source) setTarget({ cwd, path, source })
+          else openFile(resolveWorkspaceFilePath(cwd, path))
+        }}
+      />
+      {target && (
+        <ErrorBoundary label="Review changes">
+          <Suspense fallback={<LoadingView label="changes" />}>
+            <DiffPanel
+              open
+              cwd={cwd}
+              threadId={threadId}
+              fileTarget={target}
+              onClose={() => setTarget(undefined)}
+              reviewMode="dialog"
+              onOpenFile={openFile}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      )}
+    </>
+  )
+}
+
+/** Workspace actions follow the focused pane, including its worktree. */
 export const WorkspaceRightPanel = React.memo(function WorkspaceRightPanel({
   rightSidebarOpen,
   setRightSidebarOpen,
@@ -125,162 +291,59 @@ export const WorkspaceRightPanel = React.memo(function WorkspaceRightPanel({
   setPlanModalContent: SetPlanModalContent
   setEditingFile: (path: string) => void
 }) {
-  // Plans and the plan-streaming flag only; ordinary answer deltas do not
-  // re-render the panel (and whichever tab it shows).
-  const { isPlanStreaming, allPlans } = usePlanStreamingState(
-    activeThread?.id ?? null
-  )
-  // Prefer the worktree path when this chat runs in a git worktree, matching
-  // the per-pane WorkspacePanelBody so Files/Git/Diff act on the same
-  // directory the agent does. `activeThread` is rebound to the focused pane's
-  // thread by the parent, so switching chats reslots the whole panel to that
-  // workspace.
-  const projectPath =
-    activeThread?.worktreePath || activeThread?.projectPath || null
-  const hasFolder = !!projectPath
-  const browserView = workspaceTab === "browser"
-  const showBrowser = browserView && rightSidebarOpen
-  const [browserOpened, setBrowserOpened] = useState(false)
+  const threadId = activeThread?.id ?? null
+  const projectPath = resolveThreadRuntimePath(activeThread)
+  const tab =
+    !affectUI && (workspaceTab === "agents" || workspaceTab === "activity")
+      ? "overview"
+      : workspaceTab
+  const [initialDiff, setInitialDiff] = useState<EditorDiffTarget>()
   useEffect(() => {
-    if (showBrowser) setBrowserOpened(true)
-  }, [showBrowser])
-  // Keep the guest pages alive when another workspace view is selected, so a
-  // quick look at Files or Git does not reload them. A guest is a whole
-  // renderer process, so pages left hidden for a while are released; the
-  // tabs keep their addresses.
-  useEffect(() => {
-    if (showBrowser || !browserOpened) return
-    const timer = setTimeout(
-      () => setBrowserOpened(false),
-      HIDDEN_BROWSER_RELEASE_MS
+    // Keep a pending selection until the controlled workspace tab has changed.
+    setInitialDiff((selection) =>
+      tab === "diff" && selection?.cwd === projectPath ? selection : undefined
     )
-    return () => clearTimeout(timer)
-  }, [showBrowser, browserOpened])
-  const browserMounted = showBrowser || browserOpened
-
-  // Which external tools are actually installed (Codex-style "Open in"
-  // list). Detection pauses while the panel is closed.
-  const { targets: openTargets, loading: openTargetsLoading } = useOpenTargets(
-    hasFolder && rightSidebarOpen
+  }, [tab, projectPath])
+  const openFile = (path: string) => {
+    if (projectPath) setEditingFile(resolveWorkspaceFilePath(projectPath, path))
+  }
+  const review = (target: EditorDiffTarget) => {
+    setInitialDiff(target)
+    setWorkspaceTab("diff")
+  }
+  const [dock, setDock] = useState(false)
+  const inlineTerminal = usePreferencesStore((state) => state.terminalOpen)
+  const fullTerminal = tab === "terminal"
+  const previousView = useRef<WorkspaceTab>("overview")
+  useEffect(() => {
+    if (!fullTerminal) previousView.current = tab
+  }, [tab, fullTerminal])
+  const select = (next: WorkspaceTab) => {
+    if (next === "terminal") {
+      setDock(false)
+      if (inlineTerminal)
+        usePreferencesStore.getState().set("terminalOpen", false)
+    }
+    setWorkspaceTab(next)
+  }
+  const showTerminal =
+    rightSidebarOpen && !inlineTerminal && (fullTerminal || dock)
+  const browserView = tab === "browser"
+  const showBrowser = browserView && rightSidebarOpen
+  const summary =
+    affectUI && (tab === "overview" || tab === "agents" || tab === "activity")
+  const chatOnly = tab === "agents" || tab === "activity"
+  const folderRequired = !(
+    browserView ||
+    tab === "plan" ||
+    chatOnly ||
+    (summary && threadId)
   )
-
-  const attachFolderButton = (
-    <Button
-      size="xs"
-      className="w-full gap-1.5"
-      variant="outline"
-      onClick={async () => {
-        const folder = await pickFolder()
-        if (!folder) return
-        const name = folder.split(/[/\\]/).pop() || "Project"
-        if (activeThread) {
-          useChatStore.setState((s) => ({
-            threads: s.threads.map((t) =>
-              t.id === activeThread.id
-                ? { ...t, projectPath: folder, projectName: name }
-                : t
-            ),
-          }))
-        } else {
-          // No thread to attach to yet — spin one up so the picked folder
-          // still lands somewhere and becomes the new active workspace.
-          useChatStore.getState().createThread("New Chat", name, folder)
-        }
-      }}
-    >
-      <FolderOpenIcon className="size-3.5" strokeWidth={1.5} />
-      Attach folder
-    </Button>
-  )
-
-  // Shared grayed-out empty state reused across every tab when there's no
-  // folder/repo attached (either no active thread at all, or the active
-  // thread's `projectPath` is empty). Keeping the message identical across
-  // tabs avoids the prior per-tab copy drift and makes the panel feel like
-  // a persistent shell rather than five separate disabled features.
-  const noFolderEmptyState = (
-    <div
-      data-empty-workspace=""
-      className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center opacity-60"
-    >
-      {affectUI ? (
-        <span data-art="folder" aria-hidden="true" />
-      ) : (
-        <FolderOpenIcon
-          className="size-8 text-muted-foreground/50"
-          strokeWidth={1.25}
-        />
-      )}
-      <div className="space-y-1">
-        <p className="text-sm font-medium text-muted-foreground">
-          {affectUI ? "Connect a folder" : "No folder / repo open"}
-        </p>
-        <p className="text-xs text-muted-foreground/70">
-          {affectUI
-            ? "Browse files, follow your plan and review Git changes here."
-            : "Attach a folder to enable Plans, Files, Git and Diff. The browser works without one."}
-        </p>
-      </div>
-      <div className="flex w-full max-w-[200px] flex-col gap-1.5">
-        {attachFolderButton}
-        <Button
-          size="xs"
-          variant="ghost"
-          className="w-full gap-1.5"
-          onClick={() => setWorkspaceTab("browser")}
-        >
-          <GlobeIcon className="size-3.5" strokeWidth={1.5} />
-          Open browser
-        </Button>
-      </div>
-    </div>
-  )
-
-  const workspaceViews = [
-    {
-      key: "overview",
-      label: "Overview",
-      icon: <LayoutPanelTopIcon className="size-3.5" strokeWidth={1.5} />,
-    },
-    {
-      key: "diff",
-      label: "Diff",
-      icon: <CodeIcon className="size-3.5" strokeWidth={1.5} />,
-    },
-    {
-      key: "git",
-      label: "Git",
-      icon: <GitBranchIcon className="size-3.5" strokeWidth={1.5} />,
-    },
-    {
-      key: "files",
-      label: "Files",
-      icon: <FolderOpenIcon className="size-3.5" strokeWidth={1.5} />,
-    },
-    {
-      key: "plan",
-      label: "Plan",
-      icon: (
-        <HugeiconsIcon
-          icon={ClipboardIcon}
-          strokeWidth={1.5}
-          className="size-3.5"
-        />
-      ),
-    },
-    {
-      key: "browser",
-      label: "Browser",
-      icon: <GlobeIcon className="size-3.5" strokeWidth={1.5} />,
-    },
-  ] as const
-  const activeWorkspaceView =
-    workspaceViews.find((view) => view.key === workspaceTab) ??
-    workspaceViews[0]
 
   return (
     <aside
       data-workspace-panel=""
+      data-live-workspace={affectUI ? "" : undefined}
       style={{
         width: rightSidebarOpen ? rightSidebarWidth : 0,
         marginLeft: rightSidebarOpen ? 0 : -8,
@@ -309,386 +372,199 @@ export const WorkspaceRightPanel = React.memo(function WorkspaceRightPanel({
           isResizingRight ? "bg-primary" : "hover:bg-primary/50"
         )}
       />
-      {/* Codex-style header: "Open in <editor>" on the left, the view
-          picker menu and the close control on the right. The tab strip is
-          gone — views switch through the picker (and rows on the Overview
-          card). The close control lives here, beside the picker, because the
-          pane-bar toggle that opened the panel disappears as soon as the
-          panel takes focus. */}
-      <div
-        data-workspace-header=""
-        className="flex h-9 shrink-0 items-center justify-between gap-2 bg-sidebar px-2"
-      >
-        {/* The browser's tabs take the header's left side, where "Open in"
-            sits for the project views. */}
-        {browserView ? (
-          <Suspense fallback={null}>
-            <BrowserTabStrip />
-          </Suspense>
-        ) : affectUI && !hasFolder ? (
-          <span className="truncate text-[13px] font-medium">Workspace</span>
-        ) : (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="outline"
-                size="xs"
-                disabled={!hasFolder}
-                className="h-6 gap-1.5 rounded-lg px-2 text-[11px]"
-              >
-                <ExternalLinkIcon className="size-3" />
-                Open in
-                <ChevronDownIcon className="size-3 text-muted-foreground" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="min-w-[190px]">
-              {openTargetsLoading || !openTargets ? (
-                <DropdownMenuItem disabled>Detecting…</DropdownMenuItem>
-              ) : (
-                (() => {
-                  const available = openTargets.filter((t) => t.available)
-                  if (available.length === 0) {
-                    return (
-                      <DropdownMenuItem disabled>
-                        No tools found
-                      </DropdownMenuItem>
-                    )
-                  }
-                  return available.map((target, index) => (
-                    <React.Fragment key={target.id}>
-                      {index > 0 &&
-                        available[index - 1]!.group !== target.group && (
-                          <DropdownMenuSeparator />
-                        )}
-                      <DropdownMenuItem
-                        className="gap-2.5"
-                        onClick={() => {
-                          if (projectPath)
-                            void openInEditor(projectPath, target.id)
-                        }}
-                      >
-                        <OpenTargetIcon id={target.id} className="size-4" />
-                        {target.label}
-                      </DropdownMenuItem>
-                    </React.Fragment>
-                  ))
-                })()
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
 
-        <div className="flex shrink-0 items-center gap-1">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="outline"
-                size="xs"
-                aria-label={`Current view: ${activeWorkspaceView.label}. Change workspace view`}
-                className="h-7 min-w-[112px] justify-between gap-2 rounded-lg px-2.5 text-[11px] transition-[scale,background-color,color] duration-150 ease-out active:scale-[0.96]"
-              >
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <span className="shrink-0 text-muted-foreground">
-                    {activeWorkspaceView.icon}
-                  </span>
-                  <span className="truncate font-medium">
-                    {activeWorkspaceView.label}
-                  </span>
-                </span>
-                <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="min-w-[190px]">
-              {/* "Overview" is the panel's home/landing view, not a menu option:
-                  it's excluded here (still resolved for the button label above,
-                  and reachable via the Diff view's close button). */}
-              {workspaceViews
-                .filter((view) => view.key !== "overview")
-                .map((view) => (
-                  <DropdownMenuItem
-                    key={view.key}
-                    onClick={() => setWorkspaceTab(view.key)}
-                    className="gap-2.5"
-                  >
-                    <span className="text-muted-foreground">{view.icon}</span>
-                    <span className="flex-1">{view.label}</span>
-                    {workspaceTab === view.key && (
-                      <CheckIcon className="size-3.5 text-primary" />
-                    )}
-                  </DropdownMenuItem>
-                ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            onClick={() => setRightSidebarOpen(false)}
-            className="size-7 text-primary transition-[color,scale] duration-150 ease-out hover:text-foreground active:scale-[0.96]"
-            aria-label="Close workspace"
-            title="Close workspace"
-          >
-            <HugeiconsIcon
-              icon={LayoutAlignRightIcon}
-              strokeWidth={2}
-              className="size-3.5"
-            />
-          </Button>
-        </div>
-      </div>
+      <WorkspaceHeader
+        open={rightSidebarOpen}
+        tab={tab}
+        select={select}
+        close={() => setRightSidebarOpen(false)}
+        cwd={projectPath}
+        threadId={threadId}
+        browserTabs={
+          browserView && (
+            <Suspense fallback={null}>
+              <BrowserTabStrip />
+            </Suspense>
+          )
+        }
+        docked={dock}
+        toggleTerminal={
+          inlineTerminal
+            ? undefined
+            : () => {
+                if (projectPath) setDock(!dock)
+                else select("terminal")
+              }
+        }
+      />
 
-      {/* Content area - based on active tab. When no folder/repo is
-          attached, every tab renders the same grayed-out empty state so
-          the panel still feels present and discoverable instead of going
-          silently blank. */}
       <div
         className={cn(
-          "min-h-0 flex-1",
-          workspaceTab === "browser" ? "overflow-hidden" : "overflow-y-auto"
+          "min-h-0 overflow-hidden",
+          fullTerminal && projectPath && !inlineTerminal ? "hidden" : "flex-1"
         )}
       >
-        {!hasFolder && !browserView && noFolderEmptyState}
-        {hasFolder && workspaceTab === "overview" && projectPath && (
-          <ErrorBoundary label="Overview">
-            <WorkspaceOverviewCard
-              projectPath={projectPath}
-              threadId={activeThread?.id ?? null}
-              isWorktree={!!activeThread?.worktreePath}
-              active={rightSidebarOpen}
-              setWorkspaceTab={setWorkspaceTab}
-            />
+        {!projectPath && folderRequired && (
+          <EmptyWorkspace
+            threadId={threadId}
+            onBrowser={() => select("browser")}
+          />
+        )}
+        {chatOnly && !threadId && (
+          <p role="status" className="p-4 text-xs text-muted-foreground">
+            Choose a chat to see{" "}
+            {tab === "agents" ? "its agents" : "its activity"}.
+          </p>
+        )}
+        {rightSidebarOpen && summary && threadId && (
+          <ErrorBoundary label="Workspace overview">
+            <Suspense fallback={<LoadingView label="workspace" />}>
+              <LiveWorkspaceOverview
+                key={threadId}
+                tab={tab}
+                projectPath={projectPath}
+                threadId={threadId}
+                setWorkspaceTab={select}
+                review={review}
+                openFile={openFile}
+                emptyFolder={
+                  <EmptyWorkspace
+                    threadId={threadId}
+                    onBrowser={() => select("browser")}
+                  />
+                }
+              />
+            </Suspense>
           </ErrorBoundary>
         )}
-        {hasFolder && workspaceTab === "plan" && (
-          <div className="flex h-full flex-col">
-            <div className="flex items-center gap-2 border-b border-sidebar-border px-3 py-2">
-              <HugeiconsIcon
-                icon={ClipboardIcon}
-                strokeWidth={2}
-                className="size-4 text-sky-400"
+        {!affectUI && tab === "overview" && projectPath && (
+          <ErrorBoundary label="Overview">
+            <div className="h-full overflow-y-auto">
+              <WorkspaceOverviewCard
+                projectPath={projectPath}
+                threadId={threadId}
+                isWorktree={!!activeThread?.worktreePath}
+                active={rightSidebarOpen}
+                setWorkspaceTab={select}
               />
-              <span className="flex-1 text-xs font-medium text-sidebar-foreground">
-                Plans
-              </span>
-              <span className="text-[10px] text-muted-foreground">
-                {allPlans.length}
-              </span>
-              {isPlanStreaming && (
-                <span className="animate-pulse text-[10px] text-primary">
-                  Live
-                </span>
-              )}
             </div>
-            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
-              {allPlans.length === 0 ? (
-                <p className="text-xs text-muted-foreground/70">
-                  No plans yet. Use plan mode to generate one.
-                </p>
-              ) : (
-                allPlans
-                  .slice()
-                  .reverse()
-                  .map((plan, reversedIdx) => {
-                    const planNumber = allPlans.length - reversedIdx
-                    return (
-                      <div
-                        key={plan.id}
-                        className="overflow-hidden rounded-lg border border-sidebar-border bg-sidebar"
-                      >
-                        <div className="flex items-center gap-2 border-b border-sidebar-border px-3 py-1.5">
-                          <span className="text-[10px] font-medium text-muted-foreground">
-                            Plan #{planNumber}
-                          </span>
-                          {plan.streaming && (
-                            <span className="animate-pulse text-[10px] text-primary">
-                              Live
-                            </span>
-                          )}
-                          {plan.createdAt && !plan.streaming && (
-                            <span className="text-[10px] text-muted-foreground/60">
-                              {new Date(plan.createdAt).toLocaleTimeString([], {
-                                hour: "2-digit",
-                                minute: "2-digit",
-                              })}
-                            </span>
-                          )}
-                          <div className="flex-1" />
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button
-                                variant="ghost"
-                                size="icon-xs"
-                                onClick={() => {
-                                  navigator.clipboard
-                                    .writeText(plan.content)
-                                    .catch(() => {
-                                      /* Expected: clipboard may be unavailable (unfocused window, permissions) */
-                                    })
-                                }}
-                                className="text-sidebar-foreground hover:text-foreground"
-                              >
-                                <CopyIcon
-                                  className="size-3.5"
-                                  strokeWidth={1.5}
-                                />
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent side="left">Copy</TooltipContent>
-                          </Tooltip>
-                        </div>
-                        <div className="space-y-3 p-3">
-                          <div className="plan-preview-prose text-xs leading-relaxed text-muted-foreground [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
-                            <MessageResponse>{plan.preview}</MessageResponse>
-                          </div>
-                          <div className="flex gap-2">
-                            <Button
-                              size="xs"
-                              className="flex-1 gap-1.5"
-                              variant="outline"
-                              onClick={() =>
-                                setPlanModalContent({
-                                  content: plan.content,
-                                  sourceProposedPlan:
-                                    plan.sourceProposedPlan ?? null,
-                                  implemented: plan.implemented ?? false,
-                                  implementedAt: plan.implementedAt ?? null,
-                                  implementationThreadId:
-                                    plan.implementationThreadId ?? null,
-                                })
-                              }
-                            >
-                              <SearchIcon
-                                className="size-3.5"
-                                strokeWidth={1.5}
-                              />
-                              Open
-                            </Button>
-                            <Button
-                              size="xs"
-                              className="flex-1 gap-1.5"
-                              onClick={() =>
-                                setPlanModalContent({
-                                  content: plan.content,
-                                  sourceProposedPlan:
-                                    plan.sourceProposedPlan ?? null,
-                                  implemented: plan.implemented ?? false,
-                                  implementedAt: plan.implementedAt ?? null,
-                                  implementationThreadId:
-                                    plan.implementationThreadId ?? null,
-                                })
-                              }
-                              disabled={plan.implemented}
-                            >
-                              <PlayIcon
-                                className="size-3.5"
-                                strokeWidth={1.5}
-                              />
-                              {plan.implemented ? "Implemented" : "Implement"}
-                            </Button>
-                          </div>
-                        </div>
-                      </div>
-                    )
-                  })
-              )}
-            </div>
+          </ErrorBoundary>
+        )}
+        {rightSidebarOpen && tab === "plan" && (
+          <div className="h-full" data-workspace-plans="">
+            <PlanListBody
+              threadId={threadId}
+              setPlanModalContent={setPlanModalContent}
+            />
           </div>
         )}
-
-        {rightSidebarOpen &&
-          hasFolder &&
-          workspaceTab === "files" &&
-          projectPath && (
-            <div className="h-full">
-              <div className="h-full overflow-y-auto p-2">
-                <Suspense fallback={null}>
+        {rightSidebarOpen && tab === "files" && projectPath && (
+          <ErrorBoundary label="Files">
+            <Suspense fallback={<LoadingView label="files" />}>
+              {affectUI ? (
+                <LiveWorkspaceFiles
+                  key={projectPath}
+                  projectPath={projectPath}
+                  openFile={openFile}
+                  review={review}
+                  openGit={() => select("git")}
+                />
+              ) : (
+                <div className="h-full overflow-y-auto p-2">
                   <ProjectFileTree
                     projectPath={projectPath}
                     defaultOpen
-                    onFileSelect={(relPath) => {
-                      // searchEntries returns paths RELATIVE to projectPath —
-                      // FileEditorModal calls readFile(filePath) directly with
-                      // no cwd context, so we MUST prepend the project root or
-                      // the backend 404s against its own process cwd. Same fix
-                      // as editor-mode-sidebar-content.tsx.
-                      const alreadyAbs =
-                        /^[A-Za-z]:[\\/]/.test(relPath) ||
-                        relPath.startsWith("/") ||
-                        relPath.startsWith("\\\\")
-                      if (alreadyAbs) {
-                        setEditingFile(relPath)
-                        return
-                      }
-                      const root = projectPath ?? ""
-                      const sep = root.includes("\\") ? "\\" : "/"
-                      const base = root.replace(/[\\/]+$/, "")
-                      setEditingFile(`${base}${sep}${relPath}`)
-                    }}
+                    onFileSelect={openFile}
                   />
-                </Suspense>
-              </div>
-            </div>
-          )}
-
-        {rightSidebarOpen &&
-          hasFolder &&
-          workspaceTab === "git" &&
-          projectPath && (
-            <div className="h-full">
-              <div className="h-full min-h-0">
-                <ErrorBoundary label="Git">
-                  <Suspense fallback={null}>
-                    <GitPanel cwd={projectPath} appMode="agent" />
-                  </Suspense>
-                </ErrorBoundary>
-              </div>
-            </div>
-          )}
-
-        {rightSidebarOpen &&
-          hasFolder &&
-          workspaceTab === "diff" &&
-          projectPath && (
-            <div className="flex h-full flex-col">
-              <Suspense fallback={null}>
-                <DiffPanel
-                  open={rightSidebarOpen}
-                  onClose={() => setWorkspaceTab("overview")}
+                </div>
+              )}
+            </Suspense>
+          </ErrorBoundary>
+        )}
+        {rightSidebarOpen && tab === "git" && projectPath && (
+          <ErrorBoundary label="Git">
+            <Suspense fallback={<LoadingView label="Git" />}>
+              {affectUI ? (
+                <WorkspaceGit
+                  key={projectPath}
                   cwd={projectPath}
+                  threadId={threadId}
+                  openFile={setEditingFile}
+                  openFiles={() => select("files")}
                 />
-              </Suspense>
-            </div>
-          )}
-        {browserMounted && (
-          <div
-            className={cn("h-full min-h-0", !showBrowser && "hidden")}
-            aria-hidden={!showBrowser}
-            inert={!showBrowser}
-          >
-            <ErrorBoundary label="Browser preview">
-              <Suspense
-                fallback={
-                  <div
-                    className="size-full bg-muted/20"
-                    aria-label="Loading browser preview"
-                  />
-                }
-              >
-                <BrowserWorkspace
-                  projectPath={projectPath}
-                  threadId={activeThread?.id ?? null}
-                  active={showBrowser}
-                  onClose={() => setWorkspaceTab("overview")}
-                />
-              </Suspense>
-            </ErrorBoundary>
+              ) : (
+                <GitPanel key={projectPath} cwd={projectPath} appMode="agent" />
+              )}
+            </Suspense>
+          </ErrorBoundary>
+        )}
+        {rightSidebarOpen && tab === "diff" && projectPath && (
+          <ErrorBoundary label="Changes">
+            <Suspense fallback={<LoadingView label="changes" />}>
+              <DiffPanel
+                key={projectPath}
+                open
+                onClose={() => select("overview")}
+                cwd={projectPath}
+                threadId={threadId}
+                initialDiff={initialDiff}
+                onOpenGit={affectUI ? () => select("git") : undefined}
+                reviewMode={affectUI ? "expandable" : undefined}
+                onOpenFile={affectUI ? setEditingFile : undefined}
+              />
+            </Suspense>
+          </ErrorBoundary>
+        )}
+        {projectPath && fullTerminal && inlineTerminal && (
+          <div className="flex h-full flex-col items-center justify-center gap-3 p-4 text-xs text-muted-foreground">
+            The terminal is open below the chat.
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => select("terminal")}
+            >
+              Move terminal here
+            </Button>
           </div>
         )}
+        <WorkspaceBrowser
+          projectPath={projectPath}
+          threadId={threadId}
+          showBrowser={showBrowser}
+          onClose={() => setWorkspaceTab("overview")}
+        />
       </div>
 
+      {showTerminal && projectPath && (
+        <div
+          className={
+            fullTerminal
+              ? "min-h-0 flex-1"
+              : "h-[30%] min-h-24 shrink-0 border-t"
+          }
+          data-workspace-terminal={fullTerminal ? "full" : "dock"}
+        >
+          <ErrorBoundary label="Terminal">
+            <Suspense fallback={<LoadingView label="terminal" />}>
+              <TerminalPanel
+                cwd={projectPath}
+                threadId={threadId}
+                open
+                mode="agent"
+                variant="fill"
+                onClose={() => {
+                  setDock(false)
+                  if (fullTerminal) select(previousView.current)
+                }}
+              />
+            </Suspense>
+          </ErrorBoundary>
+        </div>
+      )}
       {/* Status bar — the panel follows the focused chat, so the workspace it
           is bound to (+ a live git summary) lives down here where the space
           was going unused, instead of competing with the tabs up top. */}
-      {activeThread?.projectName && (
+      {activeThread?.projectName && projectPath && (
         <WorkspaceStatusBar
           projectName={activeThread.projectName}
           projectPath={projectPath}
@@ -699,3 +575,11 @@ export const WorkspaceRightPanel = React.memo(function WorkspaceRightPanel({
     </aside>
   )
 })
+
+function LoadingView({ label }: { label: string }) {
+  return (
+    <p role="status" className="p-4 text-xs text-muted-foreground">
+      Loading {label}…
+    </p>
+  )
+}

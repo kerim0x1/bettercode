@@ -38,7 +38,16 @@ function sameOrder(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((id, index) => id === b[index])
 }
 
-export function publishChatListOrder(owner: string, order: string[]): void {
+// A freshly delegated worker can appear in Fleet before its chat is in the
+// local store. Let the publishing layout prepare it just as a row click does.
+let openListedChat: ((threadId: string) => boolean) | undefined
+
+export function publishChatListOrder(
+  owner: string,
+  order: string[],
+  open?: (threadId: string) => boolean
+): void {
+  openListedChat = open
   const current = useChatListNavStore.getState()
   if (current.owner === owner && sameOrder(current.order, order)) return
   useChatListNavStore.setState({ owner, order })
@@ -46,6 +55,7 @@ export function publishChatListOrder(owner: string, order: string[]): void {
 
 export function releaseChatListOrder(owner: string): void {
   if (useChatListNavStore.getState().owner !== owner) return
+  openListedChat = undefined
   useChatListNavStore.setState({ owner: null, order: [] })
 }
 
@@ -101,6 +111,7 @@ export function openChatListSlot(slot: number): boolean {
   }
   const threadId = useChatListNavStore.getState().order[slot - 1]
   if (!threadId) return false
+  if (openListedChat) return openListedChat(threadId)
   const thread = useChatStore
     .getState()
     .threads.find((candidate) => candidate.id === threadId)

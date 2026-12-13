@@ -52,6 +52,36 @@ describe("ChatMessageItem memo comparator", () => {
     ).toBe(false)
   })
 
+  it("refreshes same-size output and changed agent details", () => {
+    const tool = {
+      id: "read",
+      name: "Read",
+      input: {},
+      outputPreview: "abc",
+      outputBytes: 3,
+    }
+    const event = {
+      id: "event",
+      kind: "task.progress",
+      label: "Working",
+      detail: "Looking",
+      tone: "info" as const,
+      createdAt: answer.createdAt,
+    }
+    expect(
+      chatMessageItemPropsEqual(
+        { ...base, activityTools: [tool] },
+        { ...base, activityTools: [{ ...tool, outputPreview: "def" }] }
+      )
+    ).toBe(false)
+    expect(
+      chatMessageItemPropsEqual(
+        { ...base, activityWork: [event] },
+        { ...base, activityWork: [{ ...event, detail: "Editing" }] }
+      )
+    ).toBe(false)
+  })
+
   it("skips a new messages array when nothing the render reads changed", () => {
     expect(
       chatMessageItemPropsEqual(base, { ...base, messages: [answer] })

@@ -69,6 +69,8 @@ import {
 import { useChatStore, type ChatMessage } from "@/lib/chat-store"
 import { displayUserMessageText } from "@/lib/user-message-display"
 import { ClampedUserText } from "@/components/chat/clamped-user-text"
+import { AnswerHeading } from "./answer-heading"
+import { affectUI } from "@/lib/ui-preview"
 import {
   useCheckpointStore,
   type Checkpoint as StoredCheckpoint,
@@ -232,9 +234,8 @@ function pruneCheckpointsAfter(
  *   assistant: thinking → tool steps → diffs → body
  *              → toolbar (copy / retry / fork / revert · duration)
  *
- * The turn is headed by exactly one meta row, above the user bubble, carrying
- * the model that answers it — the assistant block has no meta row of its own
- * (mid-chat model changes surface via ModelSwitchNotice).
+ * In the redesigned transcript, the prompt names the writer and the
+ * answer names its recorded model. ModelSwitchNotice marks a change.
  * Activity-derived tool calls (`activityTools`/`activityWork`, supplied by
  * chat-transcript) render inside the assistant block after the thinking row,
  * matching the streaming twin's order, instead of floating above the
@@ -321,12 +322,8 @@ function ChatMessageItemInner({
   showGenericToolOutput?: boolean
   concealCodeBlocks?: boolean
 }) {
-  // One meta header per turn, above the user's message: who wrote it (their
-  // GitHub picture and login, else the Git name) · time · task badge, with
-  // the model it went to as the row's tooltip. The assistant block renders
-  // no meta row of its own — its machinery starts directly with
-  // thinking/steps, and mid-chat model changes are announced by the
-  // ModelSwitchNotice divider instead. The row is `not-prose`: the
+  // The prompt identifies its writer and carries the requested model in
+  // its tooltip. A provider may answer with another model. The row is `not-prose`: the
   // transcript's image rule (margins, auto height) is for pictures in
   // messages and squashed the avatar to nothing.
   const modelInfo = msg.role === "user" ? getModelInfo(msg.modelId) : null
@@ -409,9 +406,12 @@ function ChatMessageItemInner({
   return (
     <React.Fragment>
       <Message from={msg.role as "user" | "assistant"}>
-        {/* Timestamp + Model meta */}
+        {affectUI && msg.role === "assistant" && !hidePlanCard && (
+          <AnswerHeading modelId={msg.modelId} />
+        )}
         {showMeta && (
           <span
+            data-prompt-author=""
             className="not-prose inline-flex items-center gap-1.5 text-[10.5px] leading-none whitespace-nowrap text-muted-foreground/60"
             title={
               crossChatMessage
@@ -498,7 +498,7 @@ function ChatMessageItemInner({
           {msg.role === "assistant" && msg.transcriptTruncated ? (
             <div
               role="status"
-              className="mb-3 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300"
+              className="mb-3 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning"
             >
               This response exceeded the local transcript limit and was saved in
               truncated form.
@@ -506,7 +506,11 @@ function ChatMessageItemInner({
           ) : null}
 
           {msg.role === "assistant" && showThinking && msg.reasoning && (
-            <Reasoning isStreaming={false} defaultOpen={false}>
+            <Reasoning
+              data-slot="turn-reasoning"
+              isStreaming={false}
+              defaultOpen={false}
+            >
               <ReasoningTrigger
                 getThinkingMessage={() => {
                   // Prefer the persisted wall-clock thinking time; older
@@ -658,7 +662,10 @@ function ChatMessageItemInner({
             on touch screens. The duration comes first so it lines up with the
             message text. */}
         {msg.role === "assistant" && (
-          <MessageToolbar className="mt-1 justify-start gap-2">
+          <MessageToolbar
+            data-answer-toolbar=""
+            className="mt-1 justify-start gap-2"
+          >
             {(() => {
               const ms =
                 turnDuration !== undefined
@@ -927,9 +934,16 @@ function sameActivityTools(
     const y = b[i]
     if (
       x.id !== y.id ||
+      x.name !== y.name ||
+      x.title !== y.title ||
+      x.kind !== y.kind ||
       x.state !== y.state ||
+      x.startedAt !== y.startedAt ||
       x.completedAt !== y.completedAt ||
       x.error !== y.error ||
+      x.outputPreview !== y.outputPreview ||
+      x.outputBounded !== y.outputBounded ||
+      x.fullOutput?.activityId !== y.fullOutput?.activityId ||
       x.outputBytes !== y.outputBytes
     ) {
       return false
@@ -947,7 +961,14 @@ function sameActivityWork(
   for (let i = 0; i < a.length; i++) {
     const x = a[i]
     const y = b[i]
-    if (x.id !== y.id || x.label !== y.label || x.tone !== y.tone) {
+    if (
+      x.id !== y.id ||
+      x.label !== y.label ||
+      x.detail !== y.detail ||
+      x.diagnostics !== y.diagnostics ||
+      x.kind !== y.kind ||
+      x.tone !== y.tone
+    ) {
       return false
     }
   }
@@ -1004,6 +1025,7 @@ export function chatMessageItemPropsEqual(
   if (!sameActivityWork(prev.activityWork, next.activityWork)) return false
   if (prev.hideToolCalls !== next.hideToolCalls) return false
   if (prev.hidePlanCard !== next.hidePlanCard) return false
+  if (prev.compact !== next.compact) return false
   if (prev.showTimestamp !== next.showTimestamp) return false
   if (prev.showThinking !== next.showThinking) return false
   if (prev.showReasoningSummaries !== next.showReasoningSummaries) {

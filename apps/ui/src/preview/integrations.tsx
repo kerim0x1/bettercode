@@ -106,7 +106,7 @@ function settings(tab: string) {
 }
 
 type Props = { inline?: boolean; providers: UiProvider[]; cwd?: string | null }
-function detectOptions(providers: UiProvider[]) {
+export function detectOptions(providers: UiProvider[]) {
   const byId = new Map<string, UiProvider>()
   for (const id of ["claude", "codex", "antigravity"]) {
     const item =

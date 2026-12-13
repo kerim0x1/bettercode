@@ -17,7 +17,7 @@ import { useAppearanceStore } from "@/lib/appearance-store"
 import { usePreferencesStore } from "@/lib/preferences-store"
 import { affectUI } from "@/lib/ui-preview"
 
-if (import.meta.env.DEV && affectUI) {
+if (affectUI) {
   document.documentElement.dataset.ui = "affect"
   document.documentElement.toggleAttribute("data-neutral", true)
   void import("./preview/index.css")

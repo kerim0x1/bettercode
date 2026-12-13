@@ -344,7 +344,7 @@ function getSettingsKeyStore() {
       require("./shared/legacy-data.cjs").adoptLegacySettingsKeyIfNeeded(
         keyPath,
         safeStorage,
-        { home: app.getPath("home") },
+        { home: app.getPath("home"), useBuiltinSqlite: !app.isPackaged },
       ),
   })
   return settingsKeyStore

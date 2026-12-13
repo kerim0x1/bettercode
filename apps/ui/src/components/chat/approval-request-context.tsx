@@ -130,7 +130,13 @@ export function ApprovalRequestContext({
 }) {
   const view = approvalInputView(approval)
   return (
-    <div className={cn("flex min-w-0 flex-col gap-2", compact && "gap-1.5")}>
+    <div
+      data-approval-context=""
+      className={cn(
+        "flex min-w-0 flex-col gap-2 wrap-anywhere",
+        compact && "gap-1.5"
+      )}
+    >
       {approval.title ? (
         <p className="text-xs font-medium text-foreground">{approval.title}</p>
       ) : null}
@@ -142,6 +148,9 @@ export function ApprovalRequestContext({
       {view.command ? (
         <>
           <pre
+            tabIndex={0}
+            role="region"
+            aria-label="Command awaiting approval"
             className={cn(
               "overflow-x-auto rounded-lg border border-border/50 bg-muted/40 px-2.5 py-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap",
               compact ? "max-h-28 overflow-y-auto" : "max-h-64 overflow-y-auto"
@@ -158,17 +167,20 @@ export function ApprovalRequestContext({
         </>
       ) : null}
       {view.cwd ? (
-        <p className="truncate font-mono text-[11px] text-muted-foreground">
+        <p className="font-mono text-[11px] text-muted-foreground">
           Working directory: {visualizeControlChars(view.cwd)}
         </p>
       ) : null}
       {view.filePath ? (
-        <p className="truncate font-mono text-[11px] text-muted-foreground">
+        <p className="font-mono text-[11px] text-muted-foreground">
           {visualizeControlChars(view.filePath)}
         </p>
       ) : null}
       {view.oldText !== undefined || view.newText !== undefined ? (
         <div
+          tabIndex={0}
+          role="region"
+          aria-label="Proposed edit"
           className={cn(
             "flex flex-col gap-1 overflow-y-auto",
             compact ? "max-h-32" : "max-h-64"
@@ -176,12 +188,12 @@ export function ApprovalRequestContext({
         >
           {view.oldText ? (
             <pre className="overflow-x-auto rounded-lg border border-destructive/25 bg-destructive/8 px-2.5 py-1.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-destructive">
-              {view.oldText}
+              {visualizeControlChars(view.oldText)}
             </pre>
           ) : null}
           {view.newText ? (
             <pre className="overflow-x-auto rounded-lg border border-success/25 bg-success/8 px-2.5 py-1.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-success">
-              {view.newText}
+              {visualizeControlChars(view.newText)}
             </pre>
           ) : null}
         </div>
@@ -189,7 +201,7 @@ export function ApprovalRequestContext({
       {view.rawJson && view.rawJson !== "{}" ? (
         <ScrollArea className={cn(compact ? "max-h-28" : "max-h-64")}>
           <pre className="overflow-x-auto rounded-lg border border-border/50 bg-muted/40 px-2.5 py-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap">
-            {view.rawJson}
+            {visualizeControlChars(view.rawJson)}
           </pre>
         </ScrollArea>
       ) : null}
@@ -199,8 +211,8 @@ export function ApprovalRequestContext({
         </p>
       ) : null}
       {approval.blockedPath ? (
-        <p className="truncate font-mono text-[11px] text-muted-foreground">
-          Blocked path: {approval.blockedPath}
+        <p className="font-mono text-[11px] text-muted-foreground">
+          Blocked path: {visualizeControlChars(approval.blockedPath)}
         </p>
       ) : null}
     </div>

@@ -61,7 +61,12 @@ export function PlanApprovalCard({
     try {
       // Never throws: a refused decision (400/502) is recorded as a failed
       // activity that clears this card, and toasted — same as the modal.
-      await submitPlanApprovalDecision(threadId, planApproval, decision, options)
+      await submitPlanApprovalDecision(
+        threadId,
+        planApproval,
+        decision,
+        options
+      )
     } finally {
       setSubmitting(false)
     }
@@ -77,7 +82,10 @@ export function PlanApprovalCard({
   const showPreview = expanded && hasPlanText
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-border/50 bg-card/50">
+    <div
+      data-turn-panel="approval"
+      className="overflow-hidden rounded-2xl border border-border/50 bg-card/50"
+    >
       {/* ── Header — clean and simple: the PLAN badge anchors the row,
           no colored icon tile. ── */}
       <div className="flex items-center gap-3 px-3.5 py-3">

@@ -21,7 +21,6 @@ import {
   wire,
   type NodeInfo,
   type FlowType,
-  type FlowState,
 } from "./flow-data"
 
 export function NodeIcon({ item, index }: { item: NodeInfo; index: number }) {
@@ -58,13 +57,13 @@ function NodeBody({
   page: FlowType
   item: NodeInfo
   index: number
-  state: FlowState
+  state: string
   skipped: boolean
 }) {
   const report = page === "ai-chat-agents",
     trace = page === "agent-orchestration",
     weekly = page === "ai-chat-workflow"
-  const timing = demoTiming(index)
+  const timing = trace ? demoTiming(index) : null
   return (
     <>
       {!report && item.group && (
@@ -140,7 +139,7 @@ function NodeBody({
         </span>
       ) : (
         <span className="node-meta">
-          {trace ? (
+          {timing ? (
             <>
               <Code2 />
               {item.model}
@@ -165,10 +164,10 @@ function NodeBody({
 type CanvasProps = {
   page: FlowType
   items: NodeInfo[]
-  states: FlowState[]
+  states: readonly string[]
   selected: number
   select: (i: number) => void
-  insert: (i: number) => void
+  insert?: (i: number) => void
   blocker?: ReactNode
   skipped: boolean
   children: ReactNode
@@ -314,6 +313,7 @@ export function FlowCanvas({
             </button>
             {i === 1 && blocker}
             {page === "workflow-builder" &&
+              insert &&
               !items.some((n) => n.parent === i) && (
                 <button
                   aria-label={"Add after " + item.name}

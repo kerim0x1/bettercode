@@ -75,7 +75,8 @@ export function FileSection({
       <CollapsibleContent>
         {files.map((file) => {
           const { fileName, dirPath } = splitGitFilePath(file)
-          const stats = diffStats[file]
+          // The shared diff snapshot compares only the index and working tree.
+          const stats = statusChar === "M" ? diffStats[file] : undefined
           if (editorMode) {
             return (
               <div

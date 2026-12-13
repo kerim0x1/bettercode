@@ -46,6 +46,7 @@ import { countConsoleErrors, useConsoleLogStore } from "@/lib/console-log-store"
 import { usePreferencesStore } from "@/lib/preferences-store"
 import { resolveNewThreadContext } from "@/lib/thread-context"
 import { openAppWindow } from "@/lib/open-app-window"
+import { affectUI } from "@/lib/ui-preview"
 import { switchAppMode } from "@/lib/app-mode-switch"
 import type { AppMode } from "@/lib/preferences-store"
 import { pickFolder } from "@/services/backend/runtime"
@@ -136,6 +137,7 @@ function TitlebarImpl({
   const consoleErrorCount = useConsoleLogStore((s) =>
     countConsoleErrors(s.logs)
   )
+  const sidebarOpen = usePreferencesStore((s) => s.sidebarOpen)
   const isFrameless = !!electronApi?.windowMinimize
   if (!isFrameless) return null
   const navigatorPlatform =
@@ -425,21 +427,23 @@ function TitlebarImpl({
         className="flex h-full shrink-0 items-center gap-0.5"
         style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
       >
-        <SidebarToggleButton />
-        <div className="mr-1.5">
-          <TitlebarModeSwitch
-            mode={appMode}
-            onSelect={selectMode}
-            onOpenWindow={
-              windowOpenWith
-                ? (event, mode) => {
-                    event.preventDefault()
-                    void openAppWindow(mode, undefined, { windowOpenWith })
-                  }
-                : undefined
-            }
-          />
-        </div>
+        {!affectUI && <SidebarToggleButton />}
+        {(!affectUI || !sidebarOpen) && (
+          <div className={cn("mr-1.5", affectUI && "max-[1000px]:hidden")}>
+            <TitlebarModeSwitch
+              mode={appMode}
+              onSelect={selectMode}
+              onOpenWindow={
+                windowOpenWith
+                  ? (event, mode) => {
+                      event.preventDefault()
+                      void openAppWindow(mode, undefined, { windowOpenWith })
+                    }
+                  : undefined
+              }
+            />
+          </div>
+        )}
         {(() => {
           const byLabel = Object.fromEntries(menus.map((m) => [m.label, m]))
           return ["Edit", "File", "View", "Window", "Help"]
@@ -453,7 +457,7 @@ function TitlebarImpl({
           traffic lights. */}
       <div className="flex h-full min-w-0 flex-1 items-center justify-end">
         <span className="mr-3 min-w-0 truncate text-[11px] text-muted-foreground/50">
-          {activeThreadProjectName || "BetterC0de"}
+          {activeThreadProjectName || (affectUI ? "" : "BetterC0de")}
         </span>
         <div
           className="flex h-full shrink-0 items-center"

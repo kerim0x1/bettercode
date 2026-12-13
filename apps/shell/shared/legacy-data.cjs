@@ -71,10 +71,14 @@ function legacyDataCandidates(
 
 /**
  * True when `filePath` is an intact SQLite database with at least one user
- * table. `Database` is better-sqlite3 (injectable for tests).
+ * table. Development builds the native better-sqlite3 binding for the
+ * separate Node backend. Electron has a different ABI, so in development
+ * only, use its built-in read-only SQLite connection for the same checks.
  */
-function containsValidLegacyDatabase(filePath, { Database } = {}) {
-  const SqliteDatabase = Database ?? require("better-sqlite3")
+function containsValidLegacyDatabase(
+  filePath,
+  { Database, useBuiltinSqlite = false } = {},
+) {
   let stat
   try {
     stat = fs.lstatSync(filePath)
@@ -89,8 +93,16 @@ function containsValidLegacyDatabase(filePath, { Database } = {}) {
 
   let db = null
   try {
-    db = new SqliteDatabase(filePath, { readonly: true, fileMustExist: true })
-    const quickCheck = db.pragma("quick_check", { simple: true })
+    if (useBuiltinSqlite) {
+      const { DatabaseSync } = require("node:sqlite")
+      db = new DatabaseSync(filePath, { readOnly: true })
+    } else {
+      const SqliteDatabase = Database ?? require("better-sqlite3")
+      db = new SqliteDatabase(filePath, { readonly: true, fileMustExist: true })
+    }
+    const quickCheck = useBuiltinSqlite
+      ? db.prepare("PRAGMA quick_check").get()?.quick_check
+      : db.pragma("quick_check", { simple: true })
     if (quickCheck !== "ok") return false
     const row = db
       .prepare(
@@ -105,7 +117,10 @@ function containsValidLegacyDatabase(filePath, { Database } = {}) {
     if (
       code === "SQLITE_CORRUPT" ||
       code === "SQLITE_NOTADB" ||
-      code === "SQLITE_FORMAT"
+      code === "SQLITE_FORMAT" ||
+      // node:sqlite exposes the same SQLite result codes as numbers:
+      // SQLITE_CORRUPT (11), SQLITE_NOTADB (26), SQLITE_FORMAT (24).
+      (code === "ERR_SQLITE_ERROR" && [11, 26, 24].includes(error.errcode))
     ) {
       return false
     }

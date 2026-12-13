@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import {
-  ActivityIcon,
+  DownloadIcon,
   ArrowLeftIcon,
   CoinsIcon,
   GaugeIcon,
@@ -8,11 +8,18 @@ import {
   RefreshCwIcon,
   type LucideIcon,
 } from "lucide-react"
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 import { Button } from "@/components/ui/button"
 import { LimitsView } from "@/components/usage/limits-view"
 import { UsageOverview } from "@/components/usage/usage-overview"
 import { useUsageStore } from "@/lib/usage-store"
-import { USAGE_RANGES, type UsageRangeId } from "@/lib/usage-overview"
+import {
+  dayRows,
+  rangeDays,
+  USAGE_RANGES,
+  type DayUsageRow,
+  type UsageRangeId,
+} from "@/lib/usage-overview"
 import { cn } from "@/lib/utils"
 
 export type UsageView = "cost" | "tokens" | "limits"
@@ -24,8 +31,30 @@ const VIEWS: ReadonlyArray<{ id: UsageView; label: string; icon: LucideIcon }> =
     { id: "limits", label: "Limits", icon: GaugeIcon },
   ]
 
-const HEADER_BUTTON =
-  "flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] text-muted-foreground transition-colors duration-150 hover:bg-sidebar-accent hover:text-foreground active:scale-[0.96] disabled:opacity-50"
+export function usageCsv(rows: readonly DayUsageRow[]) {
+  // A missing rate must remain distinguishable from a zero-dollar day.
+  return [
+    "date,tokens,sessions,known_cost_usd",
+    ...rows.map(({ date, tokens, sessions, cost }) =>
+      [
+        date,
+        tokens,
+        sessions,
+        cost == null ? "" : Number(cost.toFixed(10)),
+      ].join(",")
+    ),
+  ].join("\r\n")
+}
+
+function downloadUsage(rows: readonly DayUsageRow[], range: UsageRangeId) {
+  const blob = new Blob([usageCsv(rows)], { type: "text/csv;charset=utf-8" })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement("a")
+  link.href = url
+  link.download = `betterc0de-usage-${range}.csv`
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
 
 /** How long ago something was read, so a stale page is obvious. */
 function formatAge(iso: string): string {
@@ -70,93 +99,76 @@ export function UsagePage({
     ""
   )
 
-  return (
-    <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
-      <header className="flex h-10 shrink-0 items-center justify-between border-b border-border/40 bg-background px-3">
-        <div className="flex items-center gap-2.5">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            onClick={onClose}
-            aria-label="Back to chat"
-            className="flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-sidebar-accent hover:text-foreground active:scale-[0.96]"
-          >
-            <ArrowLeftIcon className="size-3.5" strokeWidth={1.5} />
-          </Button>
-          <div className="flex items-center gap-2">
-            <ActivityIcon
-              className="size-3.5 text-muted-foreground"
-              strokeWidth={1.5}
-            />
-            <h1 className="text-[12px] font-medium">Usage</h1>
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          <span
-            role="status"
-            className="hidden text-[11px] text-muted-foreground sm:inline"
-          >
-            {busy
-              ? reports.length > 0
-                ? "Updating…"
-                : "Reading local usage…"
-              : newest
-                ? `Updated ${formatAge(newest)}`
-                : ""}
-          </span>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => void load(true)}
-            disabled={busy}
-            className={HEADER_BUTTON}
-          >
-            <RefreshCwIcon
-              className={cn("size-3.5", busy && "motion-safe:animate-spin")}
-              strokeWidth={1.5}
-            />
-            Refresh
-          </Button>
-        </div>
-      </header>
+  const days = USAGE_RANGES.find((option) => option.id === range)?.days ?? null
+  const rows = dayRows(reports, rangeDays(reports, days, Date.now()), "tokens")
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-8 sm:px-10">
-        <div className="@container/usage mx-auto flex w-full max-w-[1120px] flex-col gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-3 pb-1">
-            <div
-              role="tablist"
-              aria-label="Usage view"
-              className="flex items-center gap-0.5 rounded-xl bg-foreground/[0.05] p-1"
-            >
+  return (
+    <main className="usage-page live-usage">
+      <header>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          onClick={onClose}
+          aria-label="Back to chat"
+        >
+          <ArrowLeftIcon />
+        </Button>
+        <h1>Usage &amp; costs</h1>
+        <span role="status">
+          {busy
+            ? reports.length > 0
+              ? "Updating…"
+              : "Reading local usage…"
+            : newest
+              ? `Updated ${formatAge(newest)}`
+              : ""}
+        </span>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => void load(true)}
+          disabled={busy}
+          aria-label="Refresh usage"
+        >
+          <RefreshCwIcon
+            className={cn("size-3.5", busy && "motion-safe:animate-spin")}
+            strokeWidth={1.5}
+          />
+          <span>Refresh</span>
+        </Button>
+        {active !== "limits" && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => downloadUsage(rows, range)}
+            disabled={!rows.length}
+            aria-label="Export CSV"
+          >
+            <DownloadIcon />
+            <span>Export CSV</span>
+          </Button>
+        )}
+      </header>
+      <div className="usage-scroll">
+        <Tabs
+          className="usage-shell @container/usage"
+          value={active}
+          onValueChange={(v) => setView(v as UsageView)}
+        >
+          <div className="usage-toolbar">
+            <TabsList variant="line" aria-label="Usage view">
               {VIEWS.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active === item.id}
-                  aria-controls="usage-view"
-                  onClick={() => setView(item.id)}
-                  className={cn(
-                    "flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none active:scale-[0.96]",
-                    active === item.id
-                      ? "bg-foreground/[0.08] font-medium text-foreground"
-                      : "text-muted-foreground hover:text-foreground"
-                  )}
-                >
-                  <item.icon
-                    aria-hidden="true"
-                    className="size-3.5"
-                    strokeWidth={1.5}
-                  />
+                <TabsTrigger key={item.id} value={item.id}>
+                  <item.icon aria-hidden="true" />
                   {item.label}
-                </button>
+                </TabsTrigger>
               ))}
-            </div>
+            </TabsList>
             {active !== "limits" && (
               <div
                 role="group"
                 aria-label="Day range"
-                className="flex items-center gap-0.5 rounded-xl bg-foreground/[0.05] p-1"
+                className="usage-display"
               >
                 {USAGE_RANGES.map((item) => (
                   <button
@@ -164,12 +176,6 @@ export function UsagePage({
                     type="button"
                     aria-pressed={range === item.id}
                     onClick={() => setRange(item.id)}
-                    className={cn(
-                      "rounded-lg px-2.5 py-1 text-[11px] tabular-nums transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none active:scale-[0.96]",
-                      range === item.id
-                        ? "bg-foreground/[0.08] font-medium text-foreground"
-                        : "text-muted-foreground hover:text-foreground"
-                    )}
                   >
                     {item.label}
                   </button>
@@ -196,7 +202,7 @@ export function UsagePage({
             </div>
           )}
 
-          <div id="usage-view" role="tabpanel" aria-label={active}>
+          <TabsContent value={active}>
             {active === "limits" ? (
               <LimitsView />
             ) : (
@@ -207,8 +213,8 @@ export function UsagePage({
                 range={range}
               />
             )}
-          </div>
-        </div>
+          </TabsContent>
+        </Tabs>
       </div>
     </main>
   )

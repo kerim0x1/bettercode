@@ -26,7 +26,7 @@ import {
 } from "./sample-panes"
 import { create } from "zustand"
 import type { CompactStatus } from "./compact-status"
-import { affectUI } from "@/lib/ui-preview"
+import { affectUI, demoAvailable } from "@/lib/ui-preview"
 import { useAppUiStore } from "@/lib/app-ui-store"
 import { usePreferencesStore } from "@/lib/preferences-store"
 import type { UsageView } from "@/components/usage-page"
@@ -222,8 +222,7 @@ const previewParams =
     : null
 const landing = previewParams?.get("view")
 const agentView = agentViews.find((v) => v.toLowerCase() === landing)
-const enabled =
-  affectUI && previewParams !== null && previewParams.get("demo") !== "off"
+const enabled = demoAvailable
 const reportView =
   landing === "usage"
     ? "tokens"

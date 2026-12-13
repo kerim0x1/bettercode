@@ -46,6 +46,8 @@ import { PlanImplementationCard } from "@/components/chat/plan-implementation-ca
 import { StreamingMessage } from "@/components/chat/streaming-message"
 import { ErrorBoundary } from "@/components/error-boundary"
 import { ToolCallGroup } from "@/components/chat/tool-call-group"
+import type { ToolCallData } from "./tool-call-item"
+import "@/preview/live-chat.css"
 import type { ReasoningSegment } from "@/lib/chat/types"
 import { Button } from "@/components/ui/button"
 import { CheckIcon, ShieldAlertIcon, XIcon } from "lucide-react"
@@ -160,16 +162,6 @@ function TranscriptScrollBridge({
 }
 import { turnDurationMs } from "@/lib/turn-duration"
 
-type StreamingTool = {
-  id: string
-  name: string
-  input: unknown
-  output?: unknown
-  state?: string
-  providerKind?: string
-  providerInstanceId?: string
-}
-
 type StreamingDiff = {
   path: string
   additions: number
@@ -234,7 +226,7 @@ export function ChatTranscript({
   setPlanModalContent: SetPlanModalContent
   streamingText: string
   streamingPlanText: string
-  streamingTools: StreamingTool[]
+  streamingTools: ToolCallData[]
   streamingDiffs: StreamingDiff[]
   streamingTasks: StreamingTask[]
   reasoningText: string
@@ -290,15 +282,29 @@ export function ChatTranscript({
     () => derivePendingPlanApprovals(activities),
     [activities]
   )
-  const timeline = useMemo(
+  // Provider work events can arrive long before there is an answer to own
+  // them. Read only the live turn identity here, never a hidden tab's stream.
+  const activeTurnId = useChatStore((state) =>
+    isVisible && isStreaming && activeThreadId
+      ? state.streamingByThread[activeThreadId]?.activeTurnId
+      : undefined
+  )
+  const streamingModelId = useChatStore((state) =>
+    isVisible && isStreaming && activeThreadId
+      ? state.streamingByThread[activeThreadId]?.streamingModelId
+      : undefined
+  )
+  const { timeline, activeTools, activeWork } = useMemo(
     () =>
-      deriveTranscriptTimeline(messages, activities, {
+      deriveTranscript(messages, activities, {
+        activeTurnId,
         showSessionProgressBar,
         isStreaming,
         hasProviderOutput,
         pendingPlanApprovals,
       }),
     [
+      activeTurnId,
       messages,
       activities,
       showSessionProgressBar,
@@ -306,6 +312,10 @@ export function ChatTranscript({
       hasProviderOutput,
       pendingPlanApprovals,
     ]
+  )
+  const liveTools = useMemo(
+    () => mergeLiveTools(streamingTools, activeTools),
+    [streamingTools, activeTools]
   )
   const isCompactingPreviousContext = timeline.some(
     (entry) => entry.kind === "context-handoff" && entry.status === "compacting"
@@ -531,6 +541,7 @@ export function ChatTranscript({
           isEmptyThread ? "flex flex-col [scrollbar-gutter:auto]!" : undefined
         }
         data-betterc0de-chat-transcript-content="true"
+        data-live-transcript={isEmptyThread ? undefined : ""}
         className={cn(
           "chat-prose mx-auto",
           editorCompact
@@ -651,6 +662,7 @@ export function ChatTranscript({
                     <ToolCallGroup
                       tools={entry.tools}
                       work={entry.work}
+                      workspaceRoot={activeProjectPath}
                       defaultOpen={showToolDetails}
                       showGenericOutput={showGenericToolOutput}
                       shellToolPartsExpanded={shellToolPartsExpanded}
@@ -707,9 +719,11 @@ export function ChatTranscript({
             {isStreaming && !isCompactingPreviousContext && (
               <ErrorBoundary label="Streaming message">
                 <StreamingMessage
+                  modelId={streamingModelId}
                   streamingText={streamingText}
                   streamingPlanText={streamingPlanText}
-                  streamingTools={streamingTools}
+                  streamingTools={liveTools}
+                  streamingWork={activeWork}
                   streamingDiffs={streamingDiffs}
                   streamingTasks={streamingTasks}
                   reasoningText={reasoningText}
@@ -926,16 +940,28 @@ type TranscriptTimelineEntry =
       to: string
     }
 
+interface TranscriptOptions {
+  showSessionProgressBar?: boolean
+  isStreaming?: boolean
+  hasProviderOutput?: boolean
+  activeTurnId?: string | null
+  /** Precomputed `derivePendingPlanApprovals(activities)`, when the caller has it. */
+  pendingPlanApprovals?: ReturnType<typeof derivePendingPlanApprovals>
+}
+
 export function deriveTranscriptTimeline(
   messages: ChatMessage[],
   activities: ThreadActivity[],
-  options: {
-    showSessionProgressBar?: boolean
-    isStreaming?: boolean
-    hasProviderOutput?: boolean
-    /** Precomputed `derivePendingPlanApprovals(activities)`, when the caller has it. */
-    pendingPlanApprovals?: ReturnType<typeof derivePendingPlanApprovals>
-  } = {}
+  options: TranscriptOptions = {}
+) {
+  return deriveTranscript(messages, activities, options).timeline
+}
+
+/** Reuse the turn maps built for history. A task may have no text yet. */
+export function deriveTranscript(
+  messages: ChatMessage[],
+  activities: ThreadActivity[],
+  options: TranscriptOptions
 ) {
   const toolsByTurn = new Map<string, ActivityTool[]>()
   for (const [turnId, turnActivities] of groupToolActivitiesByTurn(
@@ -1104,7 +1130,43 @@ export function deriveTranscriptTimeline(
     if (a.id !== b.id) return a.id < b.id ? -1 : 1
     return 0
   })
-  return placeModelSwitchesAtTurnBoundaries(timeline)
+  const turn = options.isStreaming && options.activeTurnId
+  // A plan or a message finalized at an approval boundary already presents
+  // this turn's work. Don't show those entries a second time below it.
+  const showLiveWork =
+    turn &&
+    !timeline.some(
+      (entry) =>
+        (entry.kind === "proposed-plan" && entry.turnId === turn) ||
+        (entry.kind === "message" &&
+          entry.msg.role === "assistant" &&
+          entry.msg.turnId === turn)
+    )
+  return {
+    timeline: placeModelSwitchesAtTurnBoundaries(timeline),
+    activeTools: showLiveWork ? toolsByTurn.get(turn) : undefined,
+    activeWork: showLiveWork ? workByTurn.get(turn) : undefined,
+  }
+}
+
+/** The live stream handles cumulative chunks. The journal also has steps
+ * omitted by the stream (reconnects, repeated reads) and links to bounded
+ * results. Match by tool id so output never appears under a different call. */
+export function mergeLiveTools(
+  stream: ToolCallData[],
+  journal?: ToolCallData[]
+): ToolCallData[] {
+  if (!journal?.length) return stream
+  if (!stream.length) return journal
+  const remaining = new Map(stream.map((tool) => [tool.id, tool]))
+  const merged = journal.map((record) => {
+    const live = remaining.get(record.id)
+    if (!live) return record
+    remaining.delete(record.id)
+    if (record.completedAt && !live.completedAt) return record
+    return { ...record, ...live }
+  })
+  return [...merged, ...remaining.values()]
 }
 
 /**
@@ -1386,15 +1448,21 @@ function PendingApprovalRow({
   }
 
   return (
-    <div className="flex flex-col gap-2 rounded-lg border border-border/50 bg-muted/30 px-3 py-2">
+    <div
+      data-turn-panel="approval"
+      className="not-prose flex flex-col gap-2 rounded-lg border border-border/50 bg-muted/30 px-3 py-2"
+    >
       <div className="flex items-center gap-3">
         <ShieldAlertIcon className="size-4 shrink-0 text-warning" />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-xs font-medium">Approval required</p>
-          <p className="truncate text-[11px] text-muted-foreground">
+          <p className="text-sm font-medium">Approval required</p>
+          <p className="text-xs wrap-anywhere text-muted-foreground">
             {providerLabel} wants to run {label}
           </p>
         </div>
+      </div>
+      <ApprovalRequestContext approval={approval} compact />
+      <div className="flex flex-wrap items-center justify-end gap-2">
         <Button
           type="button"
           size="sm"
@@ -1423,7 +1491,10 @@ function PendingApprovalRow({
                 Always allow
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
+            <DropdownMenuContent
+              align="end"
+              className="max-w-[min(26rem,90vw)]"
+            >
               {ALWAYS_ALLOW_DESTINATIONS.map((destination) => (
                 <DropdownMenuItem
                   key={destination.id}
@@ -1437,7 +1508,7 @@ function PendingApprovalRow({
                     })
                   }}
                 >
-                  <span className="flex flex-col items-start">
+                  <span className="flex min-w-0 flex-col items-start wrap-anywhere">
                     <span>{destination.label}</span>
                     <span className="font-mono text-[10px] text-muted-foreground">
                       {alwaysAllowScope}
@@ -1458,13 +1529,12 @@ function PendingApprovalRow({
           Approve
         </Button>
       </div>
-      <ApprovalRequestContext approval={approval} compact />
       {!approval.pluginId ? (
         denyMessageOpen ? (
           <Textarea
             value={denyMessage}
             onChange={(event) => setDenyMessage(event.target.value)}
-            placeholder="Tell Claude why this was denied (optional) — then click Deny"
+            placeholder="Explain why you denied this request (optional), then click Deny"
             className="min-h-12 text-xs"
           />
         ) : (

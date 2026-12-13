@@ -99,6 +99,7 @@ import { HugeiconsIcon } from "@hugeicons/react"
 import { BotIcon, ClipboardIcon, ChatBotIcon } from "@hugeicons/core-free-icons"
 import { resolveStartSurface } from "./empty-state-hero"
 import { affectUI } from "@/lib/ui-preview"
+import { SampleTabContext } from "@/preview/sample-context"
 
 function ReasoningPicker({
   currentProvider,
@@ -187,6 +188,8 @@ export function ComposerMinimalFooter({
   activatePane?: () => void
 }) {
   const simple = Boolean(inlineInput)
+  const sampleTab = React.useContext(SampleTabContext)
+  const liveSimple = simple && affectUI && !sampleTab
   const confirm = useConfirm()
   const {
     handleStop,
@@ -478,6 +481,11 @@ export function ComposerMinimalFooter({
             It carries the icon of the ACTIVE preset, not a generic shield:
             the chip and the checked row in its own menu must show the same
             thing. Bypass Permission announces itself in red. ── */}
+      {liveSimple && (
+        <div className="order-2">
+          <ComposerOrchestrationMenu {...props} />
+        </div>
+      )}
       {(!simple || newChat || permissionLevel === "bypass") && (
         <div className="order-2 flex shrink-0 items-center gap-1">
           {!simple && <ComposerOrchestrationMenu {...props} />}
@@ -787,7 +795,7 @@ export function ComposerMinimalFooter({
           />
         )}
 
-        {!simple && (
+        {(!simple || (liveSimple && threadId)) && (
           <div className="contents @max-[300px]:hidden">
             <ComposerContextMeter
               threadId={threadId}

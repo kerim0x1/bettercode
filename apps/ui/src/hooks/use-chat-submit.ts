@@ -952,6 +952,8 @@ export function useChatSubmit({
         useChatStore.getState().addMessage(threadId, {
           id: errorMessageId,
           role: "assistant",
+          // The assistant-shaped notice isn't a successful provider reply.
+          dispatchStatus: "failed",
           content: `Error: ${err instanceof Error ? err.message : String(err)}`,
           createdAt: new Date().toISOString(),
         })

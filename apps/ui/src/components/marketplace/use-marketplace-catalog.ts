@@ -12,6 +12,11 @@ export interface InstalledSkill {
   description?: string
   content?: string
   sourceUrl?: string
+  source?: string
+  sourcePath?: string
+  public?: boolean
+  providerKinds?: string[]
+  providerInstanceIds?: string[]
   enabled?: boolean
 }
 
@@ -22,6 +27,8 @@ export interface InstalledServer {
   command?: string
   args?: string[]
   url?: string
+  source?: string
+  authenticated?: boolean
   enabled?: boolean
 }
 

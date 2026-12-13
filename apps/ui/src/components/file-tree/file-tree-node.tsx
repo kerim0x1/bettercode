@@ -51,6 +51,7 @@ export function FileTreeNode({
   revealedPath,
   dragState,
   onFileSelect,
+  renderFileStatus,
   creating,
   renaming,
   onStartCreate,
@@ -75,6 +76,7 @@ export function FileTreeNode({
   revealedPath?: string | null
   dragState?: FileTreeDragState
   onFileSelect?: (path: string, options?: FileTreeOpenOptions) => void
+  renderFileStatus?: (relativePath: string) => React.ReactNode
   creating: { parent: string; type: "file" | "folder" } | null
   renaming: string | null
   onStartCreate: (parent: string, type: "file" | "folder") => void
@@ -132,7 +134,7 @@ export function FileTreeNode({
   // folder's path; files don't (yet — open-in-window for files would
   // need a separate mode that boots into a single-file editor view).
   const ctxActions: FolderContextAction[] = []
-  if (isFolder) {
+  if (isFolder && getElectronApi()?.windowOpenWith) {
     ctxActions.push({
       id: "open-in-editor",
       label: "Open in Editor Mode",
@@ -160,21 +162,22 @@ export function FileTreeNode({
     hint: absolutePath,
     onClick: () => copyToClipboard(absolutePath),
   })
-  ctxActions.push({
-    id: "open-in-os",
-    label: "Open in OS",
-    icon: isFolder ? "folder-open" : "open-external",
-    hint: isFolder
-      ? "Open folder with system default"
-      : "Open file with system default",
-    onClick: () => {
-      void getElectronApi()
-        ?.openPath?.(absolutePath)
-        .catch((err) => {
-          console.warn("[file-tree] open path failed:", err)
-        })
-    },
-  })
+  if (getElectronApi()?.openPath)
+    ctxActions.push({
+      id: "open-in-os",
+      label: "Open in OS",
+      icon: isFolder ? "folder-open" : "open-external",
+      hint: isFolder
+        ? "Open folder with system default"
+        : "Open file with system default",
+      onClick: () => {
+        void getElectronApi()
+          ?.openPath?.(absolutePath)
+          .catch((err) => {
+            console.warn("[file-tree] open path failed:", err)
+          })
+      },
+    })
   ctxActions.push({
     id: "rename",
     label: "Rename",
@@ -293,9 +296,24 @@ export function FileTreeNode({
           />
         ) : (
           <>
-            <span className="flex-1 truncate text-xs leading-5 2xl:text-[13px]">
+            <button
+              type="button"
+              className="min-w-0 flex-1 truncate rounded-sm text-left text-xs leading-5 focus-visible:outline focus-visible:outline-ring 2xl:text-[13px]"
+              aria-expanded={isFolder ? isExpanded : undefined}
+              onKeyDown={(event) => {
+                if (
+                  event.key === "ContextMenu" ||
+                  (event.shiftKey && event.key === "F10")
+                ) {
+                  event.preventDefault()
+                  const rect = event.currentTarget.getBoundingClientRect()
+                  setCtxMenu({ x: rect.left, y: rect.bottom })
+                }
+              }}
+            >
               {item.name}
-            </span>
+            </button>
+            {!isFolder && renderFileStatus?.(relativePath)}
             <div
               className={cn(
                 "flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-focus-within/row:opacity-100 group-hover/row:opacity-100",
@@ -413,6 +431,7 @@ export function FileTreeNode({
               revealedPath={revealedPath}
               dragState={dragState}
               onFileSelect={onFileSelect}
+              renderFileStatus={renderFileStatus}
               creating={creating}
               renaming={renaming}
               onStartCreate={onStartCreate}

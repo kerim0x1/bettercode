@@ -214,7 +214,7 @@
       font-size: 0.8125rem;
       font-weight: 440;
       height: 2rem;
-      &:hover {
+      &:is(:hover, [aria-current="page"]) {
         color: var(--sidebar-foreground);
         background: var(--sidebar-accent);
       }
@@ -232,7 +232,7 @@
   [data-quick-actions] {
     padding-top: 0;
   }
-  .betterc0de-left-sidebar-scale:has([data-sample-history]) {
+  .betterc0de-left-sidebar-scale:has([data-sample-actions]) {
     [data-quick-actions] [data-action="new"] {
       display: none;
     }

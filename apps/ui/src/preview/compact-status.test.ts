@@ -30,6 +30,18 @@ describe("Compact chat signals", () => {
     ).toBe("done")
     expect(compactStatus(base)).toBe("idle")
   })
+  it("gives a refused send priority over the last successful turn", () => {
+    const notice = {
+      id: "refused",
+      role: "assistant" as const,
+      dispatchStatus: "failed" as const,
+      content: "Access denied",
+      createdAt: completion.createdAt,
+    }
+    expect(
+      compactStatus({ thread: { messages: [notice] }, signal: completion })
+    ).toBe("error")
+  })
   it("shows approvals and keeps ordinary questions neutral", () => {
     const running = { ...base, running: true }
     const attention = { questions: 1, approvals: 0, planApprovals: 0 }

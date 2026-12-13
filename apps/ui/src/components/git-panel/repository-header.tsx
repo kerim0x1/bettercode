@@ -31,7 +31,7 @@ export function RepositorySummary({
     >
       <GitBranchIcon className="size-3 shrink-0" strokeWidth={1.75} />
       <span className="truncate font-medium text-foreground">
-        {status.branch || "main"}
+        {status.branch || "No branch"}
       </span>
       {status.is_clean ? (
         <span className="flex items-center gap-1.5">

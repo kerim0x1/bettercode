@@ -566,6 +566,7 @@ describe("chat submission ownership", () => {
       .threads.find((thread) => thread.id === "a")
       ?.messages.at(-1)
     expect(error?.content).toContain("has not been trusted")
+    expect(error?.dispatchStatus).toBe("failed")
     expect(
       useWorkspaceTrustPromptStore.getState().byMessageId[error?.id ?? ""]
     ).toEqual({ workspacePath: "/repo-a" })

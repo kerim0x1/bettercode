@@ -107,6 +107,56 @@ describe("ToolCallGroup folding", () => {
     expect(html).toContain("1 step")
   })
 
+  it("keeps a streaming command with partial output visible even when a sibling finished later", () => {
+    const html = renderToStaticMarkup(
+      <ToolCallGroup
+        streaming
+        tools={[
+          bash("a", "echo 1"),
+          bash("b", "echo 2"),
+          {
+            ...bash("active", "npm test"),
+            state: "input-available",
+            output: "Running suite 4",
+          },
+          bash("done", "echo 3"),
+        ]}
+      />
+    )
+    expect(html).toContain('data-tool-step="running"')
+    expect(html).toContain('data-agent-orb="working"')
+    expect(html).toContain("Running suite 4")
+    expect(html).toContain('aria-label="Open the full output"')
+    expect(foldMarkers(html)).toEqual([])
+  })
+
+  it.each([
+    [
+      "Edit",
+      { file_path: "src/a.ts", old_string: "removed text", new_string: "" },
+      "removed text",
+    ],
+    [
+      "fileChange",
+      {
+        changes: [
+          { path: "src/a.ts", diff: "@@ -1 +1 @@\n-old\n+replacement" },
+        ],
+      },
+      "replacement",
+    ],
+  ] as const)(
+    "shows %s edits even when there is no replacement string",
+    (name, input, expected) => {
+      const html = render([
+        { id: "edit", name, input, state: "output-available" },
+      ])
+      expect(html).toContain('data-tool-step="complete"')
+      expect(html).toContain('data-step-output=""')
+      expect(html).toContain(expected)
+    }
+  )
+
   it("shows failed tool output instead of only a generic failure label", () => {
     const html = render([
       {

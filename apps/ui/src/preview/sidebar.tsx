@@ -54,6 +54,15 @@ import {
 } from "./demo"
 import { CompactSample } from "./compact-sample"
 import { findFleetAgent, fleetSignal, useFleet } from "./fleet-data"
+import { demoAvailable } from "@/lib/ui-preview"
+import { openArchivedChats } from "@/lib/chat-list-dialogs"
+import {
+  openLivePage,
+  newLiveChat,
+  openLiveUsage,
+  useLiveNavigation,
+} from "./live-navigation"
+import { LiveQuota } from "./live-usage"
 import { Quota } from "./usage-widgets"
 
 type Mode = (typeof APP_MODES)[number]["id"]
@@ -100,7 +109,9 @@ export function ModePicker({
               <DropdownMenuItem
                 key={id}
                 onSelect={() => {
-                  showDirectory(null)
+                  if (enabled) showDirectory(null)
+                  else
+                    window.dispatchEvent(new Event("betterc0de:show-workspace"))
                   select(id)
                 }}
                 aria-label={label + " mode"}
@@ -114,19 +125,23 @@ export function ModePicker({
               </DropdownMenuItem>
             )
           })}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            onSelect={() =>
-              useDemo.setState({
-                enabled: !enabled,
-                report: null,
-                directory: null,
-                mobile: "main",
-              })
-            }
-          >
-            <Box /> {enabled ? "Hide demo data" : "Show demo data"}
-          </DropdownMenuItem>
+          {demoAvailable && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onSelect={() =>
+                  useDemo.setState({
+                    enabled: !enabled,
+                    report: null,
+                    directory: null,
+                    mobile: "main",
+                  })
+                }
+              >
+                <Box /> {enabled ? "Hide demo data" : "Show demo data"}
+              </DropdownMenuItem>
+            </>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
       <span className="mode-brand">
@@ -146,13 +161,20 @@ export function ModePicker({
   )
 }
 
-export function SampleActions({ newTask }: { newTask: () => void }) {
+export function SampleActions({
+  newTask,
+  sample,
+}: {
+  newTask: () => void
+  sample: boolean
+}) {
+  const page = useLiveNavigation((s) => s.page)
   const count = useStudio((s) => s.agents.length)
   const integrations = useDemo((s) => s.directory === "integrations")
   return (
     <div data-sample-actions="">
       <div className="start-chat">
-        <button onClick={() => selectChat(null)}>
+        <button onClick={() => (sample ? selectChat(null) : newLiveChat())}>
           <SquarePen />
           New chat
         </button>
@@ -164,18 +186,30 @@ export function SampleActions({ newTask }: { newTask: () => void }) {
           <Plus />
         </button>
       </div>
-      <button onClick={() => showStudio("agents")}>
+      <button
+        aria-current={page === "agents" ? "page" : undefined}
+        onClick={() => (sample ? showStudio("agents") : openLivePage("agents"))}
+      >
         <UsersRound />
-        Agents<span>{count}</span>
+        Agents{sample && <span>{count}</span>}
       </button>
-      <button onClick={() => showStudio("workflow-builder")}>
+      <button
+        aria-current={page === "workflow" ? "page" : undefined}
+        onClick={() =>
+          sample ? showStudio("workflow-builder") : openLivePage("workflow")
+        }
+      >
         <Workflow />
         Workflows
       </button>
       <button
         data-action="integrations"
-        aria-current={integrations ? "page" : undefined}
-        onClick={() => showIntegrations()}
+        aria-current={
+          (sample ? integrations : page === "integrations") ? "page" : undefined
+        }
+        onClick={() =>
+          sample ? showIntegrations() : openLivePage("integrations")
+        }
       >
         <Plug />
         Integrations
@@ -476,7 +510,7 @@ export function Account({
   )
   return (
     <>
-      {enable && !inStudio && <Quota />}
+      {!inStudio && (enable ? <Quota /> : <LiveQuota />)}
       <DropdownMenu modal={inStudio}>
         <DropdownMenuTrigger asChild>
           <button className="sample-account" aria-label="Profile menu">
@@ -504,12 +538,14 @@ export function Account({
             <ChartNoAxesColumn />
             Usage
           </DropdownMenuItem>
-          {enable && (
-            <DropdownMenuItem onSelect={action(() => showReport("cost"))}>
-              <Coins />
-              API costs
-            </DropdownMenuItem>
-          )}
+          <DropdownMenuItem
+            onSelect={action(() =>
+              enable ? showReport("cost") : openLiveUsage("cost")
+            )}
+          >
+            <Coins />
+            API costs
+          </DropdownMenuItem>
           <DropdownMenuItem
             onSelect={action(() =>
               window.dispatchEvent(new CustomEvent("betterc0de:open-limits"))
@@ -518,26 +554,32 @@ export function Account({
             <Gauge />
             Limits
           </DropdownMenuItem>
-          {enable && (
-            <DropdownMenuItem onSelect={action(() => showOverlay("Archived"))}>
-              <Archive />
-              Archived chats
-            </DropdownMenuItem>
-          )}
-          <DropdownMenuSeparator />
           <DropdownMenuItem
             onSelect={action(() =>
-              useDemo.setState({
-                enabled: !enable,
-                report: null,
-                directory: null,
-                mobile: "main",
-              })
+              enable ? showOverlay("Archived") : openArchivedChats()
             )}
           >
-            <Box />
-            {enable ? "Hide demo data" : "Show demo data"}
+            <Archive />
+            Archived chats
           </DropdownMenuItem>
+          {demoAvailable && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onSelect={action(() =>
+                  useDemo.setState({
+                    enabled: !enable,
+                    report: null,
+                    directory: null,
+                    mobile: "main",
+                  })
+                )}
+              >
+                <Box />
+                {enable ? "Hide demo data" : "Show demo data"}
+              </DropdownMenuItem>
+            </>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
     </>

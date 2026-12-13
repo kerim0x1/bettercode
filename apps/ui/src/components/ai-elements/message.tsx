@@ -4,6 +4,13 @@ import { copyText } from "@/lib/clipboard"
 import { Button } from "@/components/ui/button"
 import { ButtonGroup, ButtonGroupText } from "@/components/ui/button-group"
 import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog"
+import {
   Tooltip,
   TooltipContent,
   TooltipProvider,
@@ -13,7 +20,11 @@ import {
 import { cn } from "@/lib/utils"
 import { sanitizeSvg } from "@/lib/sanitize"
 import { useStreamdownPlugins } from "@/components/ai-elements/streamdown-plugins"
-import { CodeBlock } from "@/components/ai-elements/code-block"
+import {
+  CodeBlock,
+  CodeBlockContent,
+} from "@/components/ai-elements/code-block"
+import { affectUI } from "@/lib/ui-preview"
 import {
   PREVIEWABLE_FENCE_LANGUAGES,
   closedFenceBodies,
@@ -385,6 +396,7 @@ export type MessageResponseProps = ComponentProps<typeof Streamdown> & {
 
 const MessageResponseRenderContext = createContext({
   concealCodeBlocks: false,
+  streaming: false,
   workspaceRoot: undefined as string | null | undefined,
   /**
    * While streaming, the normalized bodies of the closed html fences; null
@@ -564,7 +576,7 @@ const KiboCodeBlockComponent = ({
   const [expanded, setExpanded] = useState(false)
   const [showPreview, setShowPreview] = useState(false)
   const [inlinePreview, setInlinePreview] = useState(false)
-  const { concealCodeBlocks, closedVisualFences } = useContext(
+  const { concealCodeBlocks, closedVisualFences, streaming } = useContext(
     MessageResponseRenderContext
   )
   const visualRepliesEnabled = useSettingsStore((state) => state.visualReplies)
@@ -602,19 +614,24 @@ const KiboCodeBlockComponent = ({
     )
   }
 
-  const lineCount = codeStr.split("\n").length
-  const preview = codeStr.split("\n").slice(0, 3).join("\n")
+  const lines = codeStr.split("\n")
+  const lineCount =
+    lines.length - (lines.length > 1 && lines.at(-1) === "" ? 1 : 0)
+  // Highlight a bounded preview only after streaming. The full view and copy
+  // button always use the source string, including the final newline.
+  const preview = lines.slice(0, 3).join("\n")
+  const highlightPreview = affectUI && !streaming && preview.length <= 2048
   const fakeFile = langToFilename(lang)
   const showInlinePreview = isHtml && inlinePreview && !fenceIncomplete
 
   return (
-    <>
+    <Dialog open={expanded} onOpenChange={setExpanded}>
       {/* Collapsed card */}
       <div
         data-code-preview=""
         className="my-3 overflow-hidden rounded-xl border border-border/60 bg-muted/20"
       >
-        <div className="flex items-center gap-2 px-3 py-2">
+        <div className="not-prose flex flex-wrap items-center gap-2 px-3 py-2">
           <img
             src={getFileIconUrl(fakeFile)}
             alt=""
@@ -623,11 +640,11 @@ const KiboCodeBlockComponent = ({
               ;(e.target as HTMLImageElement).style.display = "none"
             }}
           />
-          <span className="font-mono text-[11px] font-medium text-muted-foreground">
+          <span className="max-w-[40%] truncate font-mono text-[11px] font-medium text-muted-foreground">
             {lang}
           </span>
-          <span className="text-[10px] text-muted-foreground/40">
-            {lineCount} lines
+          <span className="text-[11px] text-muted-foreground">
+            {lineCount} {lineCount === 1 ? "line" : "lines"}
           </span>
           <div className="flex-1" />
           <CopyBtn code={codeStr} />
@@ -648,16 +665,16 @@ const KiboCodeBlockComponent = ({
               Preview
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => {
-              setExpanded(true)
-              setShowPreview(false)
-            }}
-            className="rounded-md px-2 py-1 text-[10px] font-medium text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
-          >
-            Open
-          </button>
+          <DialogTrigger asChild>
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              onClick={() => setShowPreview(false)}
+            >
+              Open
+            </Button>
+          </DialogTrigger>
         </div>
         {showInlinePreview ? (
           <div className="border-t border-border/30">
@@ -668,6 +685,10 @@ const KiboCodeBlockComponent = ({
         ) : (
           <button
             type="button"
+            aria-haspopup="dialog"
+            aria-label={
+              concealCodeBlocks ? "Show concealed code" : "Open code block"
+            }
             onClick={() => {
               setExpanded(true)
               setShowPreview(false)
@@ -675,10 +696,16 @@ const KiboCodeBlockComponent = ({
             className="w-full cursor-pointer border-t border-border/30 px-3 py-2 text-left transition-colors hover:bg-muted/20"
           >
             {concealCodeBlocks ? (
-              <div className="flex items-center gap-2 py-1 font-mono text-[11px] text-muted-foreground/60">
+              <div className="flex items-center gap-2 py-1 font-mono text-[11px] text-muted-foreground">
                 <CodeIcon className="size-3.5" />
                 <span>Code concealed</span>
               </div>
+            ) : highlightPreview ? (
+              <CodeBlockContent
+                code={preview}
+                language={lang as BundledLanguage}
+                showLineNumbers
+              />
             ) : (
               <pre
                 className="overflow-hidden font-mono text-[11px] whitespace-pre text-muted-foreground/60"
@@ -692,103 +719,105 @@ const KiboCodeBlockComponent = ({
         )}
       </div>
 
-      {/* VSCode-style overlay modal */}
-      {expanded && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
-          onClick={() => setExpanded(false)}
-        >
-          <div
-            className="relative flex h-[92vh] w-[96vw] max-w-[1600px] flex-col overflow-hidden rounded-2xl border border-border bg-background shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Tab bar — like VSCode */}
-            <div className="flex shrink-0 items-center border-b border-border/40 bg-muted/20">
-              {/* Active tab */}
-              <div className="flex items-center gap-2 border-r border-b-2 border-border/40 border-b-primary bg-background px-4 py-2">
-                <img
-                  src={getFileIconUrl(fakeFile)}
-                  alt=""
-                  className="size-4 shrink-0"
-                  onError={(e) => {
-                    ;(e.target as HTMLImageElement).style.display = "none"
-                  }}
-                />
-                <span className="font-mono text-xs font-medium">
-                  {fakeFile}
-                </span>
-              </div>
-              <div className="flex-1" />
-              {/* View toggle for HTML */}
-              {isHtml && (
-                <div className="mr-2 flex items-center gap-0.5 rounded-md border border-border/40 p-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setShowPreview(false)}
-                    className={`flex items-center gap-1 rounded px-2 py-1 text-[10px] transition-colors ${!showPreview ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground"}`}
-                  >
-                    <CodeIcon className="size-3" /> Code
-                  </button>
-                  <button
-                    type="button"
-                    disabled={fenceIncomplete}
-                    onClick={() => setShowPreview(true)}
-                    className={`flex items-center gap-1 rounded px-2 py-1 text-[10px] transition-colors disabled:opacity-50 ${showPreview ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground"}`}
-                  >
-                    <EyeIcon className="size-3" /> Preview
-                  </button>
-                </div>
-              )}
-              <CopyBtn code={codeStr} />
+      {/* Portal out of the transcript's size container and scroll viewport. */}
+      <DialogContent
+        data-output-dialog=""
+        showCloseButton={false}
+        className="flex h-[92dvh] w-[96vw] flex-col gap-0 overflow-hidden rounded-2xl border border-border bg-background p-0 sm:max-w-[100rem]"
+      >
+        {/* Tab bar — like VSCode */}
+        <div className="flex shrink-0 flex-wrap items-center border-b border-border/40 bg-muted/20">
+          {/* Active tab */}
+          <div className="flex max-w-full items-center gap-2 border-r border-b-2 border-border/40 border-b-primary bg-background px-4 py-2">
+            <img
+              src={getFileIconUrl(fakeFile)}
+              alt=""
+              className="size-4 shrink-0"
+              onError={(e) => {
+                ;(e.target as HTMLImageElement).style.display = "none"
+              }}
+            />
+            <DialogTitle className="truncate font-mono text-xs font-medium">
+              {fakeFile}
+            </DialogTitle>
+          </div>
+          <div className="flex-1" />
+          {/* View toggle for HTML */}
+          {isHtml && (
+            <div className="mr-2 flex items-center gap-0.5 rounded-md border border-border/40 p-0.5">
               <button
                 type="button"
-                onClick={() => setExpanded(false)}
-                className="mr-2 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
-                title="Close"
+                aria-pressed={!showPreview}
+                onClick={() => setShowPreview(false)}
+                className={`flex items-center gap-1 rounded px-2 py-1 text-[10px] transition-colors ${!showPreview ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground"}`}
               >
-                <XIcon className="size-4" />
+                <CodeIcon className="size-3" /> Code
+              </button>
+              <button
+                type="button"
+                aria-pressed={showPreview}
+                disabled={fenceIncomplete}
+                onClick={() => setShowPreview(true)}
+                className={`flex items-center gap-1 rounded px-2 py-1 text-[10px] transition-colors disabled:opacity-50 ${showPreview ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+              >
+                <EyeIcon className="size-3" /> Preview
               </button>
             </div>
-
-            {/* Editor area */}
-            <div className="min-h-0 flex-1 overflow-auto">
-              {showPreview && isHtml && !fenceIncomplete ? (
-                // The visual reply frame: sandboxed, opaque origin, its own
-                // policy (lib/visual-reply.ts). A srcdoc frame would inherit
-                // the app's policy and run none of the page's scripts.
-                <Suspense fallback={null}>
-                  <VisualReplyFrame html={codeStr} title="HTML preview" fill />
-                </Suspense>
-              ) : (
-                <CodeBlock
-                  code={codeStr}
-                  language={lang as BundledLanguage}
-                  showLineNumbers
-                  className="h-full [&>div]:h-full"
-                ></CodeBlock>
-              )}
-            </div>
-
-            {/* Status bar — like VSCode */}
-            <div className="flex shrink-0 items-center gap-4 border-t border-border/40 bg-muted/10 px-4 py-1">
-              <span className="font-mono text-[10px] text-muted-foreground">
-                {lang.toUpperCase()}
-              </span>
-              <span className="text-[10px] text-muted-foreground/50">
-                {lineCount} lines
-              </span>
-              <span className="text-[10px] text-muted-foreground/50">
-                {codeStr.length} chars
-              </span>
-              <div className="flex-1" />
-              <span className="text-[10px] text-muted-foreground/40">
-                UTF-8
-              </span>
-            </div>
-          </div>
+          )}
+          <CopyBtn code={codeStr} />
+          <DialogClose asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="mr-2"
+              aria-label="Close code view"
+            >
+              <XIcon className="size-4" />
+            </Button>
+          </DialogClose>
         </div>
-      )}
-    </>
+
+        {/* Editor area */}
+        <div
+          className="min-h-0 flex-1 overflow-auto"
+          role="region"
+          aria-label="Code view"
+          tabIndex={0}
+        >
+          {showPreview && isHtml && !fenceIncomplete ? (
+            // The visual reply frame: sandboxed, opaque origin, its own
+            // policy (lib/visual-reply.ts). A srcdoc frame would inherit
+            // the app's policy and run none of the page's scripts.
+            <Suspense fallback={null}>
+              <VisualReplyFrame html={codeStr} title="HTML preview" fill />
+            </Suspense>
+          ) : (
+            <CodeBlock
+              code={codeStr}
+              language={lang as BundledLanguage}
+              showLineNumbers
+              className="h-full [&>div]:h-full"
+            ></CodeBlock>
+          )}
+        </div>
+
+        {/* Status bar — like VSCode */}
+        <div className="flex shrink-0 flex-wrap items-center gap-4 border-t border-border/40 bg-muted/10 px-4 py-1">
+          <span className="font-mono text-[10px] text-muted-foreground">
+            {lang.toUpperCase()}
+          </span>
+          <span className="text-[10px] text-muted-foreground">
+            {lineCount} {lineCount === 1 ? "line" : "lines"}
+          </span>
+          <span className="text-[10px] text-muted-foreground">
+            {codeStr.length} chars
+          </span>
+          <div className="flex-1" />
+          <span className="text-[10px] text-muted-foreground">UTF-8</span>
+        </div>
+      </DialogContent>
+    </Dialog>
   )
 }
 
@@ -944,8 +973,13 @@ export const MessageResponse = memo(
       [streaming, markdown]
     )
     const renderContext = useMemo(
-      () => ({ concealCodeBlocks, workspaceRoot, closedVisualFences }),
-      [concealCodeBlocks, workspaceRoot, closedVisualFences]
+      () => ({
+        concealCodeBlocks,
+        workspaceRoot,
+        closedVisualFences,
+        streaming,
+      }),
+      [concealCodeBlocks, workspaceRoot, closedVisualFences, streaming]
     )
     // Display only: a line introducing a list reads as its title.
     const displayed = useMemo(

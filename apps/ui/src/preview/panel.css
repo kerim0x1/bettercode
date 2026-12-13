@@ -30,7 +30,7 @@
     cursor: pointer;
   }
 }
-[data-workbench] [data-sample-workspace] {
+[data-workbench] :is([data-sample-workspace], [data-live-workspace]) {
   container: sample-panel/inline-size;
   &[hidden] {
     display: none;

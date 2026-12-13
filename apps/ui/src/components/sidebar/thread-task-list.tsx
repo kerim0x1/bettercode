@@ -316,7 +316,7 @@ function threadModelId(
     const m = messages[i]
     if (m.role === "assistant" && m.modelId) return m.modelId
   }
-  return selectedModel
+  return thread.lastModelId ?? selectedModel
 }
 
 export const SidebarTaskList = memo(function SidebarTaskList({

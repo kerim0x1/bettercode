@@ -1,5 +1,7 @@
 import { withDemoModels } from "@/preview/demo-providers"
 import { useSampleComposer } from "@/preview/sample-context"
+import { affectUI } from "@/lib/ui-preview"
+import { LiveQuickActions } from "@/preview/live-quick-actions"
 import { NewChat } from "@/preview/new-chat"
 import { useDemoChat, useDemo, addTurn } from "@/preview/demo"
 import { Conversation, QuickReplies } from "@/preview/conversation"
@@ -132,10 +134,23 @@ export function ChatColumn({
   const localChat =
     useDemo((s) => s.enabled) && !threadId && appMode === "agent"
   const demo = localChat && sample
-  const newChat = localChat && !sample
   const thread = useThreadMetaById(threadId)
   const isStreaming = useThreadIsStreaming(threadId)
   const hasTranscript = useThreadHasTranscript(threadId)
+  const redesignedChat = affectUI && appMode === "agent"
+  const storedHistory = useChatStore(
+    (s) =>
+      !!threadId &&
+      !hasTranscript &&
+      !!s.threads.find((t) => t.id === threadId)?.messageCount
+  )
+  const newChat = localChat
+    ? !sample
+    : redesignedChat &&
+      !isStreaming &&
+      !hasTranscript &&
+      !storedHistory &&
+      (!threadId || !!thread)
   const providerLock = useThreadProviderLock(threadId)
   // Recorded plans are cached per history change, so the newest unimplemented
   // plan is recomputed only when messages or activities actually change.
@@ -144,7 +159,7 @@ export function ChatColumn({
     () => persistedPlans.filter((plan) => !plan.implemented).at(-1) ?? null,
     [persistedPlans]
   )
-  const effectiveMinimalChat = minimalChat
+  const effectiveMinimalChat = affectUI || minimalChat
   const emptyEditorChat = appMode === "editor" && !hasTranscript && !isStreaming
 
   const composer = useSampleComposer(useAppPreferences(threadId))
@@ -356,8 +371,20 @@ export function ChatColumn({
         />
       )}
       {demo && <QuickReplies chat={demo} />}
-      {localChat ? (
-        <NewChat active={newChat} activatePane={onActivate}>
+      {redesignedChat && !localChat && !newChat && (
+        <LiveQuickActions
+          threadId={threadId}
+          projectPath={thread?.worktreePath || thread?.projectPath}
+        />
+      )}
+      {redesignedChat ? (
+        <NewChat
+          active={newChat}
+          activatePane={onActivate}
+          live={!localChat}
+          threadId={threadId}
+          project={thread?.projectName}
+        >
           {input}
         </NewChat>
       ) : (

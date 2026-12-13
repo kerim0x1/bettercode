@@ -319,7 +319,10 @@ export function PendingQuestionsPanel({
   const selectedForCurrent = progress.selectedOptionLabels
 
   return (
-    <div className="mb-3 overflow-hidden rounded-2xl border border-border/50 bg-sidebar">
+    <div
+      data-turn-questions=""
+      className="mb-3 overflow-hidden rounded-2xl border border-border/50 bg-sidebar"
+    >
       {/* Step indicator */}
       <div className="flex items-center justify-between border-b border-border/50 px-4 py-2">
         <div className="flex items-center gap-2">
@@ -415,7 +418,7 @@ export function PendingQuestionsPanel({
               }))
             }}
             placeholder="Type your own answer..."
-            className="flex-1 rounded-lg border-0 bg-transparent px-2 py-1 text-xs placeholder:text-muted-foreground/40 focus:outline-none"
+            className="min-w-0 flex-1 rounded-lg border-0 bg-transparent px-2 py-1 text-xs placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"
           />
           {currentStep > 0 && (
             <Button variant="ghost" size="xs" onClick={handlePrev}>

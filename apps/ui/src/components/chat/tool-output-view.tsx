@@ -249,6 +249,7 @@ function outputRows(
 }
 
 function diffLines(text: string, tokens: ThemedToken[][] | null): ReactNode[] {
+  if (!text) return []
   if (tokens) return trimLastEmpty(tokens).map(tokenLine)
   return trimLastEmpty(text.split("\n"))
 }

@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { memo, useEffect, useMemo, useRef, useState } from "react"
 import {
   BrainIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   CircleCheckIcon,
   LayersIcon,
+  ListChecksIcon,
   ServerIcon,
   WrenchIcon,
   XCircleIcon,
@@ -22,12 +23,13 @@ import {
 import type { OrbState } from "thinking-orbs"
 import {
   ToolCallItem,
+  describeTool,
   formatDuration,
   shouldExpandToolCallByDefault,
+  toolStepState,
   type ToolCallData,
 } from "@/components/chat/tool-call-item"
 import {
-  describeProviderToolActivity,
   type ToolActivityDescription,
   type ToolAction,
 } from "@betterc0de/schema/tool-activity"
@@ -36,6 +38,7 @@ import { builtinProviders } from "@/lib/builtin-providers"
 import { logoNeedsDarkInvert } from "@/lib/logo-invert"
 import { buildToolCallTree, type ToolCallTreeNode } from "@/lib/tool-call-tree"
 import { foldRepeatedToolRuns, foldedRunLabel } from "@/lib/tool-run-folding"
+import { affectUI } from "@/lib/ui-preview"
 
 import { ExecutionFailure } from "./execution-failure"
 import { LiveElapsedTime } from "./live-elapsed-time"
@@ -97,7 +100,7 @@ type GroupItem =
  * The provider badge renders once in the header when the whole group shares
  * one provider, and falls back to per-row badges for mixed-provider turns.
  */
-export function ToolCallGroup({
+export const ToolCallGroup = memo(function ToolCallGroup({
   tools,
   work = [],
   streaming = false,
@@ -132,10 +135,10 @@ export function ToolCallGroup({
       foldRepeatedToolRuns(tree, (node) => ({
         id: node.id,
         kind: node.kind,
-        ...toolRowFoldKey(node),
+        ...toolRowFoldKey(node, streaming),
         hasChildren: node.children.length > 0,
       })),
-    [tree]
+    [tree, streaming]
   )
   const [collapsedNodeIds, setCollapsedNodeIds] = useState<Set<string>>(() =>
     readCollapsedNodes(treeKey)
@@ -159,10 +162,10 @@ export function ToolCallGroup({
   if (items.length === 0) return null
 
   const failedCount =
-    tools.filter((tool) => isToolFailed(tool)).length +
+    tools.filter((tool) => toolStepState(tool) === "failed").length +
     work.filter((entry) => entry.tone === "error").length
   const runningTool = streaming
-    ? tools.findLast((tool) => !isToolDone(tool))
+    ? tools.findLast((tool) => toolStepState(tool) === "pending")
     : undefined
   const isWorking = runningTool !== undefined
   const durationMs = groupDurationMs(tools, work)
@@ -180,7 +183,7 @@ export function ToolCallGroup({
           }) === sharedProviderLabel.split(" / ")[0]
       )?.logo
     : undefined
-  const lastToolId = tools.at(-1)?.id
+  const lastToolId = runningTool?.id
 
   const stepLabel = `${items.length} ${items.length === 1 ? "step" : "steps"}`
   const liveLabel = runningTool ? buildLiveLabel(runningTool) : ""
@@ -188,8 +191,35 @@ export function ToolCallGroup({
     ? TOOL_ACTIVITY_ORB[describeTool(runningTool).action]
     : "working"
 
+  const renderNode = (node: GroupTreeNode) => (
+    <ToolTreeNodeRow
+      key={node.id}
+      node={node}
+      collapsedNodeIds={collapsedNodeIds}
+      onToggle={(nodeId) => {
+        setCollapsedNodeIds((current) => {
+          const next = new Set(current)
+          if (next.has(nodeId)) next.delete(nodeId)
+          else next.add(nodeId)
+          writeCollapsedNodes(treeKey, next)
+          return next
+        })
+      }}
+      defaultOpen={defaultOpen}
+      streaming={streaming}
+      isWorking={isWorking}
+      lastToolId={lastToolId}
+      showGenericOutput={showGenericOutput}
+      shellToolPartsExpanded={shellToolPartsExpanded}
+      editToolPartsExpanded={editToolPartsExpanded}
+      showProviderBadge={!sharedProviderLabel}
+      workspaceRoot={workspaceRoot}
+    />
+  )
+
   return (
     <Collapsible
+      data-turn-steps=""
       open={open}
       onOpenChange={(next) => {
         userToggledRef.current = true
@@ -219,11 +249,14 @@ export function ToolCallGroup({
               logoNeedsDarkInvert(sharedProviderLogo) && "dark:invert"
             )}
           />
+        ) : affectUI ? (
+          <ListChecksIcon className="size-3.5 shrink-0" />
         ) : (
           <WrenchIcon className="size-3.5 shrink-0" />
         )}
         {sharedProviderLabel && (
           <span
+            data-step-provider=""
             title={sharedProviderLabel}
             className="max-w-[180px] shrink-0 truncate"
           >
@@ -231,7 +264,10 @@ export function ToolCallGroup({
           </span>
         )}
         {isWorking ? (
-          <span className="agent-activity-text min-w-0 truncate">
+          <span
+            className="agent-activity-text min-w-0 truncate"
+            title={liveLabel}
+          >
             {liveLabel}
           </span>
         ) : (
@@ -247,7 +283,7 @@ export function ToolCallGroup({
             {durationLabel}
           </span>
         ) : null}
-        {failedCount > 0 && !isWorking && (
+        {failedCount > 0 && (
           <span className="text-[10px] font-medium text-destructive">
             {failedCount} failed
           </span>
@@ -260,7 +296,10 @@ export function ToolCallGroup({
         />
       </CollapsibleTrigger>
       <CollapsibleContent className="betterc0de-collapsible-content">
-        <div className="mt-1.5 ml-[11px] flex flex-col gap-px border-l border-border/40 pl-2">
+        <div
+          data-step-list=""
+          className="mt-1.5 ml-[11px] flex flex-col gap-px border-l border-border/40 pl-2"
+        >
           {foldedTree.map((entry) =>
             entry.type === "run" ? (
               <FoldedToolRun
@@ -272,63 +311,17 @@ export function ToolCallGroup({
                 )}
                 count={entry.nodes.length}
               >
-                {entry.nodes.map((node) => (
-                  <ToolTreeNodeRow
-                    key={node.id}
-                    node={node}
-                    collapsedNodeIds={collapsedNodeIds}
-                    onToggle={(nodeId) => {
-                      setCollapsedNodeIds((current) => {
-                        const next = new Set(current)
-                        if (next.has(nodeId)) next.delete(nodeId)
-                        else next.add(nodeId)
-                        writeCollapsedNodes(treeKey, next)
-                        return next
-                      })
-                    }}
-                    defaultOpen={defaultOpen}
-                    streaming={streaming}
-                    isWorking={isWorking}
-                    lastToolId={lastToolId}
-                    showGenericOutput={showGenericOutput}
-                    shellToolPartsExpanded={shellToolPartsExpanded}
-                    editToolPartsExpanded={editToolPartsExpanded}
-                    showProviderBadge={!sharedProviderLabel}
-                    workspaceRoot={workspaceRoot}
-                  />
-                ))}
+                {entry.nodes.map(renderNode)}
               </FoldedToolRun>
             ) : (
-              <ToolTreeNodeRow
-                key={entry.node.id}
-                node={entry.node}
-                collapsedNodeIds={collapsedNodeIds}
-                onToggle={(nodeId) => {
-                  setCollapsedNodeIds((current) => {
-                    const next = new Set(current)
-                    if (next.has(nodeId)) next.delete(nodeId)
-                    else next.add(nodeId)
-                    writeCollapsedNodes(treeKey, next)
-                    return next
-                  })
-                }}
-                defaultOpen={defaultOpen}
-                streaming={streaming}
-                isWorking={isWorking}
-                lastToolId={lastToolId}
-                showGenericOutput={showGenericOutput}
-                shellToolPartsExpanded={shellToolPartsExpanded}
-                editToolPartsExpanded={editToolPartsExpanded}
-                showProviderBadge={!sharedProviderLabel}
-                workspaceRoot={workspaceRoot}
-              />
+              renderNode(entry.node)
             )
           )}
         </div>
       </CollapsibleContent>
     </Collapsible>
   )
-}
+})
 
 /**
  * One row standing in for a run of same-action rows, e.g.
@@ -347,7 +340,7 @@ function FoldedToolRun({
 }) {
   const [open, setOpen] = useState(false)
   return (
-    <div className="flex flex-col gap-px">
+    <div className="flex flex-col gap-px" data-folded-steps="">
       <button
         type="button"
         onClick={() => setOpen((current) => !current)}
@@ -355,7 +348,7 @@ function FoldedToolRun({
         className="flex w-full cursor-pointer items-center gap-1.5 rounded-md px-1 py-1 text-left text-[11px] text-muted-foreground transition-colors duration-150 hover:bg-muted/40 hover:text-foreground"
       >
         <LayersIcon className="size-3.5 shrink-0" strokeWidth={1.75} />
-        <span className="min-w-0 flex-1 truncate">{label}</span>
+        <span className="min-w-0 flex-1 wrap-anywhere">{label}</span>
         <span className="shrink-0 text-[10px] text-muted-foreground/60 tabular-nums">
           {count}
         </span>
@@ -423,7 +416,7 @@ function ToolTreeNodeRow({
   ) : null
 
   return (
-    <div className="betterc0de-tool-row">
+    <div className="betterc0de-tool-row" data-step-kind={node.kind}>
       <div className="flex min-w-0 items-start gap-0.5">
         {toggle}
         <div className="min-w-0 flex-1">
@@ -454,7 +447,10 @@ function ToolTreeNodeRow({
         </div>
       </div>
       {expanded ? (
-        <div className="ml-2.5 border-l border-border/40 pl-2">
+        <div
+          data-nested-steps=""
+          className="ml-2.5 border-l border-border/40 pl-2"
+        >
           {node.children.map((child) => (
             <ToolTreeNodeRow
               key={child.id}
@@ -492,10 +488,15 @@ function CorrelationNodeRow({ node }: { node: GroupTreeNode }) {
         ? "Agent"
         : "Task"
   return (
-    <div className="flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-[11px] text-muted-foreground">
+    <div
+      data-step-parent=""
+      className="flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-[11px] text-muted-foreground"
+    >
       <Icon className="size-3.5 shrink-0 opacity-70" />
       <span className="shrink-0 font-medium text-foreground/80">{prefix}</span>
-      <span className="min-w-0 truncate">{node.label}</span>
+      <span className="min-w-0 truncate" title={node.label}>
+        {node.label}
+      </span>
       <span className="ml-auto shrink-0 text-[10px] text-muted-foreground/60 tabular-nums">
         {node.children.length} {node.children.length === 1 ? "step" : "steps"}
       </span>
@@ -530,7 +531,10 @@ function WorkEntryRow({
     entry.kind === "files.persisted"
   const Icon = isCompletion ? CircleCheckIcon : BrainIcon
   return (
-    <div className="flex items-center gap-2 rounded-md px-1.5 py-1 text-[11px] text-muted-foreground">
+    <div
+      data-work-event={entry.kind}
+      className="flex items-center gap-2 rounded-md px-1.5 py-1 text-[11px] text-muted-foreground"
+    >
       <Icon
         className={cn(
           "size-3.5 shrink-0 opacity-70",
@@ -545,9 +549,9 @@ function WorkEntryRow({
           {entry.providerLabel}
         </span>
       )}
-      <span className="min-w-0 truncate">{entry.label}</span>
+      <span className="min-w-0 wrap-anywhere">{entry.label}</span>
       {entry.detail && (
-        <span className="hidden min-w-0 truncate text-[10px] text-muted-foreground/60 sm:inline">
+        <span className="min-w-0 text-[11px] wrap-anywhere text-muted-foreground">
           {entry.detail}
         </span>
       )}
@@ -655,18 +659,6 @@ function writeCollapsedNodes(
   }
 }
 
-function isToolFailed(tool: ToolCallData): boolean {
-  return tool.state === "output-error" || !!tool.error
-}
-
-function isToolDone(tool: ToolCallData): boolean {
-  return (
-    tool.output !== undefined ||
-    tool.state === "output-available" ||
-    isToolFailed(tool)
-  )
-}
-
 function groupStartedAtMs(
   tools: ToolCallData[],
   work: ToolCallGroupWorkEntry[]
@@ -735,17 +727,6 @@ function uniqueProviderLabel(
   return [...labels][0]
 }
 
-function describeTool(tool: ToolCallData): ToolActivityDescription {
-  return describeProviderToolActivity({
-    toolName: tool.name,
-    title: tool.title,
-    kind: tool.kind,
-    input: tool.input,
-    output: tool.output,
-    fallbackSummary: tool.name,
-  })
-}
-
 /**
  * What decides whether a row folds (its action label) and what it contributes
  * to the folded label (the file, pattern or command that distinguishes it).
@@ -753,7 +734,10 @@ function describeTool(tool: ToolCallData): ToolActivityDescription {
  * now the label lists the distinct details, so the count hides nothing a
  * reader needs.
  */
-function toolRowFoldKey(node: GroupTreeNode): {
+function toolRowFoldKey(
+  node: GroupTreeNode,
+  streaming: boolean
+): {
   signature: string
   detail?: string
 } {
@@ -771,8 +755,10 @@ function toolRowFoldKey(node: GroupTreeNode): {
   if (node.kind !== "tool") return { signature: "" }
   const tool = node.value as ToolCallData | undefined
   if (!tool) return { signature: "" }
-  // A failed row must never disappear into a count.
-  if (isToolFailed(tool)) return { signature: "" }
+  // Keep a failure and the current operation visible even in a long run.
+  const state = toolStepState(tool)
+  if (state === "failed" || (streaming && state === "pending"))
+    return { signature: "" }
   const description = describeTool(tool)
   const detail = foldDetail(description)
   return detail

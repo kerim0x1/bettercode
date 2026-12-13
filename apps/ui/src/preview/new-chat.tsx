@@ -1,3 +1,5 @@
+import { openLivePage } from "./live-navigation"
+import { LiveDashboard } from "./live-dashboard"
 import { useState, type ReactNode } from "react"
 import {
   Activity,
@@ -65,9 +67,13 @@ const chatsLastMonth = previousDays
   .slice(0, lastDay.getUTCDate())
   .reduce((sum, d) => sum + d.chats, 0)
 
-function ActivityGrid() {
+export function ActivityGrid({
+  series = days,
+  summary,
+}: { series?: typeof days; summary?: string } = {}) {
+  const end = series.at(-1)!.date
   const [day, highlight] = useState<number | null>(null)
-  const active = day === null ? null : days[day]
+  const active = day === null ? null : series[day]
   return (
     <section className="start-activity">
       <h2>
@@ -79,36 +85,36 @@ function ActivityGrid() {
         aria-label="Daily chat activity"
         tabIndex={0}
         aria-valuemin={1}
-        aria-valuemax={days.length}
-        aria-valuenow={(day ?? days.length - 1) + 1}
+        aria-valuemax={series.length}
+        aria-valuenow={(day ?? series.length - 1) + 1}
         aria-valuetext={
-          dayLabel((active?.date ?? lastDay).toISOString()) +
+          dayLabel((active?.date ?? end).toISOString()) +
           " · " +
-          (active ?? days.at(-1)!).chats +
+          (active ?? series.at(-1)!).chats +
           " chats"
         }
-        onFocus={() => highlight(days.length - 1)}
+        onFocus={() => highlight(series.length - 1)}
         onBlur={() => highlight(null)}
         onPointerLeave={(e) => {
           if (e.currentTarget !== document.activeElement) highlight(null)
         }}
         onKeyDown={(e) => {
-          const current = day ?? days.length - 1
+          const current = day ?? series.length - 1
           const move: Record<string, number> = {
             ArrowLeft: current - 7,
             ArrowRight: current + 7,
             ArrowUp: current - 1,
             ArrowDown: current + 1,
             Home: 0,
-            End: days.length - 1,
+            End: series.length - 1,
           }
           if (Object.hasOwn(move, e.key)) {
             e.preventDefault()
-            highlight(Math.max(0, Math.min(days.length - 1, move[e.key]!)))
+            highlight(Math.max(0, Math.min(series.length - 1, move[e.key]!)))
           }
         }}
       >
-        {days.map(({ chats }, i) => (
+        {series.map(({ chats }, i) => (
           <i
             key={i}
             data-level={Math.min(5, chats)}
@@ -127,9 +133,11 @@ function ActivityGrid() {
           </>
         ) : (
           <>
-            <span>{total} chats · 214 files · 38 automations</span>
             <span>
-              {monthName.format(days[0]!.date)} – {monthName.format(lastDay)}
+              {summary ?? `${total} chats · 214 files · 38 automations`}
+            </span>
+            <span>
+              {monthName.format(series[0]!.date)} – {monthName.format(end)}
             </span>
           </>
         )}
@@ -247,16 +255,35 @@ function StartDashboard() {
   )
 }
 
-function StartLinks({ activatePane }: { activatePane: () => void }) {
+function StartLinks({
+  activatePane,
+  live,
+  threadId,
+  project,
+}: {
+  activatePane: () => void
+  live?: boolean
+  threadId?: string | null
+  project?: string
+}) {
   return (
     <div className="start-links">
-      <ComposerProjectPicker activatePane={activatePane}>
+      <ComposerProjectPicker
+        activatePane={activatePane}
+        startNew={live}
+        threadId={threadId}
+      >
         <button type="button" aria-label="Work in a folder">
           <FolderOpen />
-          Work in a folder
+          {live && project ? project : "Work in a folder"}
         </button>
       </ComposerProjectPicker>
-      <button type="button" onClick={() => showIntegrations()}>
+      <button
+        type="button"
+        onClick={() =>
+          live ? openLivePage("integrations") : showIntegrations()
+        }
+      >
         Connect apps
         <span>
           <Mark name="GitHub" />
@@ -270,10 +297,16 @@ function StartLinks({ activatePane }: { activatePane: () => void }) {
 
 // Keep the live composer in the same React slot as the first message is sent.
 export function NewChat({
+  live,
+  threadId,
+  project,
   active,
   children,
   activatePane,
 }: {
+  live?: boolean
+  threadId?: string | null
+  project?: string
   active: boolean
   children: ReactNode
   activatePane: () => void
@@ -288,9 +321,21 @@ export function NewChat({
       )}
       <div className={active ? "start-prompt" : "contents"}>
         {children}
-        {active && <StartLinks activatePane={activatePane} />}
+        {active && (
+          <StartLinks
+            activatePane={activatePane}
+            live={live}
+            threadId={threadId}
+            project={project}
+          />
+        )}
       </div>
-      {active && <StartDashboard />}
+      {active &&
+        (live ? (
+          <LiveDashboard threadId={threadId} activity={ActivityGrid} />
+        ) : (
+          <StartDashboard />
+        ))}
     </div>
   )
 }

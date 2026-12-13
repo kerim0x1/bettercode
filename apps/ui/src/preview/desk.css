@@ -1,4 +1,4 @@
-[data-workbench] [data-sample-workspace] {
+[data-workbench] :is([data-sample-workspace], [data-live-workspace]) {
   .desk-rule {
     height: 1rem;
     width: 1px;
@@ -593,18 +593,31 @@
   }
 }
 @container sample-panel (width < 340px) {
-  [data-sample-workspace] .desk-shortcut,
-  [data-sample-workspace] .inspect-change span,
-  [data-sample-workspace] .file-tools button > span {
+  :is([data-sample-workspace], [data-live-workspace]) .desk-shortcut,
+  :is([data-sample-workspace], [data-live-workspace]) .inspect-change span,
+  :is([data-sample-workspace], [data-live-workspace])
+    .file-tools
+    button
+    > span {
     display: none;
   }
-  [data-workbench] [data-sample-workspace] .desk-heading h3 {
+  [data-workbench]
+    :is([data-sample-workspace], [data-live-workspace])
+    .desk-heading
+    h3 {
     font-size: 0.775rem;
   }
-  [data-workbench] [data-sample-workspace] .desk-heading button {
+  [data-workbench]
+    :is([data-sample-workspace], [data-live-workspace])
+    .desk-heading
+    button {
     font-size: 0.68rem;
   }
-  [data-workbench] [data-sample-workspace] .project-tree .tree-children button {
+  [data-workbench]
+    :is([data-sample-workspace], [data-live-workspace])
+    .project-tree
+    .tree-children
+    button {
     padding-left: 2.77rem;
   }
 }

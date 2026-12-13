@@ -31,6 +31,7 @@ export function ChatFileChanges({
   return (
     <section
       aria-label="File changes"
+      data-turn-panel="changes"
       className="not-prose mb-3 min-w-0 overflow-hidden rounded-lg border border-border/50 bg-background text-foreground"
     >
       <div className="flex min-h-9 flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 text-xs">
@@ -42,10 +43,10 @@ export function ChatFileChanges({
         </span>
         <span className="ml-auto flex gap-2 font-mono text-[11px] tabular-nums">
           {grouped.additions > 0 && (
-            <span className="text-emerald-500">+{grouped.additions}</span>
+            <span className="text-success">+{grouped.additions}</span>
           )}
           {grouped.deletions > 0 && (
-            <span className="text-rose-500">−{grouped.deletions}</span>
+            <span className="text-destructive">−{grouped.deletions}</span>
           )}
         </span>
       </div>

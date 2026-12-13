@@ -567,9 +567,20 @@ export function usePanes() {
   useEffect(() => {
     const handler = (e: Event) => {
       if (usePreferencesStore.getState().appMode !== "agent") return
-      const detail = (e as CustomEvent<{ threadId?: string; label?: string }>)
-        .detail
-      if (detail?.threadId) openThreadInPane(detail.threadId, detail.label)
+      const { threadId, label, placement, newTab } =
+        (
+          e as CustomEvent<{
+            threadId?: string
+            label?: string
+            placement?: "right" | "bottom"
+            newTab?: boolean
+          }>
+        ).detail ?? {}
+      const activePane = layoutRef.current.activePaneId
+      if (newTab) addTab(activePane, "chat")
+      else if (threadId && (placement === "right" || placement === "bottom"))
+        openThreadOnPane(threadId, label, activePane, placement)
+      else if (threadId) openThreadInPane(threadId, label)
     }
     window.addEventListener("betterc0de:open-thread", handler as EventListener)
     return () =>
@@ -577,7 +588,7 @@ export function usePanes() {
         "betterc0de:open-thread",
         handler as EventListener
       )
-  }, [openThreadInPane])
+  }, [addTab, openThreadInPane, openThreadOnPane])
 
   // With one pane, Ctrl/Cmd+number opens the sidebar's chats; the hints
   // that show the numbers need to know.

@@ -6,7 +6,7 @@ import type { UiProvider } from "@/lib/provider-types"
 import { ChatComposer } from "./chat-composer"
 import type { ChatComposerProps } from "./chat-composer-types"
 
-const preview = vi.hoisted(() => ({ affectUI: false }))
+const preview = vi.hoisted(() => ({ affectUI: false, demoAvailable: false }))
 vi.mock("@/lib/ui-preview", () => preview)
 
 const codex: UiProvider = {
@@ -49,6 +49,7 @@ describe("Simple chat input", () => {
       expect(html.match(/<textarea/g)).toHaveLength(1)
       expect(html.match(/aria-label="Choose project"/g)).toHaveLength(1)
       expect(html.match(/aria-label="Reasoning effort:/g)).toHaveLength(1)
+      expect(html).toContain('aria-label="Orchestration: Off"')
       expect(html).toMatch(
         /aria-label="Add".*<textarea.*What should we build\?.*GPT-6.*Reasoning effort: High.*Choose project.*voice input.*Submit/
       )

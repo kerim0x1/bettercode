@@ -181,12 +181,29 @@ try {
     "runtime-configured app shell is not cached"
   )
 
-  const assetPath = html.match(/<script[^>]+src="([^"]+)"/)?.[1]
-  assert(
-    typeof assetPath === "string",
-    "app shell references a JavaScript asset"
+  // The unversioned CSP bootstrap precedes Vite's fingerprinted entry.
+  // They must not inherit each other's cache lifetime.
+  const scripts = Array.from(
+    html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/gi),
+    (match) => new URL(match[1], baseUrl)
   )
-  const assetResponse = await fetchWithDeadline(new URL(assetPath, baseUrl))
+  const cspAsset = scripts.find((url) => url.pathname === "/csp-bootstrap.js")
+  assert(cspAsset, "app shell references the CSP bootstrap")
+  const cspResponse = await fetchWithDeadline(cspAsset)
+  expectStatus(cspResponse, 200, "remote CSP bootstrap")
+  assert(
+    !cspResponse.headers.get("cache-control")?.includes("immutable"),
+    "the unversioned CSP bootstrap can be updated"
+  )
+  assert((await cspResponse.text()).length > 0, "CSP bootstrap has content")
+  const assetPath = scripts.find((url) =>
+    /^\/assets\/[^/]+-[\w-]+\.js$/.test(url.pathname)
+  )
+  assert(
+    assetPath,
+    "app shell references a fingerprinted JavaScript asset"
+  )
+  const assetResponse = await fetchWithDeadline(assetPath)
   const assetBytes = await assetResponse.arrayBuffer()
   expectStatus(assetResponse, 200, "remote JavaScript asset")
   assert(

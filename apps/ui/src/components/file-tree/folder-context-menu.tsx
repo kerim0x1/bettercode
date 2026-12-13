@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react"
+import { useEffect, useLayoutEffect, useRef } from "react"
 import { createPortal } from "react-dom"
 import {
   CopyIcon,
@@ -48,6 +48,22 @@ export function FolderContextMenu({
 }) {
   const ref = useRef<HTMLDivElement>(null)
 
+  useLayoutEffect(() => {
+    const menu = ref.current
+    if (!position || !menu) return
+    const previous = document.activeElement
+    menu.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus()
+    return () => {
+      // React may have detached the portal before this cleanup runs.
+      if (
+        previous instanceof HTMLElement &&
+        (document.activeElement === document.body ||
+          menu.contains(document.activeElement))
+      )
+        previous.focus()
+    }
+  }, [position])
+
   useEffect(() => {
     if (!position) return
     const handleClick = (e: MouseEvent) => {
@@ -81,10 +97,32 @@ export function FolderContextMenu({
     <div
       ref={ref}
       role="menu"
+      onKeyDown={(event) => {
+        if (event.key === "Tab") {
+          onClose()
+          return
+        }
+        if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return
+        event.preventDefault()
+        const items = [
+          ...event.currentTarget.querySelectorAll<HTMLButtonElement>(
+            '[role="menuitem"]'
+          ),
+        ]
+        const index = items.findIndex((item) => item === document.activeElement)
+        const next =
+          event.key === "Home"
+            ? 0
+            : event.key === "End"
+              ? items.length - 1
+              : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) %
+                items.length
+        items[next]?.focus()
+      }}
       style={{ position: "fixed", left: x, top: y, minWidth: 180 }}
       className={cn(
         "z-50 overflow-hidden rounded-md border border-border/60 bg-popover p-1 text-[12px]",
-        "animate-in shadow-md duration-100 fade-in"
+        "shadow-md motion-safe:animate-in motion-safe:duration-100 motion-safe:fade-in"
       )}
       // Suppress browser's native context menu on the popover itself so
       // a second right-click doesn't stack two menus.

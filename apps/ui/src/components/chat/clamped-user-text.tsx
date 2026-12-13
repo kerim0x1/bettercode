@@ -86,7 +86,10 @@ export function ClampedUserText({ children }: { children: ReactNode }) {
   }, [expanded])
 
   return (
-    <div className="flex max-w-full min-w-0 flex-col rounded-2xl bg-muted px-3.5 py-2">
+    <div
+      data-user-bubble=""
+      className="flex max-w-full min-w-0 flex-col rounded-2xl bg-muted px-3.5 py-2"
+    >
       <div
         ref={box}
         className={cn("min-w-0", !expanded && "overflow-hidden")}

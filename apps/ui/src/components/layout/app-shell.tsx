@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from "react"
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { Onboarding } from "@/components/onboarding"
 import { ErrorBoundary } from "@/components/error-boundary"
@@ -13,6 +13,12 @@ import { useStudio } from "@/preview/studio-store"
 import { SampleWorkspace } from "@/preview/workspace"
 import { useDemo, showOverlay, showReport, showDirectory } from "@/preview/demo"
 import { SidebarRestore } from "@/preview/sidebar"
+import {
+  useLiveNavigation,
+  openLivePage,
+  closeLivePage,
+  newLiveChat,
+} from "@/preview/live-navigation"
 import { PreviewNavigation } from "@/preview/navigation"
 import type {
   TitlebarProps,
@@ -36,6 +42,8 @@ const UsagePage = lazy(() =>
   import("@/components/usage-page").then((m) => ({ default: m.UsagePage }))
 )
 const Studio = lazy(() => import("@/preview/studio"))
+const LiveDirectory = lazy(() => import("@/preview/live-directory"))
+const LiveAgents = lazy(() => import("@/preview/live-agents"))
 const PreviewDirectory = lazy(() => import("@/preview/directory"))
 const FleetPage = lazy(() => import("@/preview/fleet"))
 const DemoUsagePage = lazy(() => import("@/preview/usage-page"))
@@ -120,6 +128,8 @@ export function AppShell({
   workspaceRightPanelProps: WorkspaceRightPanelProps
   showWorkspaceRightPanel: boolean
 }) {
+  const lastMode = useRef(leftSidebarProps.appMode)
+  const livePage = useLiveNavigation((s) => s.page)
   const [usageOpen, setUsageOpen] = useState(false)
   const directory = useDemo((s) => (s.enabled ? s.directory : null))
   const report = useDemo((s) => (s.enabled ? s.report : null))
@@ -136,6 +146,7 @@ export function AppShell({
     const openAutomations = () => {
       if (affectUI && useDemo.getState().enabled)
         return showOverlay("Scheduled")
+      closeLivePage()
       setAutomationsOpen(true)
       setUsageOpen(false)
       closeSettings()
@@ -151,15 +162,25 @@ export function AppShell({
   }, [closeSettings])
 
   useEffect(() => {
-    const openUsage = () => {
+    const openUsage = (event: Event) => {
       if (affectUI && useDemo.getState().enabled) return showReport("tokens")
-      setUsageView((view) => (view === "limits" ? "cost" : view))
+      const requested = (event as CustomEvent<{ view?: UsageView }>).detail
+        ?.view
+      closeLivePage()
+      setUsageView((view) =>
+        requested === "tokens" || requested === "cost" || requested === "limits"
+          ? requested
+          : view === "limits"
+            ? "cost"
+            : view
+      )
       setUsageOpen(true)
       setAutomationsOpen(false)
       closeSettings()
     }
     const openLimits = () => {
       if (affectUI && useDemo.getState().enabled) return showReport("limits")
+      closeLivePage()
       setUsageView("limits")
       setUsageOpen(true)
       setAutomationsOpen(false)
@@ -186,6 +207,7 @@ export function AppShell({
         !pullRequestsPageTarget(event)
       )
         return showOverlay("Pull requests")
+      closeLivePage()
       setPullRequestTarget(pullRequestsPageTarget(event))
       setPullRequestsOpen(true)
       setUsageOpen(false)
@@ -219,15 +241,37 @@ export function AppShell({
 
   // One page at a time: opening Settings closes Usage and Automations.
   useEffect(() => {
-    if (!report) return
+    if (!report && !livePage) return
     closeSettings()
     setUsageOpen(false)
     setPullRequestsOpen(false)
     setAutomationsOpen(false)
-  }, [report, closeSettings])
+  }, [report, livePage, closeSettings])
+
+  useEffect(() => {
+    if (!affectUI) return
+    const leavePage = () => {
+      closeLivePage()
+      closeSettings()
+      setUsageOpen(false)
+      setPullRequestsOpen(false)
+      setAutomationsOpen(false)
+    }
+    window.addEventListener("betterc0de:open-thread", leavePage)
+    window.addEventListener("betterc0de:show-workspace", leavePage)
+    if (lastMode.current !== leftSidebarProps.appMode) {
+      lastMode.current = leftSidebarProps.appMode
+      leavePage()
+    }
+    return () => {
+      window.removeEventListener("betterc0de:open-thread", leavePage)
+      window.removeEventListener("betterc0de:show-workspace", leavePage)
+    }
+  }, [closeSettings, leftSidebarProps.appMode])
 
   useEffect(() => {
     if (!settingsOpen) return
+    closeLivePage()
     if (affectUI)
       useDemo.setState({ directory: null, report: null, mobile: "main" })
     setUsageOpen(false)
@@ -240,12 +284,14 @@ export function AppShell({
       !settingsOpen &&
       !automationsOpen &&
       !report &&
-      !directory
+      !directory &&
+      !livePage
     )
       return
     const closeOnEscape = (event: KeyboardEvent) => {
       if (!closesPage(event)) return
       if (settingsOpen) closeSettings()
+      else if (livePage) closeLivePage()
       else if (directory) showDirectory(null)
       else if (report) showReport(null)
       else if (usageOpen) setUsageOpen(false)
@@ -255,6 +301,7 @@ export function AppShell({
     return () => window.removeEventListener("keydown", closeOnEscape)
   }, [
     usageOpen,
+    livePage,
     directory,
     report,
     settingsOpen,
@@ -270,6 +317,29 @@ export function AppShell({
           onTabChange={setSettingsTab}
           onClose={closeSettings}
         />
+      </ErrorBoundary>
+    </Suspense>
+  ) : livePage ? (
+    <Suspense fallback={<div className="min-h-0 flex-1 bg-background" />}>
+      <ErrorBoundary label="Workspace tools" key={livePage}>
+        {livePage === "integrations" || livePage === "skills" ? (
+          <LiveDirectory
+            page={livePage}
+            providers={leftSidebarProps.providers}
+            cwd={
+              leftSidebarProps.activeThread?.worktreePath ||
+              leftSidebarProps.activeThread?.projectPath
+            }
+          />
+        ) : (
+          <LiveAgents
+            page={livePage}
+            providers={leftSidebarProps.providers}
+            onPage={openLivePage}
+            onClose={closeLivePage}
+            onNewThread={newLiveChat}
+          />
+        )}
       </ErrorBoundary>
     </Suspense>
   ) : affectUI && directory ? (
@@ -340,7 +410,8 @@ export function AppShell({
       : WorkspaceRightPanel
   const page = settingsOpen
     ? "settings"
-    : (directory ??
+    : (livePage ??
+      directory ??
       (usageOpen || report
         ? "usage"
         : automationsOpen
@@ -428,6 +499,12 @@ export function AppShell({
           )}
         </div>
       </div>
+      {/* Sidebar search, new tasks and pending approvals stay available on every page. */}
+      <Suspense fallback={null}>
+        <ErrorBoundary label="Workspace dialogs">
+          {mainAreaProps.appModals}
+        </ErrorBoundary>
+      </Suspense>
     </TooltipProvider>
   )
 }

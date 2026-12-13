@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { LayoutAlignLeftIcon } from "@hugeicons/core-free-icons"
 import {
+  Maximize2Icon,
   RefreshCwIcon,
   PlusIcon,
   MinusIcon,
@@ -45,6 +46,7 @@ import { useDiffFileListResize } from "@/hooks/use-diff-file-list-resize"
 import {
   isPathInWorkspace,
   normalizeWorkspaceGitKey,
+  useWorkspaceGit,
 } from "@/lib/workspace-git-store"
 import { createLogger } from "@/lib/logger"
 import { parseGitDiff, type DiffFile, type DiffHunk } from "@/lib/git-diff"
@@ -54,6 +56,7 @@ import { dispatchEditorRevealFile } from "@/lib/editor-reveal-event"
 import { resolveWorkspaceFilePath } from "@/lib/editor-path"
 import { editorDiffKey, type EditorDiffTarget } from "@/lib/editor-diff"
 import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 
 // M11: route catches through the shared logger.
@@ -68,6 +71,12 @@ interface DiffPanelProps {
   threadId?: string | null
   /** A fixed comparison document; never fall back to a different file. */
   fileTarget?: EditorDiffTarget
+  /** Start on a workspace selection while keeping the file list and both change sets available. */
+  initialDiff?: EditorDiffTarget
+  /** The workspace can expand a review or open a single change from Git. */
+  reviewMode?: "expandable" | "dialog"
+  onOpenFile?: (path: string) => void
+  onOpenGit?: () => void
   /** The editor sidebar lists files and opens their comparisons in editor tabs. */
   onSelectDiff?: (target: EditorDiffTarget, preview: boolean) => void
   selectedDiff?: EditorDiffTarget | null
@@ -168,14 +177,21 @@ function ToolbarButton({
 
 export function DiffPanel({
   open,
-  onClose: _onClose,
+  onClose,
   cwd,
   threadId,
   fileTarget,
+  initialDiff,
+  reviewMode,
+  onOpenFile,
+  onOpenGit,
   onSelectDiff,
   selectedDiff,
 }: DiffPanelProps) {
   const listOnly = Boolean(onSelectDiff)
+  const { status } = useWorkspaceGit(cwd, { enabled: open && !!onOpenGit })
+  const untracked = status?.untracked.length ?? 0
+  const [expanded, setExpanded] = useState(false)
   const diffWordWrap = useSettingsStore((state) => state.diffWordWrap)
   const diffStyle = useSettingsStore((state) => state.diffStyle)
   const updateSettings = useSettingsStore((state) => state.update)
@@ -184,11 +200,16 @@ export function DiffPanel({
   const [loading, setLoading] = useState(false)
   /** Server capped the diff payload; the view is showing a prefix. */
   const [diffTruncated, setDiffTruncated] = useState(false)
-  const [selectedFile, setSelectedFile] = useState<string | null>(null)
+  const initialSelection = initialDiff?.cwd === cwd ? initialDiff : undefined
+  const [selectedFile, setSelectedFile] = useState<string | null>(
+    initialSelection?.path ?? null
+  )
   const [viewMode, setViewMode] = useState<DiffViewMode>(
     fileTarget ? "split" : "unified"
   )
-  const [stagedSelected, setShowStaged] = useState(false)
+  const [stagedSelected, setShowStaged] = useState(
+    initialSelection?.source === "staged"
+  )
   const showStaged = fileTarget
     ? fileTarget.source === "staged"
     : stagedSelected
@@ -213,6 +234,11 @@ export function DiffPanel({
     (file: DiffFile | null | undefined) => {
       if (!cwd || !file || file.isDeleted) return
       const path = resolveWorkspaceFilePath(cwd, file.name)
+      if (onOpenFile) {
+        setExpanded(false)
+        if (reviewMode === "dialog") onClose()
+        return onOpenFile(path)
+      }
       if (fileTarget) {
         void useEditorStore.getState().openFile(path)
         return
@@ -221,7 +247,7 @@ export function DiffPanel({
         defer: true,
       })
     },
-    [cwd, fileTarget]
+    [cwd, fileTarget, onOpenFile, onClose, reviewMode]
   )
   const lastStagedTextRef = useRef("")
 
@@ -523,7 +549,7 @@ export function DiffPanel({
 
   if (!open) return null
 
-  return (
+  const panel = (
     <section
       className={cn(
         "diff-panel",
@@ -620,6 +646,14 @@ export function DiffPanel({
           >
             <RefreshCwIcon className="size-3.5" />
           </ToolbarButton>
+          {reviewMode === "expandable" && !expanded && (
+            <ToolbarButton
+              title="Expand review"
+              onClick={() => setExpanded(true)}
+            >
+              <Maximize2Icon className="size-3.5" />
+            </ToolbarButton>
+          )}
         </div>
       </div>
       {loadError && (
@@ -760,7 +794,7 @@ export function DiffPanel({
                         ? "No files match your search."
                         : showStaged
                           ? "Nothing staged yet."
-                          : "Working tree is clean."}
+                          : "No unstaged changes."}
                 </li>
               )}
             </ul>
@@ -877,15 +911,33 @@ export function DiffPanel({
                         : "No changes in this comparison"
                       : showStaged
                         ? "Nothing staged yet"
-                        : "Working tree is clean"}
+                        : untracked
+                          ? "New files in Git"
+                          : "No unstaged changes"}
                   </h3>
                   <p>
                     {fileTarget
                       ? `${fileTarget.path} has no displayed ${showStaged ? "staged" : "unstaged"} changes.`
                       : showStaged
                         ? "Stage changes to prepare your next commit."
-                        : "Your local changes will appear here."}
+                        : untracked
+                          ? `${untracked} untracked file${untracked === 1 ? "" : "s"}. Stage ${untracked === 1 ? "it" : "them"} in Git to review the diff.`
+                          : "Edits to tracked files will appear here."}
                   </p>
+                  {!fileTarget && !showStaged && !!untracked && onOpenGit && (
+                    <Button variant="outline" size="sm" onClick={onOpenGit}>
+                      View in Git
+                    </Button>
+                  )}
+                  {!fileTarget && !showStaged && stagedFiles.length > 0 && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setShowStaged(true)}
+                    >
+                      View staged changes
+                    </Button>
+                  )}
                   {!fileTarget && showStaged && files.length > 0 && (
                     <Button
                       variant="outline"
@@ -1019,5 +1071,25 @@ export function DiffPanel({
         )}
       </div>
     </section>
+  )
+
+  if (!expanded && reviewMode !== "dialog") return panel
+  return (
+    <Dialog
+      open
+      onOpenChange={(next) => {
+        if (!next) {
+          if (reviewMode === "dialog") onClose()
+          else setExpanded(false)
+        }
+      }}
+    >
+      <DialogContent className="flex h-[92vh] w-[96vw] max-w-none flex-col gap-0 overflow-hidden rounded-xl border bg-background p-0 text-foreground sm:max-w-none">
+        <DialogTitle className="h-14 shrink-0 truncate border-b px-5 pt-4 pr-16 text-sm">
+          Review changes{fileTarget ? ` · ${fileTarget.path}` : ""}
+        </DialogTitle>
+        <div className="min-h-0 flex-1">{panel}</div>
+      </DialogContent>
+    </Dialog>
   )
 }

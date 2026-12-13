@@ -64,6 +64,16 @@ export function openOrchestratorChat(
   providers: readonly UiProvider[],
   workerThreadId?: string
 ): void {
+  const id = adoptOrchestratorChat(session, providers, workerThreadId)
+  useChatStore.getState().setActiveThread(id)
+}
+
+/** Preparing a worker for a drag or split must not replace the source pane. */
+export function adoptOrchestratorChat(
+  session: OrchestratorSession,
+  providers: readonly UiProvider[],
+  workerThreadId?: string
+): string {
   const job = workerThreadId
     ? session.jobs.find((candidate) => candidate.threadId === workerThreadId)
     : undefined
@@ -103,12 +113,11 @@ export function openOrchestratorChat(
   }))
   const store = useChatStore.getState()
   if (!member) restoreOrchestrationSelection(session)
-  else store.setThreadSetting(id, "orchestrationWorker", true)
-  // Navigating back must not overwrite a model the user selected in the main chat.
-  if (!member && store.settingsByThread[id]?.selectedModel) {
-    store.setActiveThread(id)
-    return
-  }
+  else if (!store.settingsByThread[id]?.orchestrationWorker)
+    store.setThreadSetting(id, "orchestrationWorker", true)
+  // Navigating back must not overwrite a model the user selected in this chat.
+  const saved = store.settingsByThread[id]
+  if ((!member || saved?.orchestrationWorker) && saved?.selectedModel) return id
   store.setThreadSetting(id, "selectedProviderId", providerId)
   store.setThreadSetting(id, "selectedModel", model.modelId)
   store.setThreadSetting(id, "modelSelectionByProvider", {
@@ -126,5 +135,5 @@ export function openOrchestratorChat(
     "permissionLevel",
     session.permissionLevel ?? "ask-on-edit"
   )
-  store.setActiveThread(id)
+  return id
 }

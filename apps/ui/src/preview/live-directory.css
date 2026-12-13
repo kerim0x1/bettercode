@@ -1,0 +1,35 @@
+[data-ui="affect"] .live-directory {
+  .live-directory-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    color: var(--muted-foreground);
+    font-size: 0.73rem;
+    margin-top: 1rem;
+    > span {
+      flex: 1 1 17rem;
+    }
+    button {
+      display: flex;
+      align-items: center;
+      gap: 0.35rem;
+      padding: 0.25rem 0.4rem;
+      border-radius: var(--radius-md);
+    }
+    button:hover {
+      background: var(--accent);
+      color: var(--foreground);
+    }
+    svg {
+      width: 0.85rem;
+      height: 0.85rem;
+    }
+  }
+  .int-providers {
+    flex-wrap: wrap;
+  }
+  .int-item > span:first-child {
+    color: var(--ui-label);
+  }
+}

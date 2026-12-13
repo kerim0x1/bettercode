@@ -17,6 +17,12 @@ import {
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { ModePicker, SampleActions, SampleHistory } from "@/preview/sidebar"
+import {
+  useLiveNavigation,
+  openLivePage,
+  closeLivePage,
+  newLiveChat,
+} from "@/preview/live-navigation"
 import { CompactMarks } from "@/preview/compact-info"
 import { CompactLegend } from "@/preview/status-ping"
 import { DemoDialogs } from "@/preview/stats"
@@ -83,6 +89,7 @@ const ArchivedChatsDialog = lazy(() =>
     default: module.ArchivedChatsDialog,
   }))
 )
+const LiveFleetSidebar = lazy(() => import("@/preview/live-fleet-sidebar"))
 const FleetSidebar = lazy(() => import("@/preview/fleet-sidebar"))
 const SnoozeCustomDialog = lazy(() =>
   import("@/components/sidebar/snooze-dialog").then((module) => ({
@@ -235,8 +242,10 @@ function LeftSidebarImpl({
     () =>
       affectUI && new URLSearchParams(location.search).get("view") === "compact"
   )
-  const fleetList = useDemo((s) => s.fleetList) && sample
-  const layouts = sample ? SAMPLE_LAYOUTS : CHAT_LIST_LAYOUTS
+  const { page: livePage, fleet } = useLiveNavigation()
+  const demoFleet = useDemo((s) => s.fleetList)
+  const fleetList = sample ? demoFleet : affectUI && fleet
+  const layouts = affectUI ? SAMPLE_LAYOUTS : CHAT_LIST_LAYOUTS
   const layoutId = fleetList
     ? "fleet"
     : previewCompact
@@ -416,7 +425,13 @@ function LeftSidebarImpl({
                       onValueChange={(value) => {
                         if (sample && value === "fleet")
                           return setFleetLayout(true)
-                        if (fleetList) setFleetLayout(false)
+                        if (!sample && value === "fleet")
+                          return openLivePage("fleet")
+                        if (sample && fleetList) setFleetLayout(false)
+                        if (!sample && fleet) {
+                          useLiveNavigation.setState({ fleet: false })
+                          if (livePage === "fleet") closeLivePage()
+                        }
                         setPreviewCompact(false)
                         setChatSidebarLayout(
                           "chatSidebarLayout",
@@ -488,7 +503,9 @@ function LeftSidebarImpl({
                 <kbd aria-hidden="true">Ctrl ⇧ F</kbd>
               </Button>
             )}
-            {sample && <SampleActions newTask={openNewThread} />}
+            {affectUI && (
+              <SampleActions newTask={openNewThread} sample={sample} />
+            )}
             <SidebarQuickActions
               appMode={appMode}
               minimalChat={minimalChat}
@@ -512,7 +529,11 @@ function LeftSidebarImpl({
                 setNewProjectOpen(true)
               }}
               onOpenMarketplace={() =>
-                sample ? showDirectory("skills") : setMarketplaceOpen(true)
+                sample
+                  ? showDirectory("skills")
+                  : affectUI
+                    ? openLivePage("skills")
+                    : setMarketplaceOpen(true)
               }
               onOpenAutomations={openAutomationsPage}
               onOpenSourceControl={() => setGitModal(true)}
@@ -589,17 +610,32 @@ function LeftSidebarImpl({
             ) : (
               <SampleHistory layout={currentLayout.id} />
             ))}
-          {appMode === "agent" && !sample && currentLayout.id !== "folders" && (
-            <>
-              <SidebarTaskList
+          {appMode === "agent" && !sample && fleetList && (
+            <Suspense fallback={null}>
+              <LiveFleetSidebar
+                providers={providers}
                 search={chatSearch}
-                variant={currentLayout.id === "compact" ? "compact" : "cards"}
-                onConfirm={setConfirmAction}
-                onNewThread={openNewThread}
+                overview={livePage === "fleet"}
+                onOverview={() => openLivePage("fleet")}
+                onClose={closeLivePage}
+                onNewThread={newLiveChat}
               />
-              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-5 bg-gradient-to-t from-sidebar to-transparent" />
-            </>
+            </Suspense>
           )}
+          {appMode === "agent" &&
+            !sample &&
+            !fleetList &&
+            currentLayout.id !== "folders" && (
+              <>
+                <SidebarTaskList
+                  search={chatSearch}
+                  variant={currentLayout.id === "compact" ? "compact" : "cards"}
+                  onConfirm={setConfirmAction}
+                  onNewThread={openNewThread}
+                />
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-5 bg-gradient-to-t from-sidebar to-transparent" />
+              </>
+            )}
           {appMode === "agent" && !sample && currentLayout.id === "folders" && (
             <>
               {chatUiStyle !== "simple" && (

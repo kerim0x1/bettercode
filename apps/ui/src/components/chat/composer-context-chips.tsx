@@ -121,11 +121,13 @@ function ChipButton({
 
 /** Simple uses the same project list without starting the strip's Git probe. */
 export function ComposerProjectPicker({
+  startNew = false,
   threadId,
   activatePane,
   children,
 }: {
   children?: ReactElement
+  startNew?: boolean
   threadId?: string | null
   activatePane?: () => void
 }) {
@@ -137,6 +139,7 @@ export function ComposerProjectPicker({
     <div data-project-picker="" className="flex items-center gap-1">
       <span aria-hidden className="h-4 w-px bg-border" />
       <ProjectChip
+        startNew={startNew}
         activatePane={activatePane}
         projectName={projectName}
         projectPath={projectPath}
@@ -183,6 +186,7 @@ export function ComposerProjectPicker({
 }
 
 function ProjectChip({
+  startNew,
   activatePane,
   projectName,
   projectPath,
@@ -191,6 +195,7 @@ function ProjectChip({
   activatePane?: () => void
   projectName: string
   projectPath: string | null
+  startNew?: boolean
   children?: ReactElement
 }) {
   const [open, setOpen] = useState(false)
@@ -337,7 +342,7 @@ function ProjectChip({
                   value={`${project.name} ${project.path}`}
                   title={project.path}
                   onSelect={() =>
-                    project.threadId
+                    project.threadId && !startNew
                       ? openThread(project.threadId, project.name)
                       : // Known folder with nothing in it yet — open a fresh
                         // task there rather than doing nothing.

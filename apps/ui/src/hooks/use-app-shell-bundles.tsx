@@ -1,3 +1,5 @@
+import { affectUI } from "@/lib/ui-preview"
+import { openLivePage } from "@/preview/live-navigation"
 import { useDemo, showDirectory } from "@/preview/demo"
 import { useCallback, useEffect } from "react"
 import { displayModelName } from "@/lib/model-display-name"
@@ -350,6 +352,7 @@ export function useAppShellBundles() {
     onNewProject: openNewProjectWizard,
     onOpenMarketplace: () => {
       if (useDemo.getState().enabled) return showDirectory("skills")
+      if (affectUI) return openLivePage("skills")
       setMarketplaceOpen(true)
     },
     onOpenAutomations: openAutomationsPage,

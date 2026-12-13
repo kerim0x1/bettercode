@@ -8,11 +8,13 @@ import { ChangesSection } from "./git-panel/changes-section"
 import { CommitBox } from "./git-panel/commit-box"
 import {
   filterChangedFiles,
+  summarizeGitChanges,
   type GitFileSource,
   type GitPanelTab,
 } from "./git-panel/git-panel-utils"
 import {
   GitConfirmDialog,
+  GitLoadError,
   GitLoadingState,
   GitNotRepositoryState,
 } from "./git-panel/git-panel-states"
@@ -42,15 +44,18 @@ export function GitPanel({
   cwd,
   appMode,
   diffTabs = appMode === "editor",
+  onOpenChange,
 }: {
   cwd: string
   appMode: "agent" | "editor" | "design"
   diffTabs?: boolean
+  onOpenChange?: (path: string, source: GitFileSource) => void
 }) {
   const isAgent = appMode === "agent"
   const {
     isRepo,
     status,
+    statusError,
     diffStats,
     branches,
     currentBranch,
@@ -119,6 +124,7 @@ export function GitPanel({
 
   const openFile = useCallback(
     (filePath: string, source: GitFileSource = "unstaged") => {
+      if (onOpenChange) return onOpenChange(filePath, source)
       if (appMode === "editor") {
         if (diffTabs && source)
           useEditorStore.getState().openDiff({ cwd, path: filePath, source })
@@ -128,8 +134,12 @@ export function GitPanel({
             .openFile(resolveWorkspaceFilePath(cwd, filePath))
       }
     },
-    [cwd, appMode, diffTabs]
+    [cwd, appMode, diffTabs, onOpenChange]
   )
+
+  if (!status && statusError) {
+    return <GitLoadError error={statusError} retry={() => void refresh()} />
+  }
 
   if (isRepo === false) {
     return <GitNotRepositoryState isAgent={isAgent} onInitialize={handleInit} />
@@ -139,25 +149,16 @@ export function GitPanel({
     return <GitLoadingState isAgent={isAgent} />
   }
 
-  const totalChanges =
-    status.staged.length + status.modified.length + status.untracked.length
-  const totalAdditions = Object.values(diffStats).reduce(
-    (s, d) => s + d.additions,
-    0
+  const { paths, totalAdditions, totalDeletions } = summarizeGitChanges(
+    status,
+    diffStats
   )
-  const totalDeletions = Object.values(diffStats).reduce(
-    (s, d) => s + d.deletions,
-    0
-  )
+  const totalChanges = paths.size
 
   const filterEnabled = appMode === "editor" || isAgent
   const visibleFiles = (files: string[]) =>
     filterChangedFiles(files, fileFilter, filterEnabled)
-  const visibleCount = visibleFiles([
-    ...status.staged,
-    ...status.modified,
-    ...status.untracked,
-  ]).length
+  const visibleCount = visibleFiles([...paths]).length
   const repositorySummary = (
     <RepositorySummary
       isAgent={isAgent}

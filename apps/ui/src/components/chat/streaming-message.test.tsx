@@ -34,6 +34,38 @@ function render(patch: Partial<typeof base> = {}) {
 }
 
 describe("streaming thinking disclosure", () => {
+  it("shows task and file progress before the first word of the answer", () => {
+    const html = render({
+      reasoningSegments: [],
+      streamingWork: [
+        {
+          id: "task-a",
+          kind: "task.started",
+          label: "Checking the project",
+          tone: "info",
+          createdAt: "2026-09-19T12:00:00Z",
+        },
+      ],
+      streamingTasks: [
+        { text: "Inspect the source", completed: true },
+        { text: "Run tests", completed: false },
+      ],
+      streamingDiffs: [
+        {
+          path: "src/a.ts",
+          additions: 1,
+          deletions: 1,
+          oldText: "old",
+          newText: "changed",
+          isNew: false,
+        },
+      ],
+    })
+    expect(html).toContain("Checking the project")
+    expect(html).toContain("1 of 2 tasks completed")
+    expect(html).toContain('data-file-change="src/a.ts"')
+    expect(html).not.toContain("Thinking...")
+  })
   it("shows the model once per turn, including while the answer is pending", () => {
     const userMessage: ChatMessage = {
       id: "user-1",

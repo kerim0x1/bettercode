@@ -127,8 +127,6 @@ export function MainArea(props: MainAreaProps) {
     setConsolePanelOpen,
     setSystemBrowserOpen,
     setSystemBrowserIntent,
-    // AppModals rendering inside main
-    appModals,
   } = props
   const demo = useDemo((s) => s.enabled) && !activeThreadId
 
@@ -270,7 +268,6 @@ export function MainArea(props: MainAreaProps) {
             renderChatPanel={renderChatWorkbenchPanel}
           />
         </Suspense>
-        {appModals}
       </main>
     )
   }
@@ -287,7 +284,6 @@ export function MainArea(props: MainAreaProps) {
             }}
           />
         </div>
-        {appModals}
       </main>
     )
   }
@@ -371,8 +367,6 @@ export function MainArea(props: MainAreaProps) {
         </div>
       )}
       {/* end chat column */}
-
-      {appModals}
     </main>
   )
 }

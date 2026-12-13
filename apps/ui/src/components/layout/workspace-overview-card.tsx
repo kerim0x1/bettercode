@@ -15,18 +15,18 @@
  * workspace surfaces.
  */
 
-import { useMemo } from "react"
+import { useMemo, useState } from "react"
+import type { ChatMessageAttachment, MessageDiff } from "@betterc0de/schema"
+import { FileChangeItem } from "@/components/ai-elements/file-changes-bar"
+import { MessageAttachments } from "@/components/chat/message-attachments"
+import { Button } from "@/components/ui/button"
 import {
   ArrowUpRightIcon,
   ChevronDownIcon,
   DiffIcon,
-  FileCode2Icon,
-  FileIcon,
   GitBranchIcon,
-  ImageIcon,
   GitCommitHorizontalIcon,
   GlobeIcon,
-  LinkIcon,
   MonitorIcon,
   PlusIcon,
 } from "lucide-react"
@@ -143,61 +143,6 @@ export function WorkspaceOverviewCard({
     }
   }, [isRepo, status, diffStats])
 
-  // "Sources" — everything the thread has touched or been given: message
-  // attachments (images/files/links) plus files the assistant edited
-  // (message diffs), newest first, deduped.
-  const messages = useChatStore((s) =>
-    threadId ? s.threads.find((t) => t.id === threadId)?.messages : undefined
-  )
-  const sources = useMemo(() => {
-    const out: Array<{
-      key: string
-      kind: "image" | "file" | "link" | "diff"
-      label: string
-      url?: string
-    }> = []
-    const seen = new Set<string>()
-    for (const message of messages ?? []) {
-      for (const [index, attachment] of (message.attachments ?? []).entries()) {
-        // A light transcript page carries no inline data for this one; the
-        // row shows an icon instead of fetching the image for a thumbnail.
-        const omitted = attachmentDataOmitted(attachment)
-        const key = omitted
-          ? `att:${message.id}:${index}`
-          : `att:${attachment.url}`
-        if (seen.has(key)) continue
-        seen.add(key)
-        const label =
-          attachment.filename ||
-          (omitted ? "Attachment" : null) ||
-          attachment.url.split(/[/\\]/).pop() ||
-          attachment.url
-        out.push({
-          key,
-          kind: attachment.mediaType?.startsWith("image/")
-            ? "image"
-            : /^https?:/i.test(attachment.url)
-              ? "link"
-              : "file",
-          label,
-          url: omitted ? undefined : attachment.url,
-        })
-      }
-      for (const diff of message.diffs ?? []) {
-        const key = `diff:${diff.path}`
-        if (seen.has(key)) continue
-        seen.add(key)
-        out.push({
-          key,
-          kind: "diff",
-          label: diff.path.split(/[/\\]/).pop() || diff.path,
-        })
-      }
-    }
-    return out.reverse()
-  }, [messages])
-  const visibleSources = sources.slice(0, 4)
-
   const hasChanges = !!repo && repo.additions + repo.deletions > 0
 
   return (
@@ -222,8 +167,8 @@ export function WorkspaceOverviewCard({
             right={
               hasChanges ? (
                 <span className="shrink-0 text-[12px] tabular-nums">
-                  <span className="text-emerald-400">+{repo.additions}</span>{" "}
-                  <span className="text-red-400">-{repo.deletions}</span>
+                  <span className="text-success">+{repo.additions}</span>{" "}
+                  <span className="text-destructive">-{repo.deletions}</span>
                 </span>
               ) : (
                 <span className="shrink-0 text-[11px] text-muted-foreground/50">
@@ -283,54 +228,105 @@ export function WorkspaceOverviewCard({
           />
         )}
 
-        {sources.length > 0 && (
-          <>
-            <div className="mx-2 my-2 h-px bg-border/40" />
-            <SectionHeader
-              label="Sources"
-              onAdd={() => setWorkspaceTab("files")}
-              addLabel="Open files"
-            />
-            {visibleSources.map((source) => (
-              <OverviewRow
-                key={source.key}
-                icon={
-                  source.kind === "image" && source.url ? (
-                    <img
-                      src={source.url}
-                      alt=""
-                      className="size-4 shrink-0 rounded-[3px] border border-border/40 object-cover"
-                    />
-                  ) : source.kind === "image" ? (
-                    <ImageIcon className={iconClass} strokeWidth={1.75} />
-                  ) : source.kind === "link" ? (
-                    <LinkIcon className={iconClass} strokeWidth={1.75} />
-                  ) : source.kind === "diff" ? (
-                    <FileCode2Icon className={iconClass} strokeWidth={1.75} />
-                  ) : (
-                    <FileIcon className={iconClass} strokeWidth={1.75} />
-                  )
-                }
-                label={source.label}
-                onClick={
-                  source.kind === "diff"
-                    ? () => setWorkspaceTab("diff")
-                    : undefined
-                }
-              />
-            ))}
-            {sources.length > visibleSources.length && (
-              <OverviewRow
-                icon={<LinkIcon className={iconClass} strokeWidth={1.75} />}
-                label={
-                  <span className="text-muted-foreground/60">Show all</span>
-                }
-                onClick={() => setWorkspaceTab("diff")}
-              />
-            )}
-          </>
-        )}
+        <WorkspaceSources
+          key={threadId}
+          projectPath={projectPath}
+          threadId={threadId}
+          setWorkspaceTab={setWorkspaceTab}
+        />
       </div>
     </div>
+  )
+}
+
+type WorkspaceSource = {
+  key: string
+  messageId: string
+} & ({ diff: MessageDiff } | { attachment: ChatMessageAttachment })
+
+export function WorkspaceSources({
+  threadId,
+  projectPath,
+  openFile,
+  setWorkspaceTab,
+}: {
+  threadId: string | null
+  projectPath: string | null
+  openFile?: (path: string) => void
+  setWorkspaceTab: (tab: WorkspaceTab) => void
+}) {
+  const [limit, setLimit] = useState(4)
+  const messages = useChatStore((s) =>
+    threadId ? s.threads.find((t) => t.id === threadId)?.messages : undefined
+  )
+  // Prefer the latest recorded change per path. Retain the source message
+  // so light transcript pages can hydrate an attachment or diff on demand.
+  const sources = useMemo(() => {
+    const out: WorkspaceSource[] = []
+    const paths = new Set<string>()
+    const urls = new Set<string>()
+    if (!messages) return out
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const message = messages[i]!
+      for (const diff of message.diffs ?? []) {
+        if (paths.has(diff.path)) continue
+        paths.add(diff.path)
+        out.push({
+          key: `diff:${message.id}:${diff.path}`,
+          messageId: message.id,
+          diff,
+        })
+      }
+      for (const [index, attachment] of (message.attachments ?? []).entries()) {
+        if (!attachmentDataOmitted(attachment)) {
+          if (urls.has(attachment.url)) continue
+          urls.add(attachment.url)
+        }
+        out.push({
+          key: `att:${message.id}:${index}`,
+          messageId: message.id,
+          attachment,
+        })
+      }
+    }
+    return out
+  }, [messages])
+
+  if (!sources.length || !threadId) return null
+  return (
+    <section className="mt-4 min-w-0 space-y-1">
+      <SectionHeader
+        label="Sources"
+        onAdd={projectPath ? () => setWorkspaceTab("files") : undefined}
+        addLabel="Open files"
+      />
+      {sources.slice(0, limit).map((item) => {
+        const source = { threadId, messageId: item.messageId }
+        return "attachment" in item ? (
+          <MessageAttachments
+            key={item.key}
+            attachments={[item.attachment]}
+            source={source}
+          />
+        ) : (
+          <FileChangeItem
+            key={item.key}
+            diff={item.diff}
+            source={source}
+            workspaceRoot={projectPath}
+            onOpen={
+              projectPath && openFile
+                ? () => openFile(item.diff.path)
+                : undefined
+            }
+          />
+        )
+      })}
+      {sources.length > limit && (
+        <Button size="xs" variant="ghost" onClick={() => setLimit(limit + 20)}>
+          Show {Math.min(20, sources.length - limit)} more
+        </Button>
+      )}
+    </section>
   )
 }

@@ -3,7 +3,9 @@ import type { ChatMessage, ThreadActivity } from "@/lib/chat-store"
 import {
   deriveActivityWorkEntry,
   derivePendingApprovals,
+  deriveTranscript,
   deriveTranscriptTimeline,
+  mergeLiveTools,
 } from "@/components/chat/chat-transcript"
 
 function activity(
@@ -217,6 +219,93 @@ describe("deriveActivityWorkEntry", () => {
         })
       )
     ).toBeNull()
+  })
+})
+
+describe("active turn activity", () => {
+  const liveOptions = { activeTurnId: "turn-1", isStreaming: true }
+  const events = [
+    activity({ id: "previous", kind: "task.started", turnId: "turn-0" }),
+    activity({
+      id: "worker",
+      kind: "task.started",
+      summary: "Reviewing changes",
+    }),
+    activity({ id: "progress", kind: "task.progress", sequence: 2 }),
+    activity({
+      kind: "tool.started",
+      sequence: 3,
+      payload: { toolId: "grep", toolName: "Grep", input: { pattern: "TODO" } },
+    }),
+  ]
+
+  it("only exposes the current turn before the first answer, respecting progress visibility", () => {
+    const live = deriveTranscript([], events, {
+      ...liveOptions,
+      showSessionProgressBar: false,
+    })
+    expect(live.activeWork?.map((row) => row.id)).toEqual(["worker"])
+    expect(live.activeTools?.map((tool) => tool.id)).toEqual(["grep"])
+    expect(deriveTranscript([], events, {}).activeWork).toBeUndefined()
+    expect(
+      deriveTranscript([], events, liveOptions).activeWork?.map((row) => row.id)
+    ).toEqual(["worker", "progress"])
+  })
+
+  it("hands work to the saved answer exactly once", () => {
+    const saved = deriveTranscript(
+      [
+        {
+          id: "answer",
+          role: "assistant",
+          turnId: "turn-1",
+          content: "Done.",
+          createdAt: "2026-05-11T10:00:03.000Z",
+        },
+      ],
+      events,
+      liveOptions
+    )
+    expect(saved.activeWork).toBeUndefined()
+    expect(saved.activeTools).toBeUndefined()
+    const row = saved.timeline.find((entry) => entry.kind === "message")
+    expect(row?.work).toHaveLength(2)
+    expect(row?.tools).toHaveLength(1)
+  })
+
+  it("merges cumulative chunks by tool ID, retaining completed calls recovered after reconnect", () => {
+    const pending = {
+      id: "read",
+      name: "Read",
+      input: {},
+      state: "input-available",
+    }
+    const done = {
+      ...pending,
+      id: "done",
+      completedAt: "2026-05-11T10:00:03Z",
+      output: "final",
+      state: "output-available",
+    }
+    const stream = [
+      { ...pending, output: "one two" },
+      { ...pending, id: done.id, output: "partial" },
+      { ...pending, id: "stream-only" },
+    ]
+    const merged = mergeLiveTools(stream, [
+      { ...pending, id: "journal-only" },
+      { ...pending, output: "two", taskId: "agent-1" },
+      done,
+    ])
+    expect(merged.map((row) => row.id)).toEqual([
+      "journal-only",
+      "read",
+      "done",
+      "stream-only",
+    ])
+    expect(merged[1]).toMatchObject({ output: "one two", taskId: "agent-1" })
+    expect(merged[2]).toBe(done)
+    expect(mergeLiveTools(stream, [])).toBe(stream)
   })
 })
 
