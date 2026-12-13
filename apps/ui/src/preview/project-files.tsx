@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { ProjectFolderIcon } from "@/components/file-tree/project-tree-header"
 import { copyText } from "@/lib/clipboard"
 import { Delta, FileGlyph } from "./changes"
 import {
@@ -115,7 +116,7 @@ export function WorkspaceFiles({ chat }: { chat: Example }) {
     <>
       <div className="desk-heading">
         <h3>
-          <FileGlyph name="Pulse" root expanded size={18} /> Pulse{" "}
+          <ProjectFolderIcon path="Pulse" open /> Pulse{" "}
           <small>{files.length} files</small>
         </h3>
         <button onClick={() => openPanel("Git")}>

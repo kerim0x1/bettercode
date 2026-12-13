@@ -165,6 +165,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 
 ### Changed
 
+- **Files** keeps the project folder and its actions visible while scrolling. Hover or focus the folder name for its full path and the number of files and folders loaded so far. Shift+Tab moves back through the controls without changing the chat mode.
 - **Tool calls** in the chat and Activity panel start collapsed. Expand the summary to see each tool’s name, status and duration, then open a card to inspect and copy its arguments and result separately. Streaming updates keep your selection.
 - **Agents** separates real chats from saved agents in a wider grid and list. Filter by status and search by branch or path. Cards show the project, model and Git worktree when available. For chats without a saved branch, the desktop can show the checkout's current branch. Earlier provider errors no longer mark finished or idle chats as needing action.
 - **Older chats** now appear in search, Agents and sidebar folders even when you have more than 100 chats. The desktop loads the remaining summaries without opening each conversation.

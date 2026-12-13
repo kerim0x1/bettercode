@@ -89,10 +89,12 @@ export function useGlobalShortcuts(callbacks: ShortcutCallbacks) {
       // global prefs while the read kept falling back to global's unchanged
       // value — read and write were out of sync.)
       if (shift && e.key === "Tab") {
-        // The preview pickers use both Tab directions to move between controls.
+        // Pickers and Files need both Tab directions for keyboard navigation.
         if (
           e.target instanceof Element &&
-          e.target.closest(".preview-thinking-picker, .preview-model-picker")
+          e.target.closest(
+            ".preview-thinking-picker, .preview-model-picker, [data-project-file-tree], [data-workspace-files]"
+          )
         )
           return
         e.preventDefault()

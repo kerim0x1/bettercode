@@ -139,7 +139,10 @@ export default function LiveWorkspaceFiles({
     )
   }
   return (
-    <div className="inspect-panel h-full">
+    <div
+      data-workspace-files=""
+      className="inspect-panel grid h-full grid-cols-1 grid-rows-[auto_auto_minmax(7rem,1fr)]"
+    >
       <div className="desk-heading">
         <h3>Project files</h3>
         <Button
@@ -193,7 +196,7 @@ export default function LiveWorkspaceFiles({
           </Button>
         )}
       </div>
-      <div className="mt-3">
+      <div className="mt-3 scroll-pt-14 overflow-y-auto [scrollbar-width:thin]">
         {!changed && !query ? (
           <ProjectFileTree
             projectPath={projectPath}

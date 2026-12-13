@@ -225,7 +225,10 @@ function SampleRepoMap({ chat }: { chat: Example }) {
 
 function Details({ view, chat }: { view: View; chat: Example }) {
   return (
-    <div className="inspect-panel">
+    <div
+      className="inspect-panel"
+      data-workspace-files={view === "Files" ? "" : undefined}
+    >
       {view === "Overview" ? (
         <WorkspaceOverview chat={chat} />
       ) : view === "Repo Map" ? (
