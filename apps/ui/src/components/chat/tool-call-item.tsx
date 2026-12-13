@@ -46,7 +46,14 @@ import {
   ToolOutputNotice,
   useToolFullOutput,
 } from "./tool-output-notice"
-import { ToolDiffBody, ToolOutputBody } from "./tool-output-view"
+import { affectUI } from "@/lib/ui-preview"
+import { FileGlyph } from "@/preview/patch-ui"
+import {
+  extractStructuredToolDiff,
+  type StructuredToolDiff,
+} from "@/lib/structured-tool-diff"
+export { extractStructuredToolDiff } from "@/lib/structured-tool-diff"
+import { ToolDiffBody, ToolPatchBody } from "./tool-output-view"
 import { extractImagesFromToolCall } from "@/lib/chat-images"
 
 export type ToolCallData = {
@@ -319,12 +326,19 @@ export const ToolCallItem = memo(function ToolCallItem({
               : "cursor-default"
           )}
         >
-          <Icon
-            className={cn(
-              "size-3.5 shrink-0",
-              isError ? "text-destructive/70" : "text-muted-foreground/70"
-            )}
-          />
+          {affectUI && (filePath || directoryPath) && !isError ? (
+            <FileGlyph
+              name={filePath || directoryPath}
+              folder={!!directoryPath}
+            />
+          ) : (
+            <Icon
+              className={cn(
+                "size-3.5 shrink-0",
+                isError ? "text-destructive/70" : "text-muted-foreground/70"
+              )}
+            />
+          )}
           {showProviderBadge && (
             <span
               data-step-provider=""
@@ -680,12 +694,16 @@ function ToolStepOutput({
         >
           {showDiff ? (
             <ToolDiffBody
+              filePath={filePath}
+              parts={clipped ? undefined : structuredDiff?.parts}
               oldText={inlineOldText}
               newText={inlineNewText}
               language={diffLanguage}
             />
           ) : (
-            <ToolOutputBody
+            <ToolPatchBody
+              filePath={filePath}
+              parts={clipped ? undefined : structuredDiff?.parts}
               plan={inlinePlan}
               command={outputCommand}
               streaming={running}
@@ -701,7 +719,11 @@ function ToolStepOutput({
         className="flex h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] flex-col gap-0 overflow-hidden rounded-2xl bg-background p-0 sm:max-w-[100rem]"
       >
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-4 py-3">
-          <Icon className="size-4 shrink-0 text-muted-foreground" />
+          {affectUI && filePath && !isError ? (
+            <FileGlyph name={filePath} />
+          ) : (
+            <Icon className="size-4 shrink-0 text-muted-foreground" />
+          )}
           <DialogTitle className="min-w-0 flex-1 truncate text-sm">
             {displayName}
           </DialogTitle>
@@ -744,13 +766,17 @@ function ToolStepOutput({
           <div className="mx-auto max-w-[1200px] overflow-hidden rounded-xl border border-border bg-background text-foreground">
             {showDiff ? (
               <ToolDiffBody
+                filePath={filePath}
+                parts={structuredDiff?.parts}
                 oldText={oldContent}
                 newText={codeContent}
                 language={diffLanguage}
                 size="full"
               />
             ) : (
-              <ToolOutputBody
+              <ToolPatchBody
+                filePath={filePath}
+                parts={structuredDiff?.parts}
                 plan={fullPlan}
                 command={outputCommand}
                 streaming={running}
@@ -857,166 +883,10 @@ function stringifyPreview(value: unknown): string {
   }
 }
 
-interface StructuredToolDiff {
-  oldText: string
-  newText: string
-  unifiedDiff?: string
-}
-
 function asRecordObj(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null
-}
-
-/**
- * Extracts structured old/new or unified diff previews across Claude
- * (`Edit`, `MultiEdit`, `NotebookEdit`), Codex (`fileChange` `changes[]`),
- * and Antigravity / ACP (`edit_file` `Target`/`Replacement`/`Edits`,
- * ACP `content: [{ type: "diff", oldText, newText }]`).
- */
-export function extractStructuredToolDiff(
-  inp: Record<string, unknown> | null,
-  output: unknown
-): StructuredToolDiff | null {
-  if (inp) {
-    if (
-      typeof inp.old_string === "string" ||
-      typeof inp.new_string === "string"
-    ) {
-      return {
-        oldText: typeof inp.old_string === "string" ? inp.old_string : "",
-        newText: typeof inp.new_string === "string" ? inp.new_string : "",
-      }
-    }
-    if (typeof inp.Target === "string" || typeof inp.Replacement === "string") {
-      return {
-        oldText: typeof inp.Target === "string" ? inp.Target : "",
-        newText: typeof inp.Replacement === "string" ? inp.Replacement : "",
-      }
-    }
-    const editList = Array.isArray(inp.edits)
-      ? inp.edits
-      : Array.isArray(inp.Edits)
-        ? inp.Edits
-        : null
-    if (editList && editList.length > 0) {
-      const oldParts: string[] = []
-      const newParts: string[] = []
-      for (const entry of editList) {
-        const rec = asRecordObj(entry)
-        if (!rec) continue
-        const oldVal = rec.old_string ?? rec.Target
-        const newVal = rec.new_string ?? rec.Replacement
-        if (typeof oldVal === "string") oldParts.push(oldVal)
-        if (typeof newVal === "string") newParts.push(newVal)
-      }
-      if (oldParts.length > 0 || newParts.length > 0) {
-        return {
-          oldText: oldParts.join("\n---\n"),
-          newText: newParts.join("\n---\n"),
-        }
-      }
-    }
-    if (typeof inp.patch === "string" && inp.patch.trim()) {
-      return { oldText: "", newText: "", unifiedDiff: inp.patch }
-    }
-    if (typeof inp.diff === "string" && inp.diff.trim()) {
-      return { oldText: "", newText: "", unifiedDiff: inp.diff }
-    }
-  }
-
-  // Codex fileChange `changes[]` (in input or output)
-  const outRec = asRecordObj(output)
-  const changes = Array.isArray(inp?.changes)
-    ? inp.changes
-    : Array.isArray(outRec?.changes)
-      ? outRec.changes
-      : null
-  if (changes && changes.length > 0) {
-    const oldParts: string[] = []
-    const newParts: string[] = []
-    const unifiedParts: string[] = []
-    for (const entry of changes) {
-      const rec = asRecordObj(entry)
-      if (!rec) continue
-      const diffStr =
-        typeof rec.diff === "string"
-          ? rec.diff
-          : typeof rec.patch === "string"
-            ? rec.patch
-            : null
-      if (diffStr && diffStr.trim()) {
-        const pathHeader =
-          typeof rec.path === "string"
-            ? `--- ${rec.path}\n+++ ${rec.path}\n`
-            : ""
-        unifiedParts.push(
-          diffStr.startsWith("---") || diffStr.startsWith("@@")
-            ? diffStr
-            : `${pathHeader}${diffStr}`
-        )
-        continue
-      }
-      const oldVal = rec.oldText ?? rec.old_text ?? rec.old_content ?? rec.old
-      const newVal = rec.newText ?? rec.new_text ?? rec.new_content ?? rec.new
-      if (typeof oldVal === "string" || typeof newVal === "string") {
-        if (typeof oldVal === "string") oldParts.push(oldVal)
-        if (typeof newVal === "string") newParts.push(newVal)
-      }
-    }
-    if (oldParts.length > 0 || newParts.length > 0) {
-      return {
-        oldText: oldParts.join("\n---\n"),
-        newText: newParts.join("\n---\n"),
-      }
-    }
-    if (unifiedParts.length > 0) {
-      return {
-        oldText: "",
-        newText: "",
-        unifiedDiff: unifiedParts.join("\n\n"),
-      }
-    }
-  }
-
-  // ACP `diffs[]` or `content: [{ type: "diff", path, oldText, newText }]`
-  const acpDiffs = Array.isArray(outRec?.diffs) ? outRec.diffs : null
-  if (acpDiffs && acpDiffs.length > 0) {
-    const oldParts: string[] = []
-    const newParts: string[] = []
-    for (const block of acpDiffs) {
-      const rec = asRecordObj(block)
-      if (!rec) continue
-      if (typeof rec.oldText === "string") oldParts.push(rec.oldText)
-      if (typeof rec.newText === "string") newParts.push(rec.newText)
-    }
-    if (oldParts.length > 0 || newParts.length > 0) {
-      return {
-        oldText: oldParts.join("\n---\n"),
-        newText: newParts.join("\n---\n"),
-      }
-    }
-  }
-  const acpContent = Array.isArray(outRec?.content) ? outRec.content : null
-  if (acpContent) {
-    const oldParts: string[] = []
-    const newParts: string[] = []
-    for (const block of acpContent) {
-      const rec = asRecordObj(block)
-      if (!rec || rec.type !== "diff") continue
-      if (typeof rec.oldText === "string") oldParts.push(rec.oldText)
-      if (typeof rec.newText === "string") newParts.push(rec.newText)
-    }
-    if (oldParts.length > 0 || newParts.length > 0) {
-      return {
-        oldText: oldParts.join("\n---\n"),
-        newText: newParts.join("\n---\n"),
-      }
-    }
-  }
-
-  return null
 }
 
 interface ChecklistEntry {

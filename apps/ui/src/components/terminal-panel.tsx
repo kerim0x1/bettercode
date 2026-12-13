@@ -69,6 +69,9 @@ interface TerminalPanelProps {
   threadId?: string | null
   open: boolean
   onClose: () => void
+  /** A docked workspace terminal can fill its panel without recreating the PTY. */
+  onExpand?: () => void
+  workspace?: boolean
   /** The chat's workspace or worktree; terminals start there. */
   cwd?: string
   mode?: "agent" | "editor" | "design"
@@ -99,6 +102,8 @@ const SHELL_MENU_CLASS = cn(
 export function TerminalPanel({
   open,
   onClose,
+  onExpand,
+  workspace = false,
   cwd,
   mode = "agent",
   threadId,
@@ -294,12 +299,22 @@ export function TerminalPanel({
           : "h-full"
       )}
     >
-      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border/60 px-1.5 font-sans">
+      {workspace && cwd && (
+        <div className="workspace-terminal-path" title={cwd}>
+          <SquareTerminalIcon aria-hidden="true" />
+          <span>{cwd}</span>
+        </div>
+      )}
+      <div
+        data-terminal-toolbar=""
+        className="flex h-9 shrink-0 items-center gap-1 border-b border-border/60 px-1.5 font-sans"
+      >
         <TerminalTabStrip
           tabs={group.tabs}
           activeTabId={activeTab?.id ?? null}
           terminals={terminals}
           titlesEnabled={titlesEnabled}
+          workspace={workspace}
           onSelect={(tabId) => {
             setActiveTerminalTab(scopeKey, tabId)
             const tab = group.tabs.find((candidate) => candidate.id === tabId)
@@ -332,6 +347,17 @@ export function TerminalPanel({
           >
             <Rows2Icon className="size-3.5" />
           </button>
+          {onExpand && (
+            <button
+              type="button"
+              className={ICON_BUTTON}
+              aria-label="Expand terminal"
+              title="Expand terminal"
+              onClick={onExpand}
+            >
+              <Maximize2Icon className="size-3.5" />
+            </button>
+          )}
           {variant === "panel" ? (
             <button
               type="button"

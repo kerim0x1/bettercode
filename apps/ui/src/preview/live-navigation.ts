@@ -9,7 +9,11 @@ const requested =
   affectUI && !demoAvailable
     ? new URLSearchParams(window.location.search).get("view")
     : null
-const initialPage = pages.find((page) => page === requested) ?? null
+// Old bookmarks and the catalog shortcut now open the integrations directory.
+const initialPage =
+  requested === "skills"
+    ? "integrations"
+    : (pages.find((page) => page === requested) ?? null)
 
 // A directory replaces only the main panel. The panes, thread selection,
 // settings and pending drafts continue to be owned by their normal stores.
@@ -22,6 +26,7 @@ export const useLiveNavigation = create<{
 }))
 
 export function openLivePage(page: LivePage | null) {
+  if (page === "skills") page = "integrations"
   useLiveNavigation.setState({ page, ...(page === "fleet" && { fleet: true }) })
   useDemo.setState({ mobile: "main" })
   if (page) useAppUiStore.getState().setSettingsOpen(false)

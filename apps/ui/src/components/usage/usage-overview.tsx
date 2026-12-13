@@ -696,6 +696,39 @@ export function UsageOverview({
         ))}
       </div>
 
+      <UsageDetailCards
+        providers={providers}
+        series={series}
+        shown={shown}
+        summary={summary}
+        metric={metric}
+        rangeLabel={rangeLabel}
+        start={section}
+      />
+    </div>
+  )
+}
+
+function UsageDetailCards({
+  providers,
+  series,
+  shown,
+  summary,
+  metric,
+  rangeLabel,
+  start = 0,
+}: {
+  providers: ProviderUsageReport[]
+  series: ReturnType<typeof dailySeries>
+  shown: UsageProviderId[]
+  summary: ReturnType<typeof rangeSummary>
+  metric: UsageMetric
+  rangeLabel: string
+  start?: number
+}) {
+  let section = start
+  return (
+    <>
       {providers.length > 0 && (
         <div className="grid gap-4 @[880px]/usage:grid-cols-3">
           <AnatomyCard reports={providers} style={enterDelay(section++)} />
@@ -737,7 +770,76 @@ export function UsageOverview({
       {providers.length > 0 && (
         <AboutCard reports={providers} style={enterDelay(section++)} />
       )}
-    </div>
+    </>
+  )
+}
+
+export function UsageInsights({
+  reports,
+  metric,
+  range,
+}: {
+  reports: readonly ProviderUsageReport[]
+  metric: UsageMetric
+  range: UsageRangeId
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const providers = reports
+    .filter(
+      (r) => r.summary.totalTokens > 0 || r.daily.length || r.status === "ready"
+    )
+    .map((r) => ({
+      ...r,
+      insights: r.insights.filter((item) => !item.id.startsWith("skills")),
+      lists: r.lists.filter((item) => item.id !== "skills"),
+      notes: r.notes.map((note) =>
+        note.replace(
+          "thinking effort, skills, plugins",
+          "thinking effort, plugins"
+        )
+      ),
+    }))
+  if (!providers.length) return null
+  const days = USAGE_RANGES.find((item) => item.id === range)!.days
+  const labels = providers.map((r) => r.provider)
+  const series = dailySeries(
+    providers,
+    rangeDays(providers, days, Date.now()),
+    metric
+  )
+  const summary = rangeSummary(series, labels, providers)
+  const sessions =
+    days === null
+      ? providers.reduce((sum, provider) => sum + provider.summary.sessions, 0)
+      : summary.sessions
+  return (
+    <details
+      className="usage-insights"
+      onToggle={(event) => setExpanded(event.currentTarget.open)}
+    >
+      <summary>
+        <ActivityIcon aria-hidden="true" />
+        <h2>Activity &amp; insights</h2>
+        <span>
+          {sessions.toLocaleString("en-US")} sessions
+          {summary.peak &&
+            " · Peak on " + formatDayLabel(summary.peak.date, false)}
+        </span>
+        <ChevronDownIcon aria-hidden="true" />
+      </summary>
+      {expanded && (
+        <div className="usage-detail-cards">
+          <UsageDetailCards
+            providers={providers}
+            series={series}
+            shown={labels}
+            summary={summary}
+            metric={metric}
+            rangeLabel={days === null ? "All time" : "Last " + days + " days"}
+          />
+        </div>
+      )}
+    </details>
   )
 }
 

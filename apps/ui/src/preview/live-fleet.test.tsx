@@ -384,6 +384,45 @@ describe("Live agent workspace", () => {
     )
   })
 
+  it("stacks a narrow workflow and keeps the selected agent when it widens", async () => {
+    let resize: () => void
+    let width = 270
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: () => void) {
+          resize = callback
+        }
+        observe(element: HTMLElement) {
+          Object.defineProperty(element, "clientWidth", { get: () => width })
+          Object.defineProperty(element, "clientHeight", { value: 550 })
+          resize()
+        }
+        disconnect() {}
+      }
+    )
+    await act(async () =>
+      root.render(
+        <LiveWorkflow
+          automation={automation}
+          now={new Date(createdAt)}
+          onEdit={vi.fn()}
+          onOpenChat={vi.fn()}
+        />
+      )
+    )
+    const nodes = [...host.querySelectorAll<HTMLElement>(".flow-position")]
+    expect(nodes).toHaveLength(3)
+    expect(new Set(nodes.map((n) => n.style.left)).size).toBe(1)
+    expect(new Set(nodes.map((n) => n.style.top)).size).toBe(3)
+    await click('[aria-label="Scheduled review · Ready"]')
+    width = 840
+    await act(async () => resize())
+    expect(new Set(nodes.map((n) => n.style.top)).size).toBe(1)
+    expect(new Set(nodes.map((n) => n.style.left)).size).toBe(3)
+    expect(host.textContent).toContain("Edit agent")
+  })
+
   it("shows actual workflow status and routes edits and run chats to the automation controls", async () => {
     const onEdit = vi.fn(),
       onOpenChat = vi.fn()

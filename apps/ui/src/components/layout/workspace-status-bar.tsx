@@ -1,4 +1,6 @@
 import { useState } from "react"
+import { affectUI } from "@/lib/ui-preview"
+import { FileGlyph } from "@/preview/patch-ui"
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -77,10 +79,14 @@ export function WorkspaceStatusBar({
         className="flex min-w-0 items-center gap-1.5"
         title={projectPath ?? undefined}
       >
-        <FolderIcon
-          className="size-3 shrink-0 text-muted-foreground/60"
-          strokeWidth={1.75}
-        />
+        {affectUI ? (
+          <FileGlyph name={projectPath || projectName} root size={15} />
+        ) : (
+          <FolderIcon
+            className="size-3 shrink-0 text-muted-foreground/60"
+            strokeWidth={1.75}
+          />
+        )}
         <span className="truncate font-medium text-foreground">
           {projectName}
         </span>
@@ -115,7 +121,11 @@ export function WorkspaceStatusBar({
 
       {!error && isRepo === true && status && (
         <>
-          <span className="flex min-w-0 items-center gap-1.5">
+          <span
+            data-workspace-branch=""
+            title={branch || "detached HEAD"}
+            className="flex min-w-0 items-center gap-1.5"
+          >
             <GitBranchIcon className="size-3 shrink-0" strokeWidth={1.75} />
             <span className="truncate font-medium text-foreground">
               {branch || "detached HEAD"}

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { DownloadIcon, ImageIcon, PaperclipIcon } from "lucide-react"
+import { affectUI } from "@/lib/ui-preview"
+import { FileGlyph } from "@/preview/patch-ui"
 import {
   readBrowserElementAttachment,
   type ChatAttachment,
@@ -200,6 +202,8 @@ export function MessageAttachments({
                   </>
                 )}
               </span>
+            ) : affectUI ? (
+              <FileGlyph name={label} size={16} />
             ) : (
               <PaperclipIcon className="size-3.5 shrink-0 text-muted-foreground" />
             )}

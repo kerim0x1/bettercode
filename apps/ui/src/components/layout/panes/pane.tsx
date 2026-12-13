@@ -101,14 +101,24 @@ export function Pane({
         ) : (
           <Suspense fallback={null}>
             <WorkspacePanelBody
+              key={JSON.stringify([pane.primaryThreadId, projectPath])}
               kind={activeTab.kind}
               projectPath={projectPath}
               threadId={pane.primaryThreadId}
               setPlanModalContent={chatBag.setPlanModalContent}
               setEditingFile={chatBag.setEditingFile}
+              onOpenTab={(kind) => {
+                const tab = pane.tabs.find((item) => item.kind === kind)
+                if (tab) onSelectTab(tab.id)
+                else onAddTab(kind)
+              }}
               onCloseToChat={() => {
-                const chatTab = pane.tabs.find((t) => t.kind === "chat")
+                const chatTab = pane.tabs.find(
+                  (t) =>
+                    t.kind === "chat" && t.threadId === pane.primaryThreadId
+                )
                 if (chatTab) onSelectTab(chatTab.id)
+                else onCloseTab(activeTab.id)
               }}
             />
           </Suspense>

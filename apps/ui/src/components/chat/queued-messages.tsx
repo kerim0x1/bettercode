@@ -1,3 +1,5 @@
+import { affectUI } from "@/lib/ui-preview"
+import { FileGlyph } from "@/preview/patch-ui"
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -606,7 +608,11 @@ function QueuedMessageEditor({
             const label = fileLabel(file, fileIndex)
             return (
               <li key={`file:${fileIndex}`} className={EDITOR_CHIP}>
-                <PaperclipIcon className="size-3 shrink-0 text-muted-foreground" />
+                {affectUI ? (
+                  <FileGlyph name={label} size={14} />
+                ) : (
+                  <PaperclipIcon className="size-3 shrink-0 text-muted-foreground" />
+                )}
                 <span className="truncate">{label}</span>
                 <button
                   type="button"

@@ -333,11 +333,13 @@ const grid =
     : single
 const initial: Sample = {
   fleetList: enabled && landing === "fleet",
-  directory:
-    enabled &&
-    (landing === "skills" || landing === "integrations" || landing === "fleet")
-      ? landing
-      : null,
+  directory: !enabled
+    ? null
+    : landing === "fleet"
+      ? "fleet"
+      : landing === "skills" || landing === "integrations"
+        ? "integrations"
+        : null,
   enabled,
   id: activeSample(grid),
   grid,
@@ -389,6 +391,7 @@ function dismissSettings() {
     useAppUiStore.setState({ settingsOpen: false, settingsTab: "general" })
 }
 export function showDirectory(directory: Directory) {
+  if (directory === "skills") directory = "integrations"
   dismissSettings()
   useDemo.setState((s) => ({
     directory,

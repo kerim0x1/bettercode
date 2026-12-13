@@ -10,12 +10,9 @@ import {
   CircleCheck,
   Copy,
   FileDiff,
-  Folder,
-  FolderOpen,
   GitBranch,
   Search,
   SearchX,
-  Triangle,
   X,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -36,7 +33,7 @@ function FilePreview({ file }: { file: ProjectFile }) {
   return (
     <>
       <header>
-        <FileGlyph name={file.name} />
+        <FileGlyph name={file.path} />
         <strong className="patch-name" title={file.path}>
           {file.path}
         </strong>
@@ -118,7 +115,7 @@ export function WorkspaceFiles({ chat }: { chat: Example }) {
     <>
       <div className="desk-heading">
         <h3>
-          <Triangle className="pulse-icon" /> Pulse{" "}
+          <FileGlyph name="Pulse" root expanded size={18} /> Pulse{" "}
           <small>{files.length} files</small>
         </h3>
         <button onClick={() => openPanel("Git")}>
@@ -186,7 +183,7 @@ export function WorkspaceFiles({ chat }: { chat: Example }) {
                   onClick={() => toggle(group)}
                 >
                   <ChevronRight />
-                  {open ? <FolderOpen /> : <Folder />}
+                  <FileGlyph name={group} folder expanded={open} size={18} />
                   {group}
                   <small>{items.length}</small>
                 </button>
@@ -200,7 +197,7 @@ export function WorkspaceFiles({ chat }: { chat: Example }) {
                       items={[
                         {
                           label: "Open preview",
-                          icon: <FileGlyph name={file.name} />,
+                          icon: <FileGlyph name={file.path} />,
                           onSelect: () => select(file.name),
                         },
                         ...(file.patch
@@ -250,7 +247,7 @@ export function WorkspaceFiles({ chat }: { chat: Example }) {
                           )
                         }}
                       >
-                        <FileGlyph name={file.name} />
+                        <FileGlyph name={file.path} />
                         <span className="patch-name" title={file.path}>
                           {file.name}
                         </span>

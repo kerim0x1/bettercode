@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from "react"
 import { ArrowUpRight, Coins, ChevronRight } from "lucide-react"
 import { useUsageStore } from "@/lib/usage-store"
+import { isRemoteRuntime } from "@/services/backend/runtime"
 import {
   dayRows,
   rangeDays,
@@ -14,6 +15,7 @@ import { openLiveUsage } from "./live-navigation"
 export function useUsageSummary(poll = false) {
   const { reports, loading, error, load, loadedAt } = useUsageStore()
   useEffect(() => {
+    if (isRemoteRuntime()) return
     void load()
     if (!poll) return
     const refresh = () => {
@@ -37,17 +39,28 @@ export function useUsageSummary(poll = false) {
     const byDate = new Map(days.map((row) => [row.date, row.tokens]))
     const bars = dates.slice(-17).map((date) => byDate.get(date) ?? 0)
     const status =
-      error && !reports.length
-        ? "Unavailable"
-        : loading && !reports.length
-          ? "Loading…"
-          : "No data"
-    return { days, bars, tokens, cost, status, loadedAt }
+      isRemoteRuntime() && !reports.length
+        ? "Desktop only"
+        : error && !reports.length
+          ? "Unavailable"
+          : loading && !reports.length
+            ? "Loading…"
+            : "No data"
+    return {
+      days,
+      bars,
+      tokens,
+      cost,
+      partialCost: days.some((day) => day.partialCost),
+      status,
+      loadedAt,
+    }
   }, [reports, loading, error, loadedAt])
 }
 
 export function LiveQuota() {
-  const { days, bars, tokens, cost, status } = useUsageSummary(true)
+  const { days, bars, tokens, cost, partialCost, status } =
+    useUsageSummary(true)
   const max = Math.max(1, ...bars)
   return (
     <div className="quota-links">
@@ -81,11 +94,17 @@ export function LiveQuota() {
       <button
         className="quota-cost"
         type="button"
-        title="Reported cost over the last 30 days"
+        title={
+          partialCost && cost !== null
+            ? "Partial estimate. Some usage has no recorded price."
+            : "Estimated cost over the last 30 days"
+        }
         onClick={() => openLiveUsage("cost")}
       >
         <Coins /> API costs{" "}
-        <strong>{cost === null ? "—" : formatMoney(cost)}</strong>
+        <strong>
+          {cost === null ? "—" : (partialCost ? "≥ " : "") + formatMoney(cost)}
+        </strong>
         <ChevronRight />
       </button>
     </div>

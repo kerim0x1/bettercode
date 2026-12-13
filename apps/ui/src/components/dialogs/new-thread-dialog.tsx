@@ -19,6 +19,9 @@ import { pickFolder } from "@/services/backend/runtime"
 import { useChatStore } from "@/lib/chat-store"
 import { usePreferencesStore } from "@/lib/preferences-store"
 import { getCachedProjects, loadProjectsCached } from "@/lib/projects-store"
+import { affectUI } from "@/lib/ui-preview"
+import { FileGlyph } from "@/preview/patch-ui"
+import "./workspace-dialogs.css"
 import {
   resolveNewThreadContext,
   resolveThreadRuntimePath,
@@ -149,7 +152,10 @@ export function NewThreadDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="gap-0 overflow-hidden p-0 sm:max-w-[480px]">
+      <DialogContent
+        data-workspace-dialog="chat"
+        className="gap-0 overflow-hidden p-0 sm:max-w-[480px]"
+      >
         <form onSubmit={createChat}>
           {/* Header — the voice setup's shape: tile, title, one line. */}
           <div className="flex items-start gap-3 px-6 pt-6 pr-14 pb-5">
@@ -166,12 +172,22 @@ export function NewThreadDialog({
             </div>
           </div>
 
-          <div className="space-y-4 px-6 pb-5">
+          <div data-chat-folders="" className="space-y-4 px-6 pb-5">
             {/* The folder: what is chosen, or a card that chooses one. */}
             {shownPath ? (
               <div className="flex items-center gap-3 rounded-2xl border border-border/60 bg-background/60 p-3">
                 <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-foreground/[0.06] text-foreground/80">
-                  <FolderOpenIcon className="size-4" strokeWidth={1.75} />
+                  {affectUI ? (
+                    <FileGlyph
+                      name={shownPath}
+                      folder
+                      expanded
+                      root
+                      size={20}
+                    />
+                  ) : (
+                    <FolderOpenIcon className="size-4" strokeWidth={1.75} />
+                  )}
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-1.5">
@@ -244,15 +260,24 @@ export function NewThreadDialog({
                           selected && "bg-foreground/[0.05]"
                         )}
                       >
-                        <FolderIcon
-                          className={cn(
-                            "size-3.5 shrink-0",
-                            selected
-                              ? "text-foreground"
-                              : "text-muted-foreground"
-                          )}
-                          strokeWidth={1.75}
-                        />
+                        {affectUI ? (
+                          <FileGlyph
+                            name={project.path}
+                            folder
+                            expanded={selected}
+                            root
+                          />
+                        ) : (
+                          <FolderIcon
+                            className={cn(
+                              "size-3.5 shrink-0",
+                              selected
+                                ? "text-foreground"
+                                : "text-muted-foreground"
+                            )}
+                            strokeWidth={1.75}
+                          />
+                        )}
                         <span className="max-w-[45%] shrink-0 truncate text-[13px] text-foreground/90">
                           {project.name}
                         </span>

@@ -7,6 +7,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Search,
 } from "lucide-react"
 import { ProviderIcon } from "@/components/provider-icon"
 import { Button } from "@/components/ui/button"
@@ -154,8 +155,9 @@ function SavedAgentDialog({
         if (!value && !busy) close()
       }}
     >
-      <DialogContent className="max-h-[86vh] overflow-y-auto">
+      <DialogContent className="live-agent-dialog max-h-[86vh] overflow-y-auto">
         <DialogTitle className="pr-8 wrap-anywhere">
+          <Bot aria-hidden="true" />
           {agent ? agent.name : "New agent"}
         </DialogTitle>
         <DialogDescription className="wrap-anywhere">
@@ -165,7 +167,7 @@ function SavedAgentDialog({
         </DialogDescription>
         {editing ? (
           <form
-            className="grid gap-3 text-xs"
+            className="agent-add"
             onSubmit={(e) => {
               e.preventDefault()
               const data = new FormData(e.currentTarget)
@@ -341,11 +343,13 @@ function AgentCard({ row, onClick }: { row: AgentRow; onClick: () => void }) {
           {state}
         </span>
       </span>
-      <span className="agent-tools">
-        <span className="line-clamp-2 wrap-anywhere">
-          {chat?.work || saved?.description || "@" + row.data.id}
+      {(chat ? chat.work !== chat.project : !!saved?.description) && (
+        <span className="agent-tools">
+          <span className="line-clamp-2 wrap-anywhere">
+            {chat?.work || saved?.description}
+          </span>
         </span>
-      </span>
+      )}
       <span className="agent-footer">
         <span className="agent-model">
           <span className="truncate">
@@ -470,16 +474,19 @@ export function LiveRoster({
             </Button>
           )}
         </header>
-        <div className="mx-auto mt-5 grid max-w-[45rem] gap-3 text-xs text-muted-foreground">
-          <Input
-            type="search"
-            aria-label="Search agents"
-            placeholder="Find an agent, model or project"
-            value={query}
-            onChange={(e) => search(e.target.value)}
-          />
-          {!desktop && (
-            <p>Manage saved desktop agents in the BetterC0de desktop app.</p>
+        <div className="live-agent-search" data-list={list}>
+          <label>
+            <Search aria-hidden="true" />
+            <Input
+              type="search"
+              aria-label="Search agents"
+              placeholder="Find an agent, model or project"
+              value={query}
+              onChange={(e) => search(e.target.value)}
+            />
+          </label>
+          {!desktop && rows.length > 0 && (
+            <p>Manage saved agents in the BetterC0de desktop app.</p>
           )}
           {!catalog && <p role="status">Loading agents…</p>}
           {catalog?.error && (
@@ -490,12 +497,35 @@ export function LiveRoster({
               </Button>
             </p>
           )}
-          {catalog && !visible.length && (
-            <p>
-              {rows.length
-                ? "No matching agents."
-                : "Start a chat to run an agent, or open a project with saved agents."}
-            </p>
+          {catalog && !visible.length && !catalog.error && (
+            <div className="live-agent-empty">
+              <Bot aria-hidden="true" />
+              <h2>{rows.length ? "No matching agents" : "No agents yet"}</h2>
+              {rows.length ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    search("")
+                    select("All")
+                  }}
+                >
+                  Clear filters
+                </Button>
+              ) : (
+                <>
+                  <p>
+                    Start a chat to run an agent, or open a project with saved
+                    agents.
+                    {!desktop &&
+                      " Manage saved agents in the BetterC0de desktop app."}
+                  </p>
+                  <Button size="sm" onClick={onNewThread}>
+                    <Plus /> New chat
+                  </Button>
+                </>
+              )}
+            </div>
           )}
         </div>
         <div className="roster-list" data-list={list}>

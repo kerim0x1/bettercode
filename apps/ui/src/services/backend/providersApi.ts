@@ -137,6 +137,14 @@ export const listProviderInstances = (
 ): Promise<ProviderInstanceSnapshot[]> =>
   invokeContract("providerInstances", { query: cwdQuery(cwd) })
 
+export type ConnectorSnapshot = HttpContractResponse<"providerConnectors">
+export const listProviderConnectors = (
+  id: string,
+  cwd?: string | null,
+  signal?: AbortSignal
+): Promise<ConnectorSnapshot> =>
+  invokeContract("providerConnectors", { id, query: cwdQuery(cwd), signal })
+
 export const listProviderInstanceModels = (
   instanceId: string,
   cwd?: string | null

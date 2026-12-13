@@ -63,16 +63,17 @@ export function workspaceTurn(
   )
   for (const event of recorded) tools.delete(event.id)
   const steps = [...recorded, ...tools.values()]
-  const started =
-    lastStart && lastStart.turnId === latestTurn
-      ? Date.parse(lastStart.createdAt)
-      : null
+  const startRecord = live.running
+    ? lastStart?.turnId === latestTurn
+      ? lastStart
+      : undefined
+    : turnEvents.findLast((event) => event.kind === "turn.started")
+  const recordedStart = startRecord ? Date.parse(startRecord.createdAt) : NaN
+  const started = Number.isFinite(recordedStart) ? recordedStart : null
   return {
     tools: steps,
-    startedAt: live.running
-      ? (live.startedAt ??
-        (started && Number.isFinite(started) ? started : null))
-      : null,
+    startedAt: live.running ? (live.startedAt ?? started) : null,
+    recordedStart: started,
     durationMs: reply ? turnDurationMs(messages, assistantIndex) : null,
     modelId: reply?.modelId,
     calls: Math.max(steps.length, reply?.usage?.toolUses ?? 0),

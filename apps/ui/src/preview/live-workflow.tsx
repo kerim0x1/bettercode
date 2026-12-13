@@ -89,12 +89,13 @@ export function LiveWorkflow({
       data-flow="ai-chat-workflow"
       data-live-flow=""
       aria-label="Workflow"
-      className="mb-6 overflow-hidden rounded-xl border border-border/60"
+      className="overflow-hidden rounded-xl border border-border/60"
     >
       <div className="flow-viewport">
         <div className="flow-stage">
           <FlowCanvas
             page="ai-chat-workflow"
+            stackNarrow
             items={items}
             states={states}
             selected={index}

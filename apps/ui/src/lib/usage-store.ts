@@ -1,4 +1,5 @@
 import { create } from "zustand"
+import { isRemoteRuntime } from "@/services/backend/runtime"
 import {
   loadProviderUsage,
   type ProviderUsageReport,
@@ -83,6 +84,9 @@ export const useUsageStore = create<UsageState>((set, get) => {
     error: null,
     loadedAt: 0,
     load(refresh = false) {
+      // The desktop keeps provider history and subscription data host-local.
+      // A paired browser must not issue prohibited requests on every poll.
+      if (isRemoteRuntime()) return Promise.resolve()
       if (pending) return pending
       if (
         !refresh &&

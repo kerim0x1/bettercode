@@ -1,4 +1,6 @@
 import { useMemo } from "react"
+import { affectUI } from "@/lib/ui-preview"
+import { FileGlyph } from "@/preview/patch-ui"
 import {
   ArrowUpRightIcon,
   BotIcon,
@@ -324,7 +326,15 @@ function SendToChatToolCard({
 
         {thread?.projectName && (
           <span className="hidden items-center gap-1 text-[10px] text-muted-foreground/70 sm:inline-flex">
-            <FolderIcon className="size-2.5 opacity-70" />
+            {affectUI ? (
+              <FileGlyph
+                name={thread.projectPath || thread.projectName}
+                root
+                size={14}
+              />
+            ) : (
+              <FolderIcon className="size-2.5 opacity-70" />
+            )}
             <span className="max-w-[110px] truncate">{thread.projectName}</span>
             {thread.branch && (
               <>

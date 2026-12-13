@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, assert, describe, expect, it, vi } from "vitest"
 import {
   CODEX_CLI_DEFAULT_MODEL_ID,
   CodexAdapter,
@@ -12,6 +12,7 @@ import {
 import { CodexSessionRuntime } from "./CodexSessionRuntime"
 import { CodexRpcClient } from "./rpc"
 import type { ThreadId } from "../contracts"
+import { getRuntimeConnectorSnapshot } from "../providerConnectorObservations"
 import { deferred } from "../../../testUtils/deferred"
 
 const tempRoots: string[] = []
@@ -377,6 +378,49 @@ afterEach(async () => {
 })
 
 describe("CodexAdapter", () => {
+  it("observes connectors from app-server notifications without an extra RPC", async () => {
+    const adapter = new CodexAdapter({
+      providerInstanceId: "codex",
+      continuationKey: "codex",
+      binaryPath: process.execPath,
+      clientInfo: { name: "test", title: "Test", version: "0.0.0" },
+      getStoredProviderThreadId: () => null,
+      persistProviderThreadId: vi.fn(),
+    })
+    const start = vi
+      .spyOn(CodexSessionRuntime.prototype, "start")
+      .mockImplementation(async function (this: CodexSessionRuntime) {
+        this.emit("event", {
+          kind: "notification",
+          method: "app/list/updated",
+          params: {
+            data: [{ name: "Drive", isAccessible: true, isEnabled: true }],
+          },
+        })
+      })
+    const call = vi
+      .spyOn(CodexRpcClient.prototype, "call")
+      .mockRejectedValue(new Error("unexpected RPC"))
+    try {
+      await adapter.startSession({ threadId: "connectors" as ThreadId })
+      expect(getRuntimeConnectorSnapshot(adapter)?.items).toMatchObject([
+        { name: "Drive", source: "codex-app", status: "available" },
+      ])
+      const runtime = start.mock.contexts[0]
+      assert.instanceOf(runtime, CodexSessionRuntime)
+      runtime.emit("event", {
+        kind: "notification",
+        method: "account/updated",
+      })
+      expect(getRuntimeConnectorSnapshot(adapter)?.items).toEqual([])
+      expect(call).not.toHaveBeenCalled()
+    } finally {
+      call.mockRestore()
+      start.mockRestore()
+      await adapter.stopAll()
+    }
+  })
+
   it("closes a child still starting and discards its late startup result", async () => {
     const fake = makeFakeCodexBinary()
     const persistProviderThreadId = vi.fn()

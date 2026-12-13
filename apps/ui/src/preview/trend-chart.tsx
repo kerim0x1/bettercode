@@ -1,27 +1,53 @@
 import { useId, useState } from "react"
-import type { UsageMetric } from "@/lib/usage-overview"
-import {
-  categories,
-  dayLabel,
-  labels,
-  models,
-  sum,
-  valueOfMetric,
-  type Day,
-} from "./metering"
+import { formatCompact, type UsageMetric } from "@/lib/usage-overview"
+import type { UsagePlotDay } from "@/lib/usage-report"
 
-function groupDays(rows: Day[]) {
-  const size = rows.length > 30 ? Math.ceil(rows.length / 30) : 1
+const calendar = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  timeZone: "UTC",
+})
+export const dayLabel = (date: string) => calendar.format(new Date(date))
+
+export function formatUsage(
+  metric: UsageMetric,
+  value: number | null,
+  detailed = false
+) {
+  if (value === null) return "—"
+  if (metric === "tokens") return Math.round(value).toLocaleString("en-US")
+  if (value > 0 && value < 0.001) return "<$0.001"
+  const digits = detailed || (value > 0 && value < 0.01) ? 3 : 2
+  return value.toLocaleString("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  })
+}
+
+function groupDays(rows: UsagePlotDay[]) {
+  const size = Math.max(1, Math.ceil(rows.length / 30))
   const result = []
   for (let i = 0; i < rows.length; i += size) {
     const group = rows.slice(i, i + size)
     const start = dayLabel(group[0]!.date)
     const end = dayLabel(group.at(-1)!.date)
+    const priced = group.some(
+      (r) => r.priced || (r.value !== null && r.value > 0)
+    )
+    const missing = group.some((r) => r.value === null || r.missing)
     result.push({
       date: start,
-      title: size === 1 ? start : start + " – " + end,
-      total: sum(group.map((d) => d.total)),
-      models: models.map((_, m) => sum(group.map((d) => d.models[m]!))),
+      title: group.length === 1 ? start : start + " – " + end,
+      value:
+        missing && !priced
+          ? null
+          : group.reduce((sum, row) => sum + (row.value ?? 0), 0),
+      parts: group[0]!.parts.map((_, k) =>
+        group.reduce((sum, row) => sum + row.parts[k]!, 0)
+      ),
+      missing,
     })
   }
   return result
@@ -29,28 +55,39 @@ function groupDays(rows: Day[]) {
 
 export function TrendChart({
   rows,
+  labels,
   metric,
   lines,
 }: {
-  rows: Day[]
+  rows: UsagePlotDay[]
+  labels: string[]
   metric: UsageMetric
   lines: boolean
 }) {
   const [active, inspect] = useState<number | null>(null)
   const gradient = useId()
   const series = groupDays(rows)
-  const high = Math.max(...series.map((d) => d.total[metric]))
+  if (!series.length) return null
+  const high =
+    Math.max(...series.map((d) => d.value ?? 0)) ||
+    (metric === "cost" ? 1 : 100)
   const unit = Math.pow(10, Math.floor(Math.log10(high / 4))) / 4
   const ceiling = Math.ceil(high / 4 / unit) * unit * 4
   const ratio = (n: number) => (n + 0.5) / series.length
   const x = (n: number) => ratio(n) * 720
-  const y = (n: number) => 180 - (series[n]!.total[metric] / ceiling) * 180
-  const path = series
-    .map((_, i) => {
-      if (!i) return "M" + x(0) + " " + y(0)
+  const y = (n: number) => 180 - ((series[n]!.value ?? 0) / ceiling) * 180
+  // Leave actual gaps for days missing a rate. Connecting them to zero
+  // would turn unavailable price information into a free day.
+  const paths: { start: number; end: number; d: string }[] = []
+  series.forEach((point, i) => {
+    if (point.value === null) return
+    const last = paths.at(-1)
+    if (!last || last.end !== i - 1) {
+      paths.push({ start: i, end: i, d: "M" + x(i) + " " + y(i) })
+    } else {
       const mid = (x(i) + x(i - 1)) / 2
-      return (
-        "C" +
+      last.d +=
+        " C" +
         mid +
         " " +
         y(i - 1) +
@@ -62,29 +99,23 @@ export function TrendChart({
         x(i) +
         " " +
         y(i)
-      )
-    })
-    .join(" ")
-  const parts = (n: number) =>
-    categories.map((key) =>
-      metric === "tokens"
-        ? series[n]!.total[key]
-        : series[n]!.models.reduce(
-            (acc, m, i) => acc + m[key] * models[i]![key],
-            0
-          )
-    )
-  const show = (v: number) => valueOfMetric(metric, v, metric === "cost")
-  const selected = active ?? series.length - 1
+      last.end = i
+    }
+  })
+  const show = (v: number | null) => formatUsage(metric, v, true)
+  const axis = (value: number) =>
+    metric === "cost" && value < 1000
+      ? "$" + Number(value.toPrecision(3))
+      : (metric === "cost" ? "$" : "") + formatCompact(value).toLowerCase()
+  const selected = Math.min(active ?? series.length - 1, series.length - 1)
   const hovered = series[selected]!
+  const tickCount = Math.min(5, series.length)
   return (
     <div className="trend-chart">
       <div className="trend-grid">
         {[4, 3, 2, 1, 0].map((n) => (
           <div key={n}>
-            <span>
-              {n === 0 ? "0" : valueOfMetric(metric, (ceiling * n) / 4, true)}
-            </span>
+            <span>{n === 0 ? "0" : axis((ceiling * n) / 4)}</span>
           </div>
         ))}
       </div>
@@ -96,12 +127,13 @@ export function TrendChart({
         aria-valuemin={1}
         aria-valuemax={series.length}
         aria-valuenow={selected + 1}
-        aria-valuetext={hovered.title + ", " + show(hovered.total[metric])}
+        aria-valuetext={hovered.title + ", " + show(hovered.value)}
         onFocus={() => inspect(selected)}
         onBlur={() => inspect(null)}
         onKeyDown={(e) => {
           if (e.key === "Escape" && active !== null) {
             e.preventDefault()
+            e.stopPropagation()
             inspect(null)
             return
           }
@@ -150,41 +182,52 @@ export function TrendChart({
                 <stop offset="1" stopColor="currentColor" stopOpacity=".01" />
               </linearGradient>
             </defs>
-            <path
-              d={path + " V180 H" + x(0) + "Z"}
-              fill={"url(#" + gradient + ")"}
-            />
-            <path
-              d={path}
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={2}
-              vectorEffect="non-scaling-stroke"
-            />
+            {paths.map((path) => (
+              <g key={path.start}>
+                <path
+                  d={path.d + " V180 H" + x(path.start) + "Z"}
+                  fill={"url(#" + gradient + ")"}
+                />
+                <path
+                  d={path.d}
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={2}
+                  vectorEffect="non-scaling-stroke"
+                />
+              </g>
+            ))}
           </svg>
         )}
         {series.map((d, i) => (
           <div
-            key={d.title}
+            key={d.title + "-" + i}
             className="trend-slot"
             data-muted={active !== null && i !== active}
             onPointerDown={() => inspect(i)}
           >
             {lines ? (
-              i === selected && (
+              d.value !== null &&
+              (i === selected ||
+                (!series[i - 1]?.value &&
+                  !series[i + 1]?.value &&
+                  d.value > 0)) && (
                 <span
                   className="trend-dot"
-                  style={{ bottom: (d.total[metric] / ceiling) * 100 + "%" }}
+                  style={{ bottom: ((d.value ?? 0) / ceiling) * 100 + "%" }}
                 />
               )
             ) : (
               <div
                 className="trend-bar"
-                style={{ height: (d.total[metric] / ceiling) * 100 + "%" }}
+                style={{ height: ((d.value ?? 0) / ceiling) * 100 + "%" }}
               >
-                {parts(i).map((part, k) => (
-                  <i key={k} data-series={k} style={{ flex: part }} />
-                ))}
+                {d.parts.map(
+                  (part, k) =>
+                    part > 0 && (
+                      <i key={k} data-series={k} style={{ flex: part }} />
+                    )
+                )}
               </div>
             )}
           </div>
@@ -193,29 +236,33 @@ export function TrendChart({
           <div
             className="trend-tooltip"
             style={{
-              left: "clamp(5.2rem," + ratio(active) * 100 + "%,100% - 5.2rem)",
+              left:
+                "clamp(5.2rem," + ratio(selected) * 100 + "%,100% - 5.2rem)",
             }}
           >
             <strong>
               {hovered.title}
-              <span>{show(hovered.total[metric])}</span>
+              <span>{show(hovered.value)}</span>
             </strong>
-            {parts(active).map((amount, i) => (
-              <span key={i}>
-                <i data-series={i} />
-                {labels[i]}
-                <b>{show(amount)}</b>
-              </span>
-            ))}
+            {hovered.missing && <span>Missing price data</span>}
+            {hovered.value !== null &&
+              hovered.parts.map((amount, i) => (
+                <span key={i}>
+                  <i data-series={i} />
+                  {labels[i]}
+                  <b>{show(amount)}</b>
+                </span>
+              ))}
           </div>
         )}
       </div>
       <div className="trend-axis">
-        {Array.from({ length: 5 }, (_, i) => (
+        {Array.from({ length: tickCount }, (_, i) => (
           <span key={i}>
-            {i === 4
+            {i === tickCount - 1
               ? dayLabel(rows.at(-1)!.date)
-              : series[Math.round(((series.length - 1) * i) / 4)]!.date}
+              : series[Math.round(((series.length - 1) * i) / (tickCount - 1))]!
+                  .date}
           </span>
         ))}
       </div>

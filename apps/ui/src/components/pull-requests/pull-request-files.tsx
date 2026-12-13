@@ -1,13 +1,16 @@
 import "@/components/diff-panel.css"
-import { useEffect, useMemo, useState, type CSSProperties } from "react"
+import "@/preview/live-changes.css"
+import { affectUI } from "@/lib/ui-preview"
+import { FileGlyph } from "@/preview/patch-ui"
+import { LiveReview, useReviewState } from "@/preview/live-review"
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import {
   AlignJustifyIcon,
-  ChevronDownIcon,
   FileDiffIcon,
   SearchIcon,
   SplitIcon,
 } from "lucide-react"
-import { DiffHunkLines, useDiffSyntax } from "@/components/diff-code"
+import { DiffFileHunks } from "@/components/diff-file-hunks"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { getFileIconUrl } from "@/lib/file-icons"
@@ -44,8 +47,12 @@ export function PullRequestFiles({
   const [viewMode, setViewMode] = useState<"unified" | "split">("unified")
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
 
+  const review = useReviewState(false)
+  const { reset } = review
+  const scrollRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     let active = true
+    reset()
     setFiles(null)
     setError(null)
     githubPullRequestDiff(cwd, number)
@@ -60,7 +67,7 @@ export function PullRequestFiles({
     return () => {
       active = false
     }
-  }, [cwd, number, headSha, attempt])
+  }, [cwd, number, headSha, attempt, reset])
 
   const visible = useMemo(() => {
     const query = filter.trim().toLowerCase()
@@ -72,8 +79,25 @@ export function PullRequestFiles({
     (selected && files?.find((file) => file.name === selected)) ||
     visible[0] ||
     null
-  const syntax = useDiffSyntax(active ?? undefined)
   const mode = diffStyle === "stacked" ? "unified" : viewMode
+
+  const renderHunks = (file: DiffFile) => (
+    <DiffFileHunks
+      activeFile={file}
+      source="pull-request"
+      effectiveViewMode={mode}
+      diffWordWrap={diffWordWrap}
+      collapsedHunks={collapsed}
+      toggleHunk={(key) =>
+        setCollapsed((previous) => {
+          const next = new Set(previous)
+          if (next.has(key)) next.delete(key)
+          else next.add(key)
+          return next
+        })
+      }
+    />
+  )
 
   if (error) {
     return (
@@ -151,13 +175,23 @@ export function PullRequestFiles({
                       className="diff-file-select"
                       aria-current={isActive ? "true" : undefined}
                       title={file.name}
-                      onClick={() => setSelected(file.name)}
+                      onClick={() => {
+                        setSelected(file.name)
+                        if (affectUI) {
+                          review.setExpanded([file.name])
+                          if (scrollRef.current) scrollRef.current.scrollTop = 0
+                        }
+                      }}
                     >
-                      <img
-                        src={getFileIconUrl(name)}
-                        alt=""
-                        className="size-4 shrink-0"
-                      />
+                      {affectUI ? (
+                        <FileGlyph name={file.name} />
+                      ) : (
+                        <img
+                          src={getFileIconUrl(name)}
+                          alt=""
+                          className="size-4 shrink-0"
+                        />
+                      )}
                       <span className="diff-file-label">
                         <span>{name}</span>
                         {dir && <small>{dir}</small>}
@@ -191,15 +225,24 @@ export function PullRequestFiles({
           </aside>
           <div className="diff-main">
             {active ? (
-              <div className="diff-file-header">
-                <img
-                  src={getFileIconUrl(active.name.split("/").pop() ?? "")}
-                  alt=""
-                  className="size-4 shrink-0"
-                />
-                <div className="diff-active-path" title={active.name}>
-                  <span>{active.name.split("/").pop()}</span>
-                </div>
+              <div className={affectUI ? "diff-toolbar" : "diff-file-header"}>
+                {affectUI ? (
+                  <div className="diff-comparison-label">
+                    <FileDiffIcon className="size-3.5" />
+                    <span>Base → Pull request</span>
+                  </div>
+                ) : (
+                  <>
+                    <img
+                      src={getFileIconUrl(active.name.split("/").pop() ?? "")}
+                      alt=""
+                      className="size-4 shrink-0"
+                    />
+                    <div className="diff-active-path" title={active.name}>
+                      <span>{active.name.split("/").pop()}</span>
+                    </div>
+                  </>
+                )}
                 <div
                   className="diff-layout-control ml-auto"
                   role="group"
@@ -235,69 +278,31 @@ export function PullRequestFiles({
                 </div>
               </div>
             ) : null}
-            <div className="diff-scroll" tabIndex={0} aria-label="Code diff">
+            <div
+              ref={scrollRef}
+              className={cn(
+                "diff-scroll",
+                affectUI && "review-surface live-review"
+              )}
+              tabIndex={0}
+              aria-label="Code diff"
+            >
               {!active ? (
                 <div className="diff-empty">
                   <FileDiffIcon className="size-6" />
                   <h3>No changes to show</h3>
                 </div>
-              ) : active.isBinary ? (
-                <div className="diff-empty">
-                  <FileDiffIcon className="size-6" />
-                  <h3>Binary file changed</h3>
-                  <p>This file has no text diff.</p>
-                </div>
+              ) : affectUI ? (
+                <LiveReview
+                  review={review}
+                  files={files}
+                  selected={active.name}
+                  truncated={truncated}
+                >
+                  {renderHunks}
+                </LiveReview>
               ) : (
-                active.hunks.map((hunk, index) => {
-                  const key = `${active.name}:${index}`
-                  const isCollapsed = collapsed.has(key)
-                  return (
-                    <div key={key} className="diff-hunk">
-                      <div className="diff-hunk-header">
-                        <button
-                          type="button"
-                          className="diff-hunk-toggle"
-                          aria-expanded={!isCollapsed}
-                          aria-label={`${isCollapsed ? "Expand" : "Collapse"} change ${index + 1}`}
-                          title={hunk.header}
-                          onClick={() =>
-                            setCollapsed((previous) => {
-                              const next = new Set(previous)
-                              if (next.has(key)) next.delete(key)
-                              else next.add(key)
-                              return next
-                            })
-                          }
-                        >
-                          <ChevronDownIcon
-                            className={cn(
-                              "size-3.5 shrink-0",
-                              isCollapsed && "-rotate-90"
-                            )}
-                          />
-                          <span>Change {index + 1}</span>
-                          <small>Line {hunk.newStart || hunk.oldStart}</small>
-                        </button>
-                      </div>
-                      {!isCollapsed ? (
-                        <>
-                          {mode === "split" ? (
-                            <div className="diff-revision-labels">
-                              <span>Base</span>
-                              <span>Pull request</span>
-                            </div>
-                          ) : null}
-                          <DiffHunkLines
-                            hunk={hunk}
-                            mode={mode}
-                            wrap={diffWordWrap}
-                            syntax={syntax}
-                          />
-                        </>
-                      ) : null}
-                    </div>
-                  )
-                })
+                renderHunks(active)
               )}
             </div>
           </div>

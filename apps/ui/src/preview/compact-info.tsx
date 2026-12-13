@@ -1,5 +1,6 @@
 import { useMemo, type ReactNode } from "react"
-import { Folder, FolderGit2, GitBranch, GitFork } from "lucide-react"
+import { Folder, GitBranch, GitFork } from "lucide-react"
+import { FileGlyph } from "./patch-ui"
 import type { ChatThread } from "@betterc0de/schema"
 import { ProviderIcon } from "@/components/provider-icon"
 import { builtinProviders } from "@/lib/builtin-providers"
@@ -109,7 +110,6 @@ export function CompactMeta({
 }) {
   const { projectPath, projectName, branch, worktreePath } = workspace
   const repo = projectName || projectPath?.split(/[/\\]/).filter(Boolean).at(-1)
-  const FolderIcon = branch || worktreePath ? FolderGit2 : Folder
   return (
     <>
       <span className="compact-meta col-start-2">
@@ -121,7 +121,7 @@ export function CompactMeta({
         <span className="compact-repo col-start-2">
           {repo && (
             <span aria-label={projectPath || repo}>
-              <FolderIcon aria-hidden="true" />
+              <FileGlyph name={projectPath || repo} root size={14} />
               <span>{repo}</span>
             </span>
           )}

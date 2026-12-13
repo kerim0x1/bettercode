@@ -24,22 +24,11 @@
   flex: 1;
 }
 .patch-glyph {
-  font-family: var(--font-mono);
-  font-size: 0.586rem;
-  letter-spacing: -0.045em;
-  line-height: 1;
-  font-weight: 630;
-  color: var(--sample-amber);
-  background: color-mix(in srgb, currentColor 13%, transparent);
-  border-radius: 0.32rem;
-  display: inline-grid;
-  place-items: center;
+  display: inline-block;
+  vertical-align: middle;
+  object-fit: contain;
   flex: none;
-  height: 1.28rem;
-  width: 1.45rem;
-  &[data-jsx="true"] {
-    color: var(--demo-grape);
-  }
+  user-select: none;
 }
 .patch-summary {
   font-size: 0.8rem;
@@ -446,7 +435,8 @@
     gap: 0.32rem;
   }
   .review-surface .patch-glyph {
-    display: none;
+    width: 0.9rem;
+    height: 0.9rem;
   }
   .review-surface .review-head .review-meter {
     max-width: 1.8rem;

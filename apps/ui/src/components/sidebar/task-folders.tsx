@@ -1,3 +1,5 @@
+import { affectUI } from "@/lib/ui-preview"
+import { FileGlyph } from "@/preview/patch-ui"
 import {
   useCallback,
   useEffect,
@@ -495,14 +497,18 @@ function FolderHeader({
         onClick={onToggle}
         className="flex h-7 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md pl-2 text-left focus-visible:outline-2 focus-visible:outline-ring"
       >
-        <Icon
-          aria-hidden="true"
-          strokeWidth={1.75}
-          className={cn(
-            "size-3.5 shrink-0",
-            highlighted ? "text-primary" : "text-sidebar-foreground/60"
-          )}
-        />
+        {affectUI ? (
+          <FileGlyph name={folder.name} folder expanded={open} />
+        ) : (
+          <Icon
+            aria-hidden="true"
+            strokeWidth={1.75}
+            className={cn(
+              "size-3.5 shrink-0",
+              highlighted ? "text-primary" : "text-sidebar-foreground/60"
+            )}
+          />
+        )}
         <span className="truncate text-[12px] font-medium text-sidebar-foreground/90">
           {folder.name}
         </span>

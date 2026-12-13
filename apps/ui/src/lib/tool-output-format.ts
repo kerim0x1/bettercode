@@ -233,7 +233,10 @@ export function contentLanguage(text: string): string | null {
       // Not JSON after all; fall through.
     }
   }
-  if (/^(?:diff --git |@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@)/m.test(text)) {
+  if (
+    text.startsWith("*** Begin Patch\n") ||
+    /^(?:diff --git |@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@)/m.test(text)
+  ) {
     return "diff"
   }
   return null

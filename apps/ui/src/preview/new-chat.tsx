@@ -221,7 +221,7 @@ function StartDashboard() {
         </h2>
         {files.slice(0, 3).map((file, i) => (
           <button key={file.path} onClick={() => openPanel("Files", file.name)}>
-            <FileGlyph name={file.name} />
+            <FileGlyph name={file.path} />
             <span>{file.name}</span>
             <small>{["2m", "2m", "Yesterday"][i]}</small>
           </button>
@@ -274,7 +274,7 @@ function StartLinks({
         threadId={threadId}
       >
         <button type="button" aria-label="Work in a folder">
-          <FolderOpen />
+          {live && project ? <FileGlyph name={project} root /> : <FolderOpen />}
           {live && project ? project : "Work in a folder"}
         </button>
       </ComposerProjectPicker>

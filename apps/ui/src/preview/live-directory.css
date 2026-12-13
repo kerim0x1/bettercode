@@ -28,8 +28,50 @@
   }
   .int-providers {
     flex-wrap: wrap;
+    button:disabled {
+      cursor: progress;
+      color: var(--muted-foreground);
+    }
   }
-  .int-item > span:first-child {
+  .int-tools small {
+    font-weight: 500;
+    font-size: 0.695rem;
     color: var(--ui-label);
+    font-variant-numeric: tabular-nums;
+    margin-left: 0.35rem;
+  }
+  .live-directory-actions strong {
+    font-weight: 535;
+    color: var(--ui-label);
+  }
+  .int-item:is([data-status="reported"], [data-status="available"]) {
+    strong small {
+      background: color-mix(in srgb, var(--sample-green) 11%, transparent);
+      color: var(--sample-green);
+    }
+    > span:last-child {
+      color: var(--sample-green);
+    }
+  }
+  .int-item[data-status="available"] > span:last-child {
+    color: var(--background);
+  }
+  .int-tools > div {
+    flex-wrap: wrap;
+  }
+  .int-item[data-status="unavailable"] strong small {
+    color: var(--warning);
+    background: color-mix(in srgb, var(--warning) 12%, transparent);
+  }
+  .int-item[data-status="previous"] > span:last-child {
+    color: var(--muted-foreground);
+  }
+  .int-item > span:first-child:not(.app-badge[data-name]) {
+    color: var(--ui-label);
+  }
+}
+@container (max-width: 355px) {
+  [data-ui="affect"] .live-directory .int-tools label {
+    flex-basis: 100%;
   }
 }

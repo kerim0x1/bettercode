@@ -1,7 +1,13 @@
+import { useEffect, useState } from "react"
 import { ErrorBoundary } from "@/components/error-boundary"
 import { TerminalPanel } from "@/components/terminal-panel"
 import { DiffPanel } from "@/components/diff-panel"
 import { GitPanel } from "@/components/git-panel"
+import WorkspaceGit from "@/components/layout/workspace-git"
+import LiveWorkspaceFiles from "@/preview/live-workspace-files"
+import type { EditorDiffTarget } from "@/lib/editor-diff"
+import { resolveWorkspaceFilePath } from "@/lib/editor-path"
+import { affectUI } from "@/lib/ui-preview"
 import { ProjectFileTree } from "@/components/file-tree/project-file-tree"
 import { PlanListBody } from "@/components/layout/panes/plan-list-body"
 import { NoFolderEmptyState } from "@/components/layout/panes/no-folder-empty-state"
@@ -19,6 +25,7 @@ export function WorkspacePanelBody({
   threadId,
   setPlanModalContent,
   setEditingFile,
+  onOpenTab,
   onCloseToChat,
 }: {
   kind: Exclude<PaneTabKind, "chat">
@@ -26,8 +33,14 @@ export function WorkspacePanelBody({
   threadId: string | null
   setPlanModalContent: SetPlanModalContent
   setEditingFile: (path: string) => void
+  onOpenTab: (kind: "files" | "diff" | "git") => void
   onCloseToChat: () => void
 }) {
+  const [initialDiff, setInitialDiff] = useState<EditorDiffTarget>()
+  useEffect(() => {
+    if (kind !== "diff") setInitialDiff(undefined)
+  }, [kind])
+
   // Plans are about the chat thread, not the folder — always available.
   if (kind === "plan") {
     return (
@@ -65,6 +78,10 @@ export function WorkspacePanelBody({
           onClose={onCloseToChat}
           cwd={projectPath}
           threadId={threadId}
+          initialDiff={initialDiff}
+          reviewMode={affectUI ? "expandable" : undefined}
+          onOpenFile={affectUI ? setEditingFile : undefined}
+          onOpenGit={affectUI ? () => onOpenTab("git") : undefined}
         />
       </div>
     )
@@ -74,33 +91,45 @@ export function WorkspacePanelBody({
     return (
       <div className="h-full min-h-0">
         <ErrorBoundary label="Git">
-          <GitPanel cwd={projectPath} appMode="agent" />
+          {affectUI ? (
+            <WorkspaceGit
+              cwd={projectPath}
+              threadId={threadId}
+              openFile={setEditingFile}
+              openFiles={() => onOpenTab("files")}
+            />
+          ) : (
+            <GitPanel cwd={projectPath} appMode="agent" />
+          )}
         </ErrorBoundary>
       </div>
     )
   }
 
   // files
+  const openFile = (file: string) =>
+    setEditingFile(resolveWorkspaceFilePath(projectPath, file))
+  if (affectUI) {
+    return (
+      <div data-live-workspace="" className="h-full min-h-0 overflow-hidden">
+        <LiveWorkspaceFiles
+          projectPath={projectPath}
+          openFile={openFile}
+          openGit={() => onOpenTab("git")}
+          review={(target) => {
+            setInitialDiff(target)
+            onOpenTab("diff")
+          }}
+        />
+      </div>
+    )
+  }
   return (
     <div className="h-full min-h-0 overflow-y-auto p-2">
       <ProjectFileTree
         projectPath={projectPath}
         defaultOpen
-        onFileSelect={(relPath) => {
-          // searchEntries returns paths RELATIVE to projectPath; prepend the
-          // project root unless already absolute (mirrors WorkspaceRightPanel).
-          const alreadyAbs =
-            /^[A-Za-z]:[\\/]/.test(relPath) ||
-            relPath.startsWith("/") ||
-            relPath.startsWith("\\\\")
-          if (alreadyAbs) {
-            setEditingFile(relPath)
-            return
-          }
-          const sep = projectPath.includes("\\") ? "\\" : "/"
-          const base = projectPath.replace(/[\\/]+$/, "")
-          setEditingFile(`${base}${sep}${relPath}`)
-        }}
+        onFileSelect={openFile}
       />
     </div>
   )

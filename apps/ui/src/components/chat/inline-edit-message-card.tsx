@@ -1,4 +1,6 @@
 import { PencilIcon, FileIcon as LucideFileIcon } from "lucide-react"
+import { affectUI } from "@/lib/ui-preview"
+import { FileGlyph } from "@/preview/patch-ui"
 
 /**
  * UI card shown in the message list for "Inline edit (…) in <path>: <prompt>"
@@ -17,11 +19,7 @@ export function InlineEditMessageCard({
 }) {
   // Strip Windows UNC prefix and extract the file name for the chip label.
   const cleanPath = filePath.replace(/^\\\\\?\\/, "")
-  const fileName =
-    cleanPath
-      .split(/[/\\]/)
-      .filter(Boolean)
-      .pop() || cleanPath
+  const fileName = cleanPath.split(/[/\\]/).filter(Boolean).pop() || cleanPath
 
   return (
     <div className="flex flex-col gap-2">
@@ -34,7 +32,11 @@ export function InlineEditMessageCard({
           className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/50 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
           title={cleanPath}
         >
-          <LucideFileIcon className="size-2.5" />
+          {affectUI ? (
+            <FileGlyph name={cleanPath} size={14} />
+          ) : (
+            <LucideFileIcon className="size-2.5" />
+          )}
           {fileName}
         </span>
         <span className="rounded-md border border-border bg-muted/50 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">

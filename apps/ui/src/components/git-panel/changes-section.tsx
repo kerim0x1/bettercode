@@ -98,7 +98,7 @@ export function ChangesSection({
           onOpenChange={onStagedOpenChange}
           files={staged}
           editorMode={editorMode}
-          statusChar="A"
+          statusChar="S"
           diffStats={diffStats}
           onFileClick={(file) => onOpenFile(file, "staged")}
           onUnstage={onUnstageFile}

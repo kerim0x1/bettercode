@@ -77,10 +77,8 @@ type ElectronApi = {
  *    (`TitlebarModeSwitch`), menu bar (Edit / File / View / Window / Help)
  *  - Right: current project name (read-only), window controls
  *
- * Menu behavior switches between the Radix `<DropdownMenu>` (extended UI)
- * and our custom `<SimpleDropdown>` (simple UI) based on `chatUiStyle`
- * so the titlebar menus feel consistent with the rest of the UI chrome
- * in each mode.
+ * The workspace menu bar shares the keyboard navigation, shortcuts and
+ * focus handling of DropdownMenu. Classic keeps its input style preference.
  */
 type ComposerTabLite = {
   id: string
@@ -528,15 +526,8 @@ type MenuDef = {
   }[]
 }
 
-/**
- * Render a single titlebar menu in the correct
- * dropdown flavor depending on the user's UI style — SimpleDropdown for
- * the "simple" UI mode, Radix DropdownMenu otherwise. Shared so we can
- * render the File menu on the left and Edit/View/Help on the right
- * without duplicating the item mapping.
- */
 function renderMenu(menu: MenuDef, chatUiStyle: string) {
-  if (chatUiStyle === "simple") {
+  if (!affectUI && chatUiStyle === "simple") {
     return (
       <SimpleDropdown
         key={menu.label}
@@ -574,7 +565,13 @@ function renderMenu(menu: MenuDef, chatUiStyle: string) {
           {menu.label}
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="min-w-[220px]">
+      <DropdownMenuContent
+        align="start"
+        className={cn(
+          "min-w-[220px]",
+          affectUI && "w-max max-w-[calc(100vw-16px)]"
+        )}
+      >
         {menu.items.map((item, i) =>
           item.label === "---" ? (
             <DropdownMenuSeparator key={i} />

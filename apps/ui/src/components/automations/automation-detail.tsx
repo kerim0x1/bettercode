@@ -63,6 +63,7 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
  */
 export function AutomationDetail({
   automation,
+  workflow,
   endpoints,
   remoteAccessEnabled,
   now,
@@ -73,6 +74,7 @@ export function AutomationDetail({
   onOpenChat,
 }: {
   automation: AutomationView
+  workflow?: ReactNode
   endpoints: readonly AutomationWebhookEndpoint[] | null
   remoteAccessEnabled: boolean | null
   now: Date
@@ -177,7 +179,7 @@ export function AutomationDetail({
     .join(" · ")
 
   return (
-    <div className="flex flex-col gap-7">
+    <div data-automation-detail="" className="flex flex-col gap-7">
       <header className="flex flex-col gap-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
@@ -263,6 +265,8 @@ export function AutomationDetail({
           </p>
         ) : null}
       </header>
+
+      {workflow}
 
       <dl className="grid grid-cols-1 gap-x-6 gap-y-3 @[420px]/automation:grid-cols-2 @[720px]/automation:grid-cols-3">
         <Fact label="Trigger">{triggerSummary(automation, now)}</Fact>

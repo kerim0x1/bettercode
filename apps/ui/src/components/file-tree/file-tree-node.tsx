@@ -13,6 +13,9 @@ import {
   type FolderContextAction,
 } from "@/components/file-tree/folder-context-menu"
 import { getElectronApi } from "@/services/ipc-facade"
+import { affectUI } from "@/lib/ui-preview"
+import { FileGlyph } from "@/preview/patch-ui"
+import type { ContextMenuPosition } from "@/preview/affect/context-menu"
 
 export interface TreeEntry {
   name: string
@@ -111,16 +114,21 @@ export function FileTreeNode({
     onFileSelect?.(item.path, { preview: false })
   }
 
-  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null)
+  const [ctxMenu, setCtxMenu] = useState<ContextMenuPosition | null>(null)
 
   // Right-click → context menu. Suppressed during inline rename so the
   // user can still use the OS-native textbox context menu (cut/copy)
   // without our overlay stealing the click.
-  const handleContextMenu = (e: React.MouseEvent) => {
+  const handleContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
     if (isRenaming) return
     e.preventDefault()
     e.stopPropagation()
-    setCtxMenu({ x: e.clientX, y: e.clientY })
+    setCtxMenu({
+      x: e.clientX,
+      y: e.clientY,
+      target: e.currentTarget.querySelector("button") ?? e.currentTarget,
+      keyboard: false,
+    })
   }
 
   const copyToClipboard = (value: string) => {
@@ -194,11 +202,13 @@ export function FileTreeNode({
 
   return (
     <div>
-      <FolderContextMenu
-        position={ctxMenu}
-        actions={ctxActions}
-        onClose={() => setCtxMenu(null)}
-      />
+      {ctxMenu && (
+        <FolderContextMenu
+          position={ctxMenu}
+          actions={ctxActions}
+          onClose={() => setCtxMenu(null)}
+        />
+      )}
       <div
         className={cn(
           "group/row relative flex min-h-7 cursor-pointer items-center gap-1.5 rounded px-1 py-px transition-[background-color,box-shadow,color]",
@@ -250,7 +260,14 @@ export function FileTreeNode({
         ) : (
           <span className="w-2.5 shrink-0" />
         )}
-        {isFolder ? (
+        {affectUI ? (
+          <FileGlyph
+            name={item.path}
+            folder={isFolder}
+            expanded={isFolder && isExpanded}
+            size={18}
+          />
+        ) : isFolder ? (
           <img
             src={getFolderIconUrl(isExpanded, item.path)}
             alt=""
@@ -307,7 +324,12 @@ export function FileTreeNode({
                 ) {
                   event.preventDefault()
                   const rect = event.currentTarget.getBoundingClientRect()
-                  setCtxMenu({ x: rect.left, y: rect.bottom })
+                  setCtxMenu({
+                    x: rect.left,
+                    y: rect.bottom,
+                    target: event.currentTarget,
+                    keyboard: true,
+                  })
                 }
               }}
             >

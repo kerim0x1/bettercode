@@ -18,6 +18,14 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { DotMark, Mark } from "./marks"
 import { AppBadge } from "./integrations"
 import {
@@ -174,12 +182,6 @@ function AgentDetails({
           <button onClick={() => expand(!more)}>
             {more ? "Show less" : "Show all"}
           </button>
-        </div>
-        <h3>Skills</h3>
-        <div className="agent-tags">
-          {agent.skills.map((skill) => (
-            <span key={skill}>{skill}</span>
-          ))}
         </div>
         <h3>
           Can use
@@ -379,7 +381,7 @@ export function AgentRoster() {
           >
             <label>
               Name
-              <input
+              <Input
                 name="name"
                 maxLength={32}
                 placeholder="Designer"
@@ -388,21 +390,28 @@ export function AgentRoster() {
             </label>
             <label>
               Role
-              <input
+              <Input
                 name="role"
                 maxLength={82}
                 placeholder="Reviews layouts and accessibility"
                 required
               />
             </label>
-            <label>
-              Model
-              <select name="model">
-                {[...new Set(agents.map((a) => a.model))].map((m) => (
-                  <option key={m}>{m}</option>
-                ))}
-              </select>
-            </label>
+            <div className="grid gap-1.5">
+              <label htmlFor="agent-model">Model</label>
+              <Select name="model" defaultValue={agents[0]?.model}>
+                <SelectTrigger id="agent-model" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {[...new Set(agents.map((a) => a.model))].map((model) => (
+                    <SelectItem key={model} value={model}>
+                      <Model name={model} />
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
             {error && <p role="alert">{error}</p>}
             <Button type="submit">Create agent</Button>
           </form>

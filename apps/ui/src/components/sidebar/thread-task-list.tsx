@@ -2,6 +2,7 @@ import { ProviderIcon } from "@/components/provider-icon"
 import { compactModel, ThreadMeta } from "@/preview/compact-info"
 import { ThreadPing } from "@/preview/status-ping"
 import { affectUI } from "@/lib/ui-preview"
+import { FileGlyph } from "@/preview/patch-ui"
 import { copyText } from "@/lib/clipboard"
 import {
   Fragment,
@@ -1064,7 +1065,11 @@ function TaskActionsMenuItems({
                     onMoveToFolder(threadId, folder.id)
                   }}
                 >
-                  <FolderIcon className="size-3.5" />
+                  {affectUI ? (
+                    <FileGlyph name={folder.name} folder />
+                  ) : (
+                    <FolderIcon className="size-3.5" />
+                  )}
                   <span className="truncate">{folder.name}</span>
                 </DropdownMenuItem>
               ))}
@@ -1332,7 +1337,11 @@ const TaskCard = memo(function TaskCard({
               className="mt-1 flex items-center gap-1 pr-6 text-[10px] text-muted-foreground/45"
               title={projectPath ?? undefined}
             >
-              <FolderIcon className="size-3 shrink-0" strokeWidth={1.75} />
+              {affectUI ? (
+                <FileGlyph name={projectPath || pathLabel} root size={14} />
+              ) : (
+                <FolderIcon className="size-3 shrink-0" strokeWidth={1.75} />
+              )}
               <span className="truncate font-mono">{pathLabel}</span>
               {isWorktree && (
                 <span className="shrink-0 rounded bg-foreground/[0.06] px-1 py-px text-[8.5px] font-medium text-muted-foreground/60">

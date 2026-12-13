@@ -1,4 +1,6 @@
 import { FileIcon, XIcon } from "lucide-react"
+import { affectUI } from "@/lib/ui-preview"
+import { FileGlyph } from "@/preview/patch-ui"
 import {
   PromptInputHeader,
   usePromptInputAttachments,
@@ -43,6 +45,8 @@ export function ComposerAttachments({ simple }: { simple: boolean }) {
                 alt=""
                 className="size-5 shrink-0 rounded object-cover"
               />
+            ) : affectUI ? (
+              <FileGlyph name={name} size={16} />
             ) : (
               <FileIcon className="size-3.5 shrink-0 text-muted-foreground" />
             )}

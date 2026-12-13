@@ -129,6 +129,7 @@ export function useGitRepoState(cwd: string) {
     status,
     statusError,
     diffStats,
+    diffStatsTruncated: workspaceDiffStats?.truncated ?? false,
     branches,
     currentBranch,
     setCurrentBranch,

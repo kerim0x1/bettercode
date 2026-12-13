@@ -14,13 +14,13 @@ export type CliPluginMutation = "toggle" | "install" | "uninstall"
  * on the backend so skill/command snapshots (e.g. the `$`-picker) update
  * without an app restart.
  */
-export function useCliPlugins() {
+export function useCliPlugins(enabled = true) {
   const [inventory, setInventory] = useState<CliPluginInventory | null>(null)
   const [available, setAvailable] = useState<{
     claude: CliPlugin[]
     codex: CliPlugin[]
   } | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(enabled)
   const [availableLoading, setAvailableLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [mutating, setMutating] = useState<string | null>(null)
@@ -110,11 +110,11 @@ export function useCliPlugins() {
 
   useEffect(() => {
     aliveRef.current = true
-    void refresh(false)
+    if (enabled) void refresh(false)
     return () => {
       aliveRef.current = false
     }
-  }, [refresh])
+  }, [refresh, enabled])
 
   return {
     inventory,

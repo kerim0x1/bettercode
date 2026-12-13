@@ -7,6 +7,9 @@ import {
 } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
+import { Delta } from "@/preview/patch-ui"
+import { affectUI } from "@/lib/ui-preview"
 import {
   CheckSummaryBadge,
   PullRequestStateIcon,
@@ -26,7 +29,6 @@ import {
 } from "@/lib/pull-requests"
 import { usePullRequestsStore } from "@/lib/pull-requests-store"
 import { openSourceReference } from "@/lib/source-opener"
-import { cn } from "@/lib/utils"
 
 const FILTERS: ReadonlyArray<{ id: PullRequestFilter; label: string }> = [
   { id: "mine", label: "Mine" },
@@ -80,36 +82,26 @@ export function PullRequestList({
   )
 
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-1">
-        <div
-          role="tablist"
+    <Tabs
+      value={filter}
+      onValueChange={(value) => setFilter(value as PullRequestFilter)}
+      className="pr-list gap-3"
+    >
+      <div className="pr-toolbar flex flex-wrap items-center justify-between gap-3 pb-1">
+        <TabsList
           aria-label="Which pull requests"
-          className="flex items-center gap-0.5 rounded-xl bg-foreground/[0.05] p-1"
+          variant={affectUI ? "line" : "default"}
         >
           {FILTERS.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              role="tab"
-              aria-selected={filter === item.id}
-              aria-controls="pull-request-list"
-              onClick={() => setFilter(item.id)}
-              className={cn(
-                "flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none active:scale-[0.96] motion-reduce:active:scale-100",
-                filter === item.id
-                  ? "bg-foreground/[0.08] font-medium text-foreground"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-            >
+            <TabsTrigger key={item.id} value={item.id} className="text-xs">
               {item.label}
               <span className="text-[11px] text-muted-foreground tabular-nums">
                 {counts[item.id]}
               </span>
-            </button>
+            </TabsTrigger>
           ))}
-        </div>
-        <label className="flex h-8 w-full max-w-72 items-center gap-2 rounded-xl bg-muted/40 px-2.5 text-[12px] text-muted-foreground focus-within:bg-muted/60 focus-within:ring-2 focus-within:ring-ring/30">
+        </TabsList>
+        <label className="pr-search flex h-8 w-full max-w-72 items-center gap-2 rounded-xl bg-muted/40 px-2.5 text-[12px] text-muted-foreground focus-within:bg-muted/60 focus-within:ring-2 focus-within:ring-ring/30">
           <SearchIcon aria-hidden="true" className="size-3.5 shrink-0" />
           <input
             type="search"
@@ -182,7 +174,7 @@ export function PullRequestList({
         </div>
       ) : null}
 
-      <div id="pull-request-list" role="tabpanel" aria-busy={loading}>
+      <TabsContent className="pr-results" value={filter} aria-busy={loading}>
         {visible.length > 0 ? (
           <ul className="flex flex-col gap-1">
             {visible.map((pullRequest) => (
@@ -203,7 +195,7 @@ export function PullRequestList({
             hasAny={all.length > 0}
           />
         )}
-      </div>
+      </TabsContent>
 
       {problems.errors.map((problem) => (
         <p
@@ -226,7 +218,7 @@ export function PullRequestList({
             : `${problems.withoutRemote} projects have no GitHub remote and aren't listed.`}
         </p>
       ) : null}
-    </div>
+    </Tabs>
   )
 }
 
@@ -242,13 +234,13 @@ function PullRequestRow({
     <button
       type="button"
       onClick={onOpen}
-      className="group/pr flex w-full items-start gap-3 rounded-xl border border-transparent px-3 py-2.5 text-left transition-colors hover:border-border/40 hover:bg-foreground/[0.03] focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none"
+      className="pr-row group/pr flex w-full items-start gap-3 rounded-xl border border-transparent px-3 py-2.5 text-left transition-colors hover:border-border/40 hover:bg-foreground/[0.03] focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none"
     >
       <PullRequestStateIcon
         state={pullRequest.state}
         className="mt-0.5 size-4"
       />
-      <span className="min-w-0 flex-1">
+      <span className="pr-info min-w-0 flex-1">
         <span className="flex min-w-0 items-center gap-2">
           <span className="min-w-0 truncate text-[13px] font-medium text-foreground">
             {pullRequest.title}
@@ -256,13 +248,13 @@ function PullRequestRow({
           {pullRequest.labels.slice(0, 3).map((label) => (
             <span
               key={label}
-              className="hidden shrink-0 rounded-full border border-border/60 px-1.5 text-[10px] text-muted-foreground sm:inline"
+              className="pr-label hidden shrink-0 rounded-full border border-border/60 px-1.5 text-[10px] text-muted-foreground sm:inline"
             >
               {label}
             </span>
           ))}
         </span>
-        <span className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
+        <span className="pr-meta mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
           <span className="truncate font-mono">{pullRequest.slug}</span>
           <span className="tabular-nums">#{pullRequest.number}</span>
           {pullRequest.author ? <span>{pullRequest.author}</span> : null}
@@ -280,20 +272,27 @@ function PullRequestRow({
           {updated ? <span>updated {updated}</span> : null}
         </span>
       </span>
-      <span className="flex shrink-0 flex-col items-end gap-1">
+      <span className="pr-signals flex shrink-0 flex-col items-end gap-1">
         <span className="flex items-center gap-2">
           {pullRequest.reviewRequested ? (
-            <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10.5px] font-medium text-primary">
+            <span className="pr-requested rounded-full bg-primary/10 px-2 py-0.5 text-[10.5px] font-medium text-primary">
               Your review
             </span>
           ) : null}
           <ReviewDecisionBadge decision={pullRequest.reviewDecision} />
           <CheckSummaryBadge checks={pullRequest.checks} />
         </span>
-        <span className="text-[10.5px] text-muted-foreground tabular-nums">
-          <span className="text-success">+{pullRequest.additions}</span>{" "}
-          <span className="text-destructive">−{pullRequest.deletions}</span>
-        </span>
+        {affectUI ? (
+          <Delta
+            added={pullRequest.additions}
+            removed={pullRequest.deletions}
+          />
+        ) : (
+          <span className="text-[10.5px] text-muted-foreground tabular-nums">
+            <span className="text-success">+{pullRequest.additions}</span>{" "}
+            <span className="text-destructive">−{pullRequest.deletions}</span>
+          </span>
+        )}
       </span>
     </button>
   )
@@ -328,7 +327,7 @@ function EmptyList({
   return (
     <p
       role="status"
-      className="rounded-xl border border-dashed border-border/60 px-4 py-10 text-center text-[12px] text-muted-foreground"
+      className="pr-empty rounded-xl border border-dashed border-border/60 px-4 py-10 text-center text-[12px] text-muted-foreground"
     >
       {text}
     </p>

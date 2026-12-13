@@ -1,5 +1,6 @@
 "use client"
 
+import { FileGlyph } from "../patch-ui"
 import {
   useEffect,
   useLayoutEffect,
@@ -124,6 +125,7 @@ export function CodeBlock({
       </style>
       {header && (
         <figcaption className="ui-codec__head">
+          {filename && <FileGlyph name={filename} size={16} />}
           <span
             className="ui-codec__label"
             dir="auto"

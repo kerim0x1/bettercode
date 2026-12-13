@@ -52,7 +52,7 @@ function FileLabel({
   return (
     <>
       <img
-        src={getFileIconUrl(fileName)}
+        src={getFileIconUrl(relativePath || fileName)}
         alt=""
         className="size-[18px] shrink-0"
       />

@@ -17,6 +17,7 @@ import {
   WifiSyncIcon,
   Wrench01Icon,
 } from "@hugeicons/core-free-icons"
+import { affectUI } from "@/lib/ui-preview"
 
 /** The Settings rail's groups, in order. */
 export const settingsTabGroups = [
@@ -99,10 +100,12 @@ export const settingsTabs = [
   {
     id: "skills",
     group: "Agents",
-    label: "Skills & Subagents",
+    label: affectUI ? "Subagents" : "Skills & Subagents",
     icon: MagicWand01Icon,
-    description: "Manage skills and sub-agent configs",
-    keywords: "agents subagents skill",
+    description: affectUI
+      ? "Manage the roles and instructions for subagents"
+      : "Manage skills and sub-agent configs",
+    keywords: affectUI ? "agents subagents" : "agents subagents skill",
   },
   {
     id: "tools",
@@ -158,8 +161,9 @@ export const settingsTabs = [
     label: "Compatibility",
     icon: FileSyncIcon,
     description: "What this project's config files set up (read-only)",
-    keywords:
-      "betterc0de.json config policy commands agents.md claude.md skills providers",
+    keywords: affectUI
+      ? "betterc0de.json config policy commands agents.md claude.md providers"
+      : "betterc0de.json config policy commands agents.md claude.md skills providers",
   },
   {
     id: "experimental",

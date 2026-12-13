@@ -117,7 +117,10 @@ export function KeyboardShortcutsDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className={cn("sm:max-w-lg", isSimple && "gap-3 p-4")}>
+      <DialogContent
+        data-settings-dialog=""
+        className={cn("sm:max-w-lg", isSimple && "gap-3 p-4")}
+      >
         <DialogTitle>Keyboard Shortcuts</DialogTitle>
         <DialogDescription>All available keybindings</DialogDescription>
         <div className={cn(isSimple ? "space-y-2" : "space-y-3")}>
@@ -130,7 +133,7 @@ export function KeyboardShortcutsDialog({
                 {group.shortcuts.map((s) => (
                   <div
                     key={s.keys}
-                    className="flex items-center justify-between px-4 py-2"
+                    className="flex flex-wrap items-center justify-between gap-2 px-4 py-2"
                   >
                     <span className="text-xs">{s.action}</span>
                     <kbd className="rounded-md border border-border bg-muted px-2 py-0.5 font-mono text-[10px]">

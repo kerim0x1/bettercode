@@ -1,6 +1,14 @@
 import { useState } from "react"
-import { Columns2Icon, XIcon } from "lucide-react"
+import { CheckIcon, ChevronDownIcon, Columns2Icon, XIcon } from "lucide-react"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { ShellIcon } from "@/components/terminal/shell-icon"
+import { useWorkspaceTabs } from "@/components/ui/workspace-tabs"
 import {
   MAX_TERMINAL_TAB_TITLE_CHARS,
   layoutTerminalIds,
@@ -31,6 +39,7 @@ export function TerminalTabStrip({
   activeTabId,
   terminals,
   titlesEnabled,
+  workspace = false,
   onSelect,
   onClose,
   onRename,
@@ -39,21 +48,27 @@ export function TerminalTabStrip({
   activeTabId: string | null
   terminals: Readonly<Record<string, TerminalInfo>>
   titlesEnabled: boolean
+  workspace?: boolean
   onSelect: (tabId: string) => void
   onClose: (tabId: string) => void
   onRename: (tabId: string, title: string) => void
 }) {
   const [editingTabId, setEditingTabId] = useState<string | null>(null)
+  const { activeTab, onKeyDown } = useWorkspaceTabs(activeTabId, workspace)
+  const labels = tabs.map((tab) =>
+    terminalTabLabel(tab, terminals, titlesEnabled)
+  )
 
-  return (
+  const tabList = (
     <div
       role="tablist"
+      onKeyDown={onKeyDown}
       aria-label="Terminals"
       className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
     >
-      {tabs.map((tab) => {
+      {tabs.map((tab, index) => {
         const active = tab.id === activeTabId
-        const label = terminalTabLabel(tab, terminals, titlesEnabled)
+        const label = labels[index]
         const info = terminals[tab.activeTerminalId]
         const panes = layoutTerminalIds(tab.layout).length
         const ended =
@@ -63,6 +78,7 @@ export function TerminalTabStrip({
         return (
           <div
             key={tab.id}
+            ref={active ? activeTab : undefined}
             className={cn(
               "group/tab flex h-7 max-w-[184px] min-w-[84px] shrink items-center rounded-md transition-colors duration-150",
               active
@@ -131,6 +147,47 @@ export function TerminalTabStrip({
         )
       })}
     </div>
+  )
+  if (!workspace || tabs.length < 2) return tabList
+  return (
+    <>
+      {tabList}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            className="terminal-tab-picker"
+            aria-label="Switch terminal"
+            title="Switch terminal"
+          >
+            <ChevronDownIcon />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" sideOffset={6} className="w-56">
+          <DropdownMenuLabel>Terminals</DropdownMenuLabel>
+          {tabs.map((tab, index) => {
+            const info = terminals[tab.activeTerminalId]
+            const label = labels[index]
+            return (
+              <DropdownMenuItem
+                key={tab.id}
+                onSelect={() => onSelect(tab.id)}
+                aria-current={tab.id === activeTabId ? "true" : undefined}
+              >
+                <ShellIcon shell={info?.shellKind ?? info?.shell} />
+                <span className="min-w-0 flex-1 truncate" title={label}>
+                  {label}
+                </span>
+                {labels.indexOf(label) !== labels.lastIndexOf(label) && (
+                  <span className="preview-menu-hint">#{index + 1}</span>
+                )}
+                {tab.id === activeTabId && <CheckIcon />}
+              </DropdownMenuItem>
+            )
+          })}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </>
   )
 }
 

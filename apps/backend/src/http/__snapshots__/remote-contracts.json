@@ -11085,6 +11085,65 @@
         }
       }
     },
+    "providerConnectors": {
+      "method": "GET",
+      "path": "/providers/instances/:id/connectors",
+      "response": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "mcp",
+                    "codex-app",
+                    "claude-ai"
+                  ]
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "reported",
+                    "configured",
+                    "disabled",
+                    "previous",
+                    "available",
+                    "unavailable"
+                  ]
+                },
+                "observedAt": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "source",
+                "status"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "partial": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "partial"
+        ],
+        "additionalProperties": false
+      }
+    },
     "providerSessions": {
       "method": "GET",
       "path": "/providers/sessions",
@@ -14367,6 +14426,83 @@
                   },
                   "cost": {
                     "type": "number"
+                  },
+                  "models": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "label": {
+                          "type": "string"
+                        },
+                        "value": {
+                          "type": "number"
+                        },
+                        "share": {
+                          "type": "number"
+                        },
+                        "cost": {
+                          "type": "number"
+                        },
+                        "breakdown": {
+                          "type": "object",
+                          "properties": {
+                            "input": {
+                              "type": "number"
+                            },
+                            "output": {
+                              "type": "number"
+                            },
+                            "cacheRead": {
+                              "type": "number"
+                            },
+                            "cacheWrite": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "input",
+                            "output",
+                            "cacheRead",
+                            "cacheWrite"
+                          ],
+                          "additionalProperties": {}
+                        },
+                        "charges": {
+                          "type": "object",
+                          "properties": {
+                            "input": {
+                              "type": "number"
+                            },
+                            "output": {
+                              "type": "number"
+                            },
+                            "cacheRead": {
+                              "type": "number"
+                            },
+                            "cacheWrite": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "input",
+                            "output",
+                            "cacheRead",
+                            "cacheWrite"
+                          ],
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "label",
+                        "value"
+                      ],
+                      "additionalProperties": {}
+                    }
                   }
                 },
                 "required": [
@@ -14485,6 +14621,54 @@
                   },
                   "cost": {
                     "type": "number"
+                  },
+                  "breakdown": {
+                    "type": "object",
+                    "properties": {
+                      "input": {
+                        "type": "number"
+                      },
+                      "output": {
+                        "type": "number"
+                      },
+                      "cacheRead": {
+                        "type": "number"
+                      },
+                      "cacheWrite": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "input",
+                      "output",
+                      "cacheRead",
+                      "cacheWrite"
+                    ],
+                    "additionalProperties": {}
+                  },
+                  "charges": {
+                    "type": "object",
+                    "properties": {
+                      "input": {
+                        "type": "number"
+                      },
+                      "output": {
+                        "type": "number"
+                      },
+                      "cacheRead": {
+                        "type": "number"
+                      },
+                      "cacheWrite": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "input",
+                      "output",
+                      "cacheRead",
+                      "cacheWrite"
+                    ],
+                    "additionalProperties": {}
                   }
                 },
                 "required": [
@@ -14554,6 +14738,54 @@
                         },
                         "cost": {
                           "type": "number"
+                        },
+                        "breakdown": {
+                          "type": "object",
+                          "properties": {
+                            "input": {
+                              "type": "number"
+                            },
+                            "output": {
+                              "type": "number"
+                            },
+                            "cacheRead": {
+                              "type": "number"
+                            },
+                            "cacheWrite": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "input",
+                            "output",
+                            "cacheRead",
+                            "cacheWrite"
+                          ],
+                          "additionalProperties": {}
+                        },
+                        "charges": {
+                          "type": "object",
+                          "properties": {
+                            "input": {
+                              "type": "number"
+                            },
+                            "output": {
+                              "type": "number"
+                            },
+                            "cacheRead": {
+                              "type": "number"
+                            },
+                            "cacheWrite": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "input",
+                            "output",
+                            "cacheRead",
+                            "cacheWrite"
+                          ],
+                          "additionalProperties": {}
                         }
                       },
                       "required": [

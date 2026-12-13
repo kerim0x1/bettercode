@@ -25,6 +25,12 @@
    Derive the surface roles here so portalled controls inherit them too. */
 html[data-ui="affect"] {
   font-family: "Inter Variable", sans-serif;
+  /* Match the resolved theme on native form controls and thin scrollbars,
+     including imported themes and a system appearance change. */
+  color-scheme: light;
+  &.dark {
+    color-scheme: dark;
+  }
   --ui-logo: #222226;
   &[data-neutral] body {
     --background: #fff;

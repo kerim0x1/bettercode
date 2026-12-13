@@ -1,4 +1,6 @@
 import { FolderOpenIcon } from "lucide-react"
+import { affectUI } from "@/lib/ui-preview"
+import { FileGlyph } from "@/preview/patch-ui"
 import { resolveThreadRuntimePath } from "@/lib/thread-context"
 
 /**
@@ -37,10 +39,14 @@ export function ChatTopBar({
       <span className="min-w-0 flex-1 truncate font-medium text-foreground/85">
         {activeThread.title || "Chat"}
       </span>
-      <FolderOpenIcon
-        className="size-3 shrink-0 text-muted-foreground/60"
-        strokeWidth={1.75}
-      />
+      {affectUI ? (
+        <FileGlyph name={projectPath} root expanded size={15} />
+      ) : (
+        <FolderOpenIcon
+          className="size-3 shrink-0 text-muted-foreground/60"
+          strokeWidth={1.75}
+        />
+      )}
       <span className="max-w-[45%] truncate text-[11px] text-muted-foreground">
         {folderName}
       </span>

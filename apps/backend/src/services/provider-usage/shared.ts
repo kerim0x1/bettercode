@@ -4,7 +4,15 @@ import type {
   UsageSummary,
   UsageTokenBreakdown,
 } from "./types"
-import { normalizeModelId } from "./pricing"
+import {
+  addCost,
+  costTotal,
+  emptyCost,
+  normalizeModelId,
+  tokenTotal,
+  type PriceBook,
+  type PricedTokens,
+} from "./pricing"
 import { emptySummary } from "./types"
 
 /**
@@ -47,12 +55,60 @@ function previousDay(timestamp: number): number {
   return date.getTime()
 }
 
-export interface DayBucket {
-  tokens: number
-  messages: number
-  sessions: number
-  /** USD at list prices; only set for days with a per-model split. */
-  cost?: number
+export type DayBucket = Omit<UsageDailyPoint, "date">
+
+export function modelDetail(book: PriceBook, id: string, usage?: PricedTokens) {
+  // A limits-only Codex rollout carries zeroed counters even if its thread
+  // index still reports tokens. There is no retained split to price.
+  if (!usage || !tokenTotal(usage)) return {}
+  const { input, output, cacheRead, cacheWrite5m, cacheWrite1h } = usage
+  const charges = book.cost(id, usage)
+  return {
+    breakdown: {
+      input,
+      output,
+      cacheRead,
+      cacheWrite: cacheWrite5m + cacheWrite1h,
+    },
+    ...(charges && { charges }),
+  }
+}
+
+/**
+ * Index totals and retained token splits are independent. In particular a
+ * Codex thread may still have indexed tokens after its rollout was pruned.
+ * Keep the original day total and price only the splits we actually read.
+ */
+export function addDayModel(
+  daily: Map<string, DayBucket>,
+  date: string,
+  model: string,
+  value: number,
+  detail: Pick<UsageEntry, "breakdown" | "charges"> = {}
+) {
+  const id = normalizeModelId(model)
+  if (!date || !id || (!value && !detail.breakdown && !detail.charges)) return
+  const day: DayBucket = daily.get(date) ?? {
+    tokens: 0,
+    messages: 0,
+    sessions: 0,
+  }
+  const models = (day.models ??= [])
+  let entry = models.find((row) => row.id === id)
+  if (!entry) {
+    entry = { id, label: modelLabel(id), value: 0 }
+    models.push(entry)
+  }
+  entry.value += value
+  if (detail.breakdown)
+    addCost((entry.breakdown ??= emptyCost()), detail.breakdown)
+  if (detail.charges) {
+    addCost((entry.charges ??= emptyCost()), detail.charges)
+    const cost = costTotal(detail.charges)
+    entry.cost = (entry.cost ?? 0) + cost
+    day.cost = (day.cost ?? 0) + cost
+  }
+  daily.set(date, day)
 }
 
 export function addDay(

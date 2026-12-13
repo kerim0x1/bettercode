@@ -24,6 +24,7 @@ import {
   threadId as toThreadId,
 } from "../contracts"
 import { withDispatchTurnId } from "../dispatchTurnId"
+import { observeCodexRuntimeConnectors } from "../providerConnectorObservations"
 import { logger } from "../../../observability/logger"
 import {
   resolveTurnBooleanOption,
@@ -787,6 +788,13 @@ export class CodexAdapter implements ProviderAdapterShape {
     const listener = (e: CodexNativeEvent) => {
       this.writeNativeEvent(key, e, runtime)
       const currentContext = this.sessions.get(key)
+      if (
+        e.kind === "notification" &&
+        !signal.aborted &&
+        (!currentContext || currentContext.runtime === runtime)
+      ) {
+        observeCodexRuntimeConnectors(this, e.method, e.params)
+      }
       const dispatchTurnId = currentContext?.activeDispatchTurnId ?? null
       const events = translateCodexEvent(key, e).map((event) =>
         withDispatchTurnId(event, dispatchTurnId)

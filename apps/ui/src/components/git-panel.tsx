@@ -33,6 +33,7 @@ import { useGitRepoState } from "./git-panel/use-git-repo-state"
 import { PullRequestSection } from "./git-panel/pull-request-section"
 import "./diff-panel.css"
 import "./git-panel.css"
+import "@/preview/live-changes.css"
 
 /**
  * Source control for one folder. Data comes from `useGitRepoState` (status,
@@ -57,6 +58,7 @@ export function GitPanel({
     status,
     statusError,
     diffStats,
+    diffStatsTruncated,
     branches,
     currentBranch,
     setCurrentBranch,
@@ -166,6 +168,7 @@ export function GitPanel({
       totalChanges={totalChanges}
       totalAdditions={totalAdditions}
       totalDeletions={totalDeletions}
+      truncated={diffStatsTruncated}
       onRefresh={refresh}
     />
   )
@@ -181,7 +184,7 @@ export function GitPanel({
   return (
     <div
       className={cn(
-        "flex flex-col text-[12px]",
+        "live-git flex flex-col text-[12px]",
         appMode === "editor" && "editor-git-panel",
         isAgent && "diff-panel git-panel-agent"
       )}
@@ -198,6 +201,7 @@ export function GitPanel({
           totalChanges={totalChanges}
           totalAdditions={totalAdditions}
           totalDeletions={totalDeletions}
+          truncated={diffStatsTruncated}
           onManageBranches={() => setActiveTab("branches")}
           onRefresh={refresh}
         />

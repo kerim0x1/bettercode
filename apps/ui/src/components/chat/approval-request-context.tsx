@@ -1,4 +1,7 @@
 import { asRecord, readString } from "@betterc0de/schema"
+import { affectUI } from "@/lib/ui-preview"
+import { FileGlyph } from "@/preview/patch-ui"
+import { InlineEdit } from "./inline-patch"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { cn } from "@/lib/utils"
 import { useChatStore } from "@/lib/chat-store"
@@ -172,7 +175,13 @@ export function ApprovalRequestContext({
         </p>
       ) : null}
       {view.filePath ? (
-        <p className="font-mono text-[11px] text-muted-foreground">
+        <p
+          className={cn(
+            "font-mono text-[11px] text-muted-foreground",
+            affectUI && "flex items-start gap-1.5"
+          )}
+        >
+          {affectUI && <FileGlyph name={view.filePath} />}
           {visualizeControlChars(view.filePath)}
         </p>
       ) : null}
@@ -186,16 +195,18 @@ export function ApprovalRequestContext({
             compact ? "max-h-32" : "max-h-64"
           )}
         >
-          {view.oldText ? (
-            <pre className="overflow-x-auto rounded-lg border border-destructive/25 bg-destructive/8 px-2.5 py-1.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-destructive">
-              {visualizeControlChars(view.oldText)}
-            </pre>
-          ) : null}
-          {view.newText ? (
-            <pre className="overflow-x-auto rounded-lg border border-success/25 bg-success/8 px-2.5 py-1.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-success">
-              {visualizeControlChars(view.newText)}
-            </pre>
-          ) : null}
+          {affectUI ? (
+            <InlineEdit
+              filePath={visualizeControlChars(view.filePath ?? "")}
+              oldText={visualizeControlChars(view.oldText ?? "")}
+              newText={visualizeControlChars(view.newText ?? "")}
+              showTitle={false}
+            >
+              <ApprovalEditText view={view} />
+            </InlineEdit>
+          ) : (
+            <ApprovalEditText view={view} />
+          )}
         </div>
       ) : null}
       {view.rawJson && view.rawJson !== "{}" ? (
@@ -322,4 +333,21 @@ export async function submitApprovalDecision(
     createdAt: new Date().toISOString(),
   })
   return true
+}
+
+function ApprovalEditText({ view }: { view: ApprovalInputView }) {
+  return (
+    <>
+      {view.oldText ? (
+        <pre className="overflow-x-auto rounded-lg border border-destructive/25 bg-destructive/8 px-2.5 py-1.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-destructive">
+          {visualizeControlChars(view.oldText)}
+        </pre>
+      ) : null}
+      {view.newText ? (
+        <pre className="overflow-x-auto rounded-lg border border-success/25 bg-success/8 px-2.5 py-1.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-success">
+          {visualizeControlChars(view.newText)}
+        </pre>
+      ) : null}
+    </>
+  )
 }

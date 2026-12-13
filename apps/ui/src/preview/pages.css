@@ -165,3 +165,133 @@
     }
   }
 }
+
+/* Integration catalog contents can also be hosted in the workspace sheet. */
+[data-ui="affect"] [data-integration-catalog] {
+  container: integration-catalog / inline-size;
+  background: var(--demo-face);
+  font-size: 0.8rem;
+  > nav {
+    background: var(--demo-well);
+    border-color: var(--sample-edge);
+    gap: 1.04rem;
+    width: 12.4rem;
+    > div:first-child {
+      height: 2.12rem;
+      gap: 0.58rem;
+      margin-bottom: 0.52rem;
+    }
+    button {
+      font-size: 0.8rem;
+      gap: 0.54rem;
+    }
+    button[aria-current="page"] {
+      background: var(--demo-raised);
+      box-shadow: var(--ui-lift);
+    }
+  }
+  > div {
+    background: var(--demo-face);
+  }
+  header {
+    border-color: var(--sample-edge);
+    min-height: 4.45rem;
+    input {
+      background: var(--ui-inset);
+      border-color: var(--sample-edge);
+    }
+  }
+  section .grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 18.9rem), 1fr));
+    gap: 0.4rem 1rem;
+    > div {
+      align-items: center;
+      padding: 0.68rem 0.6rem;
+      border-radius: 0.72rem;
+      background: transparent;
+      border: 1px solid transparent;
+      box-shadow: none;
+      &:hover,
+      &[data-selected] {
+        background: var(--demo-tile);
+        border-color: var(--sample-edge);
+      }
+      > button {
+        align-items: center;
+      }
+      > div {
+        padding-top: 0;
+      }
+    }
+  }
+  aside {
+    background: var(--demo-tile);
+    border-color: var(--sample-edge);
+  }
+  @container integration-catalog (max-width: 54rem) {
+    > nav {
+      width: 10rem;
+    }
+    > div > header > div:nth-child(2) {
+      width: 12.6rem;
+    }
+    > div > div:has(aside) > div:first-child {
+      display: none;
+    }
+    > div > div > aside {
+      width: 100%;
+      border-left: none;
+    }
+  }
+  @container integration-catalog (max-width: 40rem) {
+    > nav {
+      width: 100%;
+      flex-direction: row;
+      align-items: center;
+      gap: 0.4rem;
+      padding: 0.68rem 2.45rem 0.68rem 0.7rem;
+      border-inline-end: none;
+      border-bottom: 1px solid var(--sample-edge);
+      > div:first-child,
+      > div > p {
+        display: none;
+      }
+      > div {
+        display: contents;
+      }
+      button {
+        width: auto;
+        gap: 0.32rem;
+        padding-inline: 0.46rem;
+      }
+    }
+    > div > header {
+      min-height: 0;
+      height: auto;
+      padding: 0.8rem 1rem;
+      flex-wrap: wrap;
+      > div:first-child {
+        flex-basis: 100%;
+      }
+      > div:nth-child(2) {
+        width: 100%;
+      }
+      > button:last-child {
+        position: absolute;
+        top: 0.71rem;
+        right: 0.42rem;
+      }
+    }
+    > div > div > div:first-child {
+      padding: 0.72rem;
+    }
+  }
+}
+[data-ui="affect"] [data-marketplace] {
+  container: catalog-host / inline-size;
+  @container catalog-host (max-width:40rem) {
+    [data-integration-catalog] {
+      flex-direction: column;
+    }
+  }
+}

@@ -586,6 +586,7 @@ export function SettingsRemoteAccessSection() {
         description="The desktop backend serves the complete BetterC0de web app and all of this host's chats, projects, files, terminals, and provider sessions."
       >
         <SettingsRow
+          icon={<Share2 />}
           label="Remote Access"
           description={
             remoteRuntime
@@ -627,6 +628,7 @@ export function SettingsRemoteAccessSection() {
           </div>
         </SettingsRow>
         <SettingsRow
+          icon={<SquareTerminal />}
           label="Allow terminal from remote devices"
           description={
             remoteRuntime
@@ -758,10 +760,10 @@ export function SettingsRemoteAccessSection() {
             </p>
           ) : null}
           {grant ? (
-            <div className="space-y-3 rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-3">
+            <div className="space-y-3 rounded-xl border border-success/25 bg-success/5 p-3">
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <p className="flex items-center gap-1.5 text-xs font-medium text-emerald-500">
+                  <p className="flex items-center gap-1.5 text-xs font-medium text-success">
                     <ShieldCheck className="size-3.5" /> Ready to pair
                   </p>
                   <p className="mt-1 text-[11px] text-muted-foreground">
@@ -857,11 +859,12 @@ export function SettingsRemoteAccessSection() {
             const terminals = describeRemoteTerminals(session.terminals)
             return (
               <SettingsRow
+                icon={<Smartphone />}
                 description={`${current ? "This browser · " : ""}${session.accessLevel === "read_only" ? "Read-only · " : ""}${client ? `${client} · ` : ""}Last active ${formatDate(session.lastSeenAt)}${terminals ? ` · ${terminals}` : ""}`}
                 key={session.id}
                 label={session.label}
               >
-                <div className="flex shrink-0 items-center gap-1">
+                <div className="flex max-w-full shrink-0 flex-wrap items-center gap-1">
                   {terminals && !remoteRuntime ? (
                     <Button
                       aria-label={`Close the terminals on ${session.label}`}
@@ -902,7 +905,7 @@ export function SettingsRemoteAccessSection() {
             )
           })
         )}
-        <div className="flex justify-end gap-2 px-4 py-3">
+        <div className="flex flex-wrap justify-end gap-2 px-4 py-3">
           <Button
             disabled={busy !== null}
             onClick={() => void refresh()}

@@ -88,7 +88,8 @@ export function LiveDashboard({
 }) {
   const threads = useChatStore((s) => s.threads)
   const archived = useSettingsStore((s) => s.archivedThreadIds)
-  const { days, tokens, cost, status, loadedAt } = useUsageSummary()
+  const { days, tokens, cost, partialCost, status, loadedAt } =
+    useUsageSummary()
   const { chats, series, edits, monthly, projects, monthlyProjects } = useMemo(
     () => dashboardData(threads, archived, loadedAt || Date.now()),
     [threads, archived, loadedAt]
@@ -145,7 +146,10 @@ export function LiveDashboard({
           {days.length ? " tokens" : ""}
         </span>
         <span>
-          {cost !== null ? formatMoney(cost) + " · " : ""}Last 30 days
+          {cost !== null
+            ? (partialCost ? "≥ " : "") + formatMoney(cost) + " · "
+            : ""}
+          Last 30 days
         </span>
       </button>
       <section className="start-files">

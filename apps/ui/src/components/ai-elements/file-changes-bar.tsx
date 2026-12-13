@@ -1,5 +1,10 @@
+import "@/preview/live-changes.css"
+import { affectUI } from "@/lib/ui-preview"
+import { InlineEdit } from "@/components/chat/inline-patch"
+import { Delta, FileGlyph } from "@/preview/patch-ui"
 import { copyText } from "@/lib/clipboard"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useId, useRef, useState } from "react"
+import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import {
   ChevronDownIcon,
@@ -118,6 +123,57 @@ export function FileChangesBar({ threadId }: { threadId: string | null }) {
   )
 }
 
+function ReviewSummary({
+  files,
+  expanded,
+  controls,
+  onToggle,
+}: {
+  files: FileDiff[]
+  expanded: boolean
+  controls: string
+  onToggle: () => void
+}) {
+  const added = files.reduce((total, file) => total + file.additions, 0)
+  const removed = files.reduce((total, file) => total + file.deletions, 0)
+  if (affectUI) {
+    return (
+      <Button
+        type="button"
+        className="turn-review-toggle"
+        variant="ghost"
+        size="xs"
+        aria-expanded={expanded}
+        aria-controls={controls}
+        onClick={onToggle}
+      >
+        <ChevronDownIcon
+          className={cn(
+            "size-3.5 motion-safe:transition-transform",
+            !expanded && "-rotate-90"
+          )}
+        />
+        {files.length} {files.length === 1 ? "file" : "files"} to review
+        <Delta added={added} removed={removed} />
+      </Button>
+    )
+  }
+  return (
+    <>
+      <span className="text-[12px] font-semibold text-foreground">
+        Review File Changes
+      </span>
+      <span className="rounded-md bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-secondary-foreground tabular-nums">
+        {files.length}
+      </span>
+      <span className="flex items-center gap-2 font-mono text-[11px] tabular-nums">
+        {added > 0 && <span className="text-success">+{added}</span>}
+        {removed > 0 && <span className="text-destructive">−{removed}</span>}
+      </span>
+    </>
+  )
+}
+
 function ThreadFileChanges({
   threadId,
   turnId,
@@ -137,6 +193,8 @@ function ThreadFileChanges({
   const [leaving, setLeaving] = useState<Set<string>>(new Set())
   const [gone, setGone] = useState<Set<string>>(new Set())
   const [dismissed, setDismissed] = useState(false)
+  const [expanded, setExpanded] = useState<boolean>()
+  const filesId = useId()
   const [error, setError] = useState<string | null>(null)
   const pendingReverts = useRef(new Set<string>())
   // "Reject all" reverses every file against the same turn diff.
@@ -178,11 +236,12 @@ function ThreadFileChanges({
     }
   }
   const files = [...fileMap.values()]
+  // Longer lists also appear in the transcript. Leave room for chat and
+  // respect an explicit choice while more files stream into this turn.
+  const showFiles = !affectUI || (expanded ?? files.length <= 2)
   const diffSource = messageId ? { threadId, messageId } : null
   const visibleFiles = files.filter((f) => !gone.has(f.path))
   const pendingFiles = files.filter((f) => !resolved[f.path])
-  const totalAdd = visibleFiles.reduce((s, f) => s + f.additions, 0)
-  const totalDel = visibleFiles.reduce((s, f) => s + f.deletions, 0)
   const allResolved = files.length > 0 && files.every((f) => gone.has(f.path))
 
   const handleDismiss = () => {
@@ -317,53 +376,48 @@ function ThreadFileChanges({
   return (
     <div
       data-review-thread={threadId}
+      data-live-review-bar={affectUI || undefined}
       className={cn(
         "mx-4 mb-2 overflow-hidden rounded-lg border border-border bg-card shadow-sm transition-opacity duration-300",
         allLeaving && "opacity-0"
       )}
     >
-      {/* Header — title + aggregate stats + bulk actions, all theme-token
-          styled so it sits next to the chat composer instead of fighting
-          it with colored chrome. Only the +/- numbers carry color (the
-          universal diff convention). */}
-      <div className="flex items-center gap-2 border-b border-border bg-muted/30 px-3 py-2">
-        <span className="text-[12px] font-semibold text-foreground">
-          Review File Changes
-        </span>
-        <span className="rounded-md bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-secondary-foreground tabular-nums">
-          {visibleFiles.length}
-        </span>
-        <span className="flex items-center gap-2 font-mono text-[11px] tabular-nums">
-          {totalAdd > 0 && (
-            <span className="text-emerald-500">+{totalAdd}</span>
-          )}
-          {totalDel > 0 && <span className="text-rose-500">−{totalDel}</span>}
-        </span>
+      <div className="turn-review-head flex items-center gap-2 border-b border-border bg-muted/30 px-3 py-2">
+        <ReviewSummary
+          files={visibleFiles}
+          expanded={showFiles}
+          controls={filesId}
+          onToggle={() => setExpanded(!showFiles)}
+        />
         <div className="flex-1" />
         {/* Bulk actions — neutral pills; only visible while something is
             still pending so the header quiets down once everything's
             resolved and the card is on its way out. */}
         {pendingFiles.length > 0 && (
-          <>
-            <button
+          <div className="turn-review-actions flex items-center gap-2">
+            <Button
               type="button"
+              size="xs"
+              variant="secondary"
               onClick={handleAcceptAll}
               className="inline-flex items-center gap-1 rounded-md border border-border bg-secondary/50 px-2 py-1 text-[11px] font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
             >
               <CheckIcon className="size-3.5" strokeWidth={2} />
               Accept all
-            </button>
+            </Button>
             {revertCheckpoint && (
-              <button
+              <Button
                 type="button"
+                size="xs"
+                variant="ghost"
                 onClick={handleRejectAll}
                 className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
               >
                 <Undo2Icon className="size-3.5" strokeWidth={2} />
                 Reject all
-              </button>
+              </Button>
             )}
-          </>
+          </div>
         )}
         <button
           type="button"
@@ -383,29 +437,36 @@ function ThreadFileChanges({
       {/* File list — each row lives in a grid wrapper so it can collapse
           to zero height (grid-template-rows 1fr → 0fr) once resolved,
           regardless of whether its diff is expanded. */}
-      <div className="max-h-64 overflow-y-auto overscroll-contain">
-        {visibleFiles.map((f) => (
-          <div
-            key={f.path}
-            className={cn(
-              "grid [grid-template-rows:1fr] transition-all duration-300",
-              leaving.has(f.path) && "[grid-template-rows:0fr] opacity-0"
-            )}
-          >
-            <div className="min-h-0 overflow-hidden">
-              <FileChangeItem
-                diff={f}
-                source={diffSource}
-                status={resolved[f.path] ?? "pending"}
-                onOpen={() => handleReview(f.path)}
-                onAccept={() => handleAcceptFile(f.path)}
-                onReject={
-                  revertCheckpoint ? () => handleRejectFile(f.path) : undefined
-                }
-              />
+      <div
+        id={filesId}
+        hidden={!showFiles}
+        className="turn-review-files max-h-64 overflow-y-auto overscroll-contain"
+      >
+        {showFiles &&
+          visibleFiles.map((f) => (
+            <div
+              key={f.path}
+              className={cn(
+                "grid [grid-template-rows:1fr] transition-all duration-300",
+                leaving.has(f.path) && "[grid-template-rows:0fr] opacity-0"
+              )}
+            >
+              <div className="min-h-0 overflow-hidden">
+                <FileChangeItem
+                  diff={f}
+                  source={diffSource}
+                  status={resolved[f.path] ?? "pending"}
+                  onOpen={() => handleReview(f.path)}
+                  onAccept={() => handleAcceptFile(f.path)}
+                  onReject={
+                    revertCheckpoint
+                      ? () => handleRejectFile(f.path)
+                      : undefined
+                  }
+                />
+              </div>
             </div>
-          </div>
-        ))}
+          ))}
       </div>
     </div>
   )
@@ -449,7 +510,7 @@ export function FileChangeItem({
       .filter(Boolean)
       .map((text) => ({ type: "add" as const, text })),
   ]
-  const diffLines = open ? readLines() : []
+  const diffLines = open && !affectUI ? readLines() : []
 
   const handleCopy = async (e: React.MouseEvent) => {
     e.stopPropagation()
@@ -478,12 +539,12 @@ export function FileChangeItem({
     })
 
   return (
-    <div className="group border-b border-border last:border-b-0">
+    <div className="turn-patch group border-b border-border last:border-b-0">
       {/* File row — resolved rows get a faint verdict tint while their
           badge is shown, then the parent collapses them away. */}
       <div
         className={cn(
-          "flex items-center gap-2 px-3 py-2 transition-colors",
+          "turn-patch-row flex items-center gap-2 px-3 py-2 transition-colors",
           status === "pending" && "hover:bg-accent/40",
           status === "accepted" && "bg-emerald-500/[0.05]",
           status === "rejected" && "bg-rose-500/[0.05]"
@@ -509,19 +570,24 @@ export function FileChangeItem({
         ) : (
           <span className="size-3.5 shrink-0" />
         )}
-        <img
-          src={getFileIconUrl(fileName)}
-          alt=""
-          className="size-4 shrink-0"
-          onError={(e) => {
-            ;(e.target as HTMLImageElement).style.display = "none"
-          }}
-        />
+        {affectUI ? (
+          <FileGlyph name={diff.path} />
+        ) : (
+          <img
+            src={getFileIconUrl(fileName)}
+            alt=""
+            className="size-4 shrink-0"
+            onError={(e) => {
+              ;(e.target as HTMLImageElement).style.display = "none"
+            }}
+          />
+        )}
         <button
           type="button"
           onClick={() => (hasLines ? setOpen(!open) : handleOpen())}
           title={diff.path}
-          className="flex min-w-0 flex-1 items-baseline gap-1.5 text-left"
+          className="turn-patch-name flex min-w-0 flex-1 items-baseline gap-1.5 text-left"
+          aria-expanded={hasLines ? open : undefined}
         >
           <span className="truncate text-[12px] font-medium text-foreground">
             {fileName}
@@ -535,14 +601,18 @@ export function FileChangeItem({
 
         {/* +/- diff stats — the only colored elements per the user's
             explicit ask. No backgrounds, no rings — just text. */}
-        <span className="flex shrink-0 items-center gap-1.5 font-mono text-[11px] tabular-nums">
-          {diff.additions > 0 && (
-            <span className="text-emerald-500">+{diff.additions}</span>
-          )}
-          {diff.deletions > 0 && (
-            <span className="text-rose-500">−{diff.deletions}</span>
-          )}
-        </span>
+        {affectUI ? (
+          <Delta added={diff.additions} removed={diff.deletions} />
+        ) : (
+          <span className="flex shrink-0 items-center gap-1.5 font-mono text-[11px] tabular-nums">
+            {diff.additions > 0 && (
+              <span className="text-emerald-500">+{diff.additions}</span>
+            )}
+            {diff.deletions > 0 && (
+              <span className="text-rose-500">−{diff.deletions}</span>
+            )}
+          </span>
+        )}
 
         {/* "new" tag — neutral pill */}
         {diff.isNew && (
@@ -551,23 +621,21 @@ export function FileChangeItem({
           </span>
         )}
 
-        {/* Transient verdict badge — tinted with the same emerald/rose
-            the diff numbers already use, shown briefly before the row
-            animates out. */}
+        {/* The verdict stays visible briefly before the row collapses. */}
         {status === "accepted" && (
-          <span className="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9.5px] font-medium tracking-wider text-emerald-500 uppercase">
+          <span className="shrink-0 rounded bg-success/15 px-1.5 py-0.5 text-[9.5px] font-medium tracking-wider text-success uppercase">
             Accepted
           </span>
         )}
         {status === "rejected" && (
-          <span className="shrink-0 rounded bg-rose-500/15 px-1.5 py-0.5 text-[9.5px] font-medium tracking-wider text-rose-500 uppercase">
+          <span className="shrink-0 rounded bg-destructive/15 px-1.5 py-0.5 text-[9.5px] font-medium tracking-wider text-destructive uppercase">
             Rejected
           </span>
         )}
 
         {/* Action buttons — theme-token hovers; accept/reject hint their
             meaning on hover via the diff colors */}
-        <div className="flex shrink-0 items-center gap-0.5">
+        <div className="turn-patch-actions flex shrink-0 items-center gap-0.5">
           {status === "pending" && onAccept && (
             <button
               type="button"
@@ -633,11 +701,38 @@ export function FileChangeItem({
           className="border-t border-border bg-card/50 px-3 py-2"
         />
       )}
+      {open && affectUI && !!(diff.oldText || diff.newText) && (
+        <div
+          className="max-h-64 overflow-auto overscroll-contain border-t border-border"
+          role="region"
+          aria-label={"Changes in " + fileName}
+          tabIndex={0}
+        >
+          <InlineEdit
+            filePath={diff.path}
+            oldText={diff.oldText}
+            newText={diff.newText}
+            showTitle={false}
+          >
+            {diff.oldText && (
+              <pre className="bg-destructive/10 p-2 text-xs whitespace-pre-wrap">
+                {diff.oldText}
+              </pre>
+            )}
+            {diff.newText && (
+              <pre className="bg-success/10 p-2 text-xs whitespace-pre-wrap">
+                {diff.newText}
+              </pre>
+            )}
+          </InlineEdit>
+        </div>
+      )}
       {open && diffLines.length > 0 && (
-        <div className="max-h-64 overflow-auto overscroll-contain border-t border-border bg-card/50 font-mono text-[11px] leading-[1.6]">
+        <div className="turn-patch-code max-h-64 overflow-auto overscroll-contain border-t border-border bg-card/50 font-mono text-[11px] leading-[1.6]">
           {diffLines.map((line, i) => (
             <div
               key={i}
+              data-kind={line.type}
               className={cn(
                 "relative flex px-3 py-px",
                 line.type === "del"

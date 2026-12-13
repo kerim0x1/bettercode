@@ -43,6 +43,7 @@ import { timeAgo } from "@/lib/format"
 import { usePendingDeletesStore } from "@/lib/pending-thread-deletes"
 import { useSettingsStore } from "@/lib/settings-store"
 import { cn } from "@/lib/utils"
+import "@/components/dialogs/workspace-dialogs.css"
 
 /**
  * Archived chats: Settings → General → Chats & History and the sidebar's
@@ -133,7 +134,10 @@ function ArchivedChatsContent() {
   }
 
   return (
-    <DialogContent className="gap-4 sm:max-w-xl">
+    <DialogContent
+      data-workspace-dialog="archive"
+      className="gap-4 sm:max-w-xl"
+    >
       <DialogHeader>
         <DialogTitle>Archived chats</DialogTitle>
         <DialogDescription>
@@ -154,7 +158,7 @@ function ArchivedChatsContent() {
         />
       ) : (
         <div className="grid gap-3">
-          <div className="flex items-center gap-2">
+          <div data-archive-filters="" className="flex items-center gap-2">
             <div className="relative min-w-0 flex-1">
               <SearchIcon
                 aria-hidden="true"
@@ -179,7 +183,11 @@ function ArchivedChatsContent() {
                   <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="min-w-[190px]">
+              <DropdownMenuContent
+                align="end"
+                collisionPadding={8}
+                className="min-w-[190px]"
+              >
                 <DropdownMenuCheckboxItem
                   checked={project === ALL_PROJECTS}
                   onCheckedChange={() => setProject(ALL_PROJECTS)}
@@ -347,7 +355,7 @@ function ArchivedChatReader({
 
   return (
     <div className="grid gap-3">
-      <div className="flex items-center gap-2">
+      <div data-archive-actions="" className="flex items-center gap-2">
         <Button
           variant="ghost"
           size="icon-sm"

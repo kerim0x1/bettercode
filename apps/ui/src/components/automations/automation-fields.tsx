@@ -53,6 +53,7 @@ export function AutomationField({
   )
   return group ? (
     <div
+      data-automation-field=""
       role="group"
       aria-labelledby={labelId}
       className={cn("flex min-w-0 flex-col gap-1.5", className)}
@@ -66,7 +67,10 @@ export function AutomationField({
       {body}
     </div>
   ) : (
-    <div className={cn("flex min-w-0 flex-col gap-1.5", className)}>
+    <div
+      data-automation-field=""
+      className={cn("flex min-w-0 flex-col gap-1.5", className)}
+    >
       <label
         htmlFor={htmlFor}
         id={labelId}
@@ -180,7 +184,10 @@ export function AutomationSection({
   className?: string
 }) {
   return (
-    <section className={cn("flex flex-col gap-3", className)}>
+    <section
+      data-automation-section=""
+      className={cn("flex flex-col gap-3", className)}
+    >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <h3 className="text-[13px] font-semibold text-foreground">{title}</h3>

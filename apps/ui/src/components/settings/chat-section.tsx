@@ -346,7 +346,11 @@ export function SettingsChatSection() {
               })
             }
           >
-            <SelectTrigger className="w-[150px]" size="sm">
+            <SelectTrigger
+              aria-label="Diff Style"
+              className="w-[150px]"
+              size="sm"
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

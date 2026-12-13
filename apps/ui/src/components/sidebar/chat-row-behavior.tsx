@@ -116,6 +116,10 @@ export function useChatRowBehavior({
   )
 
   const open = useCallback(() => {
+    // Focus stays on the row while the thread loads. Suppress the delayed
+    // hover until the pointer returns so it can't cover the chat actions.
+    cardHeld.current = true
+    setCardOpen(false)
     useChatSelectionStore.getState().clear()
     openThread(threadId, title || undefined)
   }, [openThread, threadId, title])

@@ -151,9 +151,11 @@
     margin-left: 0.5rem;
   }
 }
-.agent-model {
-  gap: 0.32rem;
+.agent-roster .agent-model {
   font-size: 0.715rem;
+  gap: 0.32rem;
+}
+.agent-model {
   .source-mark {
     background: none;
     width: 0.94rem;
@@ -344,13 +346,6 @@
   label {
     display: grid;
     gap: 0.37rem;
-  }
-  input,
-  select {
-    border: 1px solid var(--sample-edge);
-    background: var(--demo-tile);
-    border-radius: 0.55rem;
-    padding: 0.55rem;
   }
 }
 @container agents (width < 620px) {

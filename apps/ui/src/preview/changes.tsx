@@ -1,16 +1,12 @@
-import { Button as AffectButton } from "./affect/button"
-import { useId, useState } from "react"
+import { useState } from "react"
 import {
   ArrowRight,
   ArrowUpRight,
-  Check,
-  ChevronDown,
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
   CircleCheck,
   Columns2,
-  Copy,
   FileDiff,
   GitBranch,
   List,
@@ -18,9 +14,7 @@ import {
   WrapText,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Checkbox } from "./affect/checkbox"
 import { DialogTitle, DialogDescription } from "@/components/ui/dialog"
-import { copyText } from "@/lib/clipboard"
 import {
   examples,
   markReviewed,
@@ -32,29 +26,15 @@ import {
 } from "./demo"
 import { changesFor, diffLines, type Patch } from "./patches"
 
-export function Delta({ added, removed }: { added: number; removed: number }) {
-  return (
-    <span className="patch-delta">
-      <span>+{added}</span>
-      <span>−{removed}</span>
-    </span>
-  )
-}
-export function FileGlyph({ name }: { name: string }) {
-  return (
-    <span aria-hidden className="patch-glyph" data-jsx={name.endsWith("tsx")}>
-      {name.endsWith("tsx")
-        ? "TSX"
-        : name.endsWith(".json")
-          ? "{ }"
-          : name.endsWith(".md")
-            ? "MD"
-            : name.endsWith(".html")
-              ? "<>"
-              : "TS"}
-    </span>
-  )
-}
+import {
+  Delta,
+  FileGlyph,
+  PatchCard,
+  ReviewProgress,
+  ReviewMeter,
+} from "./patch-ui"
+export { Delta, FileGlyph } from "./patch-ui"
+
 export function Changes({
   chat,
   summary = false,
@@ -83,7 +63,7 @@ export function Changes({
       <div className="patch-list">
         {files.map((file) => (
           <button key={file.name} onClick={() => reviewFile(file.name)}>
-            <FileGlyph name={file.name} />
+            <FileGlyph name={file.path} />
             <span className="patch-name">{file.name}</span>
             {reviewed.includes(file.path) && (
               <CircleCheck aria-label="Reviewed" />
@@ -171,73 +151,6 @@ function CodeExcerpt({ file, split }: { file: Patch; split: boolean }) {
   )
 }
 
-function PatchCard({
-  file,
-  expanded,
-  toggle,
-  split,
-}: {
-  file: Patch
-  expanded: boolean
-  toggle: () => void
-  split: boolean
-}) {
-  const id = useId()
-  const [copied, confirm] = useState(false)
-  const done = useDemo((s) => s.reviewed.includes(file.path))
-  return (
-    <section className="patch-card">
-      <div className="patch-actions">
-        <button
-          className="patch-toggle"
-          aria-expanded={expanded}
-          aria-controls={id}
-          onClick={toggle}
-        >
-          {expanded ? <ChevronDown /> : <ChevronRight />}
-          <FileGlyph name={file.name} />
-          <span className="patch-name" title={file.path}>
-            {file.name}
-          </span>
-          <Delta {...file} />
-        </button>
-        <Checkbox
-          checked={done}
-          aria-label={"Reviewed " + file.name}
-          title="Mark as reviewed"
-          onChange={(e) => markReviewed([file.path], e.currentTarget.checked)}
-        />
-      </div>
-      <div hidden={!expanded} id={id}>
-        <div className="patch-location">
-          <button
-            title="Open file preview"
-            onClick={() => openPanel("Files", file.name)}
-          >
-            {file.path} <ArrowUpRight />
-          </button>{" "}
-          <small>Excerpt</small>
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label={"Copy path for " + file.name}
-            title={copied ? "Copied" : "Copy path"}
-            onClick={async () => {
-              if (await copyText(file.path)) {
-                confirm(true)
-                setTimeout(() => confirm(false), 1300)
-              }
-            }}
-          >
-            {copied ? <Check /> : <Copy />}
-          </Button>
-        </div>
-        <CodeExcerpt file={file} split={split} />
-      </div>
-    </section>
-  )
-}
-
 export function ReviewDialog() {
   const chat = useDemo((s) => s.examples[s.id ?? 0] ?? examples[0]!)
   return (
@@ -268,7 +181,6 @@ export function Review({
   const [split, compare] = useState(wide)
   const [wrap, wrapLines] = useState(true)
   const done = files.filter((file) => reviewed.includes(file.path)).length
-  const complete = done === files.length
   const all = expanded.length === files.length
   return (
     <div className="review-surface" data-wide={wide} data-wrap={wrap}>
@@ -314,15 +226,7 @@ export function Review({
       <div className="review-head">
         <strong>{files.length} files</strong>
         <Delta added={chat.additions} removed={chat.removed} />
-        <span
-          className="review-meter"
-          style={
-            {
-              "--patch-ratio":
-                (chat.additions / (chat.additions + chat.removed)) * 100 + "%",
-            } as React.CSSProperties
-          }
-        />
+        <ReviewMeter added={chat.additions} removed={chat.removed} />
         <Button
           variant="ghost"
           size="icon-xs"
@@ -346,8 +250,11 @@ export function Review({
       {files.map((file) => (
         <PatchCard
           key={file.name}
-          file={file}
-          split={split}
+          {...file}
+          reviewed={reviewed.includes(file.path)}
+          markReviewed={(value) => markReviewed([file.path], value)}
+          openFile={() => openPanel("Files", file.name)}
+          note="Excerpt"
           expanded={expanded.includes(file.name)}
           toggle={() =>
             setExpanded((list) =>
@@ -356,44 +263,20 @@ export function Review({
                 : [...list, file.name]
             )
           }
-        />
-      ))}
-      <div className="review-progress">
-        <span role="status">
-          {!complete && (
-            <span
-              className="review-circle"
-              aria-hidden
-              style={
-                {
-                  "--done": (done / files.length) * 100 + "%",
-                } as React.CSSProperties
-              }
-            />
-          )}
-          {complete ? (
-            <>
-              <CircleCheck />
-              All files reviewed
-            </>
-          ) : (
-            done + " of " + files.length + " reviewed"
-          )}
-        </span>
-        <AffectButton
-          variant="secondary"
-          size="sm"
-          icon={!complete ? <Check /> : undefined}
-          onClick={() =>
-            markReviewed(
-              files.map((f) => f.path),
-              !complete
-            )
-          }
         >
-          {complete ? "Reset review" : "Mark all reviewed"}
-        </AffectButton>
-      </div>
+          <CodeExcerpt file={file} split={split} />
+        </PatchCard>
+      ))}
+      <ReviewProgress
+        done={done}
+        total={files.length}
+        onChange={(value) =>
+          markReviewed(
+            files.map((file) => file.path),
+            value
+          )
+        }
+      />
     </div>
   )
 }

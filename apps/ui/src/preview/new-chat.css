@@ -307,21 +307,17 @@
     &:hover {
       background: var(--accent);
     }
-    > span:not(.patch-glyph) {
+    > span {
       flex: 1;
       text-overflow: ellipsis;
       overflow: hidden;
       white-space: nowrap;
     }
-    > svg,
-    .patch-glyph {
+    > svg {
       width: 1.1rem;
       height: 1.1rem;
       flex: none;
       border-radius: 0.32rem;
-      font-size: 0.46rem;
-    }
-    > svg {
       background: var(--demo-raised);
       color: var(--ui-label);
       stroke-width: 1.6;

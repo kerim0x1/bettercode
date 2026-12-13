@@ -1,3 +1,5 @@
+import "./pull-requests.css"
+import { affectUI } from "@/lib/ui-preview"
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import {
   ExternalLinkIcon,
@@ -345,7 +347,7 @@ export function CreatePullRequestDialog({
         onOpenChange(next)
       }}
     >
-      <DialogContent className="gap-4 sm:max-w-xl">
+      <DialogContent className="pr-create gap-4 sm:max-w-xl">
         <div className="flex flex-col gap-1.5 pr-8">
           <DialogTitle>
             {needsCommit
@@ -691,7 +693,7 @@ function PullRequestFields({
   const options =
     baseOptions.includes(base) || !base ? baseOptions : [base, ...baseOptions]
   return (
-    <div className="flex max-h-[min(62vh,640px)] flex-col gap-3.5 overflow-y-auto pr-1">
+    <div className="pr-fields flex max-h-[min(62vh,640px)] flex-col gap-3.5 overflow-y-auto pr-1">
       {needsCommit ? (
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between gap-2">
@@ -778,13 +780,29 @@ function PullRequestFields({
             disabled={disabled || options.length === 0}
           >
             <SelectTrigger id={ids.base} size="sm" className="w-full text-xs">
-              <GitBranchIcon aria-hidden="true" className="size-3.5" />
+              {!affectUI && (
+                <GitBranchIcon aria-hidden="true" className="size-3.5" />
+              )}
               <SelectValue placeholder="Choose a base branch" />
             </SelectTrigger>
             <SelectContent position="popper">
               {options.map((branch) => (
-                <SelectItem key={branch} value={branch} className="text-xs">
-                  {branch}
+                <SelectItem
+                  key={branch}
+                  value={branch}
+                  textValue={branch}
+                  className="text-xs"
+                >
+                  {affectUI ? (
+                    <>
+                      <GitBranchIcon aria-hidden="true" className="size-3.5" />
+                      <span className="truncate" title={branch}>
+                        {branch}
+                      </span>
+                    </>
+                  ) : (
+                    branch
+                  )}
                 </SelectItem>
               ))}
             </SelectContent>

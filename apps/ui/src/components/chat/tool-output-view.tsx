@@ -10,6 +10,9 @@ import {
   matchPrefixLength,
   type ToolOutputPlan,
 } from "@/lib/tool-output-format"
+import { affectUI } from "@/lib/ui-preview"
+import { InlineEdit, InlineUnified } from "./inline-patch"
+import type { EditPart } from "@/lib/structured-tool-diff"
 import { cn } from "@/lib/utils"
 
 /**
@@ -115,6 +118,65 @@ export function ToolOutputBody({
 
 /** An Edit step as a diff: the removed text, then the text that replaced it. */
 export function ToolDiffBody({
+  filePath = "",
+  parts,
+  ...props
+}: Parameters<typeof SimpleDiff>[0] & {
+  filePath?: string
+  parts?: EditPart[]
+}) {
+  const fallback = <SimpleDiff {...props} />
+  if (affectUI && parts)
+    return (
+      <InlineUnified
+        filePath={filePath}
+        text=""
+        full={props.size === "full"}
+        parts={parts}
+      >
+        {fallback}
+      </InlineUnified>
+    )
+  return affectUI ? (
+    <InlineEdit
+      filePath={filePath}
+      oldText={props.oldText}
+      newText={props.newText}
+      allowSplit={props.size === "full"}
+    >
+      {fallback}
+    </InlineEdit>
+  ) : (
+    fallback
+  )
+}
+
+export function ToolPatchBody({
+  filePath,
+  parts,
+  ...props
+}: Parameters<typeof ToolOutputBody>[0] & {
+  filePath: string
+  parts?: EditPart[]
+}) {
+  const body = <ToolOutputBody {...props} />
+  return affectUI &&
+    !props.command &&
+    (parts || props.plan.language === "diff") ? (
+    <InlineUnified
+      filePath={filePath}
+      text={props.plan.text}
+      parts={parts}
+      full={props.size === "full"}
+    >
+      {body}
+    </InlineUnified>
+  ) : (
+    body
+  )
+}
+
+function SimpleDiff({
   oldText,
   newText,
   language,

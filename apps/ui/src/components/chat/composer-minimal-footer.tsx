@@ -15,7 +15,7 @@
  *   (Fast mode only for models that support it).
  *
  * Simple places the textarea between "+" and the model, with direct access
- * to reasoning and project selection. Plan/Ask and Bypass stay visible.
+ * to reasoning. The redesigned input keeps project selection inside Add.
  *
  * Extracted from `chat-composer.tsx` to keep the main file under 500 LOC.
  */
@@ -87,6 +87,7 @@ import {
 
 import {
   ChevronDownIcon,
+  FolderOpenIcon,
   PlusIcon,
   PaperclipIcon,
   ArrowUpIcon,
@@ -372,75 +373,90 @@ export function ComposerMinimalFooter({
       .resumeSession(resolve, (mode) => buildSystemInstruction(mode))
   }
 
+  const addMenu = (openProjects?: () => void) => (
+    <div className="order-1">
+      <SimpleDropdown
+        align="start"
+        trigger={
+          <PromptInputButton
+            tooltip="Add"
+            aria-label="Add"
+            size={simple ? "icon-sm" : "icon-xs"}
+            className={cn(
+              "relative text-muted-foreground",
+              simple ? "rounded-full" : "rounded-md"
+            )}
+          >
+            <PlusIcon
+              className={simple ? "size-[18px]" : "size-4"}
+              strokeWidth={2}
+            />
+            {promptInput.attachments.files.length > 0 && (
+              <span className="absolute -top-1 -right-1 flex size-3.5 items-center justify-center rounded-full bg-primary text-[8px] font-semibold text-primary-foreground tabular-nums">
+                {Math.min(promptInput.attachments.files.length, 9)}
+              </span>
+            )}
+          </PromptInputButton>
+        }
+        className={affectUI && simple ? "w-[320px] p-1" : "min-w-[210px]"}
+      >
+        <SimpleDropdownLabel>Add</SimpleDropdownLabel>
+        <SimpleDropdownSubItem
+          onClick={() => promptInput.attachments.openFileDialog()}
+        >
+          <PaperclipIcon className="size-3.5" strokeWidth={2} />
+          <span className="flex-1">Files and folders</span>
+          {promptInput.attachments.files.length > 0 && (
+            <span className="mr-1 text-xs text-muted-foreground tabular-nums">
+              {promptInput.attachments.files.length}
+            </span>
+          )}
+        </SimpleDropdownSubItem>
+        {openProjects && (
+          <SimpleDropdownSubItem onClick={openProjects}>
+            <FolderOpenIcon className="size-3.5" />
+            Switch project
+          </SimpleDropdownSubItem>
+        )}
+        {newChat && (
+          <>
+            <SimpleDropdownSeparator />
+            <SimpleDropdownLabel>Suggested prompts</SimpleDropdownLabel>
+            {resolveStartSurface("agent", null).suggestions.map(
+              ({ label, shortLabel, prompt, icon: Icon }) => (
+                <SimpleDropdownSubItem
+                  key={label}
+                  onClick={() => promptInput.textInput.setInput(prompt)}
+                >
+                  <Icon className="size-3.5" />
+                  {shortLabel ?? label}
+                </SimpleDropdownSubItem>
+              )
+            )}
+          </>
+        )}
+        {affectUI && simple && !newChat && (
+          <>
+            <SimpleDropdownSeparator />
+            <SimpleDropdownLabel>Permissions</SimpleDropdownLabel>
+            {renderPermissionItems()}
+          </>
+        )}
+      </SimpleDropdown>
+    </div>
+  )
+
   const tools = (
     <PromptInputTools
       className={simple ? "h-9 shrink-0" : "min-w-0 gap-1 overflow-hidden"}
     >
-      {/* ── "+" menu — Files and folders ── */}
-      <div className="order-1">
-        <SimpleDropdown
-          align="start"
-          trigger={
-            <PromptInputButton
-              tooltip="Add"
-              aria-label="Add"
-              size={simple ? "icon-sm" : "icon-xs"}
-              className={cn(
-                "relative text-muted-foreground",
-                simple ? "rounded-full" : "rounded-md"
-              )}
-            >
-              <PlusIcon
-                className={simple ? "size-[18px]" : "size-4"}
-                strokeWidth={2}
-              />
-              {promptInput.attachments.files.length > 0 && (
-                <span className="absolute -top-1 -right-1 flex size-3.5 items-center justify-center rounded-full bg-primary text-[8px] font-semibold text-primary-foreground tabular-nums">
-                  {Math.min(promptInput.attachments.files.length, 9)}
-                </span>
-              )}
-            </PromptInputButton>
-          }
-          className={affectUI && simple ? "w-[320px] p-1" : "min-w-[210px]"}
-        >
-          <SimpleDropdownLabel>Add</SimpleDropdownLabel>
-          <SimpleDropdownSubItem
-            onClick={() => promptInput.attachments.openFileDialog()}
-          >
-            <PaperclipIcon className="size-3.5" strokeWidth={2} />
-            <span className="flex-1">Files and folders</span>
-            {promptInput.attachments.files.length > 0 && (
-              <span className="mr-1 text-xs text-muted-foreground tabular-nums">
-                {promptInput.attachments.files.length}
-              </span>
-            )}
-          </SimpleDropdownSubItem>
-          {newChat && (
-            <>
-              <SimpleDropdownSeparator />
-              <SimpleDropdownLabel>Suggested prompts</SimpleDropdownLabel>
-              {resolveStartSurface("agent", null).suggestions.map(
-                ({ label, shortLabel, prompt, icon: Icon }) => (
-                  <SimpleDropdownSubItem
-                    key={label}
-                    onClick={() => promptInput.textInput.setInput(prompt)}
-                  >
-                    <Icon className="size-3.5" />
-                    {shortLabel ?? label}
-                  </SimpleDropdownSubItem>
-                )
-              )}
-            </>
-          )}
-          {affectUI && simple && !newChat && (
-            <>
-              <SimpleDropdownSeparator />
-              <SimpleDropdownLabel>Permissions</SimpleDropdownLabel>
-              {renderPermissionItems()}
-            </>
-          )}
-        </SimpleDropdown>
-      </div>
+      {liveSimple && !newChat ? (
+        <ComposerProjectPicker threadId={threadId} activatePane={activatePane}>
+          {addMenu}
+        </ComposerProjectPicker>
+      ) : (
+        addMenu()
+      )}
 
       {/* The Mode picker is gone: Agent is the default, and Plan is reached
             with Shift+Tab instead of a dropdown. The "/ask" slash command
@@ -788,7 +804,7 @@ export function ComposerMinimalFooter({
             <ReasoningPicker {...props} />
           </div>
         )}
-        {simple && !newChat && (
+        {simple && !newChat && !affectUI && (
           <ComposerProjectPicker
             threadId={threadId}
             activatePane={activatePane}

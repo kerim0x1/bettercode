@@ -343,6 +343,7 @@ describe("provider routes", () => {
     try {
       for (const [method, route] of [
         ["GET", `/providers/instances?cwd=${encodedCwd}`],
+        ["GET", `/providers/instances/codex/connectors?cwd=${encodedCwd}`],
         ["GET", `/providers/instances/codex/models?cwd=${encodedCwd}`],
         ["POST", `/providers/instances/codex/refresh?cwd=${encodedCwd}`],
         ["POST", `/providers/instances/codex/update?cwd=${encodedCwd}`],
@@ -357,6 +358,51 @@ describe("provider routes", () => {
       expect(updateProviderInstance).not.toHaveBeenCalled()
     } finally {
       await fs.rm(outside, { recursive: true, force: true })
+    }
+  })
+
+  it("scopes connector visibility to the project policy and the current adapter", async () => {
+    const root = await fs.mkdtemp(
+      path.join(os.tmpdir(), "bc0de-provider-connectors-")
+    )
+    const instance = {
+      instanceId: "codex",
+      driver: "codex",
+      provider: "codex",
+      enabled: true,
+      config: { homePath: root },
+      adapter: {},
+    }
+    const getInstance = vi.fn(() => instance)
+    const state = {
+      projectProjections: { listAll: () => [{ path: root }] },
+      threads: { listProjects: () => [] },
+      worktreeRegistry: { listAll: () => [] },
+      providerHub: { getInstance },
+    } as unknown as AppState
+    const app = registerProviderTestRoutes(state)
+    const url = "/providers/instances/codex/connectors"
+    try {
+      await fs.writeFile(path.join(root, "config.toml"), "[mcp_servers.local]")
+      await fs.writeFile(
+        path.join(root, "BetterC0de.json"),
+        JSON.stringify({ disabled_providers: ["codex"] })
+      )
+      const forbidden = await app.request(
+        url + "?cwd=" + encodeURIComponent(root)
+      )
+      expect(forbidden.status).toBe(403)
+      const normal = await app.request(url)
+      expect(normal.status).toBe(200)
+      expect(await normal.json()).toMatchObject({ items: [{ name: "local" }] })
+      getInstance
+        .mockReturnValueOnce(instance)
+        .mockReturnValueOnce({ ...instance, adapter: {} })
+      const replaced = await app.request(url)
+      expect(replaced.status).toBe(409)
+      expect(await replaced.text()).not.toContain("local")
+    } finally {
+      await fs.rm(root, { recursive: true, force: true })
     }
   })
 

@@ -103,6 +103,7 @@ export function projectFiles(chat: Example): ProjectFile[] {
     file("src/main.tsx", [
       'import { createRoot } from "react-dom/client"',
       'import { App } from "./App"',
+      'import "./styles.css"',
       'const root = document.getElementById("root")!',
       "createRoot(root).render(<App />)",
     ]),
@@ -110,6 +111,13 @@ export function projectFiles(chat: Example): ProjectFile[] {
       'import { Dashboard } from "./Dashboard"',
       "export function App() {",
       "  return <Dashboard />",
+      "}",
+    ]),
+    file("src/styles.css", [
+      ".dashboard {",
+      "  display: grid;",
+      "  grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));",
+      "  gap: 1rem;",
       "}",
     ]),
     file("tests/" + chat.test + ".test.ts", [

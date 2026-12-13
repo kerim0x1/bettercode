@@ -164,6 +164,8 @@ function NodeBody({
 type CanvasProps = {
   page: FlowType
   items: NodeInfo[]
+  /** Single-chain live workflows can run top to bottom on small screens. */
+  stackNarrow?: boolean
   states: readonly string[]
   selected: number
   select: (i: number) => void
@@ -174,7 +176,8 @@ type CanvasProps = {
 }
 export function FlowCanvas({
   page,
-  items,
+  items: source,
+  stackNarrow = false,
   states,
   selected,
   select,
@@ -189,13 +192,17 @@ export function FlowCanvas({
   const [offset, pan] = useState({ x: 0, y: 0 })
   const anchor = useRef<{ x: number; y: number } | null>(null)
   const { w, h } = layout(page)
+  const stacked = stackNarrow && size.w < (w + 44) * source.length * 0.81
+  const items = stacked
+    ? source.map((node, i) => ({ ...node, x: 0, y: 30 + i * (h + 44) }))
+    : source
   const width = Math.max(...items.map((n) => n.x + w))
   const bottom = blocker ? 109 : page === "workflow-builder" ? 33 : 0
   const height = Math.max(...items.map((n) => n.y + h)) + bottom
   const fit = Math.min(
     1,
-    Math.max(0.17, (size.w - 48) / width),
-    Math.max(0.17, (size.h - 120) / height)
+    Math.max(0.17, (size.w - (stacked ? 28 : 48)) / width),
+    stacked ? 1 : Math.max(0.17, (size.h - 120) / height)
   )
   const scale = fit * zoom
   const left = (size.w - width * scale) / 2 + offset.x,
@@ -224,6 +231,8 @@ export function FlowCanvas({
   return (
     <div
       className="flow-canvas"
+      data-stacked={stacked || undefined}
+      style={stacked ? { height: height + 104 } : undefined}
       ref={holder}
       tabIndex={0}
       role="region"
@@ -248,7 +257,8 @@ export function FlowCanvas({
         anchor.current = null
       }}
       onWheel={(e) => {
-        if (!e.ctrlKey && !e.metaKey) adjust(e.deltaY < 0 ? 1.09 : 1 / 1.09)
+        if (!stacked && !e.ctrlKey && !e.metaKey)
+          adjust(e.deltaY < 0 ? 1.09 : 1 / 1.09)
       }}
       onKeyDown={(e) => {
         const v = e.key
@@ -279,7 +289,7 @@ export function FlowCanvas({
           {items.map((item, i) => {
             const parent = items[item.parent]
             if (!parent) return null
-            const edge = wire(page, parent, item)
+            const edge = wire(page, parent, item, stacked)
             return (
               <g data-state={states[i]} key={i}>
                 <path d={edge.path} />

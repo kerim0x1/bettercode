@@ -424,3 +424,80 @@
     animation: none;
   }
 }
+
+/* Output, approval and turn previews share the review panel's line renderer. */
+[data-ui="affect"] {
+  .inline-patch.live-review {
+    container: review / inline-size;
+    background: var(--demo-well);
+    min-width: 0;
+    padding: 0;
+    flex-shrink: 0;
+    .diff-code-lines {
+      font-size: var(--code-font-size, 0.758rem);
+      line-height: 1.75;
+      padding-block: 0.42rem;
+    }
+    .diff-code-text {
+      background: none;
+      border: 0;
+      border-radius: 0;
+      padding-block: 0;
+      letter-spacing: 0;
+      font-size: inherit;
+    }
+    &[data-snippet="true"] .diff-code-line[data-side="unified"] {
+      grid-template-columns: 2.15em minmax(0, 1fr);
+      .diff-line-number {
+        display: none;
+      }
+    }
+    &[data-snippet="true"]
+      .diff-code-line:is([data-side="old"], [data-side="new"]) {
+      grid-template-columns: 2.15em minmax(0, 1fr);
+      .diff-line-number {
+        display: none;
+      }
+    }
+    .inline-patch-title {
+      display: flex;
+      align-items: center;
+      padding: 0.5rem 0.76rem;
+      gap: 0.5rem;
+      font: inherit;
+      font-size: 0.78rem;
+      font-weight: 520;
+      background: var(--demo-tile);
+      border-bottom: 1px solid var(--sample-edge);
+      .patch-delta {
+        margin-left: auto;
+      }
+    }
+    .inline-patch-location {
+      overflow-wrap: anywhere;
+      white-space: pre-wrap;
+      font-family: var(--font-mono);
+      color: var(--muted-foreground);
+      font-size: 0.71rem;
+      background: var(--demo-face);
+      padding: 0.29rem 0.72rem;
+    }
+  }
+  .inline-patch-mode {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.72rem;
+    color: var(--muted-foreground);
+    padding: 0.3rem 0.6rem 0.3rem 0.73rem;
+    background: var(--demo-face);
+  }
+  [data-approval-context] .inline-patch {
+    border: 1px solid var(--sample-edge);
+    border-radius: 0.64rem;
+    overflow: hidden;
+  }
+  [data-output-dialog] .inline-patch .diff-code-lines {
+    font-size: var(--code-font-size, 0.81rem);
+  }
+}

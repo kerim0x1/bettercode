@@ -12,8 +12,12 @@ import { contractResult, handleHttpContract } from "../contracts"
 import type { ThreadId } from "../../provider/runtime/contracts"
 import type { ProviderRuntimeInstanceSnapshot } from "../../provider/runtime"
 import { recordCheckpointRevertFailed } from "../checkpointRevert"
-import { isRuntimeProviderAllowedByProjectPolicy } from "../../provider/runtime/projectProviderPolicy"
+import {
+  isRuntimeProviderAllowedByProjectPolicy,
+  type RuntimeProviderPolicyTarget,
+} from "../../provider/runtime/projectProviderPolicy"
 import { listProjectProviders } from "../../services/workspace"
+import { collectProviderConnectors } from "../../services/provider-connectors"
 import { resolveOpenRouterKey } from "../../auth/keyResolution"
 import { getOpenRouterCatalogModels } from "../../provider/openRouterModelDiscovery"
 import { HttpError, sanitizeError } from "../errors"
@@ -81,6 +85,24 @@ export function registerProvidersRoutes(api: Hono, state: AppState): void {
       await state.providerHub.listSessions(state.providerSessionBindings)
     )
   )
+  api.get("/providers/instances/:id/connectors", async (c) => {
+    const instance = state.providerHub.getInstance(c.req.param("id"))
+    if (!instance) return c.json({ error: "provider instance not found" }, 404)
+    if (!instance.enabled)
+      return c.json({ error: "provider instance disabled" }, 409)
+    const cwd = await resolveProviderRequestCwd(state, c.req.query("cwd"))
+    const available = await applyProjectProviderPolicyToInstances(
+      [instance],
+      cwd
+    )
+    if (!available.length)
+      return c.json({ error: "provider unavailable in this project" }, 403)
+    const snapshot = await collectProviderConnectors(instance)
+    const current = state.providerHub.getInstance(instance.instanceId)
+    if (!current?.enabled || current.adapter !== instance.adapter)
+      return c.json({ error: "provider instance changed" }, 409)
+    return contractResult(c, "providerConnectors", snapshot)
+  })
   api.get("/providers/instances/:id/models", async (c) => {
     const instance = state.providerHub.getInstance(c.req.param("id"))
     if (!instance) return c.json({ error: "provider instance not found" }, 404)
@@ -553,10 +575,9 @@ async function listProjectScopedProviderInstances(
   return applyProjectProviderPolicyToInstances(instances, cwd)
 }
 
-async function applyProjectProviderPolicyToInstances(
-  instances: ReadonlyArray<ProviderRuntimeInstanceSnapshot>,
-  cwd: string | null | undefined
-): Promise<ProviderRuntimeInstanceSnapshot[]> {
+async function applyProjectProviderPolicyToInstances<
+  T extends RuntimeProviderPolicyTarget,
+>(instances: ReadonlyArray<T>, cwd: string | null | undefined): Promise<T[]> {
   const workspace = cwd?.trim()
   if (!workspace) return [...instances]
   try {

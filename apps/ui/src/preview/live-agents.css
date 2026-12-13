@@ -7,22 +7,70 @@
   button:not(:disabled) {
     cursor: pointer;
   }
+  > .live-agent-nav {
+    padding: 0.5rem 0.75rem;
+    border-bottom: 1px solid var(--border);
+  }
+  .live-agent-nav {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.22rem;
+    button {
+      color: var(--ui-label);
+      height: 1.94rem;
+      gap: 0.45rem;
+      padding-inline: 0.65rem;
+      &[aria-current="page"] {
+        color: var(--foreground);
+        background: var(--demo-raised);
+        font-weight: 550;
+        svg {
+          color: var(--ui-focus);
+        }
+      }
+    }
+  }
   .fleet-heading {
     flex-wrap: wrap;
+    row-gap: 0.6rem;
+  }
+  .fleet-content:has([type="search"]):not(:has(.fleet-board)) {
+    margin-block-start: clamp(1.25rem, 5vh, 3.5rem);
+    > p:last-child {
+      max-width: 28rem;
+      margin-inline: auto;
+      font-size: 0.82rem;
+      line-height: 1.55;
+      text-wrap: pretty;
+    }
   }
   .fleet-lead[aria-expanded] .fleet-meta {
     padding-right: 3.75rem;
   }
   [data-live-flow] {
     height: auto;
+    border-color: var(--sample-edge);
+    .node-run {
+      color: var(--state-color, var(--muted-foreground));
+    }
     .flow-stage {
       flex: none;
       height: clamp(16rem, 34vh, 23rem);
+      &:has(.flow-canvas[data-stacked]) {
+        height: auto;
+        .flow-canvas {
+          touch-action: pan-y;
+        }
+      }
     }
     .flow-zoom {
       max-width: calc(100% - 1.5rem);
       overflow-x: auto;
       white-space: nowrap;
+      button {
+        border-radius: var(--radius-md);
+      }
     }
     .node-glyph svg,
     .flow-zoom svg {
@@ -62,13 +110,137 @@
     }
     .roster-main header {
       padding-left: 0;
+      gap: 0.35rem;
       > div {
         margin-left: 0;
         flex-wrap: wrap;
+        max-width: 100%;
         button {
           border-radius: var(--radius-md);
         }
       }
+      > button[data-variant="ghost"]:last-of-type {
+        margin-left: 0;
+      }
     }
+    .agent-tools > span:only-child {
+      margin-left: 0;
+      line-height: 1.5;
+    }
+    .roster-list {
+      margin-block: 0.9rem;
+      > button {
+        min-width: 0;
+      }
+    }
+    .agent-footer {
+      margin-top: auto;
+    }
+  }
+}
+.live-agent-search {
+  display: grid;
+  width: min(45rem, 100%);
+  margin: 1.25rem auto 0;
+  gap: 0.75rem;
+  font-size: 0.78rem;
+  color: var(--muted-foreground);
+  &[data-list="true"] {
+    width: min(58rem, 100%);
+  }
+  > label {
+    position: relative;
+    display: flex;
+    align-items: center;
+    > svg {
+      position: absolute;
+      left: 0.72rem;
+      width: 0.94rem;
+      pointer-events: none;
+    }
+    input {
+      color: var(--foreground);
+      background: var(--ui-inset);
+      padding-inline-start: 2rem;
+    }
+  }
+}
+.live-agent-empty {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  margin-inline: auto;
+  max-width: 25rem;
+  padding: clamp(2rem, 10vh, 6rem) 0.75rem 1rem;
+  gap: 0.75rem;
+  > svg {
+    width: 2.8rem;
+    height: 2.8rem;
+    padding: 0.65rem;
+    background: var(--demo-tile);
+    border: 1px solid var(--sample-edge);
+    border-radius: var(--radius-xl);
+    color: var(--ui-focus);
+  }
+  h2 {
+    color: var(--foreground);
+    font-weight: 560;
+    font-size: 1rem;
+    letter-spacing: -0.02em;
+  }
+  p {
+    line-height: 1.55;
+    text-wrap: pretty;
+  }
+}
+.live-agent-dialog[data-slot="dialog-content"] {
+  gap: 1rem;
+  padding: 1.25rem;
+  [data-slot="dialog-title"] {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    svg {
+      width: 1.12rem;
+      flex: none;
+      color: var(--ui-focus);
+    }
+  }
+  [data-slot="dialog-description"] {
+    margin-top: -0.55rem;
+  }
+  .agent-instructions {
+    padding: 0.85rem;
+    border: 1px solid var(--sample-edge);
+    background: var(--ui-inset);
+    color: var(--ui-label);
+    line-height: 1.55;
+    font-size: 0.79rem;
+  }
+}
+@container live-agents (width < 23rem) {
+  .live-agents {
+    > .live-agent-nav {
+      padding-inline: 0.45rem;
+    }
+    .live-agent-nav button {
+      padding-inline: 0.42rem;
+      gap: 0.28rem;
+    }
+    .live-agent-nav button:not(:first-child) svg {
+      display: none;
+    }
+    .fleet-content > div:has(> input[type="search"]) {
+      flex-wrap: wrap;
+      input {
+        flex-basis: 100%;
+      }
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.live-agents, .live-agent-dialog) * {
+    transition: none;
+    animation: none;
   }
 }

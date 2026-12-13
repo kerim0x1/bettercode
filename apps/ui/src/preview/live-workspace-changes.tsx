@@ -1,7 +1,7 @@
 import type { GitStatus } from "@betterc0de/schema"
 import { ArrowUpRight, ChevronRight, GitBranch } from "lucide-react"
 import { useMemo } from "react"
-import { fileIcon } from "@/components/file-tree/file-decorations"
+import { FileGlyph } from "./patch-ui"
 import { Button } from "@/components/ui/button"
 import type { EditorDiffTarget } from "@/lib/editor-diff"
 import type { WorkspaceTab } from "@/lib/preferences-store"
@@ -125,7 +125,7 @@ export function WorkspaceChanges({
                   title={path}
                   onClick={() => open(path)}
                 >
-                  {fileIcon(path)}
+                  <FileGlyph name={path} />
                   <span className="patch-name">{path}</span>
                   <ChangeLabel path={path} source={source} stats={diffStats} />
                   <ChevronRight />

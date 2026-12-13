@@ -6,6 +6,7 @@ import type { ChatMessage } from "@betterc0de/schema"
 import { WorkspaceRightPanel } from "@/components/layout/workspace-right-panel"
 import { FileTreeNode } from "@/components/file-tree/file-tree-node"
 import { TooltipProvider } from "@/components/ui/tooltip"
+import type { PlanEntry } from "@/hooks/use-chat-streaming-state"
 import type { EditorDiffTarget } from "@/lib/editor-diff"
 import { usePreferencesStore, type WorkspaceTab } from "@/lib/preferences-store"
 import * as workspaceApi from "@/services/backend/workspaceApi"
@@ -68,7 +69,15 @@ const data = vi.hoisted(() => {
     ahead: 0,
     behind: 0,
   }
-  return { thread, events, state, gitStatus, gitError: "", refresh: vi.fn() }
+  return {
+    thread,
+    events,
+    state,
+    gitStatus,
+    gitError: "",
+    refresh: vi.fn(),
+    plans: [] as PlanEntry[],
+  }
 })
 
 vi.mock("@/lib/ui-preview", () => ({ affectUI: true, demoAvailable: false }))
@@ -95,7 +104,10 @@ vi.mock("@/lib/chat-store", () => ({
   }),
 }))
 vi.mock("@/hooks/use-chat-streaming-state", () => ({
-  usePlanStreamingState: () => ({ isPlanStreaming: false, allPlans: [] }),
+  usePlanStreamingState: () => ({
+    isPlanStreaming: false,
+    allPlans: data.plans,
+  }),
 }))
 vi.mock("@/hooks/use-open-targets", () => ({
   useOpenTargets: () => ({ targets: [], loading: false }),
@@ -164,6 +176,7 @@ describe("live workspace", () => {
   let root: Root
   const setWorkspaceTab = vi.fn()
   const setEditingFile = vi.fn()
+  const setPlanModalContent = vi.fn()
   beforeEach(() => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
     vi.stubGlobal(
@@ -182,6 +195,7 @@ describe("live workspace", () => {
     act(() => root.unmount())
     host.remove()
     data.gitError = ""
+    data.plans.length = 0
     data.thread.messages.splice(2)
     data.state.messageHydrationErrorsByThread.chat = ""
     usePreferencesStore.setState({ terminalOpen: false })
@@ -206,7 +220,7 @@ describe("live workspace", () => {
             workspaceTab={tab}
             setWorkspaceTab={setWorkspaceTab}
             activeThread={activeThread}
-            setPlanModalContent={vi.fn()}
+            setPlanModalContent={setPlanModalContent}
             setEditingFile={setEditingFile}
           />
         </TooltipProvider>
@@ -331,6 +345,9 @@ describe("live workspace", () => {
     })
     expect(search).toHaveBeenCalledWith(data.thread.worktreePath, "model")
     expect(host.textContent).toContain("Showing partial results")
+    expect(
+      host.querySelector(".live-file-results img")?.getAttribute("src")
+    ).toBe("/file-icons/typescript.svg")
     act(() => {
       input.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
@@ -366,6 +383,9 @@ describe("live workspace", () => {
     const button = host.querySelector<HTMLButtonElement>(
       "button[aria-expanded]"
     )!
+    expect(host.querySelector("img.patch-glyph")?.getAttribute("src")).toBe(
+      "/file-icons/folder-src.svg"
+    )
     button.focus()
     const press = (key: string, shiftKey = false) =>
       act(() => {
@@ -403,6 +423,36 @@ describe("live workspace", () => {
     await click('[role="alert"] button')
     expect(data.state.hydrateThreadMessages).toHaveBeenCalledWith("chat", true)
   })
+  it("renders completed steps and keeps both plan actions on their owning chat", async () => {
+    const content =
+      "# Review schema\n\n## Tasks\n- [x] Read schema\n- [ ] Verify callers"
+    data.plans.push({ id: "plan", content, preview: content, streaming: false })
+    await render("plan")
+    expect(host.querySelector(".plan-status strong")?.textContent).toBe(
+      "Review schema"
+    )
+    expect(host.querySelector(".step-count")?.textContent).toBe("1 / 2")
+    expect(host.querySelectorAll('.step-list [data-done="true"]')).toHaveLength(
+      1
+    )
+    await click("[data-workspace-plan] footer button:first-child")
+    await click("[data-workspace-plan] footer button:last-child")
+    expect(setPlanModalContent).toHaveBeenCalledTimes(2)
+    for (const [plan] of setPlanModalContent.mock.calls) {
+      expect(plan).toMatchObject({
+        threadId: data.thread.id,
+        content,
+        sourceProposedPlan: null,
+        implemented: false,
+      })
+    }
+  })
+  it("shows a clear fallback when the selected metric has no data", async () => {
+    await render("agents")
+    await click('[aria-label="Agent metric"] button:last-child')
+    expect(host.textContent).toContain("No context usage reported")
+    expect(host.querySelector(".run-track > span")).toBeNull()
+  })
   it("allows a folderless chat to inspect activity and filter for approvals", async () => {
     await render("activity", {
       ...data.thread,
@@ -416,6 +466,9 @@ describe("live workspace", () => {
     act(() => filter!.click())
     expect(host.querySelectorAll(".live-activity li")).toHaveLength(1)
     expect(host.textContent).toContain("Check permissions")
+    expect(host.querySelector(".live-activity small")?.textContent).toBe(
+      "Approval requested"
+    )
     await render("activity", null)
     expect(host.textContent).toContain("Choose a chat")
   })

@@ -6,6 +6,37 @@ import type { GitPanelTab } from "./git-panel-utils"
 
 const GIT_PANEL_TABS = ["changes", "log", "branches"] as const
 
+interface GitTotals {
+  status: GitStatus
+  totalChanges: number
+  totalAdditions: number
+  totalDeletions: number
+  truncated?: boolean
+}
+
+function WorkingTreeLines({
+  status,
+  totalAdditions,
+  totalDeletions,
+  truncated,
+}: Omit<GitTotals, "totalChanges">) {
+  if (!totalAdditions && !totalDeletions && !truncated) return null
+  const mixed = status.staged.length > 0 || status.untracked.length > 0
+  return (
+    <span className="git-working-lines inline-flex items-center gap-1">
+      {truncated ? "Unstaged excerpt" : mixed ? "Unstaged" : null}
+      {totalAdditions > 0 && (
+        <span className="text-success">+{totalAdditions.toLocaleString()}</span>
+      )}
+      {totalDeletions > 0 && (
+        <span className="text-destructive">
+          −{totalDeletions.toLocaleString()}
+        </span>
+      )}
+    </span>
+  )
+}
+
 /** Branch name, clean/changed state and the +/− totals of the working tree. */
 export function RepositorySummary({
   isAgent,
@@ -13,13 +44,10 @@ export function RepositorySummary({
   totalChanges,
   totalAdditions,
   totalDeletions,
+  truncated,
   onRefresh,
-}: {
+}: GitTotals & {
   isAgent: boolean
-  status: GitStatus
-  totalChanges: number
-  totalAdditions: number
-  totalDeletions: number
   onRefresh: () => void
 }) {
   return (
@@ -39,16 +67,16 @@ export function RepositorySummary({
           clean
         </span>
       ) : (
-        <span className="flex items-center gap-2 tabular-nums">
+        <span className="flex flex-wrap items-center justify-end gap-x-2 gap-y-0.5 tabular-nums">
           <span>
             {totalChanges} change{totalChanges !== 1 ? "s" : ""}
           </span>
-          {totalAdditions > 0 && (
-            <span className="text-success">+{totalAdditions}</span>
-          )}
-          {totalDeletions > 0 && (
-            <span className="text-destructive">−{totalDeletions}</span>
-          )}
+          <WorkingTreeLines
+            status={status}
+            totalAdditions={totalAdditions}
+            totalDeletions={totalDeletions}
+            truncated={truncated}
+          />
         </span>
       )}
       {!isAgent && (
@@ -134,13 +162,10 @@ export function EditorGitHeader({
   totalChanges,
   totalAdditions,
   totalDeletions,
+  truncated,
   onManageBranches,
   onRefresh,
-}: {
-  status: GitStatus
-  totalChanges: number
-  totalAdditions: number
-  totalDeletions: number
+}: GitTotals & {
   onManageBranches: () => void
   onRefresh: () => void
 }) {
@@ -172,16 +197,12 @@ export function EditorGitHeader({
             ? "Working tree clean"
             : `${totalChanges} changed files`}
         </span>
-        {totalAdditions > 0 && (
-          <span className="text-success">
-            +{totalAdditions.toLocaleString()}
-          </span>
-        )}
-        {totalDeletions > 0 && (
-          <span className="text-destructive">
-            −{totalDeletions.toLocaleString()}
-          </span>
-        )}
+        <WorkingTreeLines
+          status={status}
+          totalAdditions={totalAdditions}
+          totalDeletions={totalDeletions}
+          truncated={truncated}
+        />
       </div>
     </div>
   )

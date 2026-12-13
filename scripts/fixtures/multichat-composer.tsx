@@ -295,9 +295,31 @@ export async function runComposerSmoke() {
           "[data-composer-thread]"
         )!
         assert(
-          rightScope.textContent?.includes("right-project") &&
-            !rightScope.textContent?.includes("left-project"),
-          "Context chips must use the pane's project"
+          !rightScope.querySelector("[data-project-picker]") &&
+            !rightScope.textContent?.includes("right-project"),
+          "The project picker must stay out of the input row"
+        )
+        click(
+          rightScope.querySelector<HTMLElement>('button[aria-label="Add"]')!
+        )
+        await until(
+          () => Boolean(findButton("Switch project")),
+          "The Add menu must offer project selection"
+        )
+        click(findButton("Switch project")!)
+        await until(
+          () =>
+            findButton("right-project")?.getAttribute("aria-current") ===
+              "true" &&
+            !findButton("left-project")?.hasAttribute("aria-current"),
+          "The project menu must mark the owning pane's project"
+        )
+        document.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+        )
+        await until(
+          () => !findButton("right-project"),
+          "Escape must dismiss the project picker"
         )
         assert(
           rightScope.querySelector('[aria-label="Context window, 75% used"]') &&
@@ -617,24 +639,19 @@ export async function runComposerSmoke() {
         }),
     } as NonNullable<typeof window.electronAPI>
     render(true)
-    await until(
-      () =>
-        Boolean(
-          findButton(
-            "left-project",
-            findComposerTextarea("left")!.closest("[data-composer-thread]")!
-          )
-        ),
-      "Project picker must mount"
-    )
+    const addTrigger = () =>
+      findComposerTextarea("left")
+        ?.closest('[data-composer-layout="simple"]')
+        ?.querySelector<HTMLElement>('button[aria-label="Add"]')
+    await until(() => Boolean(addTrigger()), "Add menu must mount")
     const beginFolderPick = async () => {
       finishFolder = undefined
-      click(
-        findButton(
-          "left-project",
-          findComposerTextarea("left")!.closest("[data-composer-thread]")!
-        )!
+      click(addTrigger()!)
+      await until(
+        () => Boolean(findButton("Switch project")),
+        "Add menu must offer project selection"
       )
+      click(findButton("Switch project")!)
       await until(
         () => Boolean(findButton("New project")),
         "Project menu must open"

@@ -52,6 +52,8 @@ export type ContextMenuItem = {
   danger?: boolean
   /** A keyboard shortcut on the right, e.g. "⌘C" – shown only, wire the keys up yourself */
   shortcut?: string
+  /** Plain, trailing metadata such as an editor count. */
+  detail?: string
   /** A line above this item, to group the ones after it */
   divider?: boolean
   /** Shown, but can't be picked; the arrow keys skip it */
@@ -86,12 +88,15 @@ export type ContextMenuProps = {
   menuClassName?: string
 }
 
-type At = {
+export type ContextMenuPosition = {
   x: number
   y: number
   target: HTMLElement
-  back: HTMLElement | null
   keyboard: boolean
+}
+
+type At = ContextMenuPosition & {
+  back: HTMLElement | null
   n: number
 }
 
@@ -122,7 +127,6 @@ export function ContextMenu({
   width,
   menuClassName,
 }: ContextMenuProps) {
-  const uid = useId()
   const area = useRef<HTMLElement | null>(null)
   const [at, setAt] = useState<At | null>(null)
   const count = useRef(0)
@@ -161,12 +165,9 @@ export function ContextMenu({
     return true
   }
 
-  const close = (focusBack: boolean | "now") => {
-    const back = at?.back ?? null
-    if (focusBack === "now") back?.focus({ preventScroll: true })
+  const close = () => {
     setAt(null)
     report.current?.(false, null)
-    if (focusBack === true) refocus(back)
   }
 
   useEffect(() => () => window.clearTimeout(press.current?.timer), [])
@@ -271,21 +272,17 @@ export function ContextMenu({
 
   return (
     <>
-      {/* React 19 hoists this into <head> once, no matter how many menus render */}
-      <style href="ui-context-menu" precedence="default">
-        {css}
-      </style>
       {area$}
       {at && list.length > 0 && (
-        <MenuPanel
+        <PositionedContextMenu
           key={at.n}
-          id={`${uid}-menu`}
-          at={at}
+          position={at}
+          returnFocus={at.back}
           items={list}
           title={title}
-          label={ariaLabel}
+          aria-label={ariaLabel}
           width={width}
-          className={menuClassName}
+          menuClassName={menuClassName}
           onClose={close}
         />
       )}
@@ -294,6 +291,50 @@ export function ContextMenu({
 }
 
 /* ---------- The menu at the pointer ---------- */
+
+/** For file trees and editor tabs that already handle the pointer and keyboard trigger. */
+export function PositionedContextMenu({
+  position,
+  returnFocus = position.target,
+  items,
+  title,
+  "aria-label": label = "Actions",
+  width,
+  menuClassName,
+  onClose,
+}: Pick<
+  ContextMenuProps,
+  "title" | "aria-label" | "width" | "menuClassName"
+> & {
+  position: ContextMenuPosition
+  returnFocus?: HTMLElement | null
+  items: ContextMenuItem[]
+  onClose: () => void
+}) {
+  const uid = useId()
+  return (
+    <>
+      {/* React 19 hoists this into <head> once, no matter how many menus render */}
+      <style href="ui-context-menu" precedence="default">
+        {css}
+      </style>
+      <MenuPanel
+        id={`${uid}-menu`}
+        at={position}
+        items={items}
+        title={title}
+        label={label}
+        width={width}
+        className={menuClassName}
+        onClose={(focusBack) => {
+          if (focusBack === "now") returnFocus?.focus({ preventScroll: true })
+          onClose()
+          if (focusBack === true) refocus(returnFocus)
+        }}
+      />
+    </>
+  )
+}
 
 function MenuPanel({
   id,
@@ -306,7 +347,7 @@ function MenuPanel({
   onClose,
 }: {
   id: string
-  at: At
+  at: ContextMenuPosition
   items: ContextMenuItem[]
   title?: string
   label: string
@@ -328,7 +369,7 @@ function MenuPanel({
     const update = () =>
       place(
         el,
-        new DOMRect(at.x, at.y, 0, 0),
+        { left: at.x, right: at.x, top: at.y, bottom: at.y },
         "bottom",
         rtl ? "end" : "start",
         0
@@ -706,6 +747,9 @@ function MenuLevel({
                     </span>
                   )}
                 </span>
+                {item.detail && (
+                  <span className="preview-menu-shortcut">{item.detail}</span>
+                )}
                 {item.shortcut && (
                   <kbd className="ui-ctx__kbd">{item.shortcut}</kbd>
                 )}
@@ -778,7 +822,12 @@ function SubMenu({
       if (r)
         place(
           el,
-          new DOMRect(r.left - 4, r.top - 4, r.width + 8, r.height + 8),
+          {
+            left: r.left - 4,
+            right: r.right + 4,
+            top: r.top - 4,
+            bottom: r.bottom + 4,
+          },
           "right",
           "start",
           4
@@ -864,7 +913,7 @@ function hideLayer(el: HTMLElement) {
  */
 function place(
   el: HTMLElement,
-  r: DOMRect,
+  r: Pick<DOMRect, "left" | "right" | "top" | "bottom">,
   side: "top" | "bottom" | "left" | "right",
   align: "start" | "end",
   gap: number

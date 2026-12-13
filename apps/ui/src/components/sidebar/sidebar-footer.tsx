@@ -178,7 +178,7 @@ export function SidebarFooter({
       <SimpleDropdown
         align="end"
         side="top"
-        className="min-w-[180px] p-1.5"
+        className={affectUI ? "w-56" : "min-w-[180px] p-1.5"}
         trigger={
           <Tooltip>
             <TooltipTrigger asChild>
@@ -202,33 +202,22 @@ export function SidebarFooter({
             temporarily disabled. The row stays visible (so the user knows
             the feature exists + they're already on the right setting) but
             the Switch + click handler are inert. */}
-        <div
-          className="flex items-center justify-between gap-3 px-2 py-1.5 opacity-60"
-          style={{ borderRadius: "var(--radius)" }}
+        <label
+          className="preview-menu-item flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-xs opacity-60"
+          aria-disabled="true"
           title="Extended UI mode is temporarily disabled"
         >
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <HugeiconsIcon
-              icon={FlashOffHugeIcon}
-              strokeWidth={1.5}
-              className="size-3.5 shrink-0 text-muted-foreground"
-            />
-            <span className="truncate text-xs">Simple Mode</span>
-          </div>
+          <HugeiconsIcon
+            icon={FlashOffHugeIcon}
+            strokeWidth={1.5}
+            className="size-3.5 shrink-0 text-muted-foreground"
+          />
+          <span className="flex-1 truncate">Simple Mode</span>
           <Switch size="sm" checked disabled />
-        </div>
-        <div
-          className="flex items-center justify-between gap-3 px-2 py-1.5"
-          onClick={(e) => {
-            e.stopPropagation()
-            useAppearanceStore.getState().set("uiSoundEnabled", !uiSoundEnabled)
-          }}
-          style={{ borderRadius: "var(--radius)" }}
-        >
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <Volume2Icon className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="truncate text-xs">Sound Effects</span>
-          </div>
+        </label>
+        <label className="preview-menu-item flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-xs">
+          <Volume2Icon className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="flex-1 truncate">Sound Effects</span>
           <Switch
             size="sm"
             checked={uiSoundEnabled}
@@ -236,7 +225,7 @@ export function SidebarFooter({
               useAppearanceStore.getState().set("uiSoundEnabled", v)
             }
           />
-        </div>
+        </label>
         <SimpleDropdownSeparator />
         <SimpleDropdownLabel>Theme</SimpleDropdownLabel>
         {SELECTABLE_THEME_TEMPLATES.map((tmpl) => {
@@ -248,7 +237,8 @@ export function SidebarFooter({
                 useAppearanceStore.getState().applyTemplate(tmpl.id)
               }
               active={isActive}
-              className="my-0.5 gap-2.5 px-2 py-1.5"
+              aria-pressed={isActive}
+              className="my-0.5 gap-2.5 px-2 py-1.5 text-xs"
             >
               <div
                 className="flex h-5 w-9 shrink-0 items-center overflow-hidden border border-border/40 ring-1 ring-foreground/5 ring-inset"
@@ -266,7 +256,7 @@ export function SidebarFooter({
                   style={{ background: tmpl.preview.accent }}
                 />
               </div>
-              <span className={cn("flex-1 text-xs", isActive && "font-medium")}>
+              <span className={cn("flex-1", isActive && "font-medium")}>
                 {tmpl.name}
               </span>
               {isActive && (
@@ -314,14 +304,14 @@ export function SidebarFooter({
             setSettingsTab("appearance")
             setSettingsOpen(true)
           }}
-          className="gap-2.5 px-2 py-1.5"
+          className="gap-2.5 px-2 py-1.5 text-xs"
         >
           <HugeiconsIcon
             icon={PaintBoardIcon}
             strokeWidth={1.5}
             className="size-3.5 text-muted-foreground"
           />
-          <span className="flex-1 text-xs">Customize</span>
+          <span className="flex-1">Customize</span>
         </SimpleDropdownItem>
       </SimpleDropdown>
 

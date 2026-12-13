@@ -12,7 +12,6 @@ import {
   ChevronsUpDown,
   Code2,
   Ellipsis,
-  Folder,
   Frame,
   Gauge,
   Layers,
@@ -31,6 +30,7 @@ import {
 } from "lucide-react"
 import { SAMPLE_DRAG_TYPE } from "@/components/layout/panes/pane-drop-zone"
 import { sampleTab } from "./sample-panes"
+import { FileGlyph } from "./patch-ui"
 import { APP_MODES } from "@/components/sidebar/sidebar-mode-switch"
 import {
   DropdownMenu,
@@ -316,7 +316,7 @@ export function SampleHistory({ layout }: { layout: string }) {
                   aria-expanded={!folded}
                   onClick={() => setFolded(!folded)}
                 >
-                  <Folder />
+                  <FileGlyph name={label} root expanded={!folded} />
                   {label}
                   <ChevronDown />
                 </button>

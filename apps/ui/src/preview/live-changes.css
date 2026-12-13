@@ -1,0 +1,734 @@
+/* The live review uses the same patch cards and counters as the sample. */
+[data-ui="affect"] {
+  [data-live-review-dialog][data-slot="dialog-content"] {
+    width: min(94vw, 72rem);
+    max-width: 94vw;
+    height: min(90dvh, 60rem);
+    background: var(--demo-face);
+    border: 1px solid var(--sample-edge);
+    border-radius: 1.1rem;
+    [data-slot="dialog-title"] {
+      font-size: 1.06rem;
+      font-weight: 570;
+      border-color: var(--sample-edge);
+    }
+  }
+
+  :is(.diff-panel, .live-git) {
+    font-family: inherit;
+    background: var(--demo-face);
+    .diff-toolbar {
+      padding: 0.62rem 0.76rem;
+      gap: 0.38rem;
+      border-color: var(--sample-edge);
+    }
+    :is(.diff-tabs, .diff-layout-control, [aria-label="Git view"]) {
+      gap: 0.16rem;
+      border-radius: 0.65rem;
+      padding: 0.18rem;
+      background: var(--demo-well);
+      border: 0;
+      button {
+        min-height: 1.7rem;
+        border-radius: 0.48rem;
+        color: var(--muted-foreground);
+        padding: 0 0.48rem;
+        font-size: 0.744rem;
+        font-weight: 505;
+        gap: 0.34rem;
+        &:hover {
+          color: var(--foreground);
+        }
+        &[aria-pressed="true"] {
+          background: var(--demo-raised);
+          color: var(--foreground);
+          box-shadow: var(--ui-lift);
+        }
+      }
+    }
+    .diff-toolbar-button {
+      min-width: 1.74rem;
+      height: 1.74rem;
+      border-radius: 0.45rem;
+      padding: 0 0.43rem;
+      color: var(--muted-foreground);
+      &:is(:hover, .is-active, [aria-expanded="true"]) {
+        color: var(--foreground);
+        background: var(--demo-raised);
+      }
+    }
+    .diff-view-controls {
+      width: auto;
+      flex-wrap: wrap;
+    }
+    .diff-filter,
+    .git-new-branch input {
+      background: var(--demo-well);
+      border: 1px solid var(--sample-edge);
+      border-radius: 0.64rem;
+      min-height: 2rem;
+      &,
+      input {
+        font-size: 0.76rem;
+      }
+    }
+    .diff-file-list-header {
+      padding: 0.6rem 0.76rem;
+    }
+    .diff-file-count {
+      color: var(--ui-label);
+      border-color: var(--sample-edge);
+    }
+    .diff-file-row {
+      margin-inline: 0.3rem;
+      border-radius: 0.58rem;
+      &:hover {
+        background: var(--demo-tile);
+      }
+      &[data-active="true"] {
+        background: var(--demo-raised);
+        &::before {
+          display: none;
+        }
+      }
+    }
+    .diff-file-stage {
+      width: 1.92rem;
+      &:hover {
+        background: var(--demo-tile);
+      }
+    }
+    .text-success {
+      color: var(--sample-green);
+    }
+    .text-destructive {
+      color: var(--sample-red);
+    }
+    .text-warning {
+      color: var(--sample-amber);
+    }
+    .diff-empty-icon {
+      background: var(--demo-tile);
+      color: var(--ui-label);
+    }
+    :is(
+      button:focus-visible,
+      .diff-filter:focus-within,
+      .diff-scroll:focus-visible
+    ) {
+      outline: 2px solid var(--ui-focus);
+      outline-offset: -2px;
+    }
+  }
+
+  .live-review {
+    padding-top: 0.76rem;
+    .review-head {
+      margin-top: 0;
+      strong {
+        white-space: nowrap;
+      }
+      .review-meter[hidden] {
+        display: none;
+      }
+      > button:last-child {
+        flex: none;
+        margin-left: auto;
+      }
+    }
+    .review-branch {
+      flex-shrink: 1;
+      margin-right: 0;
+      + button:last-child {
+        margin-left: 0;
+      }
+      svg {
+        flex: none;
+      }
+    }
+    .patch-location {
+      gap: 0.14rem;
+      > button:first-child {
+        min-width: 0;
+        margin-right: auto;
+        padding-block: 0.31rem;
+        svg {
+          flex: none;
+        }
+      }
+      small {
+        white-space: nowrap;
+        margin-inline: 0.34rem;
+      }
+      > button:not(:first-child) {
+        flex-shrink: 0;
+      }
+    }
+    .diff-hunk {
+      background: var(--demo-well);
+      overflow-x: auto;
+      scrollbar-width: thin;
+      padding-bottom: 0;
+    }
+    .diff-hunk-header {
+      min-height: 2rem;
+      background: var(--demo-tile);
+      border-color: var(--sample-edge);
+      padding-block: 0.13rem;
+    }
+    .diff-hunk-toggle,
+    .diff-hunk-actions button {
+      min-height: 1.75rem;
+      font-size: 0.71rem;
+      color: var(--ui-label);
+    }
+    .diff-hunk-toggle:hover {
+      color: var(--foreground);
+    }
+    .diff-hunk-actions {
+      gap: 0.12rem;
+      button {
+        padding-inline: 0.39rem;
+      }
+      button:hover {
+        background: var(--demo-raised);
+      }
+      .diff-discard {
+        color: var(--sample-red);
+      }
+    }
+    .diff-revision-labels {
+      font-size: 0.7rem;
+      border: 0;
+      span {
+        border-color: var(--sample-edge);
+      }
+    }
+    .diff-unwrapped {
+      min-width: max-content;
+    }
+    .diff-code-lines {
+      --review-code-foreground: var(--foreground);
+      --review-code-background: var(--demo-well);
+      --review-code-token-link: var(--demo-grape);
+      --review-code-token-string: var(--sample-amber);
+      --review-code-token-comment: var(--muted-foreground);
+      --review-code-token-constant: var(--ui-label);
+      --review-code-token-keyword: var(--demo-grape);
+      --review-code-token-parameter: var(--ui-label);
+      --review-code-token-function: var(--foreground);
+      --review-code-token-string-expression: var(--sample-amber);
+      --review-code-token-punctuation: var(--ui-label);
+      --review-code-token-inserted: var(--sample-green);
+      --review-code-token-deleted: var(--sample-red);
+      --review-code-token-changed: var(--sample-amber);
+      font-size: var(--code-font-size, 0.808rem);
+      line-height: 1.8;
+      padding: 0.28rem 0 0.6rem;
+    }
+    .diff-code-pair > :first-child {
+      border-color: var(--sample-edge);
+    }
+    .diff-code-line {
+      --patch-ink: var(--ui-label);
+      border-left: 0;
+      color: var(--ui-label);
+      grid-template-columns: 2.8em 1.5em minmax(0, 1fr);
+      &[data-side="unified"] {
+        grid-template-columns: 2.8em 2.8em 1.5em minmax(0, 1fr);
+      }
+      &[data-kind="add"] {
+        --patch-ink: var(--sample-green);
+      }
+      &[data-kind="remove"] {
+        --patch-ink: var(--sample-red);
+      }
+      &:is([data-kind="add"], [data-kind="remove"]) {
+        background: color-mix(in srgb, var(--patch-ink) 11%, transparent);
+        color: var(--foreground);
+        --review-code-token-keyword: var(--patch-ink);
+        .diff-line-sign {
+          color: var(--patch-ink);
+        }
+      }
+      &[data-kind="empty"] {
+        background: repeating-linear-gradient(
+          135deg,
+          transparent 0 4px,
+          var(--sample-edge) 4px 5px
+        );
+      }
+      .diff-line-number {
+        font-size: 0.9em;
+        opacity: 1;
+        padding-right: 0.32rem;
+      }
+      .diff-code-text {
+        padding-inline: 0.22rem 0.61rem;
+      }
+      .diff-word-change {
+        background: color-mix(in srgb, var(--patch-ink) 22%, transparent);
+      }
+    }
+  }
+}
+
+@container review (width < 30rem) {
+  [data-ui="affect"] .live-review {
+    .diff-code-lines {
+      font-size: var(--code-font-size, 0.73rem);
+    }
+    .diff-code-line {
+      grid-template-columns: 2.4em 1.2em minmax(0, 1fr);
+    }
+    .diff-code-line[data-side="unified"] {
+      grid-template-columns: 2.4em 2.4em 1.2em minmax(0, 1fr);
+    }
+    .diff-hunk-toggle small {
+      display: none;
+    }
+  }
+}
+@container review (width < 20rem) {
+  [data-ui="affect"] .live-review {
+    .review-head .review-branch {
+      display: none;
+    }
+    .diff-hunk-header {
+      flex-wrap: wrap;
+      gap: 0;
+    }
+    .diff-hunk-toggle {
+      min-width: max-content;
+    }
+    .diff-hunk-actions {
+      margin-left: auto;
+    }
+    .patch-location {
+      flex-wrap: wrap;
+    }
+    .patch-location > button:first-child {
+      flex-basis: 100%;
+    }
+  }
+}
+
+[data-ui="affect"] .live-git {
+  --git-gutter: 0.8rem;
+  --git-section: 0.84rem;
+  --git-gap: 0.5rem;
+  --git-control: 1.8rem;
+  &.git-panel-agent {
+    overflow-y: auto;
+  }
+  .git-repository-summary {
+    container: git-summary / inline-size;
+    margin: var(--git-gutter) var(--git-gutter) 0;
+    padding: 0.64rem 0.73rem;
+    background: var(--demo-tile);
+    border: 1px solid var(--sample-edge);
+    border-radius: 0.74rem;
+    font-size: 0.76rem;
+    > svg {
+      color: var(--sample-amber);
+    }
+    > span:nth-child(2) {
+      min-width: min(32%, 8rem);
+    }
+    > span:nth-child(3) {
+      margin-left: auto;
+      white-space: nowrap;
+    }
+    @container git-summary (width < 18rem) {
+      > span:nth-child(3):has(.git-working-lines) {
+        flex-direction: column;
+        align-items: flex-end;
+      }
+    }
+  }
+  .git-commit-card {
+    border: 1px solid var(--sample-edge);
+    border-radius: 0.84rem;
+    background: var(--demo-tile);
+    &:focus-within {
+      border-color: var(--ui-focus);
+      background: var(--demo-tile);
+    }
+    textarea {
+      min-height: 4.7rem;
+      font-size: 0.785rem;
+    }
+  }
+  :is(.git-commit-form > div:first-child, .git-remote-heading)
+    > span:first-child,
+  .git-section-heading {
+    font-size: 0.8rem;
+    font-weight: 550;
+    color: var(--foreground);
+  }
+  .git-commit-actions,
+  .git-remote-actions {
+    flex-wrap: wrap;
+    button {
+      font-size: 0.74rem;
+      border-radius: 0.56rem;
+    }
+  }
+  :is(.git-remote-actions, .git-bulk-actions) {
+    container: git-actions / inline-size;
+  }
+  .git-remote-actions {
+    gap: 0.36rem;
+  }
+  .git-remote-status {
+    line-height: 1.55;
+  }
+  .git-tab-content {
+    min-height: 9.5rem;
+    padding-inline: var(--git-gutter);
+    padding-bottom: 0.74rem;
+    border: 0;
+    scrollbar-width: thin;
+    overscroll-behavior: auto;
+  }
+  .git-bulk-actions {
+    padding: 0;
+    flex-wrap: wrap;
+    gap: 0.36rem;
+    button {
+      background: var(--demo-tile);
+      border: 1px solid var(--sample-edge);
+      border-radius: 0.55rem;
+      padding-inline: 0.6rem;
+      color: var(--ui-label);
+      font-size: 0.73rem;
+      &:hover {
+        background: var(--demo-raised);
+      }
+    }
+  }
+  .git-section-heading {
+    background: transparent;
+    padding-inline: 0.2rem;
+    min-height: 2.28rem;
+    letter-spacing: normal;
+    text-transform: none;
+    > svg {
+      width: 0.8rem;
+      height: 0.8rem;
+      color: var(--muted-foreground);
+    }
+    > span:last-child {
+      color: var(--muted-foreground);
+      font-size: 0.72rem;
+    }
+  }
+  .live-stage-group {
+    margin-top: 0.25rem;
+  }
+  .live-stage-files:not([hidden]) {
+    background: var(--demo-tile);
+    box-shadow: var(--ui-lift);
+    border: 1px solid var(--sample-edge);
+    border-radius: 0.84rem;
+    overflow: hidden;
+  }
+  :is(.git-file-row, .git-editor-file) {
+    margin: 0;
+    padding: 0.31rem 0.46rem 0.31rem 0.74rem;
+    gap: 0.38rem;
+    min-height: 2.64rem;
+    border-radius: 0;
+    &:not(:first-child) {
+      border-top: 1px solid var(--sample-edge);
+    }
+    &:hover,
+    &:focus-within {
+      background: var(--demo-raised);
+    }
+    > button:not(:first-child) {
+      opacity: 1;
+      color: var(--muted-foreground);
+      &:hover {
+        background: var(--demo-face);
+        color: var(--foreground);
+      }
+      &[title="Discard changes"]:hover {
+        color: var(--sample-red);
+      }
+    }
+  }
+  .git-file-label {
+    font-weight: 505;
+    font-size: 0.78rem;
+  }
+  .git-file-stats {
+    font-family: inherit;
+    font-size: 0.73rem;
+    font-weight: 510;
+  }
+  .git-log-entry,
+  .git-branch-row {
+    min-height: 2.5rem;
+    padding: 0.68rem 0.54rem;
+    border-radius: 0.62rem;
+    border: 0;
+    font-size: 0.78rem;
+    > svg:first-child {
+      color: var(--sample-amber);
+      width: 0.92rem;
+      height: 0.92rem;
+    }
+    &:hover {
+      background: var(--demo-tile);
+    }
+  }
+  .git-log-entry {
+    position: relative;
+    p {
+      font-size: 0.79rem;
+    }
+    p + div {
+      color: var(--muted-foreground);
+      font-size: 0.71rem;
+    }
+    &:not(:last-child)::before {
+      content: "";
+      position: absolute;
+      width: 1px;
+      background: var(--ui-line);
+      left: 1rem;
+      top: 1.86rem;
+      bottom: -0.58rem;
+    }
+  }
+  .git-new-branch {
+    padding: 0.66rem 0;
+    border: 0;
+    input {
+      min-width: 0;
+      padding-inline: 0.72rem;
+    }
+  }
+  .git-branch-row:has(svg:last-child) {
+    background: var(--demo-tile);
+  }
+}
+
+@container git-actions (width < 16rem) {
+  [data-ui="affect"]
+    .live-git
+    :is(.git-remote-actions, .git-bulk-actions)
+    button {
+    padding-inline: 0.4rem;
+    gap: 0.23rem;
+    font-size: 0.7rem;
+  }
+}
+
+[data-ui="affect"] {
+  :is(.patch-summary.live-file-changes[data-summary], [data-live-review-bar]) {
+    background: var(--demo-well);
+    box-shadow: none;
+    border: 0;
+    padding: 0.18rem;
+    border-radius: 1rem;
+    :is([aria-label="Changed files"], .turn-review-files) {
+      background: var(--demo-tile);
+      border: 1px solid var(--sample-edge);
+      border-radius: 0.84rem;
+      box-shadow: var(--ui-lift);
+      scrollbar-width: thin;
+      overflow-x: hidden;
+    }
+    [aria-label="Changed files"] {
+      max-height: min(52dvh, 26rem);
+    }
+    [data-file-change] {
+      border-color: var(--sample-edge);
+    }
+    .turn-review-files > div + div {
+      border-top: 1px solid var(--sample-edge);
+    }
+    .turn-review-head {
+      background: transparent;
+      border: 0;
+      flex-wrap: wrap;
+      gap: 0.35rem;
+      padding: 0.36rem 0.5rem;
+      .turn-review-toggle {
+        min-height: 1.8rem;
+        height: auto;
+        padding: 0.24rem 0.4rem;
+        border-radius: 0.56rem;
+        gap: 0.42rem;
+        flex-wrap: wrap;
+        max-width: 100%;
+        justify-content: flex-start;
+        font-weight: 560;
+        font-size: 0.79rem;
+        font-variant-numeric: tabular-nums;
+        background: transparent;
+        svg {
+          color: var(--muted-foreground);
+        }
+        &:hover {
+          background: var(--demo-raised);
+        }
+      }
+      .turn-review-actions {
+        gap: 0.35rem;
+        button {
+          font-size: 0.75rem;
+          min-height: 1.72rem;
+          border-radius: 0.5rem;
+          border-color: var(--sample-edge);
+        }
+      }
+    }
+    button:focus-visible {
+      outline: 2px solid var(--ui-focus);
+      outline-offset: -2px;
+    }
+  }
+  [data-live-review-bar] {
+    container: turn-review / inline-size;
+    .turn-review-files[hidden] {
+      display: none;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      &,
+      * {
+        transition: none;
+      }
+    }
+  }
+  .turn-patch {
+    container: turn-patch / inline-size;
+    .turn-patch-row {
+      min-height: 2.68rem;
+      gap: 0.46rem;
+      &:hover {
+        background: var(--demo-raised);
+      }
+    }
+    .turn-patch-name > span:first-child {
+      font-size: 0.79rem;
+      font-weight: 510;
+      flex-shrink: 0;
+      max-width: 100%;
+    }
+    .turn-patch-actions {
+      button {
+        border-radius: 0.44rem;
+        &:hover {
+          background: var(--demo-face);
+          color: var(--foreground);
+        }
+        &[title="Accept changes"]:hover {
+          color: var(--sample-green);
+        }
+        &[title="Reject & revert changes"]:hover {
+          color: var(--sample-red);
+        }
+      }
+    }
+    .turn-patch-code {
+      border-color: var(--sample-edge);
+      background: var(--demo-well);
+      padding-block: 0.39rem;
+      font-size: var(--code-font-size, 0.75rem);
+      line-height: 1.8;
+      scrollbar-width: thin;
+      [data-kind] {
+        --patch-ink: var(--sample-green);
+        &[data-kind="del"] {
+          --patch-ink: var(--sample-red);
+        }
+        background: color-mix(in srgb, var(--patch-ink) 11%, transparent);
+        > span:first-child {
+          display: none;
+        }
+        > span:nth-child(2) {
+          color: var(--patch-ink);
+        }
+        > span:last-child {
+          white-space: pre-wrap;
+          overflow-wrap: anywhere;
+          color: var(--foreground);
+        }
+      }
+    }
+  }
+}
+@container turn-review (width < 26rem) {
+  [data-ui="affect"] [data-live-review-bar] .turn-review-head {
+    .turn-review-actions {
+      order: 1;
+      width: 100%;
+      justify-content: flex-end;
+      flex-wrap: wrap;
+    }
+    .turn-review-toggle {
+      flex-shrink: 1;
+      max-width: calc(100% - 2.4rem);
+    }
+  }
+}
+@container turn-patch (width < 23rem) {
+  [data-ui="affect"] .turn-patch {
+    .turn-patch-row {
+      gap: 0.32rem;
+      padding-inline: 0.52rem;
+    }
+    .turn-patch-name > span + span {
+      display: none;
+    }
+  }
+}
+@container turn-patch (width < 18rem) {
+  [data-ui="affect"] .turn-patch {
+    .turn-patch-row {
+      flex-wrap: wrap;
+    }
+    .patch-glyph {
+      width: 0.9rem;
+      height: 0.9rem;
+    }
+    .turn-patch-name {
+      min-width: 5rem;
+    }
+    .turn-patch-actions {
+      margin-left: auto;
+    }
+  }
+}
+
+/* Monaco owns line geometry and view zones. Only the decorations use the review palette. */
+[data-ui="affect"] {
+  .monaco-editor
+    :is(.ai-diff-added-line, .ai-diff-added-gutter, .ai-diff-added-margin) {
+    --success: var(--sample-green);
+  }
+  .monaco-editor .ai-diff-removed-widget {
+    --destructive: var(--sample-red);
+    font-family: var(--font-mono);
+    color: var(--foreground);
+  }
+  [data-diff-status] {
+    background: var(--demo-tile);
+    border-color: var(--sample-edge);
+    font-size: 0.69rem;
+  }
+  [data-ai-diff-dismiss] {
+    border-color: var(--sample-edge);
+    color: var(--ui-label);
+    background: var(--demo-tile);
+    > span {
+      background: var(--sample-green);
+    }
+    &:hover {
+      background: var(--demo-raised);
+    }
+  }
+}

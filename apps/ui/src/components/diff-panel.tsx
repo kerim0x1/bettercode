@@ -1,5 +1,9 @@
 import "./diff-panel.css"
-import { DiffHunkLines, useDiffSyntax } from "./diff-code"
+import "@/preview/live-changes.css"
+import { affectUI } from "@/lib/ui-preview"
+import { LiveReview, useReviewState } from "@/preview/live-review"
+import { FileGlyph } from "@/preview/patch-ui"
+import { DiffFileHunks, hunkKey } from "./diff-file-hunks"
 import { copyText } from "@/lib/clipboard"
 import {
   useState,
@@ -14,20 +18,19 @@ import { HugeiconsIcon } from "@hugeicons/react"
 import { LayoutAlignLeftIcon } from "@hugeicons/core-free-icons"
 import {
   Maximize2Icon,
+  WrapTextIcon,
   RefreshCwIcon,
   PlusIcon,
   MinusIcon,
-  ChevronDownIcon,
   SplitIcon,
   AlignJustifyIcon,
   FileDiffIcon,
   SearchIcon,
   CopyIcon,
+  ClipboardCopyIcon,
   CheckIcon,
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
-  XIcon,
-  Undo2Icon,
   FileCode2Icon,
 } from "lucide-react"
 import {
@@ -199,36 +202,37 @@ export function DiffPanel({
   const [stagedFiles, setStagedFiles] = useState<DiffFile[]>([])
   const [loading, setLoading] = useState(false)
   /** Server capped the diff payload; the view is showing a prefix. */
-  const [diffTruncated, setDiffTruncated] = useState(false)
+  const [unstagedTruncated, setUnstagedTruncated] = useState(false)
+  const [stagedTruncated, setStagedTruncated] = useState(false)
   const initialSelection = initialDiff?.cwd === cwd ? initialDiff : undefined
   const [selectedFile, setSelectedFile] = useState<string | null>(
     initialSelection?.path ?? null
   )
-  const [viewMode, setViewMode] = useState<DiffViewMode>(
-    fileTarget ? "split" : "unified"
-  )
+  const [viewMode, setViewMode] = useState<DiffViewMode | null>(null)
   const [stagedSelected, setShowStaged] = useState(
     initialSelection?.source === "staged"
   )
   const showStaged = fileTarget
     ? fileTarget.source === "staged"
     : stagedSelected
+  const diffTruncated = showStaged ? stagedTruncated : unstagedTruncated
   useEffect(() => {
     if (listOnly && selectedDiff && selectedDiff.cwd === cwd) {
       setShowStaged(selectedDiff.source === "staged")
     }
   }, [listOnly, selectedDiff, cwd])
   const [collapsedHunks, setCollapsedHunks] = useState<Set<string>>(new Set())
-  const [fileListOpen, setFileListOpen] = useState(true)
+  const [fileListOpen, setFileListOpen] = useState(!affectUI)
   const fileListToggleRef = useRef<HTMLButtonElement>(null)
   const [filter, setFilter] = useState("")
-  const [copied, setCopied] = useState(false)
-  const [pendingHunkAction, setPendingHunkAction] = useState<string | null>(
-    null
-  )
+  const [copied, setCopied] = useState<DiffFile | null>(null)
+  const review = useReviewState(showStaged)
+  const { reconcile, reset } = review
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const [pendingAction, setPendingAction] = useState(false)
   const [hunkConflict, setHunkConflict] = useState<string | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const inFlightRef = useRef<object | null>(null)
+  const inFlightRef = useRef<{ repeat: boolean } | null>(null)
   const lastDiffTextRef = useRef("")
   const openDiffFile = useCallback(
     (file: DiffFile | null | undefined) => {
@@ -252,10 +256,18 @@ export function DiffPanel({
   const lastStagedTextRef = useRef("")
 
   const refresh = useCallback(
-    async (silent = false) => {
+    async function refreshDiff(silent = false): Promise<void> {
       if (!cwd) return
-      if (inFlightRef.current) return
-      const request = {}
+      if (inFlightRef.current) {
+        // A mutation may finish during a poll. Read again once the older
+        // request has settled so it can't overwrite the updated comparison.
+        if (!silent) {
+          inFlightRef.current.repeat = true
+          setLoading(true)
+        }
+        return
+      }
+      const request = { repeat: false }
       inFlightRef.current = request
       if (!silent) setLoading(true)
       try {
@@ -263,42 +275,49 @@ export function DiffPanel({
           gitDiff(cwd),
           gitDiffStaged(cwd),
         ])
-        if (inFlightRef.current !== request) return
+        if (inFlightRef.current !== request || request.repeat) return
         setLoadError(null)
         const text = (unstaged.diff_text as string) || ""
         const stagedText = (staged.diff_text as string) || ""
         // The server bounds the payload (see DISPLAY_DIFF_MAX_BYTES). Say so
         // rather than rendering a prefix that looks like the complete diff.
-        setDiffTruncated(
-          unstaged.truncated === true || staged.truncated === true
-        )
+        setUnstagedTruncated(unstaged.truncated === true)
+        setStagedTruncated(staged.truncated === true)
         if (text !== lastDiffTextRef.current) {
           lastDiffTextRef.current = text
-          setFiles(parseGitDiff(text))
+          const parsed = parseGitDiff(text)
+          setFiles(parsed)
+          reconcile(parsed, false)
         }
         if (stagedText !== lastStagedTextRef.current) {
           lastStagedTextRef.current = stagedText
-          setStagedFiles(parseGitDiff(stagedText))
+          const parsed = parseGitDiff(stagedText)
+          setStagedFiles(parsed)
+          reconcile(parsed, true)
         }
       } catch (error) {
-        if (inFlightRef.current !== request) return
+        if (inFlightRef.current !== request || request.repeat) return
         setLoadError(
           error instanceof Error ? error.message : "Could not load changes."
         )
       } finally {
         if (inFlightRef.current === request) {
           inFlightRef.current = null
-          setLoading(false)
+          if (request.repeat) void refreshDiff()
+          else setLoading(false)
         }
       }
     },
-    [cwd]
+    [cwd, reconcile]
   )
 
   useEffect(() => {
     inFlightRef.current = null
     setFiles([])
     setStagedFiles([])
+    setStagedTruncated(false)
+    setUnstagedTruncated(false)
+    reset()
     setLoadError(null)
     if (open && cwd) {
       lastDiffTextRef.current = ""
@@ -308,7 +327,7 @@ export function DiffPanel({
     return () => {
       inFlightRef.current = null
     }
-  }, [open, cwd, refresh])
+  }, [open, cwd, refresh, reset])
 
   const isStreaming = useChatStore((s) => {
     const tid = threadId ?? s.activeThreadId
@@ -333,14 +352,18 @@ export function DiffPanel({
           path?: string
         }>
       ).detail
-      // Stage/unstage/hunk actions inside DiffPanel call refresh() directly;
-      // skip the redundant 300ms follow-up refresh they also broadcast.
-      if (detail?.source === "diff-review") return
       if (workspaceKey) {
         const eventPath = detail?.cwd || detail?.projectPath || detail?.path
         if (eventPath && !isPathInWorkspace(workspaceKey, eventPath)) return
       }
       if (pending) clearTimeout(pending)
+      // One mutation can affect a Git dialog, a pane and an editor tab.
+      // Refresh each open comparison in this checkout, including the sender.
+      if (detail?.source === "diff-review") {
+        pending = null
+        void refresh()
+        return
+      }
       pending = setTimeout(() => {
         refresh(true)
         pending = null
@@ -369,52 +392,51 @@ export function DiffPanel({
     { enabled: open && !!cwd }
   )
 
-  const handleStageFile = useCallback(
-    async (filePath: string) => {
-      if (!cwd) return
-      try {
-        await gitStage(cwd, [filePath])
-        window.dispatchEvent(
-          new CustomEvent("betterc0de:file-changed", {
-            detail: { cwd, path: filePath, source: "diff-review" },
-          })
-        )
-        refresh()
-      } catch (e) {
-        log.warn("Failed to stage file:", filePath, e)
-      }
+  const notifyChange = useCallback(
+    (path: string) => {
+      window.dispatchEvent(
+        new CustomEvent("betterc0de:file-changed", {
+          detail: { cwd, path, source: "diff-review" },
+        })
+      )
     },
-    [cwd, refresh]
+    [cwd]
   )
 
-  const handleUnstageFile = useCallback(
+  const handleFileAction = useCallback(
     async (filePath: string) => {
       if (!cwd) return
+      setPendingAction(true)
+      setHunkConflict(null)
       try {
-        await gitUnstage(cwd, [filePath])
-        window.dispatchEvent(
-          new CustomEvent("betterc0de:file-changed", {
-            detail: { cwd, path: filePath, source: "diff-review" },
-          })
-        )
-        refresh()
-      } catch (e) {
-        log.warn("Failed to unstage file:", filePath, e)
+        await (showStaged ? gitUnstage : gitStage)(cwd, [filePath])
+        notifyChange(filePath)
+      } catch (error) {
+        const message = showStaged
+          ? "Failed to unstage file"
+          : "Failed to stage file"
+        log.warn(message, filePath, error)
+        toast.error(message, {
+          description:
+            error instanceof Error ? error.message : "Please try again.",
+          id: `git-file-action:${filePath}`,
+        })
+      } finally {
+        setPendingAction(false)
       }
     },
-    [cwd, refresh]
+    [cwd, notifyChange, showStaged]
   )
 
   const handleHunkAction = useCallback(
     async (
       filePath: string,
       hunk: DiffHunk,
-      hunkIndex: number,
+      _hunkIndex: number,
       action: "accept" | "reject" | "unstage"
     ) => {
       if (!cwd || !hunk.patch) return
-      const actionKey = `${showStaged ? "staged" : "unstaged"}:${filePath}:${hunkIndex}:${action}`
-      setPendingHunkAction(actionKey)
+      setPendingAction(true)
       setHunkConflict(null)
       try {
         await gitApplyHunk({
@@ -424,12 +446,7 @@ export function DiffPanel({
           action,
           patch: hunk.patch,
         })
-        window.dispatchEvent(
-          new CustomEvent("betterc0de:file-changed", {
-            detail: { cwd, path: filePath, source: "diff-review" },
-          })
-        )
-        await refresh()
+        notifyChange(filePath)
       } catch (error) {
         if (error instanceof HttpError && error.status === 409) {
           const message =
@@ -449,10 +466,10 @@ export function DiffPanel({
           })
         }
       } finally {
-        setPendingHunkAction(null)
+        setPendingAction(false)
       }
     },
-    [cwd, refresh, showStaged]
+    [cwd, notifyChange, refresh, showStaged]
   )
 
   const toggleHunk = useCallback((fileHunkKey: string) => {
@@ -465,6 +482,11 @@ export function DiffPanel({
   }, [])
 
   const displayFiles = showStaged ? stagedFiles : files
+  // The backend returns a prefix cut at a newline. Only the final file
+  // can be partial, and its last hunk may be incomplete.
+  const partialFile = diffTruncated ? displayFiles.at(-1) : undefined
+  const actionsDisabled = (file: DiffFile) =>
+    loading || !!loadError || pendingAction || file === partialFile
   const filteredFiles = useMemo(() => {
     if (!filter.trim()) return displayFiles
     const q = filter.trim().toLowerCase()
@@ -479,50 +501,71 @@ export function DiffPanel({
   const totalAdd = displayFiles.reduce((s, f) => s + f.additions, 0)
   const totalDel = displayFiles.reduce((s, f) => s + f.deletions, 0)
 
-  const syntax = useDiffSyntax(open && !listOnly ? activeFile : undefined)
   const activeFileName = activeFile?.name.split("/").pop() || activeFile?.name
   const activeFileDir = activeFile?.name.includes("/")
     ? activeFile.name.slice(0, activeFile.name.lastIndexOf("/") + 1)
     : ""
-  const effectiveViewMode = diffStyle === "stacked" ? "unified" : viewMode
+  const effectiveViewMode =
+    diffStyle === "stacked"
+      ? "unified"
+      : (viewMode ??
+        (fileTarget || (affectUI && expanded) ? "split" : "unified"))
   const fileListVisible =
     !fileTarget && (listOnly || (fileListOpen && displayFiles.length > 0))
   const fileListResize = useDiffFileListResize(
     open && fileListVisible && !listOnly
   )
 
-  // All hunks of the active file collapsed?
-  const allCollapsed = useMemo(() => {
-    if (!activeFile || activeFile.hunks.length === 0) return false
-    return activeFile.hunks.every((_, i) =>
-      collapsedHunks.has(`${activeFile.name}:${i}`)
+  function hunkToggle(file: DiffFile) {
+    if (!file.hunks.length) return null
+    const keys = file.hunks.map((_, i) =>
+      hunkKey(file, i, showStaged ? "staged" : "unstaged")
     )
-  }, [activeFile, collapsedHunks])
+    const allCollapsed = keys.every((key) => collapsedHunks.has(key))
+    return (
+      <ToolbarButton
+        title={allCollapsed ? "Expand all hunks" : "Collapse all hunks"}
+        onClick={() =>
+          setCollapsedHunks((prev) => {
+            const next = new Set(prev)
+            for (const key of keys) {
+              if (allCollapsed) next.delete(key)
+              else next.add(key)
+            }
+            return next
+          })
+        }
+      >
+        {allCollapsed ? (
+          <ChevronsUpDownIcon className="size-3.5" />
+        ) : (
+          <ChevronsDownUpIcon className="size-3.5" />
+        )}
+      </ToolbarButton>
+    )
+  }
 
-  const toggleAllHunks = useCallback(() => {
-    if (!activeFile) return
-    setCollapsedHunks((prev) => {
-      const next = new Set(prev)
-      const keys = activeFile.hunks.map((_, i) => `${activeFile.name}:${i}`)
-      if (allCollapsed) {
-        for (const k of keys) next.delete(k)
-      } else {
-        for (const k of keys) next.add(k)
-      }
-      return next
-    })
-  }, [activeFile, allCollapsed])
+  function renderHunks(file: DiffFile) {
+    return (
+      <DiffFileHunks
+        activeFile={file}
+        source={showStaged ? "staged" : "unstaged"}
+        collapsedHunks={collapsedHunks}
+        toggleHunk={toggleHunk}
+        handleHunkAction={handleHunkAction}
+        disabled={actionsDisabled(file)}
+        effectiveViewMode={effectiveViewMode}
+        diffWordWrap={diffWordWrap}
+      />
+    )
+  }
 
-  const copyDiff = useCallback(async () => {
-    if (!activeFile) return
-    try {
-      if (!(await copyText(activeFile.rawText))) return
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    } catch {
-      /* clipboard may be unavailable — silent */
+  async function copyDiff(file: DiffFile) {
+    if (await copyText(file.rawText)) {
+      setCopied(file)
+      setTimeout(() => setCopied((prev) => (prev === file ? null : prev)), 1500)
     }
-  }, [activeFile])
+  }
 
   const fileListToggle = (
     <button
@@ -583,7 +626,7 @@ export function DiffPanel({
             </button>
           </div>
         )}
-        {!listOnly && !fileTarget && (
+        {!affectUI && !listOnly && !fileTarget && (
           <div
             className="diff-total"
             aria-label={`${totalAdd} added, ${totalDel} removed lines`}
@@ -593,6 +636,11 @@ export function DiffPanel({
           </div>
         )}
         <div className="diff-view-controls">
+          {affectUI &&
+            !listOnly &&
+            !fileTarget &&
+            displayFiles.length > 0 &&
+            fileListToggle}
           {!listOnly && (
             <>
               <div
@@ -633,7 +681,11 @@ export function DiffPanel({
                   void updateSettings({ diff_word_wrap: !diffWordWrap })
                 }}
               >
-                <span>Wrap</span>
+                {affectUI ? (
+                  <WrapTextIcon className="size-3.5" />
+                ) : (
+                  <span>Wrap</span>
+                )}
               </ToolbarButton>
             </>
           )}
@@ -664,7 +716,8 @@ export function DiffPanel({
       )}
       {listOnly && diffTruncated && (
         <p role="status" className="px-3 py-2 text-xs text-muted-foreground">
-          Change list truncated. More changes may exist in this checkout.
+          Change list truncated. The last file may be incomplete and its Git
+          actions are disabled.
         </p>
       )}
       <div
@@ -680,7 +733,7 @@ export function DiffPanel({
         {fileListVisible && (
           <aside className="diff-file-list" aria-label="Changed files">
             <div className="diff-file-list-header">
-              {!listOnly && fileListToggle}
+              {!affectUI && !listOnly && fileListToggle}
               <div className="diff-filter">
                 <SearchIcon className="size-3.5" aria-hidden="true" />
                 <input
@@ -730,7 +783,14 @@ export function DiffPanel({
                             },
                             true
                           )
-                        else setSelectedFile(file.name)
+                        else {
+                          setSelectedFile(file.name)
+                          if (affectUI) {
+                            review.setExpanded([file.name])
+                            if (scrollRef.current)
+                              scrollRef.current.scrollTop = 0
+                          }
+                        }
                       }}
                       onDoubleClick={() => {
                         if (onSelectDiff && cwd)
@@ -745,11 +805,15 @@ export function DiffPanel({
                         else openDiffFile(file)
                       }}
                     >
-                      <img
-                        src={getFileIconUrl(name)}
-                        alt=""
-                        className="size-4 shrink-0"
-                      />
+                      {affectUI ? (
+                        <FileGlyph name={file.name} />
+                      ) : (
+                        <img
+                          src={getFileIconUrl(name)}
+                          alt=""
+                          className="size-4 shrink-0"
+                        />
+                      )}
                       <span className="diff-file-label">
                         <span>{name}</span>
                         {dir && <small>{dir}</small>}
@@ -767,13 +831,10 @@ export function DiffPanel({
                     <button
                       type="button"
                       className="diff-file-stage"
-                      disabled={Boolean(loadError)}
+                      disabled={actionsDisabled(file)}
                       aria-label={`${showStaged ? "Unstage" : "Stage"} ${file.name}`}
                       title={showStaged ? "Unstage file" : "Stage file"}
-                      onClick={() => {
-                        if (showStaged) void handleUnstageFile(file.name)
-                        else void handleStageFile(file.name)
-                      }}
+                      onClick={() => void handleFileAction(file.name)}
                     >
                       {showStaged ? (
                         <MinusIcon className="size-3.5" />
@@ -813,7 +874,7 @@ export function DiffPanel({
         )}
         {!listOnly && (
           <div className="diff-main">
-            {activeFile && (
+            {activeFile && !affectUI && (
               <div className="diff-file-header">
                 {!fileListVisible && !fileTarget && fileListToggle}
                 <img
@@ -834,20 +895,7 @@ export function DiffPanel({
                   {activeFile.hunks.length !== 1 && "s"}
                 </span>
                 <div className="diff-header-actions">
-                  {activeFile.hunks.length > 0 && (
-                    <ToolbarButton
-                      title={
-                        allCollapsed ? "Expand all hunks" : "Collapse all hunks"
-                      }
-                      onClick={toggleAllHunks}
-                    >
-                      {allCollapsed ? (
-                        <ChevronsUpDownIcon className="size-3.5" />
-                      ) : (
-                        <ChevronsDownUpIcon className="size-3.5" />
-                      )}
-                    </ToolbarButton>
-                  )}
+                  {hunkToggle(activeFile)}
                   <ToolbarButton
                     title={
                       activeFile.isDeleted
@@ -861,9 +909,9 @@ export function DiffPanel({
                   </ToolbarButton>
                   <ToolbarButton
                     title="Copy diff to clipboard"
-                    onClick={copyDiff}
+                    onClick={() => void copyDiff(activeFile)}
                   >
-                    {copied ? (
+                    {copied === activeFile ? (
                       <CheckIcon className="size-3.5 text-success" />
                     ) : (
                       <CopyIcon className="size-3.5" />
@@ -872,7 +920,15 @@ export function DiffPanel({
                 </div>
               </div>
             )}
-            <div className="diff-scroll" tabIndex={0} aria-label="Code diff">
+            <div
+              ref={scrollRef}
+              className={cn(
+                "diff-scroll",
+                affectUI && "review-surface live-review"
+              )}
+              tabIndex={0}
+              aria-label="Code diff"
+            >
               {hunkConflict && (
                 <Alert variant="destructive" className="m-3 w-auto">
                   <AlertTitle>Diff changed</AlertTitle>
@@ -883,9 +939,9 @@ export function DiffPanel({
                 <Alert className="m-3 w-auto">
                   <AlertTitle>Diff truncated</AlertTitle>
                   <AlertDescription>
-                    This change set is too large to display in full. Actions
-                    apply to the visible hunks; review the complete diff in the
-                    terminal.
+                    This change set is too large to display in full. The last
+                    file may be incomplete and its Git actions are disabled.
+                    Review the complete diff in the terminal.
                   </AlertDescription>
                 </Alert>
               )}
@@ -949,123 +1005,47 @@ export function DiffPanel({
                   )}
                 </div>
               )}
-              {activeFile?.isBinary ? (
-                <div className="diff-empty">
-                  <FileDiffIcon className="size-6" />
-                  <h3>Binary file changed</h3>
-                  <p>This file has no text diff.</p>
-                </div>
-              ) : (
-                activeFile?.hunks.map((hunk, index) => {
-                  const key = `${activeFile.name}:${index}`
-                  const collapsed = collapsedHunks.has(key)
-                  return (
-                    <div key={key} className="diff-hunk">
-                      <div className="diff-hunk-header">
-                        <button
-                          type="button"
-                          className="diff-hunk-toggle"
-                          aria-expanded={!collapsed}
-                          aria-label={`${collapsed ? "Expand" : "Collapse"} change ${index + 1}`}
-                          title={hunk.header}
-                          onClick={() => toggleHunk(key)}
+              {activeFile &&
+                (affectUI ? (
+                  <LiveReview
+                    review={review}
+                    files={fileTarget ? [activeFile] : displayFiles}
+                    selected={activeFile.name}
+                    branch={status?.branch}
+                    openFile={openDiffFile}
+                    truncated={diffTruncated}
+                    actions={(file) => (
+                      <>
+                        {hunkToggle(file)}
+                        <ToolbarButton
+                          title="Copy diff to clipboard"
+                          onClick={() => void copyDiff(file)}
                         >
-                          <ChevronDownIcon
-                            className={cn(
-                              "size-3.5 shrink-0",
-                              collapsed && "-rotate-90"
-                            )}
-                          />
-                          <span>Change {index + 1}</span>
-                          <small>Line {hunk.newStart || hunk.oldStart}</small>
-                        </button>
-                        <div className="diff-hunk-actions">
-                          {showStaged ? (
-                            <button
-                              type="button"
-                              disabled={
-                                pendingHunkAction !== null || Boolean(loadError)
-                              }
-                              onClick={() => {
-                                void handleHunkAction(
-                                  activeFile.name,
-                                  hunk,
-                                  index,
-                                  "unstage"
-                                )
-                              }}
-                              title="Move this change back to unstaged files"
-                            >
-                              <Undo2Icon className="size-3.5" />
-                              Unstage
-                            </button>
+                          {copied === file ? (
+                            <CheckIcon className="size-3.5 text-success" />
                           ) : (
-                            <>
-                              <button
-                                type="button"
-                                disabled={
-                                  pendingHunkAction !== null ||
-                                  Boolean(loadError)
-                                }
-                                onClick={() => {
-                                  void handleHunkAction(
-                                    activeFile.name,
-                                    hunk,
-                                    index,
-                                    "accept"
-                                  )
-                                }}
-                                title="Accept and stage this change"
-                              >
-                                <CheckIcon className="size-3.5" />
-                                Stage
-                              </button>
-                              <button
-                                type="button"
-                                className="diff-discard"
-                                disabled={
-                                  pendingHunkAction !== null ||
-                                  Boolean(loadError)
-                                }
-                                onClick={() => {
-                                  void handleHunkAction(
-                                    activeFile.name,
-                                    hunk,
-                                    index,
-                                    "reject"
-                                  )
-                                }}
-                                title="Discard this change and restore the original"
-                              >
-                                <XIcon className="size-3.5" />
-                                Discard
-                              </button>
-                            </>
+                            <ClipboardCopyIcon className="size-3.5" />
                           )}
-                        </div>
-                      </div>
-                      {!collapsed && (
-                        <>
-                          {effectiveViewMode === "split" && (
-                            <div className="diff-revision-labels">
-                              <span>Original</span>
-                              <span>
-                                {showStaged ? "Staged" : "Working tree"}
-                              </span>
-                            </div>
+                        </ToolbarButton>
+                        <ToolbarButton
+                          title={showStaged ? "Unstage file" : "Stage file"}
+                          disabled={actionsDisabled(file)}
+                          onClick={() => void handleFileAction(file.name)}
+                        >
+                          {showStaged ? (
+                            <MinusIcon className="size-3.5" />
+                          ) : (
+                            <PlusIcon className="size-3.5" />
                           )}
-                          <DiffHunkLines
-                            hunk={hunk}
-                            mode={effectiveViewMode}
-                            wrap={diffWordWrap}
-                            syntax={syntax}
-                          />
-                        </>
-                      )}
-                    </div>
-                  )
-                })
-              )}
+                        </ToolbarButton>
+                      </>
+                    )}
+                  >
+                    {renderHunks}
+                  </LiveReview>
+                ) : (
+                  renderHunks(activeFile)
+                ))}
             </div>
           </div>
         )}
@@ -1084,7 +1064,10 @@ export function DiffPanel({
         }
       }}
     >
-      <DialogContent className="flex h-[92vh] w-[96vw] max-w-none flex-col gap-0 overflow-hidden rounded-xl border bg-background p-0 text-foreground sm:max-w-none">
+      <DialogContent
+        data-live-review-dialog={affectUI || undefined}
+        className="flex h-[92vh] w-[96vw] max-w-none flex-col gap-0 overflow-hidden rounded-xl border bg-background p-0 text-foreground sm:max-w-none"
+      >
         <DialogTitle className="h-14 shrink-0 truncate border-b px-5 pt-4 pr-16 text-sm">
           Review changes{fileTarget ? ` · ${fileTarget.path}` : ""}
         </DialogTitle>

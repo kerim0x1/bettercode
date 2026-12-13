@@ -140,6 +140,7 @@ function AutomationPermissionFields({
  */
 export function AutomationEditor({
   mode,
+  workflow = false,
   automationId,
   initial,
   secretConfigured,
@@ -149,6 +150,7 @@ export function AutomationEditor({
   onSaved,
 }: {
   mode: "create" | "edit"
+  workflow?: boolean
   automationId: string | null
   initial: AutomationDraft
   secretConfigured: boolean
@@ -168,6 +170,9 @@ export function AutomationEditor({
   }, [])
   const problems = draftProblems(draft, { now, secretConfigured })
   const shown = showProblems ? problems : {}
+  const title =
+    (mode === "edit" ? "Edit " : "New ") +
+    (workflow ? "workflow" : "automation")
 
   const save = async () => {
     setShowProblems(true)
@@ -196,7 +201,7 @@ export function AutomationEditor({
   return (
     <form
       noValidate
-      aria-label={mode === "edit" ? "Edit automation" : "New automation"}
+      aria-label={title}
       className="flex flex-col gap-7"
       onSubmit={(event) => {
         event.preventDefault()
@@ -204,9 +209,7 @@ export function AutomationEditor({
       }}
     >
       <div>
-        <h2 className="text-[18px] font-semibold text-foreground">
-          {mode === "edit" ? "Edit automation" : "New automation"}
-        </h2>
+        <h2 className="text-[18px] font-semibold text-foreground">{title}</h2>
         <p className="mt-0.5 text-[12px] text-muted-foreground">
           Each run starts a new chat in Agent mode, titled with the name and the
           date.
@@ -309,7 +312,9 @@ export function AutomationEditor({
             ? "Saving…"
             : mode === "edit"
               ? "Save changes"
-              : "Create automation"}
+              : workflow
+                ? "Create workflow"
+                : "Create automation"}
         </Button>
       </div>
     </form>

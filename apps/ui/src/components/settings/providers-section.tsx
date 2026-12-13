@@ -7,6 +7,7 @@ import {
 } from "@/lib/provider-instance-settings"
 import { useState, useCallback, useEffect, useRef, type ReactNode } from "react"
 import { cn } from "@/lib/utils"
+import { affectUI } from "@/lib/ui-preview"
 import { SettingsRow } from "@/components/settings/atoms"
 import { getSettings, updateSettings } from "@/services/backend/coreApi"
 import {
@@ -1259,7 +1260,14 @@ function ProviderInstancesSection({
                 <ChevronDownIcon className="size-3.5 text-muted-foreground" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className={cn(MENU_PANEL, "w-60")}>
+            <DropdownMenuContent
+              align="end"
+              collisionPadding={8}
+              className={cn(
+                MENU_PANEL,
+                affectUI ? "w-72 max-w-[calc(100vw-1rem)]" : "w-60"
+              )}
+            >
               {INSTANCE_DRIVERS.map((item) => (
                 <DropdownMenuItem
                   key={item.driver}
@@ -1268,8 +1276,16 @@ function ProviderInstancesSection({
                 >
                   <InstanceLogo driver={item.driver} className="mt-0.5" />
                   <span className="min-w-0">
-                    <span className="block text-[12px]">{item.label}</span>
-                    <span className={MENU_ITEM_HINT}>{item.hint}</span>
+                    <span
+                      className={
+                        affectUI ? "block font-medium" : "block text-[12px]"
+                      }
+                    >
+                      {item.label}
+                    </span>
+                    <span className={cn(MENU_ITEM_HINT, "whitespace-normal")}>
+                      <InlineCode text={item.hint} />
+                    </span>
                   </span>
                 </DropdownMenuItem>
               ))}
@@ -1419,14 +1435,14 @@ function InstanceCard({
   const skills = snapshot?.skills?.length ?? 0
   const commands = snapshot?.slashCommands?.length ?? 0
   const metadataErrors = [
-    snapshot?.metadata?.skillsError,
+    affectUI ? undefined : snapshot?.metadata?.skillsError,
     snapshot?.metadata?.slashCommandsError,
   ].filter((entry): entry is string => Boolean(entry))
   const formId = `instance-${config.instanceId}`
   const summary = [
     providerDriverLabel(config.driver),
     snapshot ? formatVersionAdvisory(snapshot) : null,
-    snapshot ? `${skills} skills` : null,
+    snapshot && !affectUI ? `${skills} skills` : null,
     snapshot ? `${commands} commands` : null,
     snapshot?.metadata?.checkedAt
       ? `checked ${formatMetadataCheckedAt(snapshot.metadata.checkedAt)}`
@@ -1435,6 +1451,7 @@ function InstanceCard({
 
   return (
     <article
+      data-settings-disclosure=""
       aria-label={name}
       className={cn(
         "overflow-hidden rounded-xl border bg-card/30 transition-colors duration-150",
@@ -1860,7 +1877,7 @@ function ProviderUpdateNotificationBanner({
         "flex items-start justify-between gap-3 rounded-xl border border-border/50 px-4 py-3",
         view.tone === "warning" && "border-warning/30 bg-warning/5",
         view.tone === "error" && "bg-destructive/5",
-        view.tone === "success" && "bg-emerald-500/5",
+        view.tone === "success" && "bg-success/5",
         view.tone === "loading" && "bg-sky-500/5"
       )}
     >
@@ -1919,7 +1936,7 @@ function ProviderUpdateStatusIcon({
   }
   if (tone === "success") {
     return (
-      <CheckCircle2Icon className="mt-0.5 size-3.5 shrink-0 text-emerald-500" />
+      <CheckCircle2Icon className="mt-0.5 size-3.5 shrink-0 text-success" />
     )
   }
   return (

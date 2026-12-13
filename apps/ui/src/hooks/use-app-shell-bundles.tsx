@@ -351,8 +351,8 @@ export function useAppShellBundles() {
     },
     onNewProject: openNewProjectWizard,
     onOpenMarketplace: () => {
-      if (useDemo.getState().enabled) return showDirectory("skills")
-      if (affectUI) return openLivePage("skills")
+      if (useDemo.getState().enabled) return showDirectory("integrations")
+      if (affectUI) return openLivePage("integrations")
       setMarketplaceOpen(true)
     },
     onOpenAutomations: openAutomationsPage,

@@ -1,4 +1,6 @@
 import type { ConversationImportCandidate } from "@betterc0de/schema"
+import { affectUI } from "@/lib/ui-preview"
+import { FileGlyph } from "@/preview/patch-ui"
 import {
   CheckIcon,
   CircleAlertIcon,
@@ -269,7 +271,9 @@ function CandidateGroup({
             )
           }
         />
-        {group.path ? (
+        {affectUI && group.path ? (
+          <FileGlyph name={group.path} root />
+        ) : group.path ? (
           <FolderIcon
             className="size-4 shrink-0 text-muted-foreground"
             aria-hidden="true"

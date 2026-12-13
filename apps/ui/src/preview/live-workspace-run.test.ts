@@ -57,6 +57,17 @@ describe("workspace turn", () => {
       hasTurn: true,
     })
   })
+  it("keeps a recorded start for completed timelines without restarting a live clock", () => {
+    const start = {
+      ...event("turn.started"),
+      createdAt: messages[0]!.createdAt,
+    }
+    expect(workspaceTurn(messages, [start, ...events], idle)).toMatchObject({
+      startedAt: null,
+      recordedStart: Date.parse(start.createdAt),
+      durationMs: 6000,
+    })
+  })
   it("excludes the previous reply and its calls while a new turn starts", () => {
     expect(
       workspaceTurn(messages, events, { running: true, tools: [] })

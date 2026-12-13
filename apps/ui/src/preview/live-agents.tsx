@@ -24,37 +24,40 @@ export interface LiveAgentsProps {
 
 export default function LiveAgents(props: LiveAgentsProps) {
   const { page, onClose, onPage } = props
+  const navigation = (
+    <nav aria-label="Agent workspace" className="live-agent-nav">
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        aria-label="Back to chat"
+        onClick={onClose}
+      >
+        <ArrowLeft />
+      </Button>
+      {pages.map(([key, title, Icon]) => (
+        <Button
+          key={key}
+          size="sm"
+          variant="ghost"
+          aria-current={page === key ? "page" : undefined}
+          onClick={() => onPage(key)}
+        >
+          <Icon /> {title}
+        </Button>
+      ))}
+    </nav>
+  )
   return (
     <div className="live-agents flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
-      <nav
-        aria-label="Agent workspace"
-        className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border/50 p-2"
-      >
-        <Button
-          size="icon-xs"
-          variant="ghost"
-          aria-label="Back to chat"
-          onClick={onClose}
-        >
-          <ArrowLeft />
-        </Button>
-        {pages.map(([key, title, Icon]) => (
-          <Button
-            key={key}
-            size="sm"
-            variant={page === key ? "secondary" : "ghost"}
-            className="h-7 px-2 text-xs"
-            aria-current={page === key ? "page" : undefined}
-            onClick={() => onPage(key)}
-          >
-            <Icon /> {title}
-          </Button>
-        ))}
-      </nav>
+      {page !== "workflow" && navigation}
       {page === "fleet" && <LiveFleet {...props} />}
       {page === "agents" && <LiveRoster {...props} />}
       {page === "workflow" && (
-        <AutomationsPage Workflow={LiveWorkflow} onClose={onClose} />
+        <AutomationsPage
+          navigation={navigation}
+          Workflow={LiveWorkflow}
+          onClose={onClose}
+        />
       )}
     </div>
   )

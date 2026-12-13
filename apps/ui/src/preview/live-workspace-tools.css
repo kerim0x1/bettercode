@@ -1,0 +1,265 @@
+/* Browser and terminal tabs use the same positions and states. Keep these
+   styles outside the embedded page and the xterm rendering surface. */
+[data-workbench] [data-live-workspace] {
+  :is(.workspace-browser-tabs, [data-terminal-toolbar]) {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    flex-shrink: 0;
+    gap: 0.22rem;
+    padding: 0.28rem 0.5rem;
+    height: auto;
+    border-bottom: 1px solid var(--sample-edge);
+    background: var(--demo-face);
+    font-family: inherit;
+
+    [role="tablist"] {
+      gap: 0.23rem;
+      > div {
+        height: 1.86rem;
+        border-radius: 0.55rem;
+        &:hover {
+          background: var(--demo-tile);
+        }
+        &:has([aria-selected="true"], input) {
+          background: var(--demo-raised);
+          box-shadow:
+            var(--ui-lift),
+            inset 0 0 0 1px var(--sample-edge);
+          color: var(--foreground);
+        }
+      }
+      button[role="tab"] {
+        font-size: 0.76rem;
+        letter-spacing: -0.015em;
+        padding-left: 0.55rem;
+        font-weight: 460;
+        &[aria-selected="true"] {
+          font-weight: 520;
+        }
+      }
+      button + button {
+        width: 1.14rem;
+        height: 1.14rem;
+        @media (hover: none) {
+          opacity: 1;
+        }
+      }
+    }
+
+    button {
+      cursor: pointer;
+      &:disabled {
+        cursor: default;
+      }
+      &[aria-expanded="true"],
+      &:enabled:hover:not([role="tab"]) {
+        background: var(--demo-raised);
+        color: var(--foreground);
+      }
+    }
+    .terminal-tab-picker {
+      flex: none;
+      padding: 0.26rem;
+      color: var(--ui-label);
+      border-radius: 0.45rem;
+      svg {
+        width: 0.83rem;
+        height: 0.83rem;
+      }
+    }
+  }
+  .workspace-terminal-path {
+    display: flex;
+    align-items: center;
+    flex: none;
+    gap: 0.52rem;
+    background: var(--ui-inset);
+    padding: 0.56rem 0.83rem;
+    border-bottom: 1px solid var(--sample-edge);
+    color: var(--sample-amber);
+    font: 520 0.73rem/1.5 var(--font-mono);
+    svg {
+      width: 0.93rem;
+      height: 0.93rem;
+      flex: none;
+    }
+    span {
+      text-overflow: ellipsis;
+      overflow: hidden;
+      white-space: nowrap;
+    }
+  }
+  [data-workspace-terminal="dock"] .workspace-terminal-path {
+    display: none;
+  }
+
+  [data-browser-navigation] {
+    flex-wrap: wrap;
+    padding: 0.46rem 0.6rem;
+    gap: 0.12rem;
+    height: auto;
+    background: var(--ui-inset);
+    border-color: var(--sample-edge);
+    button {
+      cursor: pointer;
+      &:disabled {
+        cursor: default;
+      }
+      &:enabled:hover,
+      &[aria-pressed="true"] {
+        background-color: var(--demo-raised);
+        color: var(--foreground);
+      }
+    }
+    .workspace-address {
+      display: flex;
+      align-items: center;
+      min-width: 0;
+      flex: 1;
+      gap: 0.38rem;
+      height: 1.94rem;
+      margin-inline: 0.25rem;
+      padding-inline: 0.55rem 0.2rem;
+      border: 1px solid var(--sample-edge);
+      border-radius: 0.58rem;
+      background: var(--background);
+      color: var(--muted-foreground);
+      &:hover {
+        border-color: var(--ui-line);
+      }
+      &:focus-within {
+        border-color: var(--ui-focus);
+      }
+      input {
+        padding: 0;
+        margin: 0;
+        border: 0;
+        color: var(--foreground);
+        background: transparent;
+        font-size: 0.74rem;
+        &::placeholder {
+          color: var(--muted-foreground);
+        }
+      }
+      button {
+        display: grid;
+        place-items: center;
+        width: 1.4rem;
+        height: 1.4rem;
+        flex: none;
+        border-radius: 0.4rem;
+        &[aria-expanded="true"] {
+          background: var(--demo-raised);
+        }
+      }
+      svg {
+        width: 0.81rem;
+        height: 0.81rem;
+        flex: none;
+      }
+    }
+    .workspace-page-tools {
+      order: 1;
+      flex-basis: 100%;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.25rem;
+      padding-top: 0.27rem;
+      > div {
+        margin-inline-start: auto;
+      }
+      > div > span:first-child {
+        display: none;
+      }
+      [role="radiogroup"] {
+        gap: 0.12rem;
+        border: none;
+        border-radius: 0.5rem;
+        background: var(--demo-well);
+        padding: 0.15rem;
+      }
+      [role="radio"] {
+        width: 1.36rem;
+        height: 1.36rem;
+        &:focus-visible {
+          outline: 2px solid var(--ui-focus);
+          outline-offset: -2px;
+        }
+        &[aria-checked="true"] {
+          background: var(--demo-raised);
+          color: var(--foreground);
+          box-shadow: var(--ui-lift);
+        }
+      }
+    }
+  }
+  [data-browser-start] {
+    > div {
+      padding: clamp(0.9rem, 5cqi, 1.6rem);
+    }
+    label {
+      height: 2.45rem;
+      background: var(--demo-face);
+      border-color: var(--ui-line);
+      border-radius: 0.8rem;
+      box-shadow: var(--ui-lift);
+      &:focus-within {
+        border-color: var(--ui-focus);
+      }
+    }
+    h2 {
+      font-size: 0.82rem;
+      font-weight: 540;
+      color: var(--foreground);
+    }
+    p {
+      color: var(--muted-foreground);
+      font-size: 0.78rem;
+    }
+    ul {
+      border: 1px solid var(--sample-edge);
+      background: var(--demo-tile);
+      border-radius: 0.85rem;
+      padding: 0.3rem;
+    }
+    li button {
+      height: 2.25rem;
+      border-radius: 0.56rem;
+      &:hover {
+        background: var(--demo-raised);
+      }
+    }
+  }
+  [aria-label="Browser history"] {
+    background: var(--demo-face);
+    border-color: var(--sample-edge);
+    label {
+      height: 1.97rem;
+      border-radius: 0.56rem;
+      background: var(--demo-tile);
+      &:focus-within {
+        border-color: var(--ui-focus);
+      }
+    }
+  }
+}
+@container sample-panel (width < 32rem) {
+  [data-live-workspace] [aria-label="Browser history"] {
+    position: absolute;
+    inset: 0 0 0 auto;
+    max-width: 80%;
+    z-index: 1;
+    box-shadow: var(--ui-overlay);
+  }
+}
+@container sample-panel (width < 22rem) {
+  [data-workbench] [data-live-workspace] [data-browser-navigation] {
+    padding-inline: 0.38rem;
+    gap: 0.05rem;
+    .workspace-address > svg {
+      display: none;
+    }
+  }
+}

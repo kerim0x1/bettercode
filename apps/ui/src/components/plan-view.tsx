@@ -209,7 +209,7 @@ function stripDuplicateTitleHeading(preview: string, title: string): string {
 }
 
 /** Parse markdown plan format (checkbox tasks only) */
-function parsePlan(text: string): ParsedPlan {
+export function parsePlan(text: string): ParsedPlan {
   const planText = unwrapPlanContent(text)
   const jsonPlan = parseBetterC0dePlanJson(planText)
   if (jsonPlan) return jsonPlan

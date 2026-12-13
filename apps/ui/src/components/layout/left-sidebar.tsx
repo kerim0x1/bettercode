@@ -26,12 +26,7 @@ import {
 import { CompactMarks } from "@/preview/compact-info"
 import { CompactLegend } from "@/preview/status-ping"
 import { DemoDialogs } from "@/preview/stats"
-import {
-  useDemo,
-  showOverlay,
-  showDirectory,
-  setFleetLayout,
-} from "@/preview/demo"
+import { useDemo, showOverlay, setFleetLayout } from "@/preview/demo"
 import { affectUI } from "@/lib/ui-preview"
 import { setDiffViewOpen } from "@/lib/diff-view"
 import { Button } from "@/components/ui/button"
@@ -528,13 +523,7 @@ function LeftSidebarImpl({
                 setNewProjectLog("")
                 setNewProjectOpen(true)
               }}
-              onOpenMarketplace={() =>
-                sample
-                  ? showDirectory("skills")
-                  : affectUI
-                    ? openLivePage("skills")
-                    : setMarketplaceOpen(true)
-              }
+              onOpenMarketplace={() => setMarketplaceOpen(true)}
               onOpenAutomations={openAutomationsPage}
               onOpenSourceControl={() => setGitModal(true)}
               onOpenSearch={() => setChatSearch(" ")}

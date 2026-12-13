@@ -67,7 +67,7 @@ function ConversationItem({ item }: { item: GitHubConversationItem }) {
   const review = item.reviewState ? REVIEW_LOOK[item.reviewState] : null
   const ago = updatedAgo(item.createdAt)
   return (
-    <li className="rounded-xl border border-border/50 bg-card/40">
+    <li className="pr-note rounded-xl border border-border/50 bg-card/40">
       <div className="flex min-w-0 items-center gap-2 border-b border-border/40 px-3 py-2">
         <Author login={item.author} isBot={item.authorIsBot} />
         {review ? (
@@ -156,7 +156,7 @@ export function PullRequestConversation({
 
   return (
     <div className="flex flex-col gap-3">
-      <article className="rounded-xl border border-border/50 bg-card/40">
+      <article className="pr-note rounded-xl border border-border/50 bg-card/40">
         <div className="flex min-w-0 items-center gap-2 border-b border-border/40 px-3 py-2">
           <Author login={detail.author} isBot={detail.authorIsBot} />
           <span className="shrink-0 text-[11.5px] text-muted-foreground">
@@ -197,7 +197,7 @@ export function PullRequestConversation({
         </ol>
       ) : null}
 
-      <div className="flex flex-col gap-2 rounded-xl border border-border/50 bg-card/40 p-3">
+      <div className="pr-composer flex flex-col gap-2 rounded-xl border border-border/50 bg-card/40 p-3">
         <label
           htmlFor={id}
           className="text-xs font-medium text-muted-foreground"

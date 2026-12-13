@@ -1,4 +1,5 @@
 import { toolNameCategory } from "../tool-name-category"
+import { observeClaudeRuntimeConnectors } from "../providerConnectorObservations"
 import { describeClaudeAccount } from "./account-label"
 import { EventEmitter } from "node:events"
 import { randomUUID } from "node:crypto"
@@ -3203,6 +3204,7 @@ export class ClaudeAdapter implements ProviderAdapterShape {
     try {
       for await (const msg of query) {
         if (loopAbort.signal.aborted) break
+        observeClaudeRuntimeConnectors(this, msg)
         this.writeNativeSdkMessage(key, msg, turnId, ctx)
         const events = this.translateSdkMessage(
           key,

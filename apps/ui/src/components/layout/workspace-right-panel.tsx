@@ -17,7 +17,7 @@ import {
 import { toast } from "@/lib/toast"
 import { affectUI } from "@/lib/ui-preview"
 import { cn } from "@/lib/utils"
-import { WorkspaceHeader } from "@/preview/live-workspace"
+import { WorkspaceHeader, WorkspacePlaceholder } from "@/preview/live-workspace"
 import {
   hasNativeFolderPicker,
   openWorkspace,
@@ -39,6 +39,7 @@ const DiffPanel = lazy(() =>
     default: module.DiffPanel,
   }))
 )
+const WorkspaceGit = lazy(() => import("./workspace-git"))
 const GitPanel = lazy(() =>
   import("@/components/git-panel").then((module) => ({
     default: module.GitPanel,
@@ -68,6 +69,7 @@ const TerminalPanel = lazy(() =>
 const LiveWorkspaceOverview = lazy(
   () => import("@/preview/live-workspace-overview")
 )
+const LiveWorkspacePlan = lazy(() => import("@/preview/live-workspace-plan"))
 const LiveWorkspaceFiles = lazy(() => import("@/preview/live-workspace-files"))
 const SystemBrowserDialog = lazy(() =>
   import("@/components/dialogs/system-browser-dialog").then((module) => ({
@@ -224,49 +226,6 @@ function WorkspaceBrowser({
   )
 }
 
-/** Keep Git mounted while reviewing a file so the commit draft survives. */
-function WorkspaceGit({
-  cwd,
-  threadId,
-  openFile,
-  openFiles,
-}: {
-  cwd: string
-  threadId: string | null
-  openFile: (path: string) => void
-  openFiles: () => void
-}) {
-  const [target, setTarget] = useState<EditorDiffTarget>()
-  return (
-    <>
-      <GitPanel
-        cwd={cwd}
-        appMode="agent"
-        onOpenChange={(path, source) => {
-          if (path.endsWith("/")) return openFiles()
-          if (source) setTarget({ cwd, path, source })
-          else openFile(resolveWorkspaceFilePath(cwd, path))
-        }}
-      />
-      {target && (
-        <ErrorBoundary label="Review changes">
-          <Suspense fallback={<LoadingView label="changes" />}>
-            <DiffPanel
-              open
-              cwd={cwd}
-              threadId={threadId}
-              fileTarget={target}
-              onClose={() => setTarget(undefined)}
-              reviewMode="dialog"
-              onOpenFile={openFile}
-            />
-          </Suspense>
-        </ErrorBoundary>
-      )}
-    </>
-  )
-}
-
 /** Workspace actions follow the focused pane, including its worktree. */
 export const WorkspaceRightPanel = React.memo(function WorkspaceRightPanel({
   rightSidebarOpen,
@@ -411,10 +370,10 @@ export const WorkspaceRightPanel = React.memo(function WorkspaceRightPanel({
           />
         )}
         {chatOnly && !threadId && (
-          <p role="status" className="p-4 text-xs text-muted-foreground">
+          <WorkspacePlaceholder tab={tab}>
             Choose a chat to see{" "}
             {tab === "agents" ? "its agents" : "its activity"}.
-          </p>
+          </WorkspacePlaceholder>
         )}
         {rightSidebarOpen && summary && threadId && (
           <ErrorBoundary label="Workspace overview">
@@ -452,10 +411,22 @@ export const WorkspaceRightPanel = React.memo(function WorkspaceRightPanel({
         )}
         {rightSidebarOpen && tab === "plan" && (
           <div className="h-full" data-workspace-plans="">
-            <PlanListBody
-              threadId={threadId}
-              setPlanModalContent={setPlanModalContent}
-            />
+            {affectUI ? (
+              <ErrorBoundary label="Plans">
+                <Suspense fallback={<LoadingView label="plans" />}>
+                  <LiveWorkspacePlan
+                    key={threadId}
+                    threadId={threadId}
+                    setPlanModalContent={setPlanModalContent}
+                  />
+                </Suspense>
+              </ErrorBoundary>
+            ) : (
+              <PlanListBody
+                threadId={threadId}
+                setPlanModalContent={setPlanModalContent}
+              />
+            )}
           </div>
         )}
         {rightSidebarOpen && tab === "files" && projectPath && (
@@ -552,6 +523,12 @@ export const WorkspaceRightPanel = React.memo(function WorkspaceRightPanel({
                 open
                 mode="agent"
                 variant="fill"
+                workspace={affectUI}
+                onExpand={
+                  affectUI && !fullTerminal
+                    ? () => select("terminal")
+                    : undefined
+                }
                 onClose={() => {
                   setDock(false)
                   if (fullTerminal) select(previousView.current)

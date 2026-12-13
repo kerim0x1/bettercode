@@ -190,14 +190,19 @@
   }
   &[data-name="Google Drive"],
   &[data-name="Google Sheets"],
+  &[data-name="Spotify"],
+  &[data-name="WhatsApp"],
   &[data-name="Google Calendar"] {
     color: var(--sample-green);
   }
   &[data-name="HubSpot"],
+  &[data-name="YouTube"],
   &[data-name="Gmail"] {
     color: var(--sample-red);
   }
   &[data-name="Discord"],
+  &[data-name="Dropbox"],
+  &[data-name="Zoom"],
   &[data-name="Calendly"] {
     color: var(--demo-grape);
   }

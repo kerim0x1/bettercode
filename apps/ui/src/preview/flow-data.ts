@@ -354,9 +354,14 @@ export function layout(page: FlowType) {
       ? { w: 272, h: 113 }
       : { w: 222, h: 106 }
 }
-export function wire(page: FlowType, from: NodeInfo, to: NodeInfo) {
+export function wire(
+  page: FlowType,
+  from: NodeInfo,
+  to: NodeInfo,
+  stacked = false
+) {
   const { w, h } = layout(page)
-  const side = page === "ai-chat-workflow"
+  const side = page === "ai-chat-workflow" && !stacked
   const nested = page === "agent-orchestration" && to.parent > 0
   const x = from.x + (side ? w : nested ? 10 : w / 2)
   const y = from.y + (side ? h / 2 : h)

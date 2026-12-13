@@ -241,14 +241,18 @@ export function priceModels(
   let unpricedTokens = 0
   let cacheSavings = 0
   for (const [model, tokens] of byModel) {
+    // Missing rollouts can have an indexed total and no usable price inputs.
+    // A positive tally with an explicit zero rate is still priced.
+    const total = tokenTotal(tokens)
+    if (!total) continue
     const cost = book.cost(model, tokens)
     if (!cost) {
       unpricedModels.push(model)
-      unpricedTokens += tokenTotal(tokens)
+      unpricedTokens += total
       continue
     }
     addCost(breakdown, cost)
-    pricedTokens += tokenTotal(tokens)
+    pricedTokens += total
     costByModel.set(model, costTotal(cost))
     cacheSavings += book.cacheSavings(model, tokens) ?? 0
   }
@@ -280,6 +284,7 @@ export function dayCost(
   let total = 0
   let priced = false
   for (const [model, tokens] of byModel) {
+    if (!tokenTotal(tokens)) continue
     const cost = book.cost(model, tokens)
     if (!cost) continue
     total += costTotal(cost)

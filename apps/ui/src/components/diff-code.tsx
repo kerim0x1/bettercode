@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useState, type CSSProperties } from "react"
 import type { ThemedToken } from "shiki"
+import { affectUI } from "@/lib/ui-preview"
 import {
   buildSplitDiffLines,
   type DiffFile,
@@ -21,7 +22,7 @@ export function useDiffSyntax(file?: DiffFile) {
   useEffect(() => {
     if (!file) return
     let cancelled = false
-    void highlightDiff(file)
+    void highlightDiff(file, affectUI ? "review" : "editor")
       .then((syntax) => {
         if (!cancelled) setHighlighted({ file, syntax })
       })

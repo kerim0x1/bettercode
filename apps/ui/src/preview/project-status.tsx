@@ -136,7 +136,7 @@ function StageGroup({ items, staged }: { items: Patch[]; staged: boolean }) {
         {items.map((file) => (
           <div key={file.path}>
             <button onClick={() => reviewFile(file.name)}>
-              <FileGlyph name={file.name} />
+              <FileGlyph name={file.path} />
               <span className="patch-name">{file.name}</span>
               <Delta {...file} />
             </button>

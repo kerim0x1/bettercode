@@ -11,6 +11,7 @@ import {
   Trash2Icon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { SettingsRow } from "@/components/settings/atoms"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import {
@@ -233,23 +234,18 @@ export function ApiKeySettingsPanel(props: PanelProps) {
   const [confirmExternal, setConfirmExternal] = useState(false)
   return (
     <div
-      className="space-y-3 px-4 py-3 [&_[data-slot=switch-thumb]]:motion-reduce:transition-none [&_button]:transition-[color,background-color,border-color,box-shadow,opacity,translate] [&_button]:motion-reduce:transition-none"
+      className="space-y-3 px-4 pb-3 [&_[data-slot=switch-thumb]]:motion-reduce:transition-none [&_button]:transition-[color,background-color,border-color,box-shadow,opacity,translate] [&_button]:motion-reduce:transition-none"
       aria-label="API keys"
       aria-busy={busy}
     >
-      <div className="flex items-start gap-2">
-        <KeyRoundIcon
-          className="mt-0.5 size-4 shrink-0 text-muted-foreground"
-          aria-hidden="true"
-        />
-        <div className="min-w-0">
-          <p className="text-sm font-medium">API keys & backups</p>
-          <p className="text-xs text-muted-foreground">
-            Keys are tried in order. Unavailable keys are skipped until you
-            check them or their retry delay ends.
-          </p>
-        </div>
-      </div>
+      <SettingsRow
+        className="-mx-4"
+        icon={<KeyRoundIcon />}
+        label="API keys & backups"
+        description="Keys are tried in order. Unavailable keys are skipped until you check them or their retry delay ends."
+      >
+        {null}
+      </SettingsRow>
       {props.error && (
         <p role="alert" className="text-xs break-words text-destructive">
           {props.error}
@@ -467,13 +463,13 @@ export function ApiKeySettingsPanel(props: PanelProps) {
               </p>
             )}
           <form
-            className="space-y-2 border-t border-border pt-3"
+            className="@container space-y-2 border-t border-border pt-3"
             onSubmit={(event) => {
               event.preventDefault()
               props.onAdd()
             }}
           >
-            <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+            <div className="grid gap-2 @sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
               <Input
                 aria-label="New key name"
                 placeholder="Key name"
@@ -527,7 +523,10 @@ export function ApiKeySettingsPanel(props: PanelProps) {
             </Button>
           )}
           <Dialog open={confirmExternal} onOpenChange={setConfirmExternal}>
-            <DialogContent className="motion-reduce:animate-none [&_button]:transition-[color,background-color,border-color,box-shadow,opacity,translate] [&_button]:motion-reduce:transition-none">
+            <DialogContent
+              data-settings-dialog=""
+              className="motion-reduce:animate-none [&_button]:transition-[color,background-color,border-color,box-shadow,opacity,translate] [&_button]:motion-reduce:transition-none"
+            >
               <DialogHeader>
                 <DialogTitle>Use external credentials?</DialogTitle>
                 <DialogDescription>

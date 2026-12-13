@@ -183,13 +183,6 @@
       &[aria-expanded="true"] svg:first-child {
         rotate: 90deg;
       }
-      svg + svg {
-        width: 1.27rem;
-        height: 1.1rem;
-        color: var(--sample-amber);
-        fill: color-mix(in srgb, currentColor 26%, transparent);
-        stroke-width: 1.55;
-      }
       small {
         font-weight: 420;
         color: var(--muted-foreground);

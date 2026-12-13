@@ -1,6 +1,21 @@
 import { useSampleComposer } from "./sample-context"
 import { Button as AffectButton } from "./affect/button"
 import { useEffect, useRef, useState } from "react"
+import { HugeiconsIcon } from "@hugeicons/react"
+import {
+  DiscordIcon,
+  DropboxIcon,
+  GitlabIcon,
+  GoogleDocIcon,
+  GoogleDriveIcon,
+  GoogleSheetIcon,
+  MicrosoftIcon,
+  SpotifyIcon,
+  TrelloIcon,
+  WhatsappIcon,
+  YoutubeIcon,
+  ZoomIcon,
+} from "@hugeicons/core-free-icons"
 import {
   BadgeCheck,
   BarChart3,
@@ -10,18 +25,14 @@ import {
   ChevronRight,
   FileSpreadsheet,
   FolderOpen,
-  HardDrive,
   Mail,
   MessageCircle,
-  MessagesSquare,
   Network,
-  Package,
   Plug,
   Plus,
   RefreshCw,
   Search,
   Settings2,
-  Video,
   X,
   type LucideIcon,
 } from "lucide-react"
@@ -71,29 +82,48 @@ import {
 } from "./integration-data"
 import { Mark } from "./marks"
 
+const serviceIcons = {
+  "Google Drive": GoogleDriveIcon,
+  "Google Docs": GoogleDocIcon,
+  "Google Sheets": GoogleSheetIcon,
+  Dropbox: DropboxIcon,
+  Discord: DiscordIcon,
+  GitLab: GitlabIcon,
+  "Microsoft 365": MicrosoftIcon,
+  Spotify: SpotifyIcon,
+  Trello: TrelloIcon,
+  WhatsApp: WhatsappIcon,
+  YouTube: YoutubeIcon,
+  Zoom: ZoomIcon,
+}
+
 const symbols: Record<string, LucideIcon> = {
-  "Google Drive": HardDrive,
   "Google Calendar": CalendarDays,
   "Google Analytics": BarChart3,
-  "Google Sheets": FileSpreadsheet,
   Gmail: Mail,
   HubSpot: Network,
-  Zoom: Video,
-  Discord: MessagesSquare,
   Intercom: MessageCircle,
   Calendly: CalendarDays,
   Typeform: FileSpreadsheet,
-  Dropbox: Package,
 }
 export function AppBadge({ name }: { name: string }) {
+  const service = Object.hasOwn(serviceIcons, name)
+    ? serviceIcons[name as keyof typeof serviceIcons]
+    : undefined
   const Symbol =
-    symbols[name] ??
+    (Object.hasOwn(symbols, name) ? symbols[name] : null) ??
     (Object.values(groups).some((rows) => rows.some(([n]) => n === name))
       ? null
       : Plug)
   return (
     <span className="app-badge" data-name={name} aria-hidden>
-      {Symbol ? <Symbol /> : <Mark name={name} />}
+      {service ? (
+        <HugeiconsIcon icon={service} size={17} strokeWidth={1.8} />
+      ) : Symbol ? (
+        <Symbol />
+      ) : (
+        <Mark name={name} />
+      )}
     </span>
   )
 }

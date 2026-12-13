@@ -27,6 +27,8 @@ import {
   type LucideIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { affectUI } from "@/lib/ui-preview"
+import { UsageDial } from "./usage-dashboard"
 import { ProviderIcon } from "@/components/provider-icon"
 import {
   CARD,
@@ -388,6 +390,7 @@ export function LimitsView() {
   const checkedAt = Math.max(
     0,
     ...reports.map((report) => {
+      if (!report.limits.length) return 0
       const at = Date.parse(report.limitsObservedAt ?? report.fetchedAt)
       return Number.isFinite(at) ? at : 0
     })
@@ -400,7 +403,7 @@ export function LimitsView() {
 
   let section = 0
   return (
-    <div className="flex flex-col gap-4">
+    <div className={cn("flex flex-col gap-4", affectUI && "usage-limits")}>
       <VerdictCard
         windows={windows}
         now={now}
@@ -409,7 +412,12 @@ export function LimitsView() {
         style={enterDelay(section++)}
       />
 
-      <div className="grid gap-4 @[880px]/usage:grid-cols-2">
+      <div
+        className={
+          affectUI ? "usage-grid" : "grid gap-4 @[880px]/usage:grid-cols-2"
+        }
+        data-limits={affectUI ? "" : undefined}
+      >
         {providers.map(({ id, report }) => (
           <ProviderRingsCard
             key={id}
@@ -511,7 +519,12 @@ function VerdictCard({
       aria-label="Limits status"
       aria-busy={pending}
       style={style}
-      className={cn(ENTER, CARD, "overflow-hidden")}
+      className={cn(
+        ENTER,
+        CARD,
+        "overflow-hidden",
+        affectUI && "usage-verdict"
+      )}
     >
       <div className="grid @[760px]/usage:grid-cols-[minmax(0,1fr)_300px]">
         <div className="min-w-0 p-6">
@@ -530,12 +543,11 @@ function VerdictCard({
               {verdict.label}
             </span>
             {checkedAt > 0 && (
-              <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                <span
-                  aria-hidden="true"
-                  className="size-1.5 rounded-full bg-success motion-safe:animate-pulse"
-                />
-                Live · checked {formatAgo(now - checkedAt)}
+              <span
+                className="flex items-center gap-1.5 text-[11px] text-muted-foreground"
+                title={new Date(checkedAt).toLocaleString()}
+              >
+                Latest reading {formatAgo(now - checkedAt)}
               </span>
             )}
           </div>
@@ -707,6 +719,10 @@ function ProviderRingsCard({
     : Number.NaN
   const retry = () => void useUsageStore.getState().load(true)
 
+  const lowest = windows.reduce<LimitWindow | null>(
+    (low, item) => (!low || item.remaining < low.remaining ? item : low),
+    null
+  )
   let body: ReactNode
   if (!report) {
     body = pending ? (
@@ -743,14 +759,46 @@ function ProviderRingsCard({
     )
   } else if (windows.length > 0) {
     body = (
-      <div className="mt-5 flex flex-wrap items-center gap-x-7 gap-y-5">
-        <LimitRings provider={provider} windows={windows} />
-        <ul className="min-w-[220px] flex-1 space-y-4">
+      <div
+        className={
+          affectUI
+            ? "usage-limit-windows"
+            : "mt-5 flex flex-wrap items-center gap-x-7 gap-y-5"
+        }
+      >
+        {affectUI && lowest ? (
+          <UsageDial
+            percent={lowest.remaining}
+            label={label + " · " + lowest.limit.label + " remaining"}
+            caption="Left"
+          >
+            <strong>
+              {lowest.remaining}
+              <small>%</small>
+            </strong>
+            <span>Left · {lowest.limit.label}</span>
+          </UsageDial>
+        ) : (
+          <LimitRings provider={provider} windows={windows} />
+        )}
+        <ul
+          className={
+            affectUI ? "min-w-0 space-y-4" : "min-w-[220px] flex-1 space-y-4"
+          }
+        >
           {windows.map((item, index) => (
             <WindowRow
               key={item.limit.id}
               item={item}
-              color={ringColor(provider, index, item.tone)}
+              color={
+                affectUI && item.tone === "normal"
+                  ? [
+                      "var(--sample-amber)",
+                      "var(--demo-grape)",
+                      "var(--sample-green)",
+                    ][index % 3]!
+                  : ringColor(provider, index, item.tone)
+              }
               now={now}
             />
           ))}
@@ -782,7 +830,14 @@ function ProviderRingsCard({
     <section
       aria-label={`${label} limits`}
       style={style}
-      className={cn(ENTER, CARD, "flex flex-col p-5")}
+      className={cn(
+        ENTER,
+        CARD,
+        "flex flex-col p-5",
+        affectUI && "usage-limit-card"
+      )}
+      data-tone={affectUI ? lowest?.tone : undefined}
+      data-provider={affectUI ? provider : undefined}
     >
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <div className="flex min-w-0 items-center gap-3">
@@ -805,6 +860,13 @@ function ProviderRingsCard({
           </span>
         )}
       </div>
+      {affectUI && !windows.length && !pending && (
+        <UsageDial
+          percent={null}
+          label={label + " limit"}
+          caption="No reading"
+        />
+      )}
       {body}
     </section>
   )
@@ -878,6 +940,11 @@ function WindowRow({
           </span>
         </span>
       </div>
+      {affectUI && (
+        <div className="usage-limit-track" aria-hidden="true">
+          <i style={{ width: remaining + "%", background: color }} />
+        </div>
+      )}
       <div className="mt-1.5 flex items-center justify-between gap-3 pl-[18px] text-[10px] text-muted-foreground">
         <span
           className="flex min-w-0 items-center gap-1.5"
@@ -1210,7 +1277,15 @@ function DriversCard({
   notes: readonly string[]
   style: CSSProperties
 }) {
-  const drivers = useMemo(() => limitGroups(notes), [notes])
+  const drivers = useMemo(
+    () =>
+      limitGroups(
+        affectUI
+          ? notes.filter((note) => !/^\s*(top )?skills?\s*:/i.test(note))
+          : notes
+      ),
+    [notes]
+  )
   if (drivers.groups.length === 0 && drivers.intro.length === 0) return null
   return (
     <section

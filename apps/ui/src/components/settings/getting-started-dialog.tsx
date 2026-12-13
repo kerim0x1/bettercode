@@ -26,7 +26,10 @@ export function GettingStartedDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className={cn("sm:max-w-lg", isSimple && "gap-3 p-4")}>
+      <DialogContent
+        data-settings-dialog=""
+        className={cn("sm:max-w-lg", isSimple && "gap-3 p-4")}
+      >
         <DialogTitle>Getting Started</DialogTitle>
         <DialogDescription>Learn the basics of BetterC0de</DialogDescription>
         <div className={cn("text-sm", isSimple ? "space-y-2" : "space-y-4")}>

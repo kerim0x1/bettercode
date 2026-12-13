@@ -21,9 +21,10 @@ import {
   type LucideIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { SettingsSection } from "@/components/settings/atoms"
+import { SettingsRow, SettingsSection } from "@/components/settings/atoms"
 import { BrandMarks } from "@/components/settings/brand-mark"
 import { useActiveThread } from "@/lib/chat-store"
+import { affectUI } from "@/lib/ui-preview"
 import {
   listProjectAgents,
   listProjectCommands,
@@ -208,7 +209,7 @@ export function SettingsBetterC0deSection() {
       listProjectConfigSettings(workspacePath),
       listProjectCommands(workspacePath),
       listProjectAgents(workspacePath),
-      listProjectSkills(workspacePath),
+      affectUI ? [] : listProjectSkills(workspacePath),
       listProjectMcpServers(workspacePath),
       listProjectInstructions(workspacePath),
       listProjectReferences(workspacePath),
@@ -255,19 +256,21 @@ export function SettingsBetterC0deSection() {
 
   if (!workspacePath) {
     return (
-      <SettingsSection
-        title="BetterC0de Compatibility"
-        description="What this project's config files set up (read-only)."
-      >
-        <div className="px-4 py-8 text-center text-sm text-muted-foreground">
-          Open a chat in a project to see its config.
-        </div>
+      <SettingsSection title="Project files">
+        <SettingsRow
+          icon={<FileCogIcon />}
+          label="No active project"
+          description="Open a chat in a project to see its config."
+        >
+          {null}
+        </SettingsRow>
       </SettingsSection>
     )
   }
 
-  const failedKeys = Object.keys(errors) as BlockKey[]
-  const allFailed = failedKeys.length === Object.keys(BLOCK_LABEL).length
+  const allFailed = Object.keys(BLOCK_LABEL).every(
+    (key) => (affectUI && key === "skills") || key in errors
+  )
   const providerSummary = state.providers
   const runtimeConfigRows = state.config.filter((setting) =>
     isBetterC0deRuntimeConfigKey(setting.key)
@@ -466,6 +469,7 @@ export function SettingsBetterC0deSection() {
           ) : (
             <div className="grid grid-cols-2 gap-2 md:grid-cols-3">
               {summaryRows.map(({ label, value, block }) => {
+                if (affectUI && block === "skills") return null
                 const failed = Boolean(errors[block])
                 return (
                   <div
@@ -675,13 +679,17 @@ export function SettingsBetterC0deSection() {
           </ConfigSection>
 
           <ConfigSection
-            title="Agents & Skills"
+            title={affectUI ? "Agents" : "Agents & Skills"}
             icon={BotIcon}
             errors={errors}
             blocks={["agents", "skills"]}
           >
             <CompactTable
-              empty="No project agents or skills found."
+              empty={
+                affectUI
+                  ? "No project agents found."
+                  : "No project agents or skills found."
+              }
               failed={Boolean(errors.agents || errors.skills)}
               rows={[
                 ...state.agents.map(

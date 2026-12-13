@@ -67,6 +67,116 @@ describe("Workspace data", () => {
     expect(supabase?.enabled).toBeUndefined()
     expect(supabase?.server).toBeUndefined()
   })
+  it("isolates custom CLI homes while keeping workspace servers available", () => {
+    const items = directoryItems(
+      "integrations",
+      {
+        ...catalog,
+        servers: [
+          { id: "personal", name: "Personal", source: "codex" },
+          { id: "shared", name: "Shared" },
+          { id: "team", name: "Team", source: "codex-work" },
+        ],
+      },
+      { ...codex, providerKind: "codex", providerInstanceId: "codex-work" },
+      project
+    )
+    expect(items.filter((row) => row.server).map((row) => row.key)).toEqual([
+      "local:shared",
+      "local:team",
+    ])
+  })
+  it("keeps all provider records out of a disabled provider's setup tab", () => {
+    const items = directoryItems(
+      "integrations",
+      {
+        ...catalog,
+        servers: [
+          { id: "personal", name: "Personal", source: "codex" },
+          { id: "shared", name: "Shared" },
+        ],
+      },
+      { ...codex, tools: [{ id: "mcp__test__list", displayName: "Test" }] },
+      project,
+      [{ name: "App", source: "codex-app", status: "reported" }],
+      false
+    )
+    expect(
+      items.filter((row) => row.enabled !== undefined).map((row) => row.key)
+    ).toEqual(["local:shared"])
+  })
+  it("distinguishes the native CLI setting when an imported copy was switched on", () => {
+    const items = directoryItems(
+      "integrations",
+      {
+        ...catalog,
+        servers: [
+          { id: "s", name: "Design Review", source: "codex", enabled: true },
+        ],
+      },
+      codex,
+      project,
+      [{ name: "design_review", source: "mcp", status: "disabled" }]
+    )
+    const configured = items.filter((row) => row.enabled !== undefined)
+    expect(configured.map((row) => row.enabled)).toEqual([true, false])
+    expect(configured[1]?.server).toBeUndefined()
+    expect(configured[1]?.source).toBe("Codex MCP")
+  })
+  it("merges CLI labels with their formatted counterpart, but isolates cloud connections", () => {
+    const rows = directoryItems(
+      "integrations",
+      {
+        ...catalog,
+        servers: [{ id: "s", name: "Design Review", source: "codex" }],
+      },
+      codex,
+      project,
+      [
+        { name: "design_review", source: "mcp", status: "configured" },
+        { name: "Design Review", source: "codex-app", status: "available" },
+        { name: "Design Review", source: "codex-app", status: "available" },
+      ]
+    )
+    const design = rows.filter((row) => row.name === "Design Review")
+    expect(design).toHaveLength(2)
+    expect(design.filter((row) => row.server)).toHaveLength(1)
+    expect(design[1]?.server).toBeUndefined()
+    expect(design[1]?.connector?.status).toBe("available")
+  })
+  it("shows Claude history separately from a confirmed tool and does not infer a live connection", () => {
+    const claude = builtinProviders.find((p) => p.id === "claude")!
+    const rows = directoryItems(
+      "integrations",
+      catalog,
+      {
+        ...claude,
+        tools: [
+          {
+            id: "mcp__claude_ai_Google_Drive__list",
+            displayName: "List files",
+          },
+        ],
+      },
+      project,
+      [
+        { name: "Google Drive", source: "claude-ai", status: "previous" },
+        { name: "Figma", source: "claude-ai", status: "previous" },
+        { name: "Slack", source: "claude-ai", status: "unavailable" },
+      ]
+    )
+    expect(rows.filter((row) => row.name === "Google Drive")).toMatchObject([
+      { group: "Provider tools", enabled: true },
+    ])
+    expect(rows.find((row) => row.name === "Figma")).toMatchObject({
+      enabled: false,
+      group: "Previously connected",
+    })
+    expect(rows.find((row) => row.name === "Slack")).toMatchObject({
+      enabled: false,
+      connector: { status: "unavailable" },
+    })
+  })
   it("filters skills by provider and keeps project content read-only", () => {
     const rows = directoryItems(
       "skills",

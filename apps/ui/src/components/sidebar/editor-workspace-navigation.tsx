@@ -1,4 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react"
+import { affectUI } from "@/lib/ui-preview"
+import { FileGlyph } from "@/preview/patch-ui"
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -175,10 +177,14 @@ export function EditorWorkspaceNavigation({
             aria-label={`Workspace: ${name}. Switch workspace`}
             className="flex h-11 w-full items-center gap-2.5 rounded-lg px-2 text-left transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none"
           >
-            <FolderOpenIcon
-              className="size-4 shrink-0 text-muted-foreground"
-              strokeWidth={1.75}
-            />
+            {affectUI && projectPath ? (
+              <FileGlyph name={projectPath} root expanded size={18} />
+            ) : (
+              <FolderOpenIcon
+                className="size-4 shrink-0 text-muted-foreground"
+                strokeWidth={1.75}
+              />
+            )}
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[13px] font-semibold text-sidebar-foreground">
                 {name}
@@ -207,7 +213,19 @@ export function EditorWorkspaceNavigation({
                 )
               }}
             >
-              <FolderOpenIcon className="size-4 shrink-0" />
+              {affectUI ? (
+                <FileGlyph
+                  name={workspace.path}
+                  root
+                  expanded={
+                    !!projectPath &&
+                    editorWorkspaceKey(workspace.path) ===
+                      editorWorkspaceKey(projectPath)
+                  }
+                />
+              ) : (
+                <FolderOpenIcon className="size-4 shrink-0" />
+              )}
               <span className="min-w-0 flex-1">
                 <span className="block truncate">{workspace.name}</span>
                 <span className="block truncate text-[11px] font-normal text-muted-foreground">

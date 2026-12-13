@@ -1,24 +1,34 @@
 import { cn } from "@/lib/utils"
 import { getFileIconUrl } from "@/lib/file-icons"
+import { affectUI } from "@/lib/ui-preview"
+import { FileGlyph } from "@/preview/patch-ui"
 import { useAppearanceStore } from "@/lib/appearance-store"
-import { PromptInputHeader, usePromptInputController } from "@/components/ai-elements/prompt-input"
+import {
+  PromptInputHeader,
+  usePromptInputController,
+} from "@/components/ai-elements/prompt-input"
 import { formatProviderSkillDisplayName } from "@/lib/provider-skill-presentation"
 import type { ProviderSkill } from "@betterc0de/schema"
-import { EMPTY_BROWSER_ELEMENTS, useBrowserContextStore } from "@/lib/browser-context-store"
+import {
+  EMPTY_BROWSER_ELEMENTS,
+  useBrowserContextStore,
+} from "@/lib/browser-context-store"
 import { maskBrowserMentions } from "@/lib/browser-element-mentions"
 
 type ComposerSkillChip = Pick<ProviderSkill, "name" | "displayName">
 
 export function extractComposerInlineChips(
   text: string,
-  skills: ReadonlyArray<ComposerSkillChip>,
+  skills: ReadonlyArray<ComposerSkillChip>
 ): {
   mentions: string[]
   skills: ComposerSkillChip[]
 } {
   const mentions = [...text.matchAll(/@([\w./\\-]+)/g)].map((match) => match[1])
   const skillsByName = new Map(skills.map((skill) => [skill.name, skill]))
-  const skillMatches = [...text.matchAll(/(^|\s)\$([a-zA-Z][a-zA-Z0-9:_-]*)(?=\s|$)/g)]
+  const skillMatches = [
+    ...text.matchAll(/(^|\s)\$([a-zA-Z][a-zA-Z0-9:_-]*)(?=\s|$)/g),
+  ]
     .map((match) => skillsByName.get(match[2] ?? ""))
     .filter((skill): skill is ComposerSkillChip => Boolean(skill))
 
@@ -29,7 +39,7 @@ export function extractComposerInlineChips(
 }
 
 function uniqueSkillsByName(
-  skills: ReadonlyArray<ComposerSkillChip>,
+  skills: ReadonlyArray<ComposerSkillChip>
 ): ComposerSkillChip[] {
   const out: ComposerSkillChip[] = []
   const seen = new Set<string>()
@@ -54,8 +64,15 @@ export function MentionChips({
   threadId?: string | null
 }) {
   const { textInput } = usePromptInputController()
-  const elements = useBrowserContextStore(state => threadId ? state.byThread[threadId] ?? EMPTY_BROWSER_ELEMENTS : EMPTY_BROWSER_ELEMENTS)
-  const { mentions, skills: skillChips } = extractComposerInlineChips(maskBrowserMentions(textInput.value, elements), skills)
+  const elements = useBrowserContextStore((state) =>
+    threadId
+      ? (state.byThread[threadId] ?? EMPTY_BROWSER_ELEMENTS)
+      : EMPTY_BROWSER_ELEMENTS
+  )
+  const { mentions, skills: skillChips } = extractComposerInlineChips(
+    maskBrowserMentions(textInput.value, elements),
+    skills
+  )
   const chatUiStyle = useAppearanceStore((s) => s.chatUiStyle)
   const simple = chatUiStyle === "simple"
 
@@ -66,7 +83,7 @@ export function MentionChips({
       className={cn(simple ? "mt-1 ml-0.5 gap-1" : "mt-2 ml-1")}
     >
       {mentions.map((m) => {
-        const fileName = m.split("/").pop() || m
+        const fileName = m.split(/[\\/]/).filter(Boolean).at(-1) || m
         return (
           <span
             key={m}
@@ -76,14 +93,18 @@ export function MentionChips({
                 "border-border/60 bg-muted/70 px-1.5 py-0.5 text-[10px] text-muted-foreground"
             )}
           >
-            <img
-              src={getFileIconUrl(fileName)}
-              alt=""
-              className={cn(simple ? "size-2.5" : "size-3")}
-              onError={(e) => {
-                ;(e.target as HTMLImageElement).style.display = "none"
-              }}
-            />
+            {affectUI ? (
+              <FileGlyph name={m} size={14} />
+            ) : (
+              <img
+                src={getFileIconUrl(fileName)}
+                alt=""
+                className={cn(simple ? "size-2.5" : "size-3")}
+                onError={(e) => {
+                  ;(e.target as HTMLImageElement).style.display = "none"
+                }}
+              />
+            )}
             {fileName}
           </span>
         )

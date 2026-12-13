@@ -3,6 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { dayCost, PriceBook, priceModels, type PricedTokens } from "./pricing"
+import { modelDetail } from "./shared"
 
 function tokens(partial: Partial<PricedTokens> = {}): PricedTokens {
   return {
@@ -103,6 +104,19 @@ describe("PriceBook", () => {
 describe("priceModels", () => {
   const book = new PriceBook(null)
 
+  it("does not price Codex rollouts containing only a rate-limit update", () => {
+    const empty = tokens()
+    const model = "gpt-6-sol"
+    const { pricing, costByModel } = priceModels(
+      book,
+      new Map([[model, empty]])
+    )
+    expect(pricing).toBeNull()
+    expect(costByModel.has(model)).toBe(false)
+    expect(dayCost(book, [[model, empty]])).toBeNull()
+    expect(modelDetail(book, model, empty)).toEqual({})
+  })
+
   it("counts unpriced models instead of dropping them", () => {
     const { pricing, costByModel } = priceModels(
       book,
@@ -180,6 +194,23 @@ describe("price overrides", () => {
       "utf8"
     )
   }
+
+  it("preserves a zero-priced model when a real token tally is present", () => {
+    write({ free: { input: 0, output: 0 } })
+    const book = new PriceBook(dataDir)
+    const tally = tokens({ input: 123 })
+    const { pricing, costByModel } = priceModels(
+      book,
+      new Map([["free", tally]])
+    )
+    expect(pricing).toMatchObject({ total: 0, pricedTokens: 123 })
+    expect(costByModel.get("free")).toBe(0)
+    expect(dayCost(book, [["free", tally]])).toBe(0)
+    expect(modelDetail(book, "free", tally)).toMatchObject({
+      breakdown: { input: 123 },
+      charges: { input: 0 },
+    })
+  })
 
   it("prices a model the bundled table does not know", () => {
     write({ "some-unreleased-model": { input: 2, output: 8 } })

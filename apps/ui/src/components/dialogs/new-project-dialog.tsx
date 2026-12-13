@@ -1,3 +1,4 @@
+import { useId } from "react"
 import { CheckIcon, FolderOpenIcon, Loader2Icon, XIcon } from "lucide-react"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
@@ -7,6 +8,9 @@ import { assetUrl } from "@/lib/asset-url"
 import { pickFolder } from "@/services/backend/runtime"
 import { runShellCommand } from "@/services/backend/workspaceApi"
 import { useChatStore } from "@/lib/chat-store"
+import { affectUI } from "@/lib/ui-preview"
+import { FileGlyph } from "@/preview/patch-ui"
+import "./workspace-dialogs.css"
 
 type ProjectPM = "npm" | "pnpm" | "bun" | "yarn"
 type ProjectStatus = "idle" | "running" | "done" | "error"
@@ -66,6 +70,8 @@ export function NewProjectDialog({
   newProjectUI: string | null
   setNewProjectUI: (u: string | null) => void
 }) {
+  const nameId = useId()
+  const locationId = useId()
   return (
     <Dialog
       open={open}
@@ -79,30 +85,37 @@ export function NewProjectDialog({
       }}
     >
       <DialogContent
+        data-workspace-dialog="project"
         className={cn(
           "gap-0 overflow-hidden p-0",
           minimalChat ? "sm:max-w-lg" : "sm:max-w-2xl"
         )}
-        style={{ fontSize: "16px" }}
+        style={affectUI ? undefined : { fontSize: "16px" }}
       >
-        <DialogTitle className="sr-only">New Project</DialogTitle>
-
         {/* Step indicator */}
         <div
+          data-project-header=""
           className={cn(
             "border-b border-border/30",
             minimalChat ? "px-4 pt-3 pb-2" : "px-6 pt-5 pb-3"
           )}
         >
-          <div className="mb-2 flex items-center gap-3">
+          <DialogTitle className={affectUI ? "mb-3 pr-7" : "sr-only"}>
+            New Project
+          </DialogTitle>
+          <div className="mb-2 flex items-center gap-3" data-project-steps="">
             {["Setup", "Framework", "UI Library", "Creating"].map(
               (label, i) => (
-                <div key={label} className="flex items-center gap-2">
+                <div
+                  key={label}
+                  aria-current={i === newProjectStep ? "step" : undefined}
+                  className="flex items-center gap-2"
+                >
                   <div
                     className={cn(
                       "flex size-6 items-center justify-center rounded-full text-[10px] font-bold transition-colors",
                       i < newProjectStep
-                        ? "bg-emerald-500/20 text-emerald-400"
+                        ? "bg-success/10 text-success"
                         : i === newProjectStep
                           ? "border border-primary/30 bg-primary/15 text-primary"
                           : "bg-muted/40 text-muted-foreground/40"
@@ -128,9 +141,7 @@ export function NewProjectDialog({
                     <div
                       className={cn(
                         "h-px w-6",
-                        i < newProjectStep
-                          ? "bg-emerald-500/30"
-                          : "bg-border/30"
+                        i < newProjectStep ? "bg-success/30" : "bg-border/30"
                       )}
                     />
                   )}
@@ -144,15 +155,20 @@ export function NewProjectDialog({
         {newProjectStep === 0 && (
           <>
             <div
+              data-project-stage=""
               className={cn(
                 minimalChat ? "space-y-3 px-4 py-3" : "space-y-5 px-6 py-5"
               )}
             >
               <div className="space-y-1.5">
-                <label className="text-[11px] font-medium tracking-wider text-muted-foreground uppercase">
+                <label
+                  htmlFor={nameId}
+                  className="text-[11px] font-medium tracking-wider text-muted-foreground uppercase"
+                >
                   Project Name
                 </label>
                 <Input
+                  id={nameId}
                   placeholder="my-app"
                   value={newProjectName}
                   onChange={(e) => setNewProjectName(e.target.value)}
@@ -161,11 +177,15 @@ export function NewProjectDialog({
                 />
               </div>
               <div className="space-y-1.5">
-                <label className="text-[11px] font-medium tracking-wider text-muted-foreground uppercase">
+                <label
+                  htmlFor={locationId}
+                  className="text-[11px] font-medium tracking-wider text-muted-foreground uppercase"
+                >
                   Location
                 </label>
                 <div className="flex gap-2">
                   <Input
+                    id={locationId}
                     placeholder="C:\Users\Projects"
                     value={newProjectPath}
                     onChange={(e) => setNewProjectPath(e.target.value)}
@@ -188,7 +208,11 @@ export function NewProjectDialog({
                 <label className="text-[11px] font-medium tracking-wider text-muted-foreground uppercase">
                   Package Manager
                 </label>
-                <div className="grid grid-cols-4 gap-2">
+                <div
+                  role="group"
+                  aria-label="Package Manager"
+                  className="grid grid-cols-4 gap-2"
+                >
                   {(
                     [
                       {
@@ -215,6 +239,7 @@ export function NewProjectDialog({
                   ).map((pm) => (
                     <button
                       key={pm.id}
+                      aria-pressed={newProjectPM === pm.id}
                       type="button"
                       onClick={() => setNewProjectPM(pm.id)}
                       className={cn(
@@ -224,7 +249,14 @@ export function NewProjectDialog({
                           : "border-border/30"
                       )}
                     >
-                      <img src={pm.icon} alt={pm.name} className="size-5" />
+                      <img
+                        src={pm.icon}
+                        alt=""
+                        className={cn(
+                          "size-5",
+                          affectUI && pm.id === "bun" && "dark:invert"
+                        )}
+                      />
                       <span className="text-xs font-medium">{pm.name}</span>
                     </button>
                   ))}
@@ -260,11 +292,18 @@ export function NewProjectDialog({
         {/* Step 1: Framework */}
         {newProjectStep === 1 && (
           <>
-            <div className={cn(minimalChat ? "px-4 py-3" : "px-6 py-5")}>
+            <div
+              data-project-stage=""
+              className={cn(minimalChat ? "px-4 py-3" : "px-6 py-5")}
+            >
               <label className="mb-2 block text-[11px] font-medium tracking-wider text-muted-foreground uppercase">
                 Choose a Framework
               </label>
-              <div className="grid grid-cols-4 gap-2">
+              <div
+                role="group"
+                aria-label="Framework"
+                className="grid grid-cols-4 gap-2"
+              >
                 {(
                   [
                     {
@@ -343,6 +382,7 @@ export function NewProjectDialog({
                 ).map((t) => (
                   <button
                     key={t.id}
+                    aria-pressed={newProjectTemplate === t.id}
                     type="button"
                     onClick={() =>
                       setNewProjectTemplate(
@@ -357,7 +397,20 @@ export function NewProjectDialog({
                     )}
                   >
                     {t.icon ? (
-                      <img src={t.icon} alt={t.name} className="size-6" />
+                      <img
+                        src={t.icon}
+                        alt=""
+                        className={cn(
+                          "size-6",
+                          affectUI &&
+                            ["nextjs", "remix", "express", "rust"].includes(
+                              t.id
+                            ) &&
+                            "invert dark:invert-0"
+                        )}
+                      />
+                    ) : affectUI ? (
+                      <FileGlyph name="" folder size={24} />
                     ) : (
                       <FolderOpenIcon className="size-6 text-muted-foreground/50" />
                     )}
@@ -391,14 +444,21 @@ export function NewProjectDialog({
         {/* Step 2: UI Library */}
         {newProjectStep === 2 && (
           <>
-            <div className={cn(minimalChat ? "px-4 py-3" : "px-6 py-5")}>
+            <div
+              data-project-stage=""
+              className={cn(minimalChat ? "px-4 py-3" : "px-6 py-5")}
+            >
               <label className="mb-2 block text-[11px] font-medium tracking-wider text-muted-foreground uppercase">
                 UI Library{" "}
-                <span className="text-muted-foreground/40 normal-case">
+                <span className="text-muted-foreground normal-case">
                   (optional)
                 </span>
               </label>
-              <div className="grid grid-cols-4 gap-2">
+              <div
+                role="group"
+                aria-label="UI Library"
+                className="grid grid-cols-4 gap-2"
+              >
                 {(
                   [
                     {
@@ -453,6 +513,7 @@ export function NewProjectDialog({
                 ).map((u) => (
                   <button
                     key={u.id}
+                    aria-pressed={newProjectUI === u.id}
                     type="button"
                     onClick={() =>
                       setNewProjectUI(newProjectUI === u.id ? null : u.id)
@@ -465,7 +526,17 @@ export function NewProjectDialog({
                     )}
                   >
                     {u.icon ? (
-                      <img src={u.icon} alt={u.name} className="size-5" />
+                      <img
+                        src={u.icon}
+                        alt=""
+                        className={cn(
+                          "size-5",
+                          affectUI && u.id === "radix" && "dark:invert",
+                          affectUI &&
+                            u.id === "shadcn" &&
+                            "invert dark:invert-0"
+                        )}
+                      />
                     ) : (
                       <XIcon className="size-5 text-muted-foreground/30" />
                     )}
@@ -655,17 +726,18 @@ export function NewProjectDialog({
         {/* Step 3: Progress */}
         {newProjectStep === 3 && (
           <div
+            data-project-stage=""
             className={cn("space-y-3", minimalChat ? "px-4 py-3" : "px-6 py-5")}
           >
             <div className="flex items-center gap-2">
               {newProjectStatus === "running" && (
-                <Loader2Icon className="size-4 animate-spin text-primary" />
+                <Loader2Icon className="size-4 text-primary motion-safe:animate-spin" />
               )}
               {newProjectStatus === "done" && (
-                <CheckIcon className="size-4 text-emerald-500" />
+                <CheckIcon className="size-4 text-success" />
               )}
               {newProjectStatus === "error" && (
-                <XIcon className="size-4 text-red-500" />
+                <XIcon className="size-4 text-destructive" />
               )}
               <span className="text-sm font-medium">
                 {newProjectStatus === "running"
@@ -675,8 +747,8 @@ export function NewProjectDialog({
                     : "Something went wrong"}
               </span>
             </div>
-            <div className="max-h-[350px] overflow-y-auto rounded-lg border border-border/20 bg-[oklch(0.13_0_0)]">
-              <pre className="px-3 py-2 font-mono text-[10px] leading-relaxed whitespace-pre-wrap text-foreground/60">
+            <div className="max-h-[350px] overflow-y-auto rounded-lg border border-border bg-muted/40">
+              <pre className="px-3 py-2 font-mono text-xs leading-relaxed wrap-anywhere whitespace-pre-wrap text-foreground">
                 {newProjectLog || "Starting..."}
               </pre>
             </div>

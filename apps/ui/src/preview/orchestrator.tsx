@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react"
+import { FileGlyph } from "./patch-ui"
 import {
   Check,
   ChevronRight,
@@ -113,14 +114,12 @@ const files = [
   {
     name: "load-test-results.csv",
     title: "Load test results",
-    icon: FileSpreadsheet,
     content:
       "events_per_minute,p95_ms,error_rate_pct\n10000,61,0.01\n20000,94,0.02\n30000,163,0.12",
   },
   {
     name: "ingest-design.md",
     title: "Ingest pipeline",
-    icon: FileText,
     content:
       "# Ingest pipeline\n\n1. Accept events with a unique key.\n2. Add each new event to the Postgres queue.\n3. Retry failed writes using the same key.\n\n## Staging target\n\nKeep p95 latency below 100 ms at 20,000 events per minute.",
   },
@@ -218,7 +217,7 @@ function OutputFiles() {
     <div className="orchestrator-files">
       {files.map((item) => (
         <button key={item.name} onClick={() => preview(item)}>
-          <item.icon />
+          <FileGlyph name={item.name} />
           {item.name}
         </button>
       ))}

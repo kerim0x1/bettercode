@@ -1,3 +1,5 @@
+import "@/preview/live-changes.css"
+import { FileGlyph } from "@/preview/patch-ui"
 import { runEditorSave } from "@/lib/editor-save"
 import { copyText } from "@/lib/clipboard"
 import {
@@ -27,6 +29,11 @@ import {
 } from "@/lib/preview-events"
 import { previewTabLabel } from "./browser-preview/url"
 import { cn } from "@/lib/utils"
+import { affectUI } from "@/lib/ui-preview"
+import {
+  PositionedContextMenu,
+  type ContextMenuPosition,
+} from "@/preview/affect/context-menu"
 import { editorDiffLabel } from "@/lib/editor-diff"
 import { usePreferencesStore } from "@/lib/preferences-store"
 
@@ -71,9 +78,15 @@ import {
   ArrowRightIcon,
   ChevronRightIcon,
   CircleAlertIcon,
+  CopyIcon,
+  CopyXIcon,
+  FileCheckIcon,
+  FolderOpenIcon,
   XIcon,
   GlobeIcon,
   PinIcon,
+  PinOffIcon,
+  SquareXIcon,
   SplitSquareHorizontalIcon,
   TriangleAlertIcon,
 } from "lucide-react"
@@ -202,11 +215,9 @@ export function EditorPanel({
     if (activeTabId !== previousFileTab.current) setViewMode("editor")
     previousFileTab.current = activeTabId
   }, [activeTabId])
-  const [tabMenu, setTabMenu] = useState<{
-    x: number
-    y: number
-    tabId: string
-  } | null>(null)
+  const [tabMenu, setTabMenu] = useState<
+    (ContextMenuPosition & { tabId: string }) | null
+  >(null)
   const [splitTabId, setSplitTabId] = useState<string | null>(null)
   const [splitPrimaryPercent, setSplitPrimaryPercent] = useState(
     SPLIT_PRIMARY_DEFAULT_PERCENT
@@ -492,11 +503,19 @@ export function EditorPanel({
   )
 
   const handleTabContextMenu = useCallback(
-    (event: React.MouseEvent, tabId: string) => {
+    (event: TabContextEvent, tabId: string) => {
       event.preventDefault()
       event.stopPropagation()
       setActiveTab(tabId)
-      setTabMenu({ x: event.clientX, y: event.clientY, tabId })
+      const target = event.currentTarget
+      const rect = target.getBoundingClientRect()
+      setTabMenu({
+        x: "clientX" in event ? event.clientX : rect.left,
+        y: "clientY" in event ? event.clientY : rect.bottom,
+        keyboard: "key" in event,
+        target,
+        tabId,
+      })
     },
     [setActiveTab]
   )
@@ -878,6 +897,7 @@ export function EditorPanel({
                   {
                     id: "keep-preview",
                     label: "Keep Preview Open",
+                    icon: <FileCheckIcon />,
                     hint: contextTab.fileName,
                     run: () =>
                       contextTab.diff
@@ -895,61 +915,71 @@ export function EditorPanel({
             {
               id: "pin",
               label: contextTab.isPinned ? "Unpin Editor" : "Pin Editor",
+              icon: contextTab.isPinned ? <PinOffIcon /> : <PinIcon />,
               hint: contextTab.fileName,
               run: () => togglePinTab(contextTab.id),
             },
             {
               id: "reveal",
               label: "Reveal in Explorer",
+              icon: <FolderOpenIcon />,
               hint: relativeEditorPath(projectPath, contextTab.filePath),
               run: () => revealTabInExplorer(contextTab),
             },
             {
               id: "copy-relative",
               label: "Copy Relative Path",
+              icon: <CopyIcon />,
               run: () => void copyTabPath(contextTab, "relative"),
             },
             {
               id: "copy-absolute",
               label: "Copy Path",
+              icon: <CopyIcon />,
               run: () => void copyTabPath(contextTab, "absolute"),
             },
             {
               id: "open-to-side",
               label: "Open to Side",
+              icon: <SplitSquareHorizontalIcon />,
               hint: contextTab.fileName,
               run: () => openTabToSide(contextTab.id),
             },
             {
               id: "close",
               label: "Close",
+              icon: <XIcon />,
               run: () => closeTabWithDirtyConfirmation(contextTab.id),
             },
             {
               id: "close-others",
               label: "Close Others",
-              hint: `${contextOtherTabsCount} editor${contextOtherTabsCount === 1 ? "" : "s"}`,
+              icon: <CopyXIcon />,
+              detail: `${contextOtherTabsCount} editor${contextOtherTabsCount === 1 ? "" : "s"}`,
               disabled: contextOtherTabsCount === 0,
               run: () => closeOtherTabsWithDirtyConfirmation(contextTab.id),
             },
             {
               id: "close-right",
               label: "Close to the Right",
-              hint: `${contextTabsRightCount} right`,
+              icon: <ArrowRightIcon />,
+              detail: `${contextTabsRightCount} right`,
               disabled: contextTabsRightCount === 0,
               run: () => closeTabsToRightWithDirtyConfirmation(contextTab.id),
             },
             {
               id: "close-saved",
               label: "Close Saved Editors",
-              hint: `${contextSavedTabsCount} saved`,
+              icon: <FileCheckIcon />,
+              detail: `${contextSavedTabsCount} saved`,
               disabled: contextSavedTabsCount === 0,
               run: closeSavedTabs,
             },
             {
               id: "close-all",
               label: "Close All Editors",
-              hint: `${contextClosableTabsCount} editor${contextClosableTabsCount === 1 ? "" : "s"}`,
+              icon: <SquareXIcon />,
+              detail: `${contextClosableTabsCount} editor${contextClosableTabsCount === 1 ? "" : "s"}`,
               disabled: contextClosableTabsCount === 0,
               run: closeAllTabsWithDirtyConfirmation,
             },
@@ -1107,11 +1137,15 @@ function SplitEditorGroupHeader({
                   : "text-muted-foreground hover:bg-muted/30 hover:text-foreground"
               )}
             >
-              <img
-                src={getFileIconUrl(tab.fileName)}
-                alt=""
-                className="size-3.5 shrink-0"
-              />
+              {affectUI ? (
+                <FileGlyph name={tab.filePath} />
+              ) : (
+                <img
+                  src={getFileIconUrl(tab.fileName)}
+                  alt=""
+                  className="size-3.5 shrink-0"
+                />
+              )}
               <span
                 className={cn(
                   "min-w-0 flex-1 truncate text-left",
@@ -1243,6 +1277,9 @@ function EditorBreadcrumbs({
           key={`${segment.relativePath}-${index}`}
           className="flex min-w-0 items-center gap-1"
         >
+          {affectUI && (
+            <FileGlyph name={segment.absolutePath} folder expanded size={14} />
+          )}
           {segment.revealable ? (
             <button
               type="button"
@@ -1258,11 +1295,15 @@ function EditorBreadcrumbs({
           <ChevronRightIcon className="size-3 shrink-0 text-muted-foreground/45" />
         </div>
       ))}
-      <img
-        src={getFileIconUrl(fileSegment?.label ?? activeTab.fileName)}
-        alt=""
-        className="size-3.5 shrink-0"
-      />
+      {affectUI ? (
+        <FileGlyph name={activeTab.filePath} size={15} />
+      ) : (
+        <img
+          src={getFileIconUrl(fileSegment?.label ?? activeTab.fileName)}
+          alt=""
+          className="size-3.5 shrink-0"
+        />
+      )}
       {fileSegment?.revealable ? (
         <button
           type="button"
@@ -1357,7 +1398,10 @@ function EditorStatusBar({
 
   if (activeTab.diff || (activeTab.fileKind ?? "text") !== "text") {
     return (
-      <div className="flex h-6 shrink-0 items-center gap-2.5 border-t border-border/40 bg-muted/20 px-2 text-[9.5px] text-muted-foreground">
+      <div
+        data-diff-status={activeTab.diff ? true : undefined}
+        className="flex h-6 shrink-0 items-center gap-2.5 border-t border-border/40 bg-muted/20 px-2 text-[9.5px] text-muted-foreground"
+      >
         <button
           type="button"
           onClick={revealActiveFileInExplorer}
@@ -1393,6 +1437,7 @@ function EditorStatusBar({
         <button
           type="button"
           onClick={onDismissAiDiff}
+          data-ai-diff-dismiss
           className="flex shrink-0 items-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-medium text-emerald-600 transition-colors hover:bg-emerald-500/20 dark:text-emerald-400"
           title="Dismiss AI diff highlighting"
         >
@@ -1519,6 +1564,10 @@ function formatCompactNumber(value: number): string {
   return value >= 10 ? value.toFixed(0) : value.toFixed(1)
 }
 
+type TabContextEvent =
+  | React.MouseEvent<HTMLDivElement>
+  | React.KeyboardEvent<HTMLDivElement>
+
 function TabItem({
   tab,
   isActive,
@@ -1530,7 +1579,7 @@ function TabItem({
   tab: EditorTab
   isActive: boolean
   onClick: () => void
-  onContextMenu: (e: React.MouseEvent<HTMLDivElement>) => void
+  onContextMenu: (e: TabContextEvent) => void
   onTogglePin: (e: React.MouseEvent<HTMLButtonElement>) => void
   onClose: (e: React.MouseEvent) => void
 }) {
@@ -1551,6 +1600,10 @@ function TabItem({
       }}
       onContextMenu={onContextMenu}
       onKeyDown={(e) => {
+        if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+          onContextMenu(e)
+          return
+        }
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault()
           onClick()
@@ -1588,14 +1641,18 @@ function TabItem({
           <PinIcon className="size-2.5" aria-hidden />
         </button>
       )}
-      <img
-        src={getFileIconUrl(tab.fileName)}
-        alt=""
-        className={cn(
-          "size-3.5 shrink-0",
-          isActive ? "opacity-100" : "opacity-80"
-        )}
-      />
+      {affectUI ? (
+        <FileGlyph name={tab.filePath} />
+      ) : (
+        <img
+          src={getFileIconUrl(tab.fileName)}
+          alt=""
+          className={cn(
+            "size-3.5 shrink-0",
+            isActive ? "opacity-100" : "opacity-80"
+          )}
+        />
+      )}
       <span
         className={cn(
           "min-w-0 flex-1 truncate",
@@ -1642,20 +1699,42 @@ function TabItem({
 interface EditorTabContextAction {
   id: string
   label: string
+  icon: React.ReactNode
   hint?: string
+  detail?: string
   disabled?: boolean
   run: () => void
 }
 
-function EditorTabContextMenu({
+interface EditorMenuProps {
+  position: ContextMenuPosition
+  actions: readonly EditorTabContextAction[]
+  onClose: () => void
+}
+
+function EditorTabContextMenu(props: EditorMenuProps) {
+  if (!affectUI) return <ClassicEditorTabContextMenu {...props} />
+  return (
+    <PositionedContextMenu
+      position={props.position}
+      aria-label="Editor tab actions"
+      width={264}
+      onClose={props.onClose}
+      items={props.actions.map(({ id, hint, run, ...item }) => ({
+        ...item,
+        description: hint,
+        divider: id === "close",
+        onSelect: run,
+      }))}
+    />
+  )
+}
+
+function ClassicEditorTabContextMenu({
   position,
   actions,
   onClose,
-}: {
-  position: { x: number; y: number }
-  actions: readonly EditorTabContextAction[]
-  onClose: () => void
-}) {
+}: EditorMenuProps) {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose()
@@ -1711,9 +1790,9 @@ function EditorTabContextMenu({
             )}
           >
             <span className="min-w-0 truncate">{action.label}</span>
-            {action.hint && (
+            {(action.hint || action.detail) && (
               <span className="max-w-[110px] shrink-0 truncate text-[10px] text-muted-foreground">
-                {action.hint}
+                {action.hint || action.detail}
               </span>
             )}
           </button>

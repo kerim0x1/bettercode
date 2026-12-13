@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from "react"
 import {
+  FolderIcon,
   PlusIcon,
   RefreshCwIcon,
   ShieldAlertIcon,
   ShieldCheckIcon,
+  ShieldIcon,
   Trash2Icon,
 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
@@ -248,8 +250,8 @@ export function SettingsPermissionsSection() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <p className="text-[12.5px] text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="min-w-[min(100%,16rem)] flex-1 text-[12.5px] text-muted-foreground">
           Who can do what: project trust, your own rules, and Claude Code's
           saved approvals.
         </p>
@@ -273,6 +275,7 @@ export function SettingsPermissionsSection() {
         }
       >
         <SettingsRow
+          icon={<FolderIcon />}
           label="Trust opened workspaces automatically"
           description="Treat opening a folder as the trust decision, including running the MCP servers, formatters and Claude hooks it declares. Off by default: confirm each project here before Agent Mode runs in it."
         >
@@ -285,6 +288,7 @@ export function SettingsPermissionsSection() {
           />
         </SettingsRow>
         <SettingsRow
+          icon={<ShieldIcon />}
           label={
             workspaceTrust?.state === "untrusted"
               ? "Untrusted workspace"
@@ -332,7 +336,7 @@ export function SettingsPermissionsSection() {
         title="Your rules"
         description="Tool and path rules for every provider in Agent Mode. Deny wins over ask, and ask wins over allow."
       >
-        <div className="grid gap-2 p-3 sm:grid-cols-2">
+        <div className="grid gap-2 p-4 sm:grid-cols-2">
           <Input
             value={grantTool}
             onChange={(event) => setGrantTool(event.target.value)}
@@ -382,6 +386,7 @@ export function SettingsPermissionsSection() {
             </Select>
             <Button
               size="sm"
+              className="h-full"
               disabled={
                 loading ||
                 !grantTool.trim() ||

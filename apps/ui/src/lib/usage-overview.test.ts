@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest"
-import type { ProviderUsageReport } from "@/services/backend/coreApi"
+import { usagePeriod, usageReport } from "./usage-report"
+import type {
+  ProviderUsageReport,
+  UsageEntry,
+} from "@/services/backend/coreApi"
 import {
   activityStreaks,
   dailySeries,
@@ -205,5 +209,205 @@ describe("activityStreaks", () => {
       longest: 3,
       longestEnd: "2026-09-03",
     })
+  })
+})
+describe("Provider reporting for the dashboard", () => {
+  const entry: UsageEntry = {
+    id: "m1",
+    label: "Model 1",
+    value: 135,
+    cost: 0.625,
+    breakdown: { input: 80, cacheRead: 30, cacheWrite: 15, output: 10 },
+    charges: {
+      input: 0.25,
+      cacheRead: 0.125,
+      cacheWrite: 0.125,
+      output: 0.125,
+    },
+  }
+  const point = {
+    date: "2026-10-15",
+    sessions: 2,
+    messages: 5,
+    tokens: 135,
+    cost: 0.625,
+    models: [entry],
+  }
+  const split = report({
+    provider: "codex",
+    daily: [
+      { ...point, date: "2026-10-01" },
+      { ...point, date: "2026-10-14" },
+      point,
+    ],
+  })
+
+  it("uses daily splits and costs in USD, counting cache writes once", () => {
+    const result = usageReport([split], "tokens", "7d", now)
+    expect(result.total).toBe(270)
+    expect(result.totals).toEqual([190, 60, 20])
+    expect(result.models).toMatchObject([
+      { name: "Model 1", days: 2, cost: 1.25, tokens: 270 },
+    ])
+    expect(result.providers).toMatchObject([{ days: 2, sessions: 4 }])
+    const costs = usageReport([split], "cost", "7d", now)
+    expect(costs.total).toBe(1.25)
+    expect(costs.totals).toEqual([0.75, 0.25, 0.25])
+    expect(usageReport([split], "cost", "30d", now).total).toBe(1.875)
+    expect(entry.breakdown?.input).toBe(80)
+  })
+
+  it("keeps models with identical names on different providers distinct", () => {
+    const result = usageReport(
+      [split, { ...split, provider: "claude" }],
+      "tokens",
+      "7d",
+      now
+    )
+    expect(result.models.map((m) => m.key)).toEqual(["codex:m1", "claude:m1"])
+    expect(result.total).toBe(540)
+  })
+
+  it("retains the indexed provider total if the token split was pruned", () => {
+    const data = report({
+      provider: "codex",
+      daily: [{ ...point, tokens: 200, models: [{ ...entry, value: 200 }] }],
+    })
+    const result = usageReport([data], "tokens", "7d", now)
+    expect(result.totals).toEqual([200])
+    expect(result.labels).toEqual(["codex"])
+    expect(result.rows.at(-1)?.value).toBe(200)
+  })
+
+  it("marks the cost as partial when two sessions share a model but only one has a retained split", () => {
+    const data = report({
+      provider: "codex",
+      summary: { ...codex.summary, totalTokens: 200 },
+      pricing: { ...claude.pricing!, total: 0.625, pricedTokens: 135 },
+      daily: [{ ...point, tokens: 200, models: [{ ...entry, value: 200 }] }],
+      models: [{ ...entry, value: 200 }],
+    })
+    for (const range of ["7d", "all"] as const) {
+      const costs = usageReport([data], "cost", range, now)
+      expect(costs).toMatchObject({
+        total: 0.625,
+        partialCost: true,
+        previous: null,
+      })
+      expect(costs.rows.at(-1)).toMatchObject({ value: 0.625, missing: true })
+      expect(costs.providers[0]).toMatchObject({
+        tokens: 200,
+        partialCost: true,
+      })
+    }
+    expect(usagePeriod([data], now)).toMatchObject({
+      cost: { partial: true, lastWeekPartial: true },
+      activeDays: 1,
+      pricedDays: 0,
+    })
+  })
+
+  it("does not compare cost against a partially priced previous period", () => {
+    const previous = {
+      ...point,
+      date: "2026-10-04",
+      tokens: 235,
+      models: [entry, { id: "other", label: "Other", value: 100 }],
+    }
+    const data = report({ provider: "codex", daily: [previous, point] })
+    expect(usageReport([data], "cost", "7d", now)).toMatchObject({
+      total: 0.625,
+      partialCost: false,
+      previous: null,
+    })
+    expect(usageReport([data], "tokens", "7d", now).previous).toBe(235)
+    expect(usagePeriod([data], now)).toMatchObject({
+      cost: { partial: true, lastWeekPartial: false },
+      activeDays: 2,
+      pricedDays: 1,
+    })
+  })
+
+  it("catches tokens without a model and incomplete coverage across providers", () => {
+    const data = report({
+      provider: "codex",
+      daily: [{ ...point, tokens: 155 }],
+    })
+    expect(usageReport([data], "cost", "7d", now).partialCost).toBe(true)
+    const other = report({
+      provider: "claude",
+      daily: [{ ...point, cost: undefined, models: [] }],
+    })
+    expect(usagePeriod([split, other], now)).toMatchObject({
+      activeDays: 3,
+      pricedDays: 2,
+      cost: { partial: true, lastWeekPartial: true },
+    })
+    const quiet = report({ provider: "codex", pricing: claude.pricing })
+    expect(usageReport([quiet, other], "cost", "7d", now)).toMatchObject({
+      total: null,
+      partialCost: true,
+    })
+  })
+
+  it("counts model days older than the chart and honors older hosts with daily prices only", () => {
+    const history = report({
+      provider: "codex",
+      daily: [{ ...point, date: "2021-01-01" }, point],
+      models: [{ ...entry, value: 270 }],
+    })
+    expect(
+      usageReport([history], "tokens", "all", now).models[0]
+    ).toMatchObject({ days: 2, tokens: 270 })
+    const legacy = report({
+      provider: "codex",
+      daily: [{ ...point, models: undefined }],
+    })
+    expect(usageReport([legacy], "cost", "7d", now)).toMatchObject({
+      total: 0.625,
+      partialCost: false,
+    })
+    expect(usagePeriod([legacy], now).pricedDays).toBe(1)
+  })
+
+  it("distinguishes days with missing prices from free days and incomplete totals", () => {
+    const unpriced = report({
+      provider: "claude",
+      pricing: claude.pricing,
+      daily: [{ ...point, cost: undefined, models: [] }],
+    })
+    expect(usageReport([unpriced], "cost", "7d", now)).toMatchObject({
+      total: null,
+      partialCost: true,
+      previous: null,
+    })
+    expect(
+      usageReport([unpriced], "cost", "7d", now).rows.at(-1)?.value
+    ).toBeNull()
+    const result = usageReport([unpriced, split], "cost", "7d", now)
+    expect(result.total).toBe(1.25)
+    expect(result.rows.at(-1)).toMatchObject({ value: 0.625, missing: true })
+    expect(
+      usageReport(
+        [{ ...unpriced, daily: [{ ...point, cost: 0, models: [] }] }],
+        "cost",
+        "7d",
+        now
+      ).total
+    ).toBe(0)
+    expect(usagePeriod([unpriced], now).cost.value).toBeNull()
+    expect(usagePeriod([], now).tokens.lastWeek).toBeNull()
+  })
+
+  it("uses all-time provider totals, even if some daily history is no longer available", () => {
+    const result = usageReport([claude], "cost", "all", now)
+    expect(result.total).toBe(40)
+    expect(result.models.map((m) => m.cost)).toEqual([30, 10])
+    expect(result.limitedHistory).toBe(true)
+    const future = report({
+      provider: "codex",
+      daily: [{ ...point, date: "2030-10-14" }],
+    })
+    expect(usageReport([future], "tokens", "all", now).rows).toHaveLength(1)
   })
 })

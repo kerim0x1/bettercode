@@ -1,4 +1,6 @@
 import { copyText } from "@/lib/clipboard"
+import { affectUI } from "@/lib/ui-preview"
+import { FileGlyph } from "@/preview/patch-ui"
 import {
   memo,
   useCallback,
@@ -624,8 +626,18 @@ export const SidebarThreadList = memo(function SidebarThreadList({
           >
             <div className="group/project flex w-full items-center">
               <CollapsibleTrigger className="group flex flex-1 cursor-pointer items-center gap-1.5 rounded-md px-1 py-1 text-[10px] text-muted-foreground transition-colors duration-75 hover:bg-foreground/10">
-                <FolderOpenIcon className="size-3.5 shrink-0 text-muted-foreground/60 group-data-[state=closed]:hidden" />
-                <FolderIcon className="size-3.5 shrink-0 text-muted-foreground/60 group-data-[state=open]:hidden" />
+                {affectUI ? (
+                  <FileGlyph
+                    name={projectThreads[0]?.projectPath || projectName}
+                    root
+                    expanded={openProjects.has(projectName)}
+                  />
+                ) : (
+                  <>
+                    <FolderOpenIcon className="size-3.5 shrink-0 text-muted-foreground/60 group-data-[state=closed]:hidden" />
+                    <FolderIcon className="size-3.5 shrink-0 text-muted-foreground/60 group-data-[state=open]:hidden" />
+                  </>
+                )}
                 <span className="truncate font-medium text-muted-foreground">
                   {projectName}
                 </span>
@@ -778,7 +790,13 @@ const ProjectSection = memo(function ProjectSection({
           onClick={() => onToggleExpanded(projectName)}
           className="flex h-7 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left focus-visible:outline-2 focus-visible:outline-ring"
         >
-          {expanded ? (
+          {affectUI ? (
+            <FileGlyph
+              name={threads[0]?.projectPath || projectName}
+              root
+              expanded={expanded}
+            />
+          ) : expanded ? (
             <FolderOpenIcon
               className="size-3.5 shrink-0 text-sidebar-foreground/70"
               strokeWidth={1.75}

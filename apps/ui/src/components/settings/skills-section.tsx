@@ -1,6 +1,7 @@
 import { useState, useCallback, useEffect, useId, type ReactNode } from "react"
 import { toast } from "sonner"
 import { slugifyRuntimeId } from "@/lib/cli-parse"
+import { affectUI } from "@/lib/ui-preview"
 import { SettingsRow, SettingsSection } from "@/components/settings/atoms"
 import { BrandMark, BrandMarks } from "@/components/settings/brand-mark"
 import { useConfirm } from "@/components/dialogs/confirm-provider"
@@ -226,7 +227,7 @@ export function SettingsSkillsSection() {
   const refresh = useCallback(async () => {
     try {
       const [nextSkills, nextSubagents] = await Promise.all([
-        listRuntimeSkills(),
+        affectUI ? [] : listRuntimeSkills(),
         listRuntimeSubagents(),
       ])
       setSkills(nextSkills)
@@ -581,12 +582,17 @@ export function SettingsSkillsSection() {
     }
   }, [])
 
+  const sectionName = affectUI ? "subagents" : "skills and subagents"
   if (!desktop) {
     return (
-      <SettingsSection title="Your skills and subagents">
+      <SettingsSection title={`Your ${sectionName}`}>
         <SettingsRow
           label="Managed in the BetterC0de desktop app."
-          description="Add, change and import skills and subagents on the computer that runs BetterC0de."
+          description={
+            affectUI
+              ? "Manage subagents on the computer that runs BetterC0de."
+              : "Add, change and import skills and subagents on the computer that runs BetterC0de."
+          }
           icon={<MonitorIcon />}
         >
           {null}
@@ -597,7 +603,7 @@ export function SettingsSkillsSection() {
 
   if (loading) {
     return (
-      <SettingsSection title="Your skills and subagents">
+      <SettingsSection title={`Your ${sectionName}`}>
         <div
           role="status"
           className="flex items-center justify-center gap-2 px-6 py-8 text-sm text-muted-foreground"
@@ -606,13 +612,15 @@ export function SettingsSkillsSection() {
             aria-hidden="true"
             className="size-4 motion-safe:animate-spin"
           />
-          Loading skills and subagents…
+          Loading {sectionName}…
         </div>
       </SettingsSection>
     )
   }
 
-  return (
+  // The combined CLI import also writes skills, so it belongs with the
+  // classic skill controls. The subagent editor works independently.
+  const skillSections = !affectUI && (
     <>
       <SettingsSection title="Your skills and subagents">
         <SettingsRow
@@ -822,7 +830,12 @@ export function SettingsSkillsSection() {
           />
         )}
       </SettingsSection>
+    </>
+  )
 
+  return (
+    <>
+      {skillSections}
       <SettingsSection
         title="Subagents"
         description="Subagents are named helper roles the AI can hand work to."
@@ -972,7 +985,10 @@ function ItemRow({
   actions: ReactNode
 }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-4 py-3.5">
+    <div
+      data-settings-row=""
+      className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-4 py-3.5"
+    >
       <div className="flex min-w-[min(100%,16rem)] flex-1 items-start gap-3">
         <span
           aria-hidden="true"
@@ -992,7 +1008,9 @@ function ItemRow({
           ) : null}
         </div>
       </div>
-      <div className="flex shrink-0 items-center gap-1.5">{actions}</div>
+      <div className="flex max-w-full shrink-0 flex-wrap items-center gap-1.5">
+        {actions}
+      </div>
     </div>
   )
 }

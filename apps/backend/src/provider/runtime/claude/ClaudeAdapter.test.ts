@@ -3,6 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { describe, expect, it, vi, beforeEach } from "vitest"
 import type { ProviderRuntimeEvent, ThreadId } from "../contracts"
+import { getRuntimeConnectorSnapshot } from "../providerConnectorObservations"
 import {
   ClaudeAdapter,
   buildClaudeProviderModel,
@@ -158,6 +159,34 @@ describe("ClaudeAdapter provider metadata", () => {
   })
   beforeEach(() => {
     queryMock.mockReset()
+  })
+
+  it("observes connectors from the active SDK stream without an extra query", async () => {
+    const adapter = new ClaudeAdapter()
+    queryMock.mockReturnValueOnce(
+      makeQuery([
+        {
+          type: "system",
+          subtype: "init",
+          mcp_servers: [{ name: "claude.ai Linear", status: "connected" }],
+        },
+        { type: "result", subtype: "success" },
+      ])
+    )
+    try {
+      await adapter.sendTurn({
+        threadId: "connector-observation",
+        message: "hello",
+        modelId: "claude-opus-4-7",
+        history: [],
+      })
+      expect(getRuntimeConnectorSnapshot(adapter)?.items).toMatchObject([
+        { name: "Linear", source: "claude-ai", status: "available" },
+      ])
+      expect(queryMock).toHaveBeenCalledOnce()
+    } finally {
+      await adapter.stopAll()
+    }
   })
 
   it("retains a failed SDK metadata cleanup and retries it before spawning again", async () => {

@@ -72,7 +72,7 @@ const SAVED_REPORTS_FILE = "usage-reports.json"
  * Bump when a report's shape or how one of its numbers is counted changes, so
  * a copy saved by an older build is not shown.
  */
-const SAVED_REPORTS_VERSION = 1
+const SAVED_REPORTS_VERSION = 2
 
 interface ProfileReports {
   reports?: ProviderUsageReport[]

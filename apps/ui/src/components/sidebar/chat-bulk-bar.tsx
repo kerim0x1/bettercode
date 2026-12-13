@@ -1,4 +1,6 @@
 import type { ReactNode } from "react"
+import { affectUI } from "@/lib/ui-preview"
+import { FileGlyph } from "@/preview/patch-ui"
 import {
   AlarmClockIcon,
   ArchiveIcon,
@@ -132,7 +134,11 @@ export function ChatBulkBar({
                   clear()
                 }}
               >
-                <FolderIcon className="size-3.5" />
+                {affectUI ? (
+                  <FileGlyph name={folder.name} folder />
+                ) : (
+                  <FolderIcon className="size-3.5" />
+                )}
                 <span className="truncate">{folder.name}</span>
               </DropdownMenuItem>
             ))}

@@ -41,6 +41,18 @@ describe("workspace source control", () => {
     expect(state.pushDisabled).toBe(true)
     expect(state.pushTitle).toBe("No branch to publish")
   })
+
+  it("drops outdated working-tree totals as soon as the path is staged", () => {
+    expect(
+      summarizeGitChanges(
+        { staged: ["view.tsx"], modified: ["theme.css"], untracked: [] },
+        {
+          "view.tsx": { additions: 20, deletions: 8 },
+          "theme.css": { additions: 2, deletions: 1 },
+        }
+      )
+    ).toMatchObject({ totalAdditions: 2, totalDeletions: 1 })
+  })
 })
 
 describe("parseDiffStats", () => {

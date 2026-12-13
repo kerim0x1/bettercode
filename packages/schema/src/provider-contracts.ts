@@ -312,6 +312,35 @@ export const providerHttpContracts = {
     noBody,
     z.array(providerInstanceSnapshotSchema)
   ),
+  // Display metadata only. Commands, paths, account identifiers and tool
+  // schemas from the desktop's CLI files must never cross this boundary.
+  providerConnectors: endpoint(
+    "GET",
+    "/providers/instances/:id/connectors",
+    noBody,
+    z
+      .object({
+        items: z.array(
+          z
+            .object({
+              name: z.string().min(1).max(100),
+              source: z.enum(["mcp", "codex-app", "claude-ai"]),
+              status: z.enum([
+                "reported",
+                "configured",
+                "disabled",
+                "previous",
+                "available",
+                "unavailable",
+              ]),
+              observedAt: z.string().optional(),
+            })
+            .strict()
+        ),
+        partial: z.boolean(),
+      })
+      .strict()
+  ),
   providerSessions: endpoint(
     "GET",
     "/providers/sessions",

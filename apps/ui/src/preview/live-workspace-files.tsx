@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
 import { FileDiff, GitBranch, Search, X } from "lucide-react"
-import { fileIcon } from "@/components/file-tree/file-decorations"
+import { FileGlyph } from "./patch-ui"
 import { ProjectFileTree } from "@/components/file-tree/project-file-tree"
 import { Button } from "@/components/ui/button"
 import { searchEntriesDetailed } from "@/services/backend/workspaceApi"
@@ -85,7 +85,7 @@ function FileResults({
             className="min-w-0 flex-1 justify-start gap-2 px-2 text-xs"
             onClick={() => openFile(path)}
           >
-            {fileIcon(path)}
+            <FileGlyph name={path} />
             <span className="truncate">{path}</span>
           </Button>
           {status(path)}

@@ -8,6 +8,11 @@ import {
   Trash2Icon,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { affectUI } from "@/lib/ui-preview"
+import {
+  PositionedContextMenu,
+  type ContextMenuPosition,
+} from "@/preview/affect/context-menu"
 
 /**
  * Right-click context menu rendered on top of the file tree rows.
@@ -16,8 +21,8 @@ import { cn } from "@/lib/utils"
  * — `actions` is open-ended so the menu is reusable for files vs
  * folders without a giant prop matrix.
  *
- * The menu is portaled to `document.body` so it visually sits above any
- * tree-internal `overflow:hidden` boundaries (sidebar splitters, etc.).
+ * The top layer (a body portal in classic mode) keeps the menu above
+ * tree-internal overflow boundaries, such as sidebar splitters.
  */
 export interface FolderContextAction {
   id: string
@@ -37,20 +42,44 @@ const ICON_MAP = {
   delete: Trash2Icon,
 } as const
 
-export function FolderContextMenu({
+type FolderMenuProps = {
+  position: ContextMenuPosition
+  actions: FolderContextAction[]
+  onClose: () => void
+}
+
+export function FolderContextMenu(props: FolderMenuProps) {
+  if (!affectUI) return <ClassicFolderContextMenu {...props} />
+  return (
+    <PositionedContextMenu
+      position={props.position}
+      aria-label="File and folder actions"
+      onClose={props.onClose}
+      items={props.actions.map((action) => {
+        const Icon = action.icon && ICON_MAP[action.icon]
+        return {
+          label: action.label,
+          description: action.hint,
+          icon: Icon && <Icon />,
+          danger: action.destructive,
+          divider: action.destructive,
+          onSelect: action.onClick,
+        }
+      })}
+    />
+  )
+}
+
+function ClassicFolderContextMenu({
   position,
   actions,
   onClose,
-}: {
-  position: { x: number; y: number } | null
-  actions: FolderContextAction[]
-  onClose: () => void
-}) {
+}: FolderMenuProps) {
   const ref = useRef<HTMLDivElement>(null)
 
   useLayoutEffect(() => {
     const menu = ref.current
-    if (!position || !menu) return
+    if (!menu) return
     const previous = document.activeElement
     menu.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus()
     return () => {
@@ -65,7 +94,6 @@ export function FolderContextMenu({
   }, [position])
 
   useEffect(() => {
-    if (!position) return
     const handleClick = (e: MouseEvent) => {
       if (!ref.current) return
       if (e.target instanceof Node && ref.current.contains(e.target)) return
@@ -83,8 +111,6 @@ export function FolderContextMenu({
       document.removeEventListener("keydown", handleKey)
     }
   }, [position, onClose])
-
-  if (!position || actions.length === 0) return null
 
   // Clamp to viewport so a click near the bottom-right edge doesn't
   // produce a menu that's half off-screen.

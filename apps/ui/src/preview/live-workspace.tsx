@@ -46,6 +46,31 @@ const views = {
   activity: { label: "Activity", icon: Activity },
 } satisfies Record<WorkspaceTab, { label: string; icon: LucideIcon }>
 
+export function WorkspacePlaceholder({
+  tab,
+  children,
+}: {
+  tab: "plan" | "agents" | "activity"
+  children: React.ReactNode
+}) {
+  const { icon: Icon } = views[tab]
+  return (
+    <div className="workspace-placeholder" role="status">
+      <span aria-hidden="true">
+        <Icon />
+      </span>
+      <strong>
+        {tab === "plan"
+          ? "No plans yet"
+          : tab === "agents"
+            ? "Chat agents"
+            : "Chat activity"}
+      </strong>
+      <p>{children}</p>
+    </div>
+  )
+}
+
 interface HeaderProps {
   open: boolean
   tab: WorkspaceTab
@@ -128,7 +153,9 @@ function WorkspaceMenu({
 }: Pick<HeaderProps, "tab" | "select" | "cwd" | "threadId">) {
   const { status } = useWorkspaceGit(cwd)
   const { allPlans, isPlanStreaming } = usePlanStreamingState(threadId)
-  const count = status && new Set([...status.modified, ...status.staged]).size
+  const count =
+    status &&
+    new Set([...status.modified, ...status.staged, ...status.untracked]).size
   const hints: Partial<Record<WorkspaceTab, string | undefined>> = {
     git: status?.branch || undefined,
     diff: count ? `${count} file${count === 1 ? "" : "s"}` : undefined,
@@ -282,9 +309,7 @@ export function WorkspaceHeader({
         </Button>
       </header>
       {affectUI && browserTabs && (
-        <div className="flex min-w-0 shrink-0 items-center border-b px-2 py-1">
-          {browserTabs}
-        </div>
+        <div className="workspace-browser-tabs">{browserTabs}</div>
       )}
     </>
   )

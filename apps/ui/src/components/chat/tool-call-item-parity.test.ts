@@ -19,6 +19,10 @@ describe("tool-call-item SDK parity helpers", () => {
     ).toEqual({
       oldText: "const a = 1\n---\nconst b = 3",
       newText: "const a = 2\n---\nconst b = 4",
+      parts: [
+        { oldText: "const a = 1", newText: "const a = 2" },
+        { oldText: "const b = 3", newText: "const b = 4" },
+      ],
     })
 
     expect(

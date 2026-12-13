@@ -130,11 +130,18 @@ export function AppShell({
 }) {
   const lastMode = useRef(leftSidebarProps.appMode)
   const livePage = useLiveNavigation((s) => s.page)
-  const [usageOpen, setUsageOpen] = useState(false)
+  const [initialUsage] = useState<UsageView | null>(() => {
+    if (!affectUI || useDemo.getState().enabled) return null
+    const view = new URLSearchParams(window.location.search).get("view")
+    if (view === "usage" || view === "tokens") return "tokens"
+    if (view === "costs" || view === "cost") return "cost"
+    return view === "limits" ? "limits" : null
+  })
+  const [usageOpen, setUsageOpen] = useState(initialUsage !== null)
   const directory = useDemo((s) => (s.enabled ? s.directory : null))
   const report = useDemo((s) => (s.enabled ? s.report : null))
   // Cost, Tokens or Limits; "open Limits" opens Usage on its Limits view.
-  const [usageView, setUsageView] = useState<UsageView>("cost")
+  const [usageView, setUsageView] = useState<UsageView>(initialUsage ?? "cost")
   const { settingsOpen, settingsTab, setSettingsTab, closeSettings } =
     useSettingsPage()
   // Automations is a page too (sidebar "Scheduled", Ctrl+Shift+A).
@@ -163,9 +170,12 @@ export function AppShell({
 
   useEffect(() => {
     const openUsage = (event: Event) => {
-      if (affectUI && useDemo.getState().enabled) return showReport("tokens")
       const requested = (event as CustomEvent<{ view?: UsageView }>).detail
         ?.view
+      if (affectUI && useDemo.getState().enabled)
+        return showReport(
+          requested === "cost" || requested === "limits" ? requested : "tokens"
+        )
       closeLivePage()
       setUsageView((view) =>
         requested === "tokens" || requested === "cost" || requested === "limits"

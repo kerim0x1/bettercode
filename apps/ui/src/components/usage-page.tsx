@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react"
 import {
   DownloadIcon,
+  ChevronDownIcon,
+  Layers2Icon,
   ArrowLeftIcon,
   CoinsIcon,
   GaugeIcon,
@@ -11,7 +13,29 @@ import {
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 import { Button } from "@/components/ui/button"
 import { LimitsView } from "@/components/usage/limits-view"
-import { UsageOverview } from "@/components/usage/usage-overview"
+import { affectUI } from "@/lib/ui-preview"
+import { isRemoteRuntime } from "@/services/backend/runtime"
+import { usageReport, usagePeriod } from "@/lib/usage-report"
+import { ProviderIcon } from "@/components/provider-icon"
+import {
+  usageProviderIcon,
+  USAGE_PROVIDER_LABEL,
+} from "@/components/usage/usage-surface"
+import type { UsageProviderId } from "@/services/backend/coreApi"
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+} from "@/components/ui/dropdown-menu"
+import {
+  UsageFrame,
+  HistoryCard,
+  Breakdown,
+} from "@/components/usage/usage-dashboard"
+import { UsageBudget } from "@/components/usage/usage-budget"
+import { UsageOverview, UsageInsights } from "@/components/usage/usage-overview"
 import { useUsageStore } from "@/lib/usage-store"
 import {
   dayRows,
@@ -87,6 +111,7 @@ export function UsagePage({
   const busy = loading || refreshing
   const [localView, setLocalView] = useState<UsageView>(view)
   const [range, setRange] = useState<UsageRangeId>("30d")
+  const [provider, setProvider] = useState<UsageProviderId | "all">("all")
   const active = onViewChange ? view : localView
   const setView = onViewChange ?? setLocalView
 
@@ -94,13 +119,171 @@ export function UsagePage({
     void load()
   }, [load])
 
-  const newest = reports.reduce(
+  const days = USAGE_RANGES.find((option) => option.id === range)?.days ?? null
+  const now = Date.now()
+  const scope = reports.some((r) => r.provider === provider) ? provider : "all"
+  const selected =
+    scope === "all" ? reports : reports.filter((r) => r.provider === scope)
+  const newest = (active === "limits" ? reports : selected).reduce(
     (best, report) => (report.fetchedAt > best ? report.fetchedAt : best),
     ""
   )
+  // The chart limits its drawing area. CSV keeps every available day.
+  const exportDates =
+    days === null
+      ? selected.flatMap((r) => r.daily.map((p) => p.date))
+      : rangeDays(selected, days, now)
+  const rows = dayRows(selected, exportDates, "tokens")
 
-  const days = USAGE_RANGES.find((option) => option.id === range)?.days ?? null
-  const rows = dayRows(reports, rangeDays(reports, days, Date.now()), "tokens")
+  if (affectUI) {
+    const remote = isRemoteRuntime()
+    const label =
+      scope === "all" ? "All providers" : USAGE_PROVIDER_LABEL[scope]
+    const icon = scope === "all" ? null : usageProviderIcon(scope)
+    const metric = active === "cost" ? "cost" : "tokens"
+    const report = usageReport(selected, metric, range, now)
+    const errors = (active === "limits" ? [] : selected).filter(
+      (item) => item.status === "error"
+    )
+    const alert =
+      remote && !reports.length
+        ? "Provider history and limits are available on the connected desktop."
+        : (error ??
+          (errors.length
+            ? "Could not read " +
+              errors.map((r) => r.label).join(" and ") +
+              " usage."
+            : null))
+    return (
+      <UsageFrame
+        view={active}
+        range={range}
+        onClose={onClose}
+        onView={setView}
+        onRange={setRange}
+        status={
+          busy
+            ? reports.length
+              ? "Updating…"
+              : "Reading local usage…"
+            : newest
+              ? "Updated " + formatAge(newest)
+              : ""
+        }
+        actions={
+          !remote && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => void load(true)}
+              disabled={busy}
+              aria-label="Refresh usage"
+            >
+              <RefreshCwIcon
+                className={cn("size-3.5", busy && "motion-safe:animate-spin")}
+              />
+              <span>Refresh</span>
+            </Button>
+          )
+        }
+        onExport={rows.length ? () => downloadUsage(rows, range) : undefined}
+        filter={
+          reports.length > 1 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label={"Filter usage by provider, " + label}
+                >
+                  {icon ? (
+                    <ProviderIcon provider={icon} className="size-4" />
+                  ) : (
+                    <Layers2Icon />
+                  )}
+                  {label}
+                  <ChevronDownIcon />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-44">
+                <DropdownMenuRadioGroup
+                  value={scope}
+                  onValueChange={(v) => setProvider(v as typeof provider)}
+                >
+                  <DropdownMenuRadioItem value="all">
+                    <Layers2Icon />
+                    All providers
+                  </DropdownMenuRadioItem>
+                  {reports.map((r) => {
+                    const logo = usageProviderIcon(r.provider)
+                    return (
+                      <DropdownMenuRadioItem
+                        key={r.provider}
+                        value={r.provider}
+                      >
+                        {logo && (
+                          <ProviderIcon provider={logo} className="size-4" />
+                        )}
+                        {USAGE_PROVIDER_LABEL[r.provider]}
+                      </DropdownMenuRadioItem>
+                    )
+                  })}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )
+        }
+        alert={
+          alert && (
+            <div role={remote ? "status" : "alert"} className="usage-alert">
+              <span>{alert}</span>
+              {!remote && (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => void load(true)}
+                >
+                  Retry
+                </Button>
+              )}
+            </div>
+          )
+        }
+        caption={
+          active !== "limits" &&
+          (report.partialCost
+            ? "Some prices are missing. API costs include only known prices and may be incomplete."
+            : "API costs are estimates from local provider history. Your invoice may differ.")
+        }
+      >
+        {active === "limits" ? (
+          <LimitsView />
+        ) : (
+          <>
+            <div className="usage-grid">
+              <HistoryCard
+                key={metric}
+                metric={metric}
+                report={report}
+                loading={!reports.length && busy}
+              />
+              <UsageBudget
+                key={metric + scope}
+                metric={metric}
+                scope={scope}
+                scopeLabel={label}
+                period={usagePeriod(selected, now)}
+                onLimits={() => setView("limits")}
+              />
+            </div>
+            <Breakdown metric={metric} report={report} />
+            <UsageInsights reports={selected} range={range} metric={metric} />
+          </>
+        )}
+      </UsageFrame>
+    )
+  }
 
   return (
     <main className="usage-page live-usage">

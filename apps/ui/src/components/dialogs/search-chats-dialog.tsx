@@ -10,6 +10,9 @@ import { cn } from "@/lib/utils"
 import { useChatStore } from "@/lib/chat-store"
 import { timeAgo } from "@/lib/format"
 import { getCachedProjects, loadProjectsCached } from "@/lib/projects-store"
+import { affectUI } from "@/lib/ui-preview"
+import { FileGlyph } from "@/preview/patch-ui"
+import "./workspace-dialogs.css"
 
 interface ProjectSearchItem {
   id?: string
@@ -120,18 +123,22 @@ export function SearchChatsDialog({
       }}
     >
       <DialogContent
-        showCloseButton={false}
+        data-workspace-dialog="search"
+        showCloseButton={affectUI}
         className={cn(
           "gap-0 overflow-hidden p-0",
           minimalChat ? "sm:max-w-2xl" : "sm:max-w-4xl"
         )}
-        style={{ fontSize: "16px" }}
+        style={affectUI ? undefined : { fontSize: "16px" }}
       >
-        <DialogTitle className="sr-only">Search Chats</DialogTitle>
+        <DialogTitle className={affectUI ? "pt-4 pr-11 pl-4" : "sr-only"}>
+          Search Chats
+        </DialogTitle>
         <DialogDescription className="sr-only">
           Search through chat history
         </DialogDescription>
         <div
+          data-chat-search=""
           className={cn(
             "flex items-center gap-3 border-b border-border/40",
             minimalChat ? "px-4 py-3" : "px-5 py-4"
@@ -145,11 +152,16 @@ export function SearchChatsDialog({
           />
           <input
             autoFocus
+            aria-label="Search chats, messages, projects"
             type="text"
             value={chatSearch === " " ? "" : chatSearch}
             onChange={(e) => setChatSearch(e.target.value || " ")}
             onKeyDown={(e) => e.key === "Escape" && setChatSearch("")}
-            placeholder="Search chats, messages, projects..."
+            placeholder={
+              affectUI
+                ? "Find chats or projects"
+                : "Search chats, messages, projects..."
+            }
             className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground/40"
           />
           <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
@@ -157,6 +169,7 @@ export function SearchChatsDialog({
           </kbd>
         </div>
         <div
+          data-chat-results=""
           className={cn(
             "overflow-y-auto",
             minimalChat ? "max-h-[55vh]" : "max-h-[70vh]"
@@ -187,7 +200,15 @@ export function SearchChatsDialog({
                       minimalChat ? "px-3 py-2" : "px-4 py-3"
                     )}
                   >
-                    <FolderOpenIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground/40" />
+                    {affectUI ? (
+                      <FileGlyph
+                        name={project.path || project.name}
+                        folder
+                        root
+                      />
+                    ) : (
+                      <FolderOpenIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground/40" />
+                    )}
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium">
                         {project.name || "Project"}

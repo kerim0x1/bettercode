@@ -39,7 +39,7 @@ import type { Pane, PaneTab, PaneTabKind } from "@/hooks/use-panes"
 const ADDABLE_KINDS: { kind: PaneTabKind; label: string }[] = [
   { kind: "chat", label: "Chat" },
   { kind: "plan", label: "Plan" },
-  { kind: "diff", label: "Diff" },
+  { kind: "diff", label: affectUI ? "Changes" : "Diff" },
   { kind: "files", label: "Files" },
   { kind: "git", label: "Git" },
 ]

@@ -42,11 +42,22 @@
       font-size: 0.75rem;
     }
   }
-  &:not(.live-usage) svg:not([viewBox="0 0 720 180"], [viewBox="0 0 240 126"]) {
+  &[data-report]
+    :is(
+      header,
+      .usage-toolbar,
+      .usage-top,
+      .usage-budget,
+      .usage-section-title,
+      .usage-columns,
+      .usage-caption,
+      summary
+    )
+    svg.lucide {
     width: 0.94rem;
     height: 0.94rem;
   }
-  &:not(.live-usage) h2 {
+  &[data-report] :is(.usage-section-title, summary) h2 {
     font-size: 0.94rem;
     font-weight: 555;
     letter-spacing: -0.025em;
@@ -59,7 +70,10 @@
   .usage-scroll {
     flex: 1;
     overflow: auto;
-    scrollbar-width: thin;
+    /* Chromium uses the same rounded scrollbar as the rest of the shell. */
+    @supports not selector(::-webkit-scrollbar) {
+      scrollbar-width: thin;
+    }
   }
   .usage-shell {
     max-width: 70rem;
@@ -319,7 +333,7 @@
     display: grid;
     align-items: center;
     text-align: right;
-    grid-template-columns: 1.5fr 1.4fr 0.7fr 0.8fr 0.78fr 1rem;
+    grid-template-columns: minmax(0, 1.5fr) 1.4fr 0.7fr 0.8fr 0.78fr 1rem;
     gap: 1rem;
     padding: 0.96rem 0.9rem;
     border-radius: 0.69rem;
@@ -329,6 +343,7 @@
       display: flex;
       align-items: center;
       gap: 0.53rem;
+      min-width: 0;
       text-align: left;
       font-weight: 515;
       color: var(--foreground);
@@ -567,7 +582,7 @@
     }
   }
   .usage-page .usage-columns {
-    grid-template-columns: 1.5fr 1fr 0.75fr 0.7fr 1rem;
+    grid-template-columns: minmax(0, 1.5fr) 1fr 0.75fr 0.7fr 1rem;
     gap: 0.65rem;
     > span:nth-child(3) {
       display: none;
@@ -665,7 +680,266 @@
     }
   }
 }
-.usage-page.live-usage {
+.usage-page[data-report] {
+  .usage-filters,
+  .usage-alert,
+  .usage-insights summary {
+    display: flex;
+    align-items: center;
+    gap: 0.62rem;
+    flex-wrap: wrap;
+  }
+  .usage-alert {
+    padding: 0.7rem 1rem;
+    border-radius: 0.72rem;
+    border: 1px solid var(--sample-edge);
+    background: var(--demo-face);
+    justify-content: space-between;
+    color: var(--ui-label);
+  }
+  .usage-alert > span {
+    flex: 1;
+    min-width: 10rem;
+  }
+  .usage-alert[role="alert"] {
+    border-color: color-mix(in srgb, var(--warning) 34%, var(--sample-edge));
+  }
+  .usage-plot {
+    display: flex;
+    position: relative;
+    flex: 1;
+    flex-direction: column;
+  }
+  .usage-quiet {
+    position: absolute;
+    inset: 50% auto auto 50%;
+    transform: translate(-50%, -50%);
+    background: var(--demo-face);
+    border-radius: 0.46rem;
+    padding: 0.34rem 0.72rem;
+    pointer-events: none;
+    color: var(--muted-foreground);
+    font-size: 0.75rem;
+    text-align: center;
+  }
+  .usage-row-note,
+  .usage-empty {
+    color: var(--muted-foreground);
+    font-size: 0.75rem;
+    padding: 0.78rem 0.96rem;
+    overflow-wrap: anywhere;
+  }
+  .usage-empty {
+    border-top: 1px solid var(--sample-edge);
+    padding-block: 1.5rem;
+    text-align: center;
+  }
+  .usage-edit-budget {
+    color: var(--ui-label);
+    font-weight: 460;
+    gap: 0.25rem;
+    margin-right: -0.32rem;
+  }
+  .usage-budget[data-over="true"] .budget-dial,
+  .usage-limit-card[data-tone="critical"] .budget-dial {
+    color: var(--destructive);
+  }
+  .usage-insights {
+    margin-top: 1.32rem;
+    border-top: 1px solid var(--sample-edge);
+    summary {
+      padding: 0.96rem 0.26rem 0.14rem;
+      list-style: none;
+      cursor: pointer;
+      span {
+        margin-left: auto;
+        color: var(--muted-foreground);
+        font-size: 0.76rem;
+      }
+      svg {
+        color: var(--muted-foreground);
+      }
+      &:hover svg {
+        color: var(--foreground);
+      }
+      &:focus-visible {
+        outline: 2px solid var(--ui-focus);
+        outline-offset: 3px;
+      }
+    }
+    &[open] summary svg:last-child {
+      transform: rotate(180deg);
+    }
+  }
+  .usage-detail-cards {
+    display: grid;
+    gap: 1.12rem;
+    margin-top: 1rem;
+  }
+  :is(.usage-detail-cards, .usage-limits)
+    :is(section, article, div).rounded-2xl.border {
+    border-radius: 1.02rem;
+    background: color-mix(in srgb, var(--foreground) 2.45%, var(--background));
+    border-color: var(--sample-edge);
+    box-shadow: 0 1px 3px var(--ui-shade);
+  }
+  .usage-limit-card[data-tone="normal"][data-provider="codex"] .budget-dial {
+    color: var(--demo-grape);
+  }
+  .usage-limit-card[data-tone="low"] .budget-dial {
+    color: var(--warning);
+  }
+  .usage-verdict {
+    > div > div {
+      padding: 1.04rem 1.24rem;
+    }
+    > div > div:first-child > p:first-of-type {
+      margin-top: 0.62rem;
+      font-size: 0.98rem;
+      font-weight: 520;
+    }
+    > div > div:first-child > p + p {
+      margin-top: 0.2rem;
+    }
+    > div > div:last-child > p:nth-child(2) {
+      font-size: 1.45rem;
+      font-weight: 560;
+    }
+    @container usage (max-width: 47.5rem) {
+      > div > div:last-child {
+        flex-direction: row;
+        justify-content: flex-start;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 0.57rem;
+        padding-block: 0.7rem;
+        p {
+          margin: 0;
+        }
+        > p:nth-child(2) {
+          font-size: 0.875rem;
+        }
+      }
+    }
+  }
+  .usage-limit-windows {
+    display: flex;
+    flex-direction: column;
+    flex-grow: 1;
+    .budget-dial {
+      margin-bottom: 1.65rem;
+    }
+    ul {
+      margin-block: auto;
+    }
+    li > div:first-child > span:last-child {
+      font-size: 0.93rem;
+    }
+    li > div:last-child {
+      padding-left: 0;
+      flex-wrap: wrap;
+      row-gap: 0.3rem;
+      font-size: 0.71rem;
+    }
+  }
+  .usage-limit-track {
+    height: 0.36rem;
+    margin-top: 0.4rem;
+    background: var(--ui-line);
+    border-radius: 1rem;
+    i {
+      display: block;
+      height: 100%;
+      border-radius: inherit;
+    }
+  }
+  .usage-components b,
+  .usage-details strong {
+    overflow-wrap: anywhere;
+    min-width: 0;
+  }
+  .usage-components span,
+  .usage-details > div {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .usage-components i {
+    flex-shrink: 0;
+  }
+  .usage-details {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .usage-sub {
+    flex-wrap: wrap;
+    row-gap: 0.12rem;
+  }
+  .usage-budget-title {
+    gap: 0.26rem;
+  }
+  .budget-details div {
+    gap: 0.7rem;
+  }
+  .budget-details b {
+    text-align: right;
+  }
+  @container usage (max-width: 48rem) {
+    .usage-filters {
+      justify-content: space-between;
+      width: 100%;
+    }
+    .usage-toolbar {
+      gap: 1.36rem;
+      border: none;
+      padding-bottom: 0;
+    }
+    .usage-toolbar [data-slot="tabs-list"] {
+      width: 100%;
+      border-bottom: 1px solid var(--sample-edge);
+      border-radius: 0;
+      padding-bottom: 0.82rem;
+      justify-content: flex-start;
+      button[data-state="active"]::after {
+        bottom: -0.82rem;
+      }
+    }
+    .usage-columns [data-main] {
+      overflow-wrap: anywhere;
+    }
+  }
+  @container usage (max-width: 29rem) {
+    .usage-insights summary span {
+      display: none;
+    }
+    .usage-insights summary svg:last-child {
+      margin-left: auto;
+    }
+    .usage-filters {
+      gap: 0.32rem;
+    }
+    .usage-filters > button {
+      padding-inline: 0.25rem;
+      font-size: 0.72rem;
+    }
+    .usage-display[aria-label="Day range"] button {
+      min-width: 2.1rem;
+      padding: 0 0.36rem;
+    }
+    .usage-components > div {
+      padding-inline: 0.5rem;
+    }
+    .usage-components b {
+      font-size: 0.82rem;
+    }
+    .usage-components span {
+      font-size: 0.69rem;
+    }
+    .usage-total {
+      flex-wrap: wrap;
+    }
+  }
+}
+.usage-page.live-usage,
+.usage-page[data-report] {
   > header {
     padding: 0.5rem 0.85rem;
     min-height: 2.85rem;

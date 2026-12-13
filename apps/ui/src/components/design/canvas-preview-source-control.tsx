@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/popover"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { affectUI } from "@/lib/ui-preview"
 import { normalizePreviewUrl } from "@/lib/canvas-preview-source"
 import { localhostPort } from "@/lib/running-dev-servers"
 import type { useCanvasPreviewSource } from "@/hooks/use-canvas-preview-source"
@@ -78,17 +79,21 @@ export function CanvasPreviewSourceControl({
       </PopoverTrigger>
       <PopoverContent
         align="start"
-        className="w-80 space-y-4 p-4"
+        className={
+          affectUI
+            ? "max-h-(--radix-popover-content-available-height) w-80 max-w-[calc(100vw-16px)] gap-2 overflow-y-auto p-2"
+            : "w-80 space-y-4 p-4"
+        }
         data-canvas-controls
       >
-        <div>
+        <div className={affectUI ? "px-2 pt-1.5" : undefined}>
           <p className="text-sm font-medium">Preview source</p>
           <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
             Connect a website or open an HTML file from this project.
           </p>
         </div>
         <form
-          className="space-y-2"
+          className={affectUI ? "space-y-1 px-2 pb-1" : "space-y-2"}
           onSubmit={(event) => {
             event.preventDefault()
             const url = normalizePreviewUrl(value)
@@ -132,7 +137,8 @@ export function CanvasPreviewSourceControl({
               preview.select({ kind: "server" })
               setOpen(false)
             }}
-            className="flex w-full items-center gap-2.5 rounded-md p-2 text-left hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+            data-active={source.kind === "server"}
+            className="preview-menu-item flex w-full items-center gap-2.5 rounded-md p-2 text-left hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
           >
             <ServerIcon className="size-4 shrink-0 text-muted-foreground" />
             <span className="flex-1">
@@ -149,7 +155,7 @@ export function CanvasPreviewSourceControl({
             type="button"
             disabled={!preview.canChooseHtml || preview.busy}
             onClick={() => void preview.chooseHtml()}
-            className="flex w-full items-center gap-2.5 rounded-md p-2 text-left hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
+            className="preview-menu-item flex w-full items-center gap-2.5 rounded-md p-2 text-left hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
           >
             {preview.busy ? (
               <Loader2Icon className="size-4 shrink-0 animate-spin motion-reduce:animate-none" />
@@ -246,7 +252,8 @@ function RunningServers({
                 <button
                   type="button"
                   onClick={() => onPick(server.url)}
-                  className="flex w-full items-center gap-2.5 rounded-md p-2 text-left hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+                  data-active={pinnedPort === server.port}
+                  className="preview-menu-item flex w-full items-center gap-2.5 rounded-md p-2 text-left hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
                 >
                   <GlobeIcon className="size-4 shrink-0 text-muted-foreground" />
                   <span className="min-w-0 flex-1">

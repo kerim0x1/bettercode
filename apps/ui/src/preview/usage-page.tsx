@@ -1,48 +1,90 @@
-import { useState } from "react"
-import {
-  Activity,
-  ArrowLeft,
-  ArrowUpRight,
-  ArrowDownRight,
-  ChartColumn,
-  ChartSpline,
-  ChevronDown,
-  ChevronRight,
-  Coins,
-  Download,
-  Gauge,
-  Layers,
-} from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
+import { ChevronRight } from "lucide-react"
 import type { UsageView } from "@/components/usage-page"
-import { USAGE_RANGES, type UsageMetric } from "@/lib/usage-overview"
+import {
+  Breakdown,
+  HistoryCard,
+  UsageDial,
+  UsageFrame,
+} from "@/components/usage/usage-dashboard"
+import type { UsageMetric } from "@/lib/usage-overview"
+import type { UsageReport, UsageLine } from "@/lib/usage-report"
 import { showReport, useDemo } from "./demo"
-import { Mark } from "./marks"
 import {
   budget,
   categories,
-  count,
-  dayLabel,
   labels,
   models,
   month,
   reportCsv,
   reportFor,
   sum,
-  usd,
   valueOfMetric,
   week,
   type Meter,
   type Report,
 } from "./metering"
-import { TrendChart } from "./trend-chart"
 
-const views = [
-  ["tokens", "Token usage", Layers],
-  ["cost", "API costs", Coins],
-  ["limits", "Limits", Gauge],
-] as const
+// Only the fixtures are demo-specific. The dashboard renders the same report
+// interface as a host with provider history, with monetary values in USD.
+function demoReport(report: Report, metric: UsageMetric): UsageReport {
+  const dollars = (v: number) => v / 1e6
+  const value = (m: Meter) => (metric === "tokens" ? m.tokens : dollars(m.cost))
+  function parts(meters: Meter[], indices: number[], cost: boolean) {
+    return categories.map((key) =>
+      indices.reduce(
+        (total, i) =>
+          total +
+          (cost ? dollars(meters[i]![key] * models[i]![key]) : meters[i]![key]),
+        0
+      )
+    )
+  }
+  const split = ([input, cacheRead, output]: number[]) => ({
+    input: input!,
+    cacheRead: cacheRead!,
+    cacheWrite: 0,
+    output: output!,
+  })
+  function row(name: string, indices: number[]): UsageLine {
+    const total = sum(indices.map((i) => report.byModel[i]!))
+    const first = models[indices[0]!]!
+    return {
+      key: name,
+      name,
+      provider: first.provider === "OpenAI" ? "codex" : "claude",
+      tokens: total.tokens,
+      cost: dollars(total.cost),
+      requests: total.calls,
+      days: report.rows.length,
+      breakdown: split(parts(report.byModel, indices, false)),
+      charges: split(parts(report.byModel, indices, true)),
+      rates:
+        indices.length === 1 ? categories.map((key) => first[key]) : undefined,
+    }
+  }
+  const all = models.map((_, i) => i)
+  const providers = [...new Set(models.map((m) => m.provider))]
+  return {
+    total: value(report.total),
+    previous: report.previous ? value(report.previous) : null,
+    rows: report.rows.map((day) => ({
+      date: day.date,
+      value: value(day.total),
+      parts: parts(day.models, all, metric === "cost"),
+    })),
+    labels,
+    totals: parts(report.byModel, all, metric === "cost"),
+    models: models.map((m, i) => row(m.name, [i])),
+    providers: providers.map((p) =>
+      row(
+        p,
+        all.filter((i) => models[i]!.provider === p)
+      )
+    ),
+    partialCost: false,
+    limitedHistory: false,
+  }
+}
 
 function exportReport(report: Report) {
   const href = URL.createObjectURL(
@@ -58,80 +100,6 @@ function exportReport(report: Report) {
     ".csv"
   link.click()
   setTimeout(() => URL.revokeObjectURL(href), 1000)
-}
-
-function Overview({ metric, report }: { metric: UsageMetric; report: Report }) {
-  const [lines, setLines] = useState(metric === "cost")
-  const { total, rows, previous } = report
-  const cost = metric === "cost"
-  const change = previous ? (total[metric] / previous[metric] - 1) * 100 : null
-  const parts = categories.map((key) =>
-    cost
-      ? report.byModel.reduce(
-          (acc, row, i) => acc + row[key] * models[i]![key],
-          0
-        )
-      : total[key]
-  )
-  return (
-    <section className="usage-overview">
-      <div className="usage-top">
-        <div>
-          <span>{cost ? "Estimated API cost" : "Total tokens"}</span>
-          <div className="usage-total">
-            <strong>{valueOfMetric(metric, total[metric])}</strong>
-            {change !== null && (
-              <span
-                className="usage-trend"
-                title={"Compared with the preceding " + rows.length + " days"}
-              >
-                {change > 0 ? <ArrowUpRight /> : <ArrowDownRight />}
-                {Math.abs(change).toFixed(1)}%
-              </span>
-            )}
-          </div>
-        </div>
-        <div className="usage-display" role="group" aria-label="Chart style">
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label="Stacked bars"
-            title="Stacked bars"
-            aria-pressed={!lines}
-            onClick={() => setLines(false)}
-          >
-            <ChartColumn />
-          </Button>
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label="Line chart"
-            title="Line chart"
-            aria-pressed={lines}
-            onClick={() => setLines(true)}
-          >
-            <ChartSpline />
-          </Button>
-        </div>
-      </div>
-      <div className="usage-sub">
-        {dayLabel(rows[0]!.date)} – {dayLabel(rows.at(-1)!.date)} <span>·</span>{" "}
-        {valueOfMetric(metric, total[metric] / rows.length, cost)} per day
-      </div>
-      <TrendChart key={rows.length} rows={rows} lines={lines} metric={metric} />
-      <div className="usage-components">
-        {labels.map((label, i) => (
-          <div key={label}>
-            <span>
-              <i data-series={i} />
-              {label}
-            </span>
-            <b>{cost ? usd(parts[i]!, 3) : count(parts[i]!)}</b>
-          </div>
-        ))}
-      </div>
-    </section>
-  )
 }
 
 function Budget({
@@ -152,38 +120,10 @@ function Budget({
       <div className="usage-budget-title">
         {cost ? "API budget" : "Token budget"} <span>30 days</span>
       </div>
-      <div
-        className="budget-dial"
-        role="meter"
-        aria-label={cost ? "API budget used" : "Token budget used"}
-        aria-valuenow={Number(percent.toFixed(1))}
-        aria-valuemax={100}
-        aria-valuemin={0}
-      >
-        <svg viewBox="0 0 240 126" aria-hidden="true">
-          {Array.from({ length: 64 }, (_, i) => (
-            <path
-              key={i}
-              d="M12 120 H28"
-              transform={"rotate(" + (180 * i) / 63 + " 120 120)"}
-              stroke={
-                i < Math.round(percent * 0.64)
-                  ? "currentColor"
-                  : "var(--ui-line)"
-              }
-              strokeWidth={3.1}
-              strokeLinecap="round"
-            />
-          ))}
-        </svg>
-        <div>
-          <strong>
-            {percent.toFixed(1)}
-            <small>%</small>
-          </strong>
-          <span>Used</span>
-        </div>
-      </div>
+      <UsageDial
+        percent={percent}
+        label={cost ? "API budget used" : "Token budget used"}
+      />
       <div className="budget-details">
         <div>
           Budget <b>{valueOfMetric(metric, cap)}</b>
@@ -191,8 +131,8 @@ function Budget({
         <div>
           Remaining <b>{valueOfMetric(metric, left)}</b>
         </div>
-        <div title="Based on the last 7 days">
-          At current pace <b>~{Math.floor(left / perDay)} days left</b>
+        <div>
+          7-day average <b>{valueOfMetric(metric, Math.round(perDay))}/day</b>
         </div>
       </div>
       <button onClick={() => showReport(limits ? metric : "limits")}>
@@ -203,122 +143,6 @@ function Budget({
           : "View limits"}
         <ChevronRight />
       </button>
-    </section>
-  )
-}
-
-function BreakdownRow({
-  name,
-  mark,
-  data,
-  metric,
-  total,
-  index,
-  model,
-}: {
-  name: string
-  mark: string
-  data: Meter
-  metric: UsageMetric
-  total: number
-  index: number
-  model?: (typeof models)[number]
-}) {
-  const [open, setOpen] = useState(false)
-  const share = (data[metric] / total) * 100
-  const cost = metric === "cost"
-  return (
-    <div className="usage-breakdown-row">
-      <button
-        className="usage-columns"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-      >
-        <span>
-          <Mark name={mark} />
-          {name}
-        </span>
-        <span className="usage-share">
-          <span>
-            <i data-series={index} style={{ width: share + "%" }} />
-          </span>
-          {Math.round(share)}%
-        </span>
-        <span>{count(data.calls)}</span>
-        <span data-main={!cost}>{count(data.tokens)}</span>
-        <span data-main={cost}>{usd(data.cost, 3)}</span>
-        {open ? <ChevronDown /> : <ChevronRight />}
-      </button>
-      {open && (
-        <div className="usage-details">
-          {categories.map((key, i) => (
-            <div key={key}>
-              <span>{labels[i]} tokens</span>
-              <strong>{count(data[key])}</strong>
-              {model && (
-                <small>
-                  {usd(data[key] * model[key], 4)} at ${model[key]}/M
-                </small>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
-
-function Breakdown({
-  metric,
-  report,
-}: {
-  metric: UsageMetric
-  report: Report
-}) {
-  const [by, setBy] = useState("model")
-  const { total, byModel } = report
-  const providers = [
-    { name: "Anthropic", mark: "Claude" },
-    { name: "OpenAI", mark: "OpenAI" },
-  ]
-  const rows =
-    by === "model"
-      ? models.map((m, i) => ({ ...m, model: m, data: byModel[i]! }))
-      : providers.map((p) => ({
-          ...p,
-          model: undefined,
-          data: sum(byModel.filter((_, i) => models[i]!.provider === p.name)),
-        }))
-  return (
-    <section className="usage-breakdown">
-      <div className="usage-section-title">
-        <h2>{metric === "cost" ? "Cost breakdown" : "Token breakdown"}</h2>
-        <Tabs value={by} onValueChange={setBy}>
-          <TabsList aria-label="Group usage">
-            <TabsTrigger value="model">Models</TabsTrigger>
-            <TabsTrigger value="provider">Providers</TabsTrigger>
-          </TabsList>
-        </Tabs>
-      </div>
-      <div className="usage-list">
-        <div className="usage-columns">
-          <span>{by === "model" ? "Model" : "Provider"}</span>
-          <span>{metric === "cost" ? "Cost share" : "Token share"}</span>
-          <span>Requests</span>
-          <span>Tokens</span>
-          <span>API cost</span>
-          <span />
-        </div>
-        {rows.map((row, i) => (
-          <BreakdownRow
-            {...row}
-            key={by + row.name}
-            metric={metric}
-            total={total[metric]}
-            index={i}
-          />
-        ))}
-      </div>
     </section>
   )
 }
@@ -365,87 +189,34 @@ function Limits() {
 
 export default function DemoUsagePage({ view }: { view: UsageView }) {
   const range = useDemo((s) => s.range)
-  const report = reportFor(range)
+  const data = reportFor(range)
+  const report = demoReport(data, view === "cost" ? "cost" : "tokens")
   return (
-    <main className="usage-page">
-      <header>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Back to chat"
-          onClick={() => showReport(null)}
-        >
-          <ArrowLeft />
-        </Button>
-        <h1>Usage & costs</h1>
-        <span>
+    <UsageFrame
+      view={view}
+      range={range}
+      onClose={() => showReport(null)}
+      onView={showReport}
+      onRange={(r) => showReport(view, r)}
+      status={
+        <>
           Pulse <small>Demo</small>
-        </span>
-        {view !== "limits" && (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => exportReport(report)}
-            aria-label="Export CSV"
-          >
-            <Download />
-            <span>Export CSV</span>
-          </Button>
-        )}
-      </header>
-      <div className="usage-scroll">
-        <Tabs
-          className="usage-shell"
-          value={view}
-          onValueChange={(v) => showReport(v as UsageView)}
-        >
-          <div className="usage-toolbar">
-            <TabsList variant="line" aria-label="Usage view">
-              {views.map(([key, label, Icon]) => (
-                <TabsTrigger key={key} value={key}>
-                  <Icon />
-                  {label}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-            {view !== "limits" && (
-              <div
-                className="usage-display"
-                role="group"
-                aria-label="Day range"
-              >
-                {USAGE_RANGES.map((r) => (
-                  <button
-                    key={r.id}
-                    aria-pressed={range === r.id}
-                    onClick={() => showReport(view, r.id)}
-                  >
-                    {r.label}
-                  </button>
-                ))}
-              </div>
-            )}
+        </>
+      }
+      onExport={() => exportReport(data)}
+      caption="Demo data · API costs use illustrative USD rates. No charges are made."
+    >
+      {view === "limits" ? (
+        <Limits />
+      ) : (
+        <>
+          <div className="usage-grid">
+            <HistoryCard key={view} metric={view} report={report} />
+            <Budget metric={view} />
           </div>
-          <TabsContent value={view}>
-            {view === "limits" ? (
-              <Limits />
-            ) : (
-              <>
-                <div className="usage-grid">
-                  <Overview key={view} metric={view} report={report} />
-                  <Budget metric={view} />
-                </div>
-                <Breakdown metric={view} report={report} />
-              </>
-            )}
-            <p className="usage-caption">
-              <Activity />
-              Demo data · API costs use illustrative USD rates. No charges are
-              made.
-            </p>
-          </TabsContent>
-        </Tabs>
-      </div>
-    </main>
+          <Breakdown metric={view} report={report} />
+        </>
+      )}
+    </UsageFrame>
   )
 }

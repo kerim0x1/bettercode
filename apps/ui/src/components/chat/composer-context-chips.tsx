@@ -22,6 +22,7 @@ import { toast } from "sonner"
 import { cn } from "@/lib/utils"
 import { useDemoChat } from "@/preview/demo"
 import { affectUI } from "@/lib/ui-preview"
+import { FileGlyph } from "@/preview/patch-ui"
 import { Button } from "@/components/ui/button"
 import {
   Command,
@@ -34,6 +35,7 @@ import {
 } from "@/components/ui/command"
 import {
   Popover,
+  PopoverAnchor,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
@@ -113,11 +115,19 @@ function ChipButton({
       )}
       {...props}
     >
-      <Icon className="size-3.5 shrink-0" strokeWidth={1.75} />
+      {affectUI && Icon === FolderIcon ? (
+        <FileGlyph name={props.title ?? label} root size={16} />
+      ) : (
+        <Icon className="size-3.5 shrink-0" strokeWidth={1.75} />
+      )}
       <span className="truncate">{label}</span>
     </button>
   )
 }
+
+type ProjectTrigger =
+  | ReactElement
+  | ((openProjects: () => void) => ReactElement)
 
 /** Simple uses the same project list without starting the strip's Git probe. */
 export function ComposerProjectPicker({
@@ -126,7 +136,7 @@ export function ComposerProjectPicker({
   activatePane,
   children,
 }: {
-  children?: ReactElement
+  children?: ProjectTrigger
   startNew?: boolean
   threadId?: string | null
   activatePane?: () => void
@@ -135,6 +145,17 @@ export function ComposerProjectPicker({
   const demo = useDemoChat(threadId)
   const projectName = thread?.projectName || (demo ? "Pulse" : "Project")
   const projectPath = thread?.projectPath?.trim() || null
+  if (typeof children === "function") {
+    return (
+      <ProjectChip
+        activatePane={activatePane}
+        projectName={projectName}
+        projectPath={projectPath}
+      >
+        {children}
+      </ProjectChip>
+    )
+  }
   return (
     <div data-project-picker="" className="flex items-center gap-1">
       <span aria-hidden className="h-4 w-px bg-border" />
@@ -155,7 +176,9 @@ export function ComposerProjectPicker({
             }
             className="gap-1.5 rounded-lg px-2 text-[13px] text-muted-foreground @max-[640px]:px-1.5"
           >
-            {projectPath || affectUI ? (
+            {affectUI && projectPath ? (
+              <FileGlyph name={projectPath} root size={18} />
+            ) : projectPath || affectUI ? (
               <svg
                 aria-hidden
                 className="size-5 rounded-[4px]"
@@ -196,9 +219,10 @@ function ProjectChip({
   projectName: string
   projectPath: string | null
   startNew?: boolean
-  children?: ReactElement
+  children?: ProjectTrigger
 }) {
   const [open, setOpen] = useState(false)
+  const anchor = useRef<HTMLDivElement>(null)
   const mounted = useRef(false)
   useEffect(() => {
     mounted.current = true
@@ -314,19 +338,28 @@ function ProjectChip({
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        {children ?? (
-          <ChipButton
-            icon={FolderIcon}
-            label={projectName}
-            title={projectPath ?? projectName}
-          />
-        )}
-      </PopoverTrigger>
+      {typeof children === "function" ? (
+        <PopoverAnchor asChild ref={anchor}>
+          {children(() => setOpen(true))}
+        </PopoverAnchor>
+      ) : (
+        <PopoverTrigger asChild>
+          {children ?? (
+            <ChipButton
+              icon={FolderIcon}
+              label={projectName}
+              title={projectPath ?? projectName}
+            />
+          )}
+        </PopoverTrigger>
+      )}
       <PopoverContent
-        align={children ? "end" : "start"}
+        align={
+          typeof children === "function" ? "start" : children ? "end" : "start"
+        }
         side={children ? "top" : "bottom"}
         className={cn(MENU_WIDTH_MD, MENU_PANEL)}
+        onEscapeKeyDown={() => anchor.current?.querySelector("button")?.focus()}
       >
         <Command>
           <CommandInput className={MENU_INPUT} placeholder="Search projects" />
@@ -340,6 +373,9 @@ function ProjectChip({
                   className={MENU_ITEM}
                   key={project.path}
                   value={`${project.name} ${project.path}`}
+                  aria-current={
+                    project.path === projectPath ? "true" : undefined
+                  }
                   title={project.path}
                   onSelect={() =>
                     project.threadId && !startNew
@@ -349,7 +385,15 @@ function ProjectChip({
                         startThread(project.name, project.path)
                   }
                 >
-                  <FolderIcon className="size-3.5" strokeWidth={1.75} />
+                  {affectUI ? (
+                    <FileGlyph
+                      name={project.path}
+                      root
+                      expanded={project.path === projectPath}
+                    />
+                  ) : (
+                    <FolderIcon className="size-3.5" strokeWidth={1.75} />
+                  )}
                   <span className="flex-1 truncate">{project.name}</span>
                   {project.path === projectPath && (
                     <CheckIcon className="size-3.5 text-primary" />

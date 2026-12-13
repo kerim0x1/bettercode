@@ -2,7 +2,6 @@ import {
   CalendarClockIcon,
   GitPullRequestIcon,
   PackageIcon,
-  SparklesIcon,
   RefreshCwIcon,
   SquarePenIcon,
 } from "lucide-react"
@@ -72,7 +71,6 @@ export function SidebarQuickActions({
   // Editor mode delegates every entry point to the ActivityBar — no
   // redundant labeled rows here.
   if (appMode !== "agent") return null
-  const ToolsIcon = affectUI ? SparklesIcon : PackageIcon
   const ScheduleIcon = affectUI ? CalendarClockIcon : RefreshCwIcon
 
   // Codex-desktop-style nav rows: roomier 28px rows, 12px labels, muted
@@ -135,22 +133,23 @@ export function SidebarQuickActions({
           Pull Requests
         </span>
       </Button>
-      <Button
-        variant="ghost"
-        size="sm"
-        className={btnClass}
-        data-action={affectUI ? "skills" : undefined}
-        onClick={onOpenMarketplace}
-      >
-        <span className="flex items-center gap-2.5">
-          <ToolsIcon
-            className="size-3.5 text-sidebar-foreground/70"
-            strokeWidth={1.75}
-          />
-          {affectUI ? "Skills" : "Plugins"}
-        </span>
-        <Shortcut keys={["Ctrl", "⇧", "M"]} />
-      </Button>
+      {!affectUI && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className={btnClass}
+          onClick={onOpenMarketplace}
+        >
+          <span className="flex items-center gap-2.5">
+            <PackageIcon
+              className="size-3.5 text-sidebar-foreground/70"
+              strokeWidth={1.75}
+            />
+            Plugins
+          </span>
+          <Shortcut keys={["Ctrl", "⇧", "M"]} />
+        </Button>
+      )}
     </div>
   )
 }

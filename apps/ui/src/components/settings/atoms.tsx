@@ -108,6 +108,7 @@ export function SettingsStepper({
     "grid h-full w-8 place-items-center text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40"
   return (
     <div
+      data-settings-stepper=""
       role="group"
       aria-label={label}
       className="flex h-8 shrink-0 items-center overflow-hidden rounded-lg border border-border/70"
@@ -209,6 +210,7 @@ export function SettingsDisclosure({
   const bodyId = useId()
   return (
     <article
+      data-settings-disclosure=""
       aria-label={label}
       className={cn(
         "overflow-hidden rounded-xl border bg-card/30 transition-colors duration-150",

@@ -3,12 +3,15 @@ import { useShallow } from "zustand/react/shallow"
 import {
   Activity,
   ArrowUpRight,
+  Brain,
   Check,
   ChevronRight,
   Clock3,
   Layers,
   ListChecks,
   RotateCw,
+  ShieldCheck,
+  TriangleAlert,
   Workflow,
   Wrench,
 } from "lucide-react"
@@ -66,6 +69,40 @@ type OverviewProps = Omit<WorkspaceFileActions, "projectPath"> & {
   emptyFolder: React.ReactNode
 }
 
+const activityIcons = {
+  tool: Wrench,
+  info: Activity,
+  approval: ShieldCheck,
+  error: TriangleAlert,
+  thinking: Brain,
+}
+
+function ActivityItem({ event }: { event: ThreadActivity }) {
+  const Icon = activityIcons[event.tone] ?? Activity
+  const label = event.kind
+    .replace(/^turn\.proposed\.completed$/, "Plan proposed")
+    .replace(/^turn\.proposed\./, "plan.")
+    .replace(/[._-]+/g, " ")
+    .replace(/^./, (c) => c.toUpperCase())
+  const time = new Date(event.createdAt)
+  return (
+    <li data-tone={event.tone}>
+      <span aria-hidden="true">
+        <Icon />
+      </span>
+      <div>
+        <strong>{event.summary || label}</strong>
+        {event.summary && event.summary !== label && (
+          <small title={event.kind}>{label}</small>
+        )}
+      </div>
+      <time dateTime={event.createdAt} title={time.toLocaleString()}>
+        {time.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+      </time>
+    </li>
+  )
+}
+
 function ActivityLog({
   events,
   compact,
@@ -104,13 +141,13 @@ function ActivityLog({
         <div
           role="group"
           aria-label="Filter activity"
-          className="mb-2 flex flex-wrap gap-1"
+          className="activity-filters"
         >
           {(["all", "tool", "approval", "error"] as const).map((tone) => (
             <Button
               key={tone}
               size="xs"
-              variant={filter === tone ? "secondary" : "ghost"}
+              variant="ghost"
               aria-pressed={tone === filter}
               onClick={() => setFilter(tone)}
             >
@@ -128,26 +165,12 @@ function ActivityLog({
       )}
       <ol className="live-activity">
         {visible.slice(0, compact ? 3 : limit).map((event) => (
-          <li key={event.id} data-tone={event.tone}>
-            <div>
-              <strong>{event.summary || event.kind}</strong>
-              <small>{event.kind}</small>
-            </div>
-            <time
-              dateTime={event.createdAt}
-              title={new Date(event.createdAt).toLocaleString()}
-            >
-              {new Date(event.createdAt).toLocaleTimeString([], {
-                hour: "2-digit",
-                minute: "2-digit",
-              })}
-            </time>
-          </li>
+          <ActivityItem key={event.id} event={event} />
         ))}
       </ol>
       {!visible.length && (
         <p className="text-xs text-muted-foreground" role="status">
-          {filter === "all"
+          {compact || filter === "all"
             ? "No recorded activity yet."
             : "No matching activity."}
         </p>
@@ -171,6 +194,7 @@ interface Lane {
   title: string
   detail: string
   time: number | null
+  start: number | null
   tokens?: number
 }
 
@@ -183,13 +207,37 @@ function AgentChart({
 }) {
   const [tokens, setTokens] = useState(false)
   const value = (row: Lane) => (tokens ? row.tokens : row.time)
-  const max = Math.max(0, ...rows.map((row) => value(row) ?? 0))
+  // Sessions may retain work from earlier turns. Only show relative start
+  // times when all of the jobs overlap the current turn.
+  const start = rows[0]?.start
+  const duration = rows[0]?.time
+  const timeline =
+    !tokens &&
+    start != null &&
+    duration != null &&
+    rows.length > 1 &&
+    rows.every(
+      (row) =>
+        row.start != null &&
+        row.time != null &&
+        row.start >= start &&
+        row.start < start + duration
+    )
+  const offset = (row: Lane) =>
+    timeline && row.start != null ? row.start - start : 0
+  const max = Math.max(0, ...rows.map((row) => offset(row) + (value(row) ?? 0)))
   const format = (count: number) =>
     tokens ? formatContextTokens(count) : formatDuration(count)
   return (
     <div className="run-chart">
       <div className="run-chart-title">
-        <span>{tokens ? "Context tokens" : "Run duration"}</span>
+        <span>
+          {tokens
+            ? "Context tokens"
+            : timeline
+              ? "Run timeline"
+              : "Run duration"}
+        </span>
         <div role="group" aria-label="Agent metric">
           <button
             type="button"
@@ -237,8 +285,13 @@ function AgentChart({
               </span>
               <span className="run-track" aria-hidden="true">
                 {amount != null && amount > 0 && (
-                  <span style={{ left: 0, width: (100 * amount) / max + "%" }}>
-                    <i />
+                  <span
+                    style={{
+                      left: (100 * offset(row)) / max + "%",
+                      width: (100 * amount) / max + "%",
+                    }}
+                  >
+                    <i>{amount >= max * 0.4 && <span>{label}</span>}</i>
                   </span>
                 )}
               </span>
@@ -251,10 +304,17 @@ function AgentChart({
           <div className="run-ticks" aria-hidden="true">
             <div>
               {[0, 0.25, 0.5, 0.75, 1].map((share) => (
-                <span key={share}>{format(max * share)}</span>
+                <span key={share}>
+                  {share === 0 ? "0" : format(max * share)}
+                </span>
               ))}
             </div>
           </div>
+        )}
+        {tokens && rows.every((row) => row.tokens == null) && (
+          <p className="px-1 pt-1 text-xs text-muted-foreground" role="status">
+            No context usage reported.
+          </p>
         )}
       </div>
     </div>
@@ -329,6 +389,7 @@ function AgentSummary({
       title: model || "Current chat",
       detail: "Latest turn",
       time: elapsed,
+      start: turn.startedAt ?? turn.recordedStart,
       tokens: context,
     },
   ]
@@ -341,7 +402,8 @@ function AgentSummary({
       : ["running", "waiting", "cancelling"].includes(job.status)
         ? now
         : NaN
-    const duration = end - Date.parse(job.createdAt)
+    const start = Date.parse(job.createdAt)
+    const duration = end - start
     rows.push({
       id: job.threadId,
       title: job.name || member?.name || "Sub-agent",
@@ -349,6 +411,7 @@ function AgentSummary({
         .filter(Boolean)
         .join(" · "),
       time: Number.isFinite(duration) && duration >= 0 ? duration : null,
+      start: Number.isFinite(start) ? start : null,
       tokens: workerTokens[i],
     })
   })
@@ -427,7 +490,14 @@ function AgentSummary({
         </Button>
       )}
       {expanded && session && (
-        <div className="mt-3 text-xs text-muted-foreground">
+        <section className="workspace-delegates">
+          {jobs.length > 0 && (
+            <div className="desk-heading">
+              <h3>
+                Delegated tasks <small>{jobs.length}</small>
+              </h3>
+            </div>
+          )}
           {session.permissionLevel && (
             <p>
               Team permissions ·{" "}
@@ -444,17 +514,22 @@ function AgentSummary({
               key={job.id}
               variant="ghost"
               size="sm"
-              className="mt-1 flex h-auto w-full justify-start gap-2 text-left"
+              title={job.task}
               onClick={() => open(job.threadId)}
             >
-              <span className="min-w-0 flex-1 truncate">
-                {job.name || job.task}
+              <span className="min-w-0 flex-1">
+                <strong className="block truncate">
+                  {job.name || job.task}
+                </strong>
+                {job.name && job.task && (
+                  <small className="block truncate">{job.task}</small>
+                )}
               </span>
               <span className="text-xs capitalize">{job.status}</span>
               <ArrowUpRight />
             </Button>
           ))}
-        </div>
+        </section>
       )}
     </>
   )
@@ -612,6 +687,7 @@ export default function LiveWorkspaceOverview({
           </div>
           <Suspense fallback={<p role="status">Loading tools…</p>}>
             <ToolCallGroup
+              className="workspace-turn-tools"
               tools={turn.tools}
               streaming={stream.running}
               workspaceRoot={projectPath}

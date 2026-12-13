@@ -1,5 +1,6 @@
 import { asRecord, readNumber, readString } from "@betterc0de/schema"
 import { toolNameCategory } from "../tool-name-category"
+import { observeClaudeRuntimeConnectors } from "../providerConnectorObservations"
 import { randomUUID } from "node:crypto"
 import { EventEmitter } from "node:events"
 import fs from "node:fs"
@@ -804,6 +805,7 @@ export class ClaudeTerminalAdapter implements ProviderAdapterShape {
       readonly isPlanMode: boolean
     }
   ): void {
+    observeClaudeRuntimeConnectors(this, input.message)
     const sessionId = readString(input.message, "session_id", "sessionId")
     if (
       sessionId &&

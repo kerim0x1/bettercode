@@ -9,6 +9,7 @@ import {
   type MarketplaceItem,
 } from "@/lib/marketplace-data"
 import type { UiProvider } from "@/lib/provider-types"
+import type { ConnectorSnapshot } from "@/services/backend/providersApi"
 import type {
   WorkspaceProjectMcpServer,
   WorkspaceProjectSkill,
@@ -32,7 +33,16 @@ export type LiveItem = {
   server?: InstalledServer
   skill?: InstalledSkill
   content?: string
+  connector?: ConnectorSnapshot["items"][number]
 }
+
+// The desktop list formats CLI ids ("project_docs" → "Project Docs").
+// Match normalized names only within a source. The item key and any write
+// action must still belong to the original configuration.
+const identity = (name: string) =>
+  connectorName(name)
+    .toLowerCase()
+    .replace(/[-_ .]+/g, "")
 
 type Source = Pick<MarketplaceCatalog, "servers" | "skills" | "isInstalled">
 export function directoryItems(
@@ -42,7 +52,9 @@ export function directoryItems(
   project: {
     servers: WorkspaceProjectMcpServer[]
     skills: WorkspaceProjectSkill[]
-  }
+  },
+  discovered: ConnectorSnapshot["items"] = [],
+  providerEnabled = true
 ) {
   // Catalogue suggestions may be replaced by real tools. Configurations from
   // different sources must never inherit one another's edit/delete handles.
@@ -132,14 +144,11 @@ export function directoryItems(
     for (const [group, items] of Object.entries(groups))
       for (const [name, description] of items)
         suggest({ name, description, group })
+    // A provider family may contain several isolated CLI homes. Desktop MCP
+    // handles describe the default CLI or an exact instance, never the family.
+    const instanceId = provider.providerInstanceId || provider.id
     const servers = catalog.servers.filter(
-      (s) =>
-        !s.source ||
-        [
-          provider.id,
-          provider.providerKind,
-          provider.providerInstanceId,
-        ].includes(s.source)
+      (s) => !s.source || (providerEnabled && s.source === instanceId)
     )
     for (const item of MARKETPLACE_CATALOG.filter(
       (i) => i.category === "mcp"
@@ -164,7 +173,9 @@ export function directoryItems(
         description: "",
         group: "Configured",
         server: s,
-        source: s.source ? "CLI · " + s.source : "BetterC0de MCP",
+        source: s.source
+          ? "BetterC0de MCP · Imported from " + providerTitle(provider)
+          : "BetterC0de MCP",
         enabled: s.enabled !== false,
         auth: s.authenticated ? "Authenticated" : undefined,
       })
@@ -180,7 +191,72 @@ export function directoryItems(
         auth: s.authStatus?.replaceAll("_", " "),
       })
     }
-    for (const tool of toolsFor(provider)) {
+    const tools = providerEnabled ? toolsFor(provider) : []
+    const liveNames = new Set(tools.map((tool) => identity(tool.name)))
+    const cliCopies = new Map(
+      servers
+        .filter((server) => server.source)
+        .map((server) => [
+          identity(server.name || server.id),
+          server.enabled !== false,
+        ])
+    )
+    const seen = new Set<string>()
+    const cloud: LiveItem[] = []
+    const observed = new Set<string>()
+    for (const connector of providerEnabled ? discovered : []) {
+      const name = connectorName(connector.name)
+      const id = name.toLowerCase()
+      const key = connector.source + ":" + identity(name)
+      if (seen.has(key)) continue
+      seen.add(key)
+      // Only suppress another record from the same source. A provider tool
+      // should never inherit a similarly named local server's edit actions.
+      if (connector.source === "mcp") {
+        // The imported copy has its own enable switch. If its state differs
+        // from the native CLI, show both sources without sharing controls.
+        if (cliCopies.get(identity(name)) === (connector.status !== "disabled"))
+          continue
+      } else if (
+        connector.status === "available" ||
+        connector.status === "unavailable" ||
+        connector.status === "disabled"
+      ) {
+        observed.add(identity(name))
+      } else if (liveNames.has(identity(name))) continue
+      const source =
+        connector.source === "claude-ai"
+          ? "Claude.ai"
+          : connector.source === "codex-app"
+            ? "Codex Apps"
+            : providerTitle(provider) + " MCP"
+      const previous = connector.status === "previous"
+      const row = {
+        key,
+        name,
+        connector,
+        source,
+        group: previous ? "Previously connected" : source,
+        description: previous
+          ? "Seen in Claude.ai history. Verify access in Claude."
+          : (available.get(id)?.description ??
+            (connector.source === "mcp"
+              ? "Configured in " + source
+              : "Reported by " + source)),
+        enabled:
+          !previous &&
+          connector.status !== "disabled" &&
+          connector.status !== "unavailable",
+      }
+      if (connector.source === "mcp") add(row)
+      else cloud.push(row)
+    }
+    for (const tool of tools) {
+      if (
+        observed.has(identity(tool.name)) ||
+        (tool.name === "codex_apps" && cloud.length > 0)
+      )
+        continue
       add({
         key: "provider:" + tool.name,
         name: tool.name,
@@ -190,6 +266,7 @@ export function directoryItems(
         enabled: true,
       })
     }
+    for (const row of cloud) add(row)
   }
   return [...configured, ...available.values()]
 }

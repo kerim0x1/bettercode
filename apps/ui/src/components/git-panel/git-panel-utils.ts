@@ -17,7 +17,11 @@ export function summarizeGitChanges(
   ])
   let totalAdditions = 0
   let totalDeletions = 0
-  for (const diff of Object.values(stats)) {
+  // The working-tree diff and status refresh separately. Ignore paths that
+  // have just been staged or reverted while the new diff is loading.
+  for (const path of new Set(status.modified)) {
+    const diff = stats[path]
+    if (!diff || !Object.hasOwn(stats, path)) continue
     totalAdditions += diff.additions
     totalDeletions += diff.deletions
   }
@@ -31,7 +35,7 @@ export const GIT_STATUS_META: Record<
   string,
   { label: string; className: string }
 > = {
-  A: { label: "Staged", className: "text-success" },
+  S: { label: "Staged", className: "text-success" },
   M: { label: "Modified", className: "text-warning" },
   U: { label: "Untracked", className: "text-primary" },
 }

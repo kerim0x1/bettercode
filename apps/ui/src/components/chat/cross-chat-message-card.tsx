@@ -7,6 +7,8 @@ import {
   RadioIcon,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { affectUI } from "@/lib/ui-preview"
+import { FileGlyph } from "@/preview/patch-ui"
 import type { CrossChatMessageData } from "@/lib/cross-chat-message"
 import { builtinProviders } from "@/lib/builtin-providers"
 import { getModelInfo } from "@/lib/get-model-info"
@@ -160,10 +162,14 @@ export function CrossChatMessageCard({
 
         {message.fromProjectName ? (
           <span className="ml-auto inline-flex max-w-[180px] min-w-0 items-center gap-1 text-[10.5px] text-muted-foreground/75">
-            <FolderIcon
-              className="size-3 shrink-0 opacity-70"
-              aria-hidden="true"
-            />
+            {affectUI ? (
+              <FileGlyph name={message.fromProjectName} root size={14} />
+            ) : (
+              <FolderIcon
+                className="size-3 shrink-0 opacity-70"
+                aria-hidden="true"
+              />
+            )}
             <span className="truncate">{message.fromProjectName}</span>
             {message.fromBranch ? (
               <>

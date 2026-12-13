@@ -35,8 +35,9 @@ const known = Object.values(groups)
   .map(([name]) => name)
 const normalize = (key: string) => key.toLowerCase().replace(/[-_ .]/g, "")
 export function connectorName(key: string) {
-  const slug = normalize(key.replace(/^mcp[-_]|[-_]mcp$/gi, ""))
-  return known.find((n) => normalize(n) === slug) ?? key
+  const label = key.replace(/^claude[._ ]ai[_ ]+/i, "").trim()
+  const slug = normalize(label.replace(/^mcp[-_]|[-_]mcp$/gi, ""))
+  return known.find((n) => normalize(n) === slug) ?? label
 }
 export function providerTitle(provider: UiProvider) {
   switch (provider.id) {
@@ -54,7 +55,7 @@ export function providerTitle(provider: UiProvider) {
 export function toolsFor(provider: UiProvider) {
   const tools = new Set<string>()
   for (const tool of provider.tools ?? []) {
-    const match = /^mcp__([^/]+?)__/.exec(tool.id)
+    const match = /^(?:functions\.)?mcp__([^/]+?)__/.exec(tool.id)
     if (match) tools.add(connectorName(match[1]!))
   }
   return [...tools].map((name) => ({ name, source: "Provider tools" }))

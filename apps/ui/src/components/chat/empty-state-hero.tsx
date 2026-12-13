@@ -15,6 +15,7 @@ import { useChatStore } from "@/lib/chat-store"
 import { cn } from "@/lib/utils"
 import { assetUrl } from "@/lib/asset-url"
 import { affectUI } from "@/lib/ui-preview"
+import { FileGlyph } from "@/preview/patch-ui"
 
 export type StartSurfaceVariant = "agent" | "editor" | "design"
 
@@ -168,7 +169,7 @@ export function EmptyStateHero({
         </h1>
         {surface.projectSuffix && (
           <p>
-            <FolderIcon aria-hidden="true" size={14} />
+            <FileGlyph name={surface.projectSuffix} root expanded size={16} />
             <span className="truncate">{surface.projectSuffix}</span>
           </p>
         )}

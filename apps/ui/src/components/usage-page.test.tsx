@@ -1,8 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { ProviderUsageReport } from "@/services/backend/coreApi"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { localDayKey } from "@/lib/usage-overview"
+import { usagePeriod, usageReport } from "@/lib/usage-report"
+import { HistoryCard } from "./usage/usage-dashboard"
+import { UsageBudget } from "./usage/usage-budget"
 
 const state = vi.hoisted(() => ({
   reports: [] as ProviderUsageReport[],
@@ -76,6 +79,67 @@ function report(
   }
 }
 
+describe("usage estimates", () => {
+  const now = new Date("2026-10-15T12:00:00").getTime()
+  const point = {
+    date: "2026-10-15",
+    tokens: 4200,
+    sessions: 2,
+    messages: 3,
+    cost: 7,
+  }
+  const priced = report({ provider: "codex", daily: [point] })
+  const missing = report({
+    provider: "claude",
+    daily: [{ ...point, cost: undefined }],
+  })
+  const budget = (reports: ProviderUsageReport[]) =>
+    renderToStaticMarkup(
+      <UsageBudget
+        metric="cost"
+        scope="all"
+        scopeLabel="All providers"
+        onLimits={() => {}}
+        period={usagePeriod(reports, now)}
+      />
+    )
+
+  afterEach(() => vi.unstubAllGlobals())
+
+  it("uses a 7-day average instead of projecting a fixed end date for a rolling budget", () => {
+    vi.stubGlobal("localStorage", { getItem: () => "100" })
+    const html = budget([priced])
+    expect(html).toContain("$93.00")
+    expect(html).toContain("$1.00/day")
+    expect(html).not.toContain("days left")
+  })
+
+  it("shows known costs and coverage instead of a misleading balance", () => {
+    vi.stubGlobal("localStorage", { getItem: () => "100" })
+    const html = budget([priced, missing])
+    expect(html).toContain("$7.00")
+    expect(html).toContain("Fully priced days")
+    expect(html).toContain("0 of 1")
+    expect(html).not.toContain("Remaining")
+    expect(html).not.toContain("$93.00")
+  })
+
+  it("distinguishes known free activity from missing prices and no activity", () => {
+    const history = (reports: ProviderUsageReport[]) =>
+      renderToStaticMarkup(
+        <HistoryCard
+          metric="cost"
+          report={usageReport(reports, "cost", "7d", now)}
+        />
+      )
+    expect(
+      history([report({ provider: "codex", daily: [{ ...point, cost: 0 }] })])
+    ).toContain("Estimated API cost is $0.00")
+    expect(history([missing])).toContain("No prices for this period")
+    expect(history([])).toContain("No recorded usage")
+  })
+})
+
 describe("usage page", () => {
   beforeEach(() => {
     state.reports = []
@@ -128,6 +192,28 @@ describe("usage page", () => {
     expect(html).toContain("4K")
     expect(html).toContain("75.0%")
     expect(html).toContain("Where the tokens go")
+  })
+
+  it("uses the time of a real limit reading, even if a provider without limits refreshed more recently", () => {
+    state.reports = [
+      report({ provider: "claude", limits: [] }),
+      report({
+        provider: "codex",
+        limitsObservedAt: new Date(Date.now() - 6 * 3_600_000).toISOString(),
+        limits: [
+          {
+            id: "weekly",
+            label: "Weekly limit",
+            usedPercent: 20,
+            resetsAt: null,
+            resetLabel: null,
+          },
+        ],
+      }),
+    ]
+    const output = render("limits")
+    expect(output).toContain("Latest reading 6 h ago")
+    expect(output).not.toContain("Live · checked just now")
   })
 
   it.each([

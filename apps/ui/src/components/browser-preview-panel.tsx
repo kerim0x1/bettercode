@@ -17,6 +17,7 @@ import {
   ArrowLeftIcon,
   ArrowRightIcon,
   ChevronRightIcon,
+  GlobeIcon,
   ListTreeIcon,
   PanelRightIcon,
   RefreshCwIcon,
@@ -28,6 +29,7 @@ import {
 } from "lucide-react"
 
 import { cn } from "@/lib/utils"
+import { affectUI } from "@/lib/ui-preview"
 import { useChatStore } from "@/lib/chat-store"
 import { normalizeBrowserElement } from "@betterc0de/schema"
 import { toast } from "sonner"
@@ -77,6 +79,7 @@ import {
 import { SelectBrowseToggle } from "./browser-preview/select-browse-toggle"
 import { previewUrl } from "./browser-preview/url"
 import { BrowserStartPage } from "./browser-preview/browser-start-page"
+import { BrowserPageMenu } from "./browser-preview/browser-page-menu"
 import {
   PreviewViewport,
   type PreviewViewportHandle,
@@ -141,6 +144,7 @@ export function BrowserPreviewPanel({
   // A workspace-browser tab is for browsing first; picking elements for the
   // chat is one click away. The editor preview keeps selecting by default.
   const tabbed = requestedUrl !== undefined
+  const workspace = affectUI && tabbed && compact
   const [selectionMode, setSelectionMode] = useState(isElectron && !tabbed)
   const [initialUrl] = useState<string | null>(() => {
     if (tabbed) return requestedUrl ? previewUrl(requestedUrl) : null
@@ -459,7 +463,10 @@ export function BrowserPreviewPanel({
       {/* Navigation bar: history, reload, favorite, one search-or-address
           field, element selection, the page tools (inspector, console,
           device, DevTools) and the history panel toggle. */}
-      <div className="flex h-9 shrink-0 items-center gap-0.5 border-b border-border/40 bg-background px-1.5">
+      <div
+        data-browser-navigation={workspace ? "" : undefined}
+        className="flex h-9 shrink-0 items-center gap-0.5 border-b border-border/40 bg-background px-1.5"
+      >
         <TooltipProvider>
           <Tooltip>
             <TooltipTrigger asChild>
@@ -538,117 +545,123 @@ export function BrowserPreviewPanel({
             </Tooltip>
           ) : null}
         </TooltipProvider>
-        <input
-          ref={urlInputRef}
-          aria-label="Search or enter URL"
-          className="mx-1 h-7 min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-2 text-[12px] text-foreground transition-colors outline-none placeholder:text-muted-foreground/70 hover:bg-muted/40 focus:border-border/60 focus:bg-muted/40"
-          value={inputUrl}
-          onChange={(e) => setInputUrl(e.target.value)}
-          onKeyDown={handleUrlSubmit}
-          onFocus={(e) => e.currentTarget.select()}
-          placeholder="Search or enter URL"
-          spellCheck={false}
-        />
-        {url ? (
-          <SelectBrowseToggle
-            selectionMode={selectionMode}
-            onToggle={() => setSelectionMode((value) => !value)}
-            available={isElectron}
+        <div className={workspace ? "workspace-address" : "contents"}>
+          {workspace && <GlobeIcon aria-hidden="true" />}
+          <input
+            ref={urlInputRef}
+            aria-label="Search or enter URL"
+            className="mx-1 h-7 min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-2 text-[12px] text-foreground transition-colors outline-none placeholder:text-muted-foreground/70 hover:bg-muted/40 focus:border-border/60 focus:bg-muted/40"
+            value={inputUrl}
+            onChange={(e) => setInputUrl(e.target.value)}
+            onKeyDown={handleUrlSubmit}
+            onFocus={(e) => e.currentTarget.select()}
+            placeholder="Search or enter URL"
+            spellCheck={false}
           />
-        ) : null}
-        {cssChanges.length > 0 && (
-          <Button
-            variant="default"
-            size="xs"
-            className="gap-1 text-[10px]"
-            onClick={sendCssToAI}
-          >
-            <SparklesIcon className="size-3" />
-            Send to AI
-            <Badge variant="secondary" className="ml-0.5 h-4 px-1 text-[9px]">
-              {cssChanges.length}
-            </Badge>
-          </Button>
-        )}
-        {/* Page tools sit in the bar, not behind a menu: inspector, console
+          {workspace && <BrowserPageMenu onNavigate={navigate} />}
+        </div>
+        <div className={workspace && url ? "workspace-page-tools" : "contents"}>
+          {url ? (
+            <SelectBrowseToggle
+              selectionMode={selectionMode}
+              onToggle={() => setSelectionMode((value) => !value)}
+              available={isElectron}
+            />
+          ) : null}
+          {cssChanges.length > 0 && (
+            <Button
+              variant="default"
+              size="xs"
+              className="gap-1 text-[10px]"
+              onClick={sendCssToAI}
+            >
+              <SparklesIcon className="size-3" />
+              Send to AI
+              <Badge variant="secondary" className="ml-0.5 h-4 px-1 text-[9px]">
+                {cssChanges.length}
+              </Badge>
+            </Button>
+          )}
+          {/* Page tools sit in the bar, not behind a menu: inspector, console
             (red when the page logged errors), device size and DevTools. */}
-        {url ? (
-          <TooltipProvider>
-            <div className="ml-0.5 flex shrink-0 items-center gap-0.5">
-              <span
-                aria-hidden="true"
-                className="mx-0.5 h-4 w-px bg-border/60"
-              />
-              <ToolButton
-                label="Element inspector"
-                pressed={treeOpen}
-                onClick={() => setTreeOpen((open) => !open)}
-              >
-                <ListTreeIcon className="size-3.5" />
-              </ToolButton>
-              <ToolButton
-                label={
-                  errorCount > 0
-                    ? `Console · ${errorCount} error${errorCount === 1 ? "" : "s"}`
-                    : "Console"
-                }
-                pressed={consoleOpen}
-                onClick={() => setConsoleOpen((open) => !open)}
-              >
-                <TerminalIcon
-                  className={cn(
-                    "size-3.5",
-                    errorCount > 0 && "text-destructive"
-                  )}
+          {url ? (
+            <TooltipProvider>
+              <div className="ml-0.5 flex shrink-0 items-center gap-0.5">
+                <span
+                  aria-hidden="true"
+                  className="mx-0.5 h-4 w-px bg-border/60"
                 />
-              </ToolButton>
-              <div
-                role="radiogroup"
-                aria-label="Device size"
-                className="flex items-center gap-px rounded-md border border-border/50 p-px"
-              >
-                {DEVICE_PRESETS.map((preset) => {
-                  const selected = devicePreset.label === preset.label
-                  const size = preset.size
-                    ? `${preset.size.width} × ${preset.size.height}`
-                    : "full width"
-                  return (
-                    <Tooltip key={preset.label}>
-                      <TooltipTrigger asChild>
-                        <button
-                          type="button"
-                          role="radio"
-                          aria-checked={selected}
-                          aria-label={`${preset.label}, ${size}`}
-                          onClick={() => setDevicePreset(preset)}
-                          className={cn(
-                            "grid size-5 place-items-center rounded-[5px] transition-colors focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none [&_svg]:size-3",
-                            selected
-                              ? "bg-muted/70 text-foreground"
-                              : "text-muted-foreground hover:text-foreground"
-                          )}
-                        >
-                          {preset.icon}
-                        </button>
-                      </TooltipTrigger>
-                      <TooltipContent>
-                        {preset.label} · {size}
-                      </TooltipContent>
-                    </Tooltip>
-                  )
-                })}
-              </div>
-              {isElectron ? (
                 <ToolButton
-                  label="Open DevTools"
-                  onClick={() => viewportRef.current?.openDevTools()}
+                  label="Element inspector"
+                  pressed={treeOpen}
+                  onClick={() => setTreeOpen((open) => !open)}
                 >
-                  <WrenchIcon className="size-3.5" />
+                  <ListTreeIcon className="size-3.5" />
                 </ToolButton>
-              ) : null}
-            </div>
-          </TooltipProvider>
-        ) : null}
+                <ToolButton
+                  label={
+                    errorCount > 0
+                      ? `Console · ${errorCount} error${errorCount === 1 ? "" : "s"}`
+                      : "Console"
+                  }
+                  pressed={consoleOpen}
+                  onClick={() => setConsoleOpen((open) => !open)}
+                >
+                  <TerminalIcon
+                    className={cn(
+                      "size-3.5",
+                      errorCount > 0 && "text-destructive"
+                    )}
+                  />
+                </ToolButton>
+                <div
+                  role="radiogroup"
+                  aria-label="Device size"
+                  className="flex items-center gap-px rounded-md border border-border/50 p-px"
+                >
+                  {DEVICE_PRESETS.map((preset) => {
+                    const selected = devicePreset.label === preset.label
+                    const size = preset.size
+                      ? `${preset.size.width} × ${preset.size.height}`
+                      : "full width"
+                    return (
+                      <Tooltip key={preset.label}>
+                        <TooltipTrigger asChild>
+                          <button
+                            type="button"
+                            role="radio"
+                            aria-checked={selected}
+                            aria-label={`${preset.label}, ${size}`}
+                            onClick={() => setDevicePreset(preset)}
+                            className={cn(
+                              "grid size-5 place-items-center rounded-[5px] transition-colors focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none [&_svg]:size-3",
+                              selected
+                                ? "bg-muted/70 text-foreground"
+                                : "text-muted-foreground hover:text-foreground"
+                            )}
+                          >
+                            {preset.icon}
+                          </button>
+                        </TooltipTrigger>
+                        <TooltipContent>
+                          {preset.label} · {size}
+                        </TooltipContent>
+                      </Tooltip>
+                    )
+                  })}
+                </div>
+                {isElectron ? (
+                  <ToolButton
+                    label="Open DevTools"
+                    onClick={() => viewportRef.current?.openDevTools()}
+                  >
+                    <WrenchIcon className="size-3.5" />
+                  </ToolButton>
+                ) : null}
+              </div>
+            </TooltipProvider>
+          ) : null}
+        </div>
         {onToggleSidePanel ? (
           <TooltipProvider>
             <Tooltip>

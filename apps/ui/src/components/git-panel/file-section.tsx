@@ -11,6 +11,8 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
+import { affectUI } from "@/lib/ui-preview"
+import { FileGlyph } from "@/preview/patch-ui"
 import { getFileIconUrl } from "@/lib/file-icons"
 import {
   ChevronDownIcon,
@@ -55,7 +57,11 @@ export function FileSection({
 }) {
   const statusMeta = GIT_STATUS_META[statusChar]
   return (
-    <Collapsible open={open} onOpenChange={onOpenChange}>
+    <Collapsible
+      className="live-stage-group"
+      open={open}
+      onOpenChange={onOpenChange}
+    >
       <CollapsibleTrigger
         className={cn(
           "git-section-heading flex w-full items-center gap-1.5 bg-muted/20 px-3 py-1 text-[9.5px] font-semibold tracking-[0.08em] text-muted-foreground/80 uppercase transition-colors hover:text-foreground",
@@ -72,7 +78,7 @@ export function FileSection({
           {count}
         </span>
       </CollapsibleTrigger>
-      <CollapsibleContent>
+      <CollapsibleContent className="live-stage-files">
         {files.map((file) => {
           const { fileName, dirPath } = splitGitFilePath(file)
           // The shared diff snapshot compares only the index and working tree.
@@ -81,7 +87,7 @@ export function FileSection({
             return (
               <div
                 key={file}
-                className="group flex min-w-0 items-center gap-2 px-3 py-2 transition-colors hover:bg-accent/50"
+                className="git-editor-file group flex min-w-0 items-center gap-2 px-3 py-2 transition-colors hover:bg-accent/50"
               >
                 <button
                   type="button"
@@ -89,11 +95,15 @@ export function FileSection({
                   title={file}
                   className="flex min-w-0 flex-1 items-start gap-2 text-left focus-visible:ring-2 focus-visible:ring-ring/30 focus-visible:outline-none"
                 >
-                  <img
-                    src={getFileIconUrl(fileName)}
-                    alt=""
-                    className="mt-0.5 size-4 shrink-0"
-                  />
+                  {affectUI ? (
+                    <FileGlyph name={file} />
+                  ) : (
+                    <img
+                      src={getFileIconUrl(fileName)}
+                      alt=""
+                      className="mt-0.5 size-4 shrink-0"
+                    />
+                  )}
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-xs font-medium">
                       {fileName}
@@ -179,14 +189,18 @@ export function FileSection({
                 title={file}
                 className="git-file-select flex min-w-0 flex-1 items-center gap-2 text-left"
               >
-                <img
-                  src={getFileIconUrl(fileName)}
-                  alt=""
-                  className="size-3.5 shrink-0"
-                  onError={(e) => {
-                    ;(e.target as HTMLImageElement).style.display = "none"
-                  }}
-                />
+                {affectUI ? (
+                  <FileGlyph name={file} />
+                ) : (
+                  <img
+                    src={getFileIconUrl(fileName)}
+                    alt=""
+                    className="size-3.5 shrink-0"
+                    onError={(e) => {
+                      ;(e.target as HTMLImageElement).style.display = "none"
+                    }}
+                  />
+                )}
                 <span className="git-file-label min-w-0 flex-1 truncate text-[11.5px] text-foreground">
                   {fileName}
                   {dirPath && (

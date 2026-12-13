@@ -1,4 +1,6 @@
 import React, { useCallback, useState } from "react"
+import { affectUI } from "@/lib/ui-preview"
+import { FileGlyph } from "@/preview/patch-ui"
 import {
   ArrowUpIcon,
   CheckIcon,
@@ -311,7 +313,18 @@ export function ChatToolbar({
               editorCompact ? "px-1.5 text-[10px]" : "gap-1.5 text-xs"
             )}
           >
-            <FolderOpenIcon className={editorCompact ? "size-3" : "size-3.5"} />
+            {affectUI ? (
+              <FileGlyph
+                name={thread.projectPath}
+                root
+                expanded
+                size={editorCompact ? 14 : 16}
+              />
+            ) : (
+              <FolderOpenIcon
+                className={editorCompact ? "size-3" : "size-3.5"}
+              />
+            )}
             {thread.projectName}
           </Badge>
         ) : (
