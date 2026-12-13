@@ -264,7 +264,7 @@
         font-size: 0.833rem;
         font-weight: 460;
       }
-      & button[data-size^="icon"] {
+      & button[data-size^="icon"]:not([data-dictation-controls] button) {
         border-radius: 50%;
       }
       & button[type="submit"][data-size^="icon"] {

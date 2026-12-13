@@ -10,6 +10,11 @@ import { findLocalSpeechModel } from "./local-speech/catalog"
 import { whisperLanguage } from "./local-speech/languages"
 import { LocalDictationSession } from "./local-speech/local-dictation-session"
 import { useLocalSpeechStore } from "./local-speech/speech-engine"
+import {
+  microphoneLevel,
+  watchMicrophoneLevel,
+  type LevelListener,
+} from "./dictation-meter"
 
 export type { DeepgramCallbacks } from "./deepgram-session"
 
@@ -27,6 +32,14 @@ export function useDictation() {
   const [phase, setPhase] = useState<DictationPhase>("idle")
   const [error, setError] = useState<string | null>(null)
   const session = useRef<DictationSession | null>(null)
+  // Only the meter should re-render for an audio sample, never the app shell.
+  const levels = useRef(new Set<LevelListener>())
+  const subscribeLevel = useCallback((listener: LevelListener) => {
+    levels.current.add(listener)
+    return () => {
+      levels.current.delete(listener)
+    }
+  }, [])
   const mounted = useRef(true)
   const preparing = useLocalSpeechStore((s) => s.preparing)
 
@@ -43,8 +56,19 @@ export function useDictation() {
     if (session.current || !mounted.current) return
     const voice = useVoiceStore.getState()
     let next: DictationSession | null = null
+    let stream: MediaStream | undefined
+    let stopMeter: (() => void) | undefined
+    const publish = (level: number) => {
+      for (const listener of levels.current) listener(level)
+    }
     const onPhase = (nextPhase: DictationPhase) => {
       if (session.current !== next) return
+      if (nextPhase === "recording" && stream) {
+        stopMeter = watchMicrophoneLevel(stream, publish)
+      } else {
+        stopMeter?.()
+        stopMeter = undefined
+      }
       if (nextPhase === "idle") session.current = null
       if (mounted.current) setPhase(nextPhase)
     }
@@ -57,6 +81,7 @@ export function useDictation() {
         modelId: voice.localModelId,
         language: whisperLanguage(voice.voiceLanguage),
         deviceId: voice.micDeviceId,
+        onAudio: (chunk) => publish(microphoneLevel(chunk)),
         callbacks,
         onPhase,
         onError,
@@ -70,12 +95,14 @@ export function useDictation() {
       }
       next = new DeepgramSession({
         language: voice.voiceLanguage,
-        getStream: () =>
-          navigator.mediaDevices.getUserMedia({
+        getStream: async () => {
+          stream = await navigator.mediaDevices.getUserMedia({
             audio: voice.micDeviceId
               ? { deviceId: { exact: voice.micDeviceId } }
               : true,
-          }),
+          })
+          return stream
+        },
         getAuth: async () =>
           apiKey
             ? { protocol: "token", credential: apiKey }
@@ -99,6 +126,8 @@ export function useDictation() {
   const preparingModel = preparing ? findLocalSpeechModel(preparing) : undefined
 
   return {
+    phase,
+    subscribeLevel,
     isRecording: phase !== "idle",
     isFinalizing: phase === "finishing",
     error,

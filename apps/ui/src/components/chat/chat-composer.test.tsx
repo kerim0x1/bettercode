@@ -70,7 +70,7 @@ describe("Simple chat input", () => {
       expect(html.match(/<textarea/g)).toHaveLength(1)
       expect(html).toContain("Help me brainstorm ideas for…")
       expect(html).not.toContain(">CLI<")
-      expect(html).toContain('aria-label="Ask first"')
+      expect(html).toContain('aria-label="Request approval"')
       expect(html).toContain('aria-label="Reasoning effort: High"')
       expect(html).not.toContain('aria-label="Choose project"')
       expect(html).toMatch(/<button[^>]*type="submit"[^>]*disabled/)

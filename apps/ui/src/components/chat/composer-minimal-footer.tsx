@@ -4,11 +4,9 @@
  *   [+] [permissions ▾]             [⚡ model · reasoning ▾] [◔] [mic] [⬆]
  *
  * - "◔" ring: context window meter (`composer-context-meter.tsx`).
- * - "+" menu: Files and folders.
+ * - "+" menu: attachments, project selection and chat actions.
  * - Orchestration icon: model pool, directly before permissions.
- * - There is no Mode picker: Agent is the default and Plan is toggled with
- *   Shift+Tab, so the one thing left to choose in the input row is how far
- *   the agent may act on its own.
+ * - Plan mode is available in Add and via Shift+Tab.
  * - Permission chip: label from the shared table, red when Bypass is on.
  * - Model chip: one panel (`composer-model-panel.tsx`) with search,
  *   providers beside their models, and Reasoning / Fast mode in place
@@ -23,8 +21,13 @@
 import React from "react"
 import { cn } from "@/lib/utils"
 import { chatModeLabel } from "@/lib/chat-mode-labels"
+import { togglePlanForThread } from "@/lib/plan-mode-toggle"
 import type { ComposerFooterProps } from "./chat-composer-types"
-import { ComposerOrchestrationMenu } from "./composer-orchestration"
+import {
+  ComposerOrchestrationMenu,
+  useDelegatePicker,
+} from "./composer-orchestration"
+import { ComposerAddMenu } from "./composer-add-menu"
 import { ComposerProjectPicker } from "./composer-context-chips"
 import {
   ThinkingEffortSlider,
@@ -46,17 +49,12 @@ import { ProviderIcon } from "@/components/provider-icon"
 import { modelIconProvider } from "@/lib/model-vendor-logo"
 import { VoiceInputControl } from "@/components/chat/voice-input-control"
 import {
-  PERMISSION_LEVELS,
   BYPASS_CONFIRM_TITLE,
   BYPASS_CONFIRM_BODY,
-  permissionLevelLabel,
   type PermissionLevelOption,
 } from "@/components/chat/composer-mode-tables"
 import { applyPermissionModeLive } from "@/lib/permission-mode-live"
-import {
-  PermissionMenuRow,
-  permissionIcon,
-} from "@/components/chat/permission-menu-row"
+import { PermissionPicker } from "@/components/chat/permission-menu-row"
 import { useConfirm } from "@/components/dialogs/confirm-provider"
 import {
   getModelThinkingOptions,
@@ -87,7 +85,6 @@ import {
 
 import {
   ChevronDownIcon,
-  FolderOpenIcon,
   PlusIcon,
   PaperclipIcon,
   ArrowUpIcon,
@@ -192,6 +189,7 @@ export function ComposerMinimalFooter({
   const sampleTab = React.useContext(SampleTabContext)
   const liveSimple = simple && affectUI && !sampleTab
   const confirm = useConfirm()
+  const delegatePicker = useDelegatePicker()
   const {
     handleStop,
     thinkingMode,
@@ -293,21 +291,6 @@ export function ComposerMinimalFooter({
     applyPermissionModeLive(id, selectedProvider, threadId)
   }
 
-  const renderPermissionItems = () =>
-    PERMISSION_LEVELS.map((option) => (
-      <SimpleDropdownSubItem
-        key={option.id}
-        className="items-start gap-2.5 rounded-lg px-2.5 py-2"
-        onClick={() => void choosePermission(option.id)}
-        active={permissionLevel === option.id}
-      >
-        <PermissionMenuRow
-          option={option}
-          active={permissionLevel === option.id}
-        />
-      </SimpleDropdownSubItem>
-    ))
-
   // In a catalog of several makers (OpenRouter, Cursor) the chip and the
   // Model row show the selected model's maker, like its row in the list.
   const currentModelIconProvider =
@@ -320,9 +303,6 @@ export function ComposerMinimalFooter({
   const thinkingLabel =
     getThinkingModeLabel(currentProvider, selectedModel, thinkingMode) ?? "Off"
 
-  // Same table the menu renders, so the chip and the checked row always agree.
-  const permissionLabel = permissionLevelLabel(permissionLevel)
-  const PermissionChipIcon = permissionIcon(permissionLevel)
   const multiAgentSession = useMultiAgentStore((s) => s.session)
   const multiAgentRunning = multiAgentSession?.status === "running"
   const multiAgentPaused = multiAgentSession?.status === "paused"
@@ -367,7 +347,7 @@ export function ComposerMinimalFooter({
       .resumeSession(resolve, (mode) => buildSystemInstruction(mode))
   }
 
-  const addMenu = (openProjects?: () => void) => (
+  const classicAddMenu = (
     <div className="order-1">
       <SimpleDropdown
         align="start"
@@ -392,7 +372,7 @@ export function ComposerMinimalFooter({
             )}
           </PromptInputButton>
         }
-        className={affectUI && simple ? "w-[320px] p-1" : "min-w-[210px]"}
+        className="min-w-[210px]"
       >
         <SimpleDropdownLabel>Add</SimpleDropdownLabel>
         <SimpleDropdownSubItem
@@ -406,12 +386,6 @@ export function ComposerMinimalFooter({
             </span>
           )}
         </SimpleDropdownSubItem>
-        {openProjects && (
-          <SimpleDropdownSubItem onClick={openProjects}>
-            <FolderOpenIcon className="size-3.5" />
-            Switch project
-          </SimpleDropdownSubItem>
-        )}
         {newChat && (
           <>
             <SimpleDropdownSeparator />
@@ -429,13 +403,6 @@ export function ComposerMinimalFooter({
             )}
           </>
         )}
-        {affectUI && simple && !newChat && (
-          <>
-            <SimpleDropdownSeparator />
-            <SimpleDropdownLabel>Permissions</SimpleDropdownLabel>
-            {renderPermissionItems()}
-          </>
-        )}
       </SimpleDropdown>
     </div>
   )
@@ -444,22 +411,19 @@ export function ComposerMinimalFooter({
     <PromptInputTools
       className={simple ? "h-9 shrink-0" : "min-w-0 gap-1 overflow-hidden"}
     >
-      {liveSimple && !newChat ? (
-        <ComposerProjectPicker threadId={threadId} activatePane={activatePane}>
-          {addMenu}
-        </ComposerProjectPicker>
+      {affectUI ? (
+        <ComposerAddMenu
+          key={threadId || "new"}
+          {...props}
+          newChat={newChat}
+          activatePane={activatePane}
+          onDelegate={liveSimple || !simple ? delegatePicker.show : undefined}
+        />
       ) : (
-        addMenu()
+        classicAddMenu
       )}
 
-      {/* The Mode picker is gone: Agent is the default, and Plan is reached
-            with Shift+Tab instead of a dropdown. The "/ask" slash command
-            still switches a thread to read-only ask mode.
-
-            What stays is an indicator for any mode that is NOT the default.
-            Without it, Shift+Tab would put the thread into a state with no
-            sign it happened and no way back except the same hidden shortcut —
-            and "/ask" would be a one-way door. Clicking returns to Agent. */}
+      {/* The active mode indicator also provides a way back to Agent. */}
       {chatMode !== "agent" && (
         <div className="order-3">
           <PromptInputButton
@@ -468,10 +432,20 @@ export function ComposerMinimalFooter({
               shortcut: "⇧ Tab",
             }}
             size="xs"
-            onClick={() => setChatMode("agent")}
+            onClick={() =>
+              setChatMode(
+                chatMode === "plan"
+                  ? togglePlanForThread(threadId, chatMode)
+                  : "agent"
+              )
+            }
             className={cn(
               "gap-1 rounded-md px-1.5 text-[12.5px]",
-              chatMode === "plan" ? "text-sky-400" : "text-red-400"
+              chatMode === "plan"
+                ? affectUI
+                  ? "text-[var(--sample-amber)]"
+                  : "text-sky-400"
+                : "text-destructive"
             )}
           >
             <HugeiconsIcon
@@ -486,48 +460,22 @@ export function ComposerMinimalFooter({
         </div>
       )}
 
-      {/* ── Inline Permissions chip — the one thing left to choose in the
-            input row, so it stays visible rather than living in a menu.
-            It carries the icon of the ACTIVE preset, not a generic shield:
-            the chip and the checked row in its own menu must show the same
-            thing. Bypass Permission announces itself in red. ── */}
       {liveSimple && (
         <div className="order-2">
-          <ComposerOrchestrationMenu {...props} />
+          <ComposerOrchestrationMenu {...props} picker={delegatePicker} />
         </div>
       )}
-      {(!simple || newChat || permissionLevel === "bypass") && (
-        <div className="order-2 flex shrink-0 items-center gap-1">
-          {!simple && <ComposerOrchestrationMenu {...props} />}
-          <SimpleDropdown
-            align="start"
-            trigger={
-              <PromptInputButton
-                tooltip="Permissions"
-                aria-label={permissionLabel}
-                size="xs"
-                className={cn(
-                  "gap-1 rounded-md px-1.5 text-[12.5px] text-muted-foreground",
-                  permissionLevel === "bypass" && "text-destructive"
-                )}
-              >
-                <PermissionChipIcon className="size-3.5" strokeWidth={1.75} />
-                <span
-                  className={cn(
-                    "text-[12.5px] @max-[400px]:hidden",
-                    simple && !newChat && "sr-only"
-                  )}
-                >
-                  {permissionLabel}
-                </span>
-              </PromptInputButton>
-            }
-            className="min-w-[310px] p-1"
-          >
-            {renderPermissionItems()}
-          </SimpleDropdown>
-        </div>
-      )}
+      <div className="order-2 flex shrink-0 items-center gap-1">
+        {!simple && (
+          <ComposerOrchestrationMenu {...props} picker={delegatePicker} />
+        )}
+        <PermissionPicker
+          value={permissionLevel}
+          onChoose={choosePermission}
+          compact={simple && !newChat}
+          minimal
+        />
+      </div>
 
       {/* ── Multiagent dropdown — lives with the turn controls, not the
             editor ActivityBar. Starting a run allocates one git worktree per
@@ -811,43 +759,45 @@ export function ComposerMinimalFooter({
         {!hideSubmit && (
           <>
             <VoiceInputControl
-              isRecording={deepgram.isRecording}
+              voice={deepgram}
               voiceSetupComplete={voiceSetupComplete}
               size="icon-sm"
               plain={simple}
               onClick={() => handleVoiceClick(threadId)}
               onContextMenu={handleVoiceContextMenu}
             />
-            <ComposerSubmit
-              status={isStreaming ? "streaming" : undefined}
-              onStop={handleStop}
-              provider={selectedProvider}
-              disabled={
-                simple &&
-                !isStreaming &&
-                !planFollowUpActive &&
-                !promptInput.textInput.value.trim() &&
-                !promptInput.attachments.files.length
-              }
-              size={planFollowUpActive && !isStreaming ? "sm" : "icon-xs"}
-              className={cn(
-                "rounded-full",
-                planFollowUpActive && !isStreaming
-                  ? "h-8 px-3.5 text-[13px] font-medium"
-                  : simple
-                    ? "size-9 border-0 disabled:opacity-55"
-                    : "size-8"
-              )}
-            >
-              {isStreaming ? undefined : planFollowUpActive ? (
-                planFollowUpLabel
-              ) : (
-                <ArrowUpIcon
-                  className={simple ? "size-[18px]" : "size-4"}
-                  strokeWidth={2}
-                />
-              )}
-            </ComposerSubmit>
+            {(!deepgram.isRecording || isStreaming) && (
+              <ComposerSubmit
+                status={isStreaming ? "streaming" : undefined}
+                onStop={handleStop}
+                provider={selectedProvider}
+                disabled={
+                  simple &&
+                  !isStreaming &&
+                  !planFollowUpActive &&
+                  !promptInput.textInput.value.trim() &&
+                  !promptInput.attachments.files.length
+                }
+                size={planFollowUpActive && !isStreaming ? "sm" : "icon-xs"}
+                className={cn(
+                  "rounded-full",
+                  planFollowUpActive && !isStreaming
+                    ? "h-8 px-3.5 text-[13px] font-medium"
+                    : simple
+                      ? "size-9 border-0 disabled:opacity-55"
+                      : "size-8"
+                )}
+              >
+                {isStreaming ? undefined : planFollowUpActive ? (
+                  planFollowUpLabel
+                ) : (
+                  <ArrowUpIcon
+                    className={simple ? "size-[18px]" : "size-4"}
+                    strokeWidth={2}
+                  />
+                )}
+              </ComposerSubmit>
+            )}
           </>
         )}
       </div>

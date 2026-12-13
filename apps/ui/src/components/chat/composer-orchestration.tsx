@@ -156,6 +156,7 @@ function useOrchestrationEditor(
 
 /** Provider groups; those with selected models start expanded on each open. */
 function DelegateGroups({
+  initialGroup,
   workers,
   choices,
   selectedModels,
@@ -163,6 +164,7 @@ function DelegateGroups({
   disabled,
   onChange,
 }: {
+  initialGroup?: OrchestratorProvider
   workers: ReadonlyArray<{ kind: OrchestratorProvider }>
   choices: readonly SubagentModelChoice[]
   selectedModels: readonly OrchestratorSelectedModel[]
@@ -174,7 +176,11 @@ function DelegateGroups({
   ) => void
 }) {
   const [expanded, setExpanded] = useState<ReadonlySet<OrchestratorProvider>>(
-    () => new Set(selectedModels.map((model) => model.providerKind))
+    () => {
+      const groups = new Set(selectedModels.map((model) => model.providerKind))
+      if (initialGroup) groups.add(initialGroup)
+      return groups
+    }
   )
   return (
     <>
@@ -210,13 +216,26 @@ function DelegateGroups({
   )
 }
 
+// Add opens the existing picker with a provider expanded. The user still
+// explicitly chooses a model before any delegation setting changes.
+export function useDelegatePicker() {
+  const [panel, setPanel] = useState<OrchestratorProvider | "all" | null>(null)
+  return {
+    open: !!panel,
+    onOpenChange: (open: boolean) => setPanel(open ? "all" : null),
+    provider: panel && panel !== "all" ? panel : undefined,
+    show: (kind: OrchestratorProvider) => setPanel(kind),
+  }
+}
+
 export function ComposerOrchestrationMenu({
+  picker,
   threadId,
   providers,
   currentProvider,
   currentModelName,
   isStreaming,
-}: Props) {
+}: Props & { picker?: ReturnType<typeof useDelegatePicker> }) {
   const titleId = useId()
   const descriptionId = useId()
   const selection = useSelection(threadId, currentProvider)
@@ -252,7 +271,11 @@ export function ComposerOrchestrationMenu({
     ? `${currentModelName || "The main agent"} leads ${selectedModels.length} ${selectedModels.length === 1 ? "delegate" : "delegates"}`
     : "Let the main agent delegate to other models."
   return (
-    <DropdownMenu modal={false}>
+    <DropdownMenu
+      modal={false}
+      open={picker?.open}
+      onOpenChange={picker?.onOpenChange}
+    >
       <DropdownMenuTrigger asChild>
         <PromptInputButton
           size="icon-xs"
@@ -366,6 +389,7 @@ export function ComposerOrchestrationMenu({
         <DelegateGroups
           // Turning orchestration on opens the group that got the delegate.
           key={selection.enabled ? "on" : "off"}
+          initialGroup={picker?.provider}
           workers={workers}
           choices={choices}
           selectedModels={selectedModels}

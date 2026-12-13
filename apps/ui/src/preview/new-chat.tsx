@@ -1,6 +1,6 @@
 import { openLivePage } from "./live-navigation"
 import { LiveDashboard } from "./live-dashboard"
-import { useState, type ReactNode } from "react"
+import { useEffect, useMemo, useState, type ReactNode } from "react"
 import {
   Activity,
   CalendarDays,
@@ -12,7 +12,10 @@ import {
 } from "lucide-react"
 import { assetUrl } from "@/lib/asset-url"
 import { showIntegrations } from "./studio-store"
-import { ComposerProjectPicker } from "@/components/chat/composer-context-chips"
+import {
+  ComposerProjectPicker,
+  NewChatProjectContext,
+} from "@/components/chat/composer-context-chips"
 import { FileGlyph } from "./changes"
 import {
   examples,
@@ -311,31 +314,41 @@ export function NewChat({
   children: ReactNode
   activatePane: () => void
 }) {
+  const [target, assign] = useState<string | null>(null)
+  // Only the transition to the newly created thread carries text and files.
+  // A later sidebar selection must load its own draft as usual.
+  useEffect(() => assign(null), [threadId])
+  const handoff = useMemo(
+    () => (active && live ? { target, assign } : null),
+    [active, live, target]
+  )
   return (
-    <div className={active ? "start-page" : "contents"}>
-      {active && (
-        <h1>
-          <img src={assetUrl("favicon.svg")} alt="" draggable={false} />
-          BetterC0de
-        </h1>
-      )}
-      <div className={active ? "start-prompt" : "contents"}>
-        {children}
+    <NewChatProjectContext.Provider value={handoff}>
+      <div className={active ? "start-page" : "contents"}>
         {active && (
-          <StartLinks
-            activatePane={activatePane}
-            live={live}
-            threadId={threadId}
-            project={project}
-          />
+          <h1>
+            <img src={assetUrl("favicon.svg")} alt="" draggable={false} />
+            BetterC0de
+          </h1>
         )}
+        <div className={active ? "start-prompt" : "contents"}>
+          {children}
+          {active && (
+            <StartLinks
+              activatePane={activatePane}
+              live={live}
+              threadId={threadId}
+              project={project}
+            />
+          )}
+        </div>
+        {active &&
+          (live ? (
+            <LiveDashboard threadId={threadId} activity={ActivityGrid} />
+          ) : (
+            <StartDashboard />
+          ))}
       </div>
-      {active &&
-        (live ? (
-          <LiveDashboard threadId={threadId} activity={ActivityGrid} />
-        ) : (
-          <StartDashboard />
-        ))}
-    </div>
+    </NewChatProjectContext.Provider>
   )
 }

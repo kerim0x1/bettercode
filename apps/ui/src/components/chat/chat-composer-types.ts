@@ -10,6 +10,7 @@ import type { PermissionLevel } from "@/lib/preferences-store"
 import type { UiProvider } from "@/lib/provider-types"
 import type { AutonomousStatus } from "@/lib/chat-store"
 import type { ChatSubmitPayload } from "@/hooks/use-chat-submit"
+import type { VoiceInputState } from "./voice-input-control"
 
 /** The favourite-entry shape expected by the model picker */
 export interface FavoriteEntry {
@@ -28,7 +29,7 @@ export interface ComposerFooterProps {
   threadId?: string | null
   handleSubmit: (payload: ChatSubmitPayload) => void
   handleStop: () => void
-  handleVoiceClick: (threadId?: string | null) => void
+  handleVoiceClick: (threadId?: string | null, inputId?: string) => void
   handleVoiceContextMenu: (e: React.MouseEvent) => void
   thinkingMode: string | null
   setThinkingMode: (mode: string | null, providerId?: string) => void
@@ -68,7 +69,7 @@ export interface ComposerFooterProps {
   planFollowUpActive?: boolean
   hideSubmit?: boolean
   voiceSetupComplete: boolean
-  deepgram: { isRecording: boolean }
+  deepgram: VoiceInputState
   setTerminalOpen: (open: boolean) => void
   setVoiceModalOpen: (open: boolean) => void
   setAutonomousDialogOpen: (open: boolean) => void

@@ -14,6 +14,7 @@ interface LocalDictationOptions {
   readonly deviceId: string
   readonly callbacks: DeepgramCallbacks
   readonly onPhase: (phase: DictationPhase) => void
+  readonly onAudio?: (chunk: Float32Array) => void
   readonly onError: (message: string) => void
 }
 
@@ -104,6 +105,7 @@ export class LocalDictationSession {
 
   private onChunk(chunk: Float32Array): void {
     if (this.ended || this.phase !== "recording") return
+    this.options.onAudio?.(chunk)
     const action = this.segmenter.push(chunk)
     if (action === "commit") this.commit(this.segmenter.take())
     else if (action === "interim") this.interim()

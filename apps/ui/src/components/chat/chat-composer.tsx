@@ -23,9 +23,16 @@ import {
 import { SampleTabContext, sampleDrafts } from "@/preview/sample-context"
 import { MentionChips } from "@/components/chat/mention-chips"
 import { affectUI } from "@/lib/ui-preview"
-import { ComposerContextChips } from "@/components/chat/composer-context-chips"
-import { ComposerDraftSync } from "@/components/chat/composer-draft-sync"
+import {
+  ComposerContextChips,
+  NewChatProjectContext,
+} from "@/components/chat/composer-context-chips"
+import {
+  ComposerDraftSync,
+  usePaneAttachmentDrafts,
+} from "@/components/chat/composer-draft-sync"
 import { ComposerVoiceTextarea } from "@/components/chat/composer-voice-textarea"
+import { useComposerVoice } from "@/components/chat/voice-input-control"
 import { ComposerPromptHistorySync } from "@/components/chat/composer-prompt-history-sync"
 import { ComposerAttachments } from "@/components/chat/composer-attachments"
 import { ComposerMinimalFooter } from "@/components/chat/composer-minimal-footer"
@@ -91,6 +98,8 @@ function SampleDraftSync({ tab }: { tab: string }) {
 
 export function ChatComposer(props: ChatComposerProps) {
   const sampleTab = useContext(SampleTabContext)
+  const attachmentDrafts = usePaneAttachmentDrafts(props.threadId, sampleTab)
+  const projectDraft = useContext(NewChatProjectContext)
   const {
     threadId = null,
     isActive = true,
@@ -164,12 +173,13 @@ export function ChatComposer(props: ChatComposerProps) {
   const handleAttachmentError = useCallback((error: { message: string }) => {
     handleError(new Error(error.message), { source: "chat-attachments" })
   }, [])
+  const { inputId, voice } = useComposerVoice(deepgram, sampleTab ?? threadId)
   /* Props forwarded to both footer variants */
   const footerProps: ComposerFooterProps = {
     threadId,
     handleSubmit,
     handleStop,
-    handleVoiceClick,
+    handleVoiceClick: () => handleVoiceClick(threadId, inputId),
     handleVoiceContextMenu,
     thinkingMode,
     setThinkingMode,
@@ -200,7 +210,7 @@ export function ChatComposer(props: ChatComposerProps) {
     setModelPickerOpen,
     planFollowUpActive,
     voiceSetupComplete,
-    deepgram,
+    deepgram: voice,
     setTerminalOpen,
     setVoiceModalOpen,
     setAutonomousDialogOpen,
@@ -209,6 +219,7 @@ export function ChatComposer(props: ChatComposerProps) {
 
   const textarea = (
     <ComposerVoiceTextarea
+      id={inputId}
       threadId={threadId}
       placeholder={
         props.newChat
@@ -276,7 +287,9 @@ export function ChatComposer(props: ChatComposerProps) {
     // keying the provider (which used to unmount and rebuild the entire
     // composer, Radix menus, and ComposerContextChips git probe every switch).
     <PromptInputProvider
-      resetKey={sampleTab ?? threadId ?? "new-chat"}
+      resetKey={sampleTab ?? threadId ?? undefined}
+      attachmentDrafts={attachmentDrafts}
+      keepDraftOnReset={!!threadId && projectDraft?.target === threadId}
       initialInput={
         sampleTab
           ? (sampleDrafts.get(sampleTab) ?? "")
@@ -313,11 +326,19 @@ export function ChatComposer(props: ChatComposerProps) {
                 armedDelivery.current
               )
           }}
-          onSubmit={(message, event) => {
+          onSubmit={async (message, event) => {
             const delivery = deliveryBySubmit.current.get(event.nativeEvent)
-            return submitWithCompare(
+            const result = await submitWithCompare(
               delivery ? { ...message, delivery } : message
             )
+            // A switch during a pending send has already flushed the old
+            // text. Only clear that thread's unchanged draft after success.
+            if (result !== false && threadId && !sampleTab && message.text) {
+              const store = useChatStore.getState()
+              if (store.getDraft(threadId) === message.text)
+                store.setDraft(threadId, "")
+            }
+            return result
           }}
           className={cn(
             simpleInput
@@ -375,7 +396,11 @@ export function ChatComposer(props: ChatComposerProps) {
                 activatePane={activatePane}
               />
             ) : (
-              <ComposerFullFooter {...footerProps} />
+              <ComposerFullFooter
+                {...footerProps}
+                newChat={props.newChat}
+                activatePane={activatePane}
+              />
             )}
           </PromptInputFooter>
         </PromptInput>
