@@ -36,6 +36,8 @@ import {
   type RuntimeSubagent,
 } from "@/lib/runtime-config"
 import { resolveThreadRuntimePath } from "@/lib/thread-context"
+import { normalizeWorkspaceGitKey } from "@/lib/workspace-git-store"
+import { gitListBranches, isGitRepo } from "@/services/backend/gitApi"
 import { listProjectAgents } from "@/services/backend/workspaceApi"
 import { ipcApi } from "@/services/ipc-facade"
 import { compactModel } from "./compact-info"
@@ -44,6 +46,7 @@ import {
   openFleetThread,
   reportedCost,
   useLiveFleet,
+  type LiveBranch,
   type LiveChat,
 } from "./live-fleet-data"
 import { LiveChatDetails } from "./live-fleet"
@@ -474,7 +477,13 @@ function ChatCard({
                 </span>
               )}
               {chat.branch && (
-                <span title={"Branch " + chat.branch}>
+                <span
+                  title={
+                    (chat.thread?.branch?.trim()
+                      ? "Branch "
+                      : "Current branch ") + chat.branch
+                  }
+                >
                   <GitBranch aria-hidden="true" />
                   <span className="truncate">{chat.branch}</span>
                 </span>
@@ -574,6 +583,87 @@ function filterRows(
   }
 }
 
+// Older threads may only have a workspace. A branch read today is information
+// about that checkout, never evidence of which branch a past turn ran on.
+function missingBranchPath(chat: LiveChat) {
+  if (chat.thread?.branch?.trim()) return null
+  const cwd = resolveThreadRuntimePath(chat.thread)
+  // Only ask about local project roots or worktrees. Never probe UNC paths,
+  // provider-reported working directories, or a job's inherited parent path.
+  return cwd && /^(?:[a-z]:[\\/]|\/(?!\/))/i.test(cwd) ? cwd : null
+}
+
+async function currentBranch(cwd: string) {
+  try {
+    if (!(await isGitRepo(cwd))) return null
+    const branch = (await gitListBranches(cwd)).current.trim()
+    return branch && branch !== "HEAD" ? branch : null
+  } catch {
+    // The project may have moved or no longer be registered on this device.
+    return null
+  }
+}
+
+function useRosterRows(
+  branches: LiveBranch[],
+  agents: SavedAgent[] | undefined,
+  {
+    desktop,
+    filter,
+    query,
+    limit,
+  }: {
+    desktop: boolean
+    filter: Filter
+    query: string
+    limit: number
+  }
+) {
+  const [checkouts, setCheckouts] = useState(new Map<string, string | null>())
+  const requested = useRef(new Set<string>())
+  const chats = useMemo(
+    () =>
+      branches
+        .flatMap((b) => [b, ...b.children])
+        .map((row) => {
+          const key = normalizeWorkspaceGitKey(missingBranchPath(row))
+          return key && checkouts.has(key)
+            ? { ...row, branch: checkouts.get(key) ?? undefined }
+            : row
+        }),
+    [branches, checkouts]
+  )
+  const results = useMemo(
+    () => filterRows(chats, agents ?? [], filter, query),
+    [agents, chats, filter, query]
+  )
+
+  // Only start reads for displayed chats. Finish a lookup even if the user
+  // starts typing its branch into the search field while Git is responding.
+  useEffect(() => {
+    if (!desktop) return
+    const seen = requested.current
+    for (const row of results.matchingChats.slice(0, limit)) {
+      // Completed lookups include unavailable checkouts (null).
+      if (seen.size - checkouts.size >= 3) break
+      const cwd = missingBranchPath(row)
+      const key = normalizeWorkspaceGitKey(cwd)
+      if (!key || !cwd || seen.has(key)) continue
+      seen.add(key)
+      void currentBranch(cwd).then((branch) => {
+        if (requested.current !== seen) return
+        setCheckouts((previous) => new Map(previous).set(key, branch))
+      })
+    }
+  }, [desktop, results, limit, checkouts])
+
+  function refreshCheckouts() {
+    requested.current = new Set()
+    setCheckouts(new Map())
+  }
+  return { ...results, chats, refreshCheckouts }
+}
+
 export function LiveRoster({
   providers,
   onClose,
@@ -603,14 +693,8 @@ export function LiveRoster({
     }
   }, [path, desktop, revision])
 
-  const chats = useMemo(
-    () => branches.flatMap((b) => [b, ...b.children]),
-    [branches]
-  )
-  const { matchingChats, matchingAgents, counts } = useMemo(
-    () => filterRows(chats, catalog?.agents ?? [], filter, query),
-    [catalog, chats, filter, query]
-  )
+  const { chats, matchingChats, matchingAgents, counts, refreshCheckouts } =
+    useRosterRows(branches, catalog?.agents, { desktop, filter, query, limit })
   const now = useResumeClock(matchingChats.length > 0, 60_000)
 
   const chat =
@@ -621,7 +705,10 @@ export function LiveRoster({
     selected !== "new" && selected?.kind === "saved"
       ? catalog?.agents.find((item) => item.id === selected.id)
       : undefined
-  const refresh = () => reload((n) => n + 1)
+  const refresh = () => {
+    refreshCheckouts()
+    reload((n) => n + 1)
+  }
   function inspect(target: HTMLButtonElement, next: Selection) {
     origin.current = target
     setSelection(next)

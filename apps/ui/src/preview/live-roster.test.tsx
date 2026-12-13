@@ -6,6 +6,8 @@ import type { ChatThread } from "@betterc0de/schema"
 import { useChatStore } from "@/lib/chat-store"
 import { usePendingDeletesStore } from "@/lib/pending-thread-deletes"
 import { useSettingsStore } from "@/lib/settings-store"
+import * as git from "@/services/backend/gitApi"
+import * as runtime from "@/lib/runtime-config"
 import { ipcApi } from "@/services/ipc-facade"
 import { LiveRoster } from "./live-roster"
 import * as fleet from "./live-fleet-data"
@@ -183,5 +185,114 @@ describe("Agents directory", () => {
     await search("@claude-agent")
     expect(host.textContent).toContain("Architect")
     expect(host.querySelector("article")).toBeNull()
+  })
+
+  it("looks up each visible checkout once and keeps saved branches separate from the current branch", async () => {
+    const probe = vi.spyOn(git, "isGitRepo").mockResolvedValue(true)
+    const list = vi.spyOn(git, "gitListBranches").mockResolvedValue({
+      current: "fix/new-head",
+      branches: ["fix/new-head"],
+    })
+    const unrecorded = { ...review, id: "older", branch: null }
+    useChatStore.setState({
+      threads: [
+        review,
+        unrecorded,
+        { ...unrecorded, id: "same", worktreePath: "d:/worktrees/Release/" },
+        { ...unrecorded, id: "unc", worktreePath: "\\\\host\\share" },
+        {
+          ...unrecorded,
+          id: "cwd",
+          projectPath: "",
+          worktreePath: null,
+          session: { cwd: "C:\\Unregistered" },
+        },
+      ],
+    })
+    await render()
+    expect(probe).toHaveBeenCalledExactlyOnceWith(review.worktreePath)
+    expect(list).toHaveBeenCalledExactlyOnceWith(review.worktreePath)
+    expect(host.querySelector('[title="Branch fix/totals"]')).toBeTruthy()
+    expect(
+      host.querySelectorAll('[title="Current branch fix/new-head"]')
+    ).toHaveLength(2)
+    await search("fix/new-head")
+    expect(host.querySelectorAll("article")).toHaveLength(2)
+    await search("")
+    await click("List view")
+    expect(probe).toHaveBeenCalledTimes(1)
+    list.mockResolvedValue({ current: "fix/refreshed", branches: [] })
+    await click("Refresh agents")
+    expect(list).toHaveBeenCalledTimes(2)
+    expect(host.textContent).toContain("fix/refreshed")
+    expect(host.textContent).not.toContain("fix/new-head")
+    expect(host.textContent).toContain("fix/totals")
+  })
+
+  it("does not query hidden checkouts or invent a branch for a detached, unavailable or non-git folder", async () => {
+    const probe = vi
+      .spyOn(git, "isGitRepo")
+      .mockImplementation(async (path) => {
+        if (path === "/gone") throw new Error("Unregistered project")
+        return path !== "/nonrepo"
+      })
+    const list = vi.spyOn(git, "gitListBranches").mockResolvedValue({
+      current: "HEAD",
+      branches: ["main"],
+    })
+    const missing = { ...review, worktreePath: null, branch: null }
+    useChatStore.setState({
+      threads: [
+        { ...missing, id: "gone", projectPath: "/gone" },
+        { ...missing, id: "folder", projectPath: "/nonrepo" },
+        { ...missing, id: "detached", projectPath: "/detached" },
+        ...Array.from({ length: 9 }, (_, i) => ({
+          ...review,
+          id: "saved" + i,
+        })),
+        {
+          ...missing,
+          id: "offpage",
+          projectPath: "/older",
+          updatedAt: "2025-01-02T10:00:00Z",
+        },
+      ],
+    })
+    await render()
+    expect(probe).toHaveBeenCalledTimes(3)
+    expect(list).toHaveBeenCalledExactlyOnceWith("/detached")
+    expect(host.textContent).not.toContain("HEAD")
+    expect(host.querySelector('[title^="Current branch"]')).toBeNull()
+    await click("Show 1 more")
+    expect(probe).toHaveBeenCalledWith("/older")
+  })
+
+  it("includes a branch in the search results if the query was entered while Git was responding", async () => {
+    let finish!: (value: { current: string; branches: string[] }) => void
+    vi.spyOn(git, "isGitRepo").mockResolvedValue(true)
+    const list = vi.spyOn(git, "gitListBranches").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        })
+    )
+    useChatStore.setState({ threads: [{ ...review, branch: null }] })
+    await render()
+    await search("fix/late")
+    expect(host.querySelector("article")).toBeNull()
+    await act(async () =>
+      finish({ current: "fix/late", branches: ["fix/late"] })
+    )
+    expect(list).toHaveBeenCalledTimes(1)
+    expect(host.querySelector("article")?.textContent).toContain("fix/late")
+  })
+
+  it("does not look up checkouts on remote clients", async () => {
+    vi.spyOn(runtime, "canManageRuntimeConfig").mockReturnValue(false)
+    const probe = vi.spyOn(git, "isGitRepo").mockResolvedValue(false)
+    useChatStore.setState({ threads: [{ ...review, branch: null }] })
+    await render()
+    expect(host.textContent).toContain(review.worktreePath)
+    expect(probe).not.toHaveBeenCalled()
   })
 })

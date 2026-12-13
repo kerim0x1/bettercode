@@ -203,9 +203,10 @@ export function WorkspaceDetails({
   projectName,
   projectPath,
   branch,
+  currentBranch,
   worktreePath,
   copyable,
-}: Workspace & { copyable?: boolean }) {
+}: Workspace & { copyable?: boolean; currentBranch?: boolean }) {
   return (
     <dl>
       {(projectPath || projectName) && (
@@ -226,7 +227,7 @@ export function WorkspaceDetails({
         <>
           <dt>
             <GitBranch aria-hidden="true" />
-            Branch
+            {currentBranch ? "Current branch" : "Branch"}
           </dt>
           <dd>
             <bdi>{branch}</bdi>

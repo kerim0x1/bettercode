@@ -205,6 +205,7 @@ export function LiveChatDetails({
               projectName={chat.project}
               projectPath={chat.path || ""}
               branch={chat.branch}
+              currentBranch={!chat.thread?.branch?.trim()}
               worktreePath={chat.worktreePath}
             />
           )}
