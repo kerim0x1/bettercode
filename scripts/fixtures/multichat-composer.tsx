@@ -174,7 +174,7 @@ function ComposerFixture({
                   isLmStudio={false}
                   isStreaming={false}
                   voiceSetupComplete={true}
-                  deepgram={{ isRecording: false }}
+                  deepgram={voice.deepgram}
                   setTerminalOpen={noop}
                   setVoiceModalOpen={noop}
                   setAutonomousDialogOpen={noop}
@@ -529,10 +529,26 @@ export async function runComposerSmoke() {
         }
       ).fixtureVoice
       assert(callbacks, "Voice capture must start")
-      callbacks.onFinal("dictation")
-      callbacks.onEnd()
+      const recording = (thread: string) =>
+        findComposerTextarea(thread)?.form?.querySelector<HTMLElement>(
+          "[data-dictation-controls]"
+        )
       await until(
-        () => right.value.includes("dictation"),
+        () =>
+          !!recording("right")?.querySelector(
+            '[role="meter"][aria-valuenow="60"]'
+          ),
+        "The right composer must display the microphone level"
+      )
+      assert(!recording("left"), "The other pane must keep its own controls")
+      callbacks.onFinal("dictation")
+      click(
+        recording("right")!.querySelector<HTMLElement>(
+          'button[aria-label="Accept dictation"]'
+        )!
+      )
+      await until(
+        () => !recording("right") && right.value.includes("dictation"),
         "Dictation must stay with its captured composer"
       )
       assert(
@@ -557,9 +573,9 @@ export async function runComposerSmoke() {
         "Saving setup must start a new voice capture"
       )
       setupCallbacks.onFinal("left setup dictation")
-      setupCallbacks.onEnd()
       await until(
         () =>
+          !!recording("left") &&
           findComposerTextarea("left")!.value.includes("left setup dictation"),
         "Saving voice setup must retain the context menu's composer"
       )
@@ -567,10 +583,17 @@ export async function runComposerSmoke() {
         right.value === rightBeforeSetup,
         "Voice setup must not reuse the previous recording's composer"
       )
-      setComposerInput(findComposerTextarea("left"), "restored left")
+      click(
+        recording("left")!.querySelector<HTMLElement>(
+          'button[aria-label="Cancel dictation"]'
+        )!
+      )
       await until(
-        () => useChatStore.getState().getDraft("left") === "restored left",
-        "Left draft must settle after the voice setup check"
+        () =>
+          !recording("left") &&
+          findComposerTextarea("left")?.value === "restored left" &&
+          useChatStore.getState().getDraft("left") === "restored left",
+        "Cancelling dictation must restore the original left draft"
       )
 
       setComposerInput(findComposerTextarea("right"), "@right")
@@ -592,16 +615,26 @@ export async function runComposerSmoke() {
       const leftScope = findComposerTextarea("left")!.closest(
         "[data-composer-thread]"
       )!
-      const permissions = minimal
-        ? leftScope.querySelector<HTMLElement>('button[aria-label="Add"]')
-        : findButton("Read-only", leftScope)
+      const permissions = leftScope.querySelector<HTMLElement>(
+        'button[data-approval-trigger="read-only"]'
+      )
       assert(permissions, "The owning composer must expose permissions")
       click(permissions)
+      const fullAccess = () =>
+        document.querySelector<HTMLElement>(
+          '[data-approval-picker] [role="menuitemradio"][data-approval-option="bypass"]'
+        )
       await until(
-        () => Boolean(findButton("Bypass Permission")),
-        "Permission menu must open"
+        () => Boolean(fullAccess()?.textContent?.includes("Full access")),
+        "The approval picker must offer Full access"
       )
-      click(findButton("Bypass Permission")!)
+      assert(
+        document.querySelector(
+          '[data-approval-option="read-only"][aria-checked="true"]'
+        ),
+        "The approval picker must mark the current permission"
+      )
+      click(fullAccess()!)
       await until(
         () => Boolean(findButton("Enable Bypass")),
         "Bypass must require confirmation"

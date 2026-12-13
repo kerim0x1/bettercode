@@ -46,6 +46,10 @@ const noop = () => {}
 const deepgram: ChatColumnProps["deepgram"] = {
   isRecording: false,
   isFinalizing: false,
+  phase: "idle",
+  recordingInputId: undefined,
+  release: noop,
+  subscribeLevel: () => noop,
   error: null,
   notice: null,
   start: async () => {},

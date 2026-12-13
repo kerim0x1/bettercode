@@ -12,7 +12,31 @@ const scratch = await mkdtemp(
   path.join(tmpdir(), "betterc0de-multichat-smoke-")
 )
 const stubs = {
-  "lib/use-dictation": "export const useDictation = () => ({ isRecording: false, isFinalizing: false, error: null, notice: null, start: async callbacks => { window.fixtureVoice = callbacks }, stop: () => window.fixtureVoice?.onEnd(), cancel: () => window.fixtureVoice?.onEnd(), clearError: () => {} })",
+  "lib/use-dictation": `
+    import { useCallback, useRef, useState } from "react"
+    const subscribeLevel = listener => { listener(0.6); return () => {} }
+    export function useDictation() {
+      const [isRecording, record] = useState(false)
+      const owner = useRef(null)
+      const stop = useCallback(() => {
+        const callbacks = owner.current
+        if (!callbacks) return
+        owner.current = null
+        record(false)
+        callbacks.onEnd()
+      }, [])
+      const start = useCallback(async callbacks => {
+        owner.current = callbacks
+        window.fixtureVoice = { ...callbacks, onEnd: stop }
+        record(true)
+      }, [stop])
+      return {
+        isRecording, phase: isRecording ? "recording" : "idle", subscribeLevel,
+        isFinalizing: false, error: null, notice: null, start, stop, cancel: stop,
+        clearError: () => {},
+      }
+    }
+  `,
   "components/layout/chat-top-bar": "export const ChatTopBar = () => null",
   "components/chat/chat-transcript": "export const ChatTranscript = () => null",
   "components/chat/provider-status-banner":
