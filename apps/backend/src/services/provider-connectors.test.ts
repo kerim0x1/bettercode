@@ -1,19 +1,26 @@
 import fs from "node:fs/promises"
 import path from "node:path"
 import os from "node:os"
-import { beforeEach, afterEach, describe, it, expect } from "vitest"
+import { beforeEach, afterEach, describe, it, expect, vi } from "vitest"
 import { httpContracts } from "@betterc0de/schema/http-contracts"
+import { codexAccountAppSnapshot } from "../provider/runtime/codex/CodexAppDirectory"
 import {
+  claudeConnectorSnapshot,
+  codexConnectorSnapshot,
   observeClaudeRuntimeConnectors,
   observeCodexRuntimeConnectors,
 } from "../provider/runtime/providerConnectorObservations"
-import { collectProviderConnectors } from "./provider-connectors"
+import {
+  collectProviderConnectors,
+  providerAppDirectory,
+} from "./provider-connectors"
 
 let home: string
 beforeEach(async () => {
   home = await fs.mkdtemp(path.join(os.tmpdir(), "betterc0de-connectors-"))
 })
 afterEach(async () => {
+  vi.restoreAllMocks()
   await fs.rm(home, { recursive: true, force: true })
 })
 
@@ -35,6 +42,230 @@ const read = (provider: "codex" | "claude") =>
   })
 
 describe("CLI connector discovery", () => {
+  it("searches only the current Codex account response, without starting more CLI probes", async () => {
+    const app = {
+      name: "Design",
+      id: "connector_design",
+      isAccessible: false,
+      isEnabled: true,
+      installUrl: "https://chatgpt.com/apps/design/connector_design",
+      distributionChannel: "DEFAULT_OAI_CATALOG",
+      appMetadata: { email: "private" },
+    }
+    const listAccountConnectors = vi
+      .fn()
+      .mockImplementation(async () =>
+        codexAccountAppSnapshot([
+          app,
+          { name: "Linked", isAccessible: true, isEnabled: true },
+        ])
+      )
+    const instance = {
+      driver: "codex",
+      provider: "codex",
+      config: { homePath: home },
+      adapter: { listAccountConnectors },
+    } as const
+    observeCodexRuntimeConnectors(instance.adapter, "app/list/updated", {
+      data: [app],
+    })
+    expect(providerAppDirectory(instance, "", 0)).toBeNull()
+    const account = await collectProviderConnectors(instance, "auto")
+    expect(account.items).toMatchObject([
+      { name: "Linked", status: "available" },
+    ])
+    expect(JSON.stringify(account)).not.toMatch(
+      /installUrl|connector_design|Design|private/
+    )
+    const page = providerAppDirectory(instance, "des", 0)
+    expect(page).toEqual({
+      items: [{ name: "Design", slug: "design", id: "connector_design" }],
+      total: 1,
+    })
+    expect(httpContracts.providerAppDirectory.response.parse(page)).toEqual(
+      page
+    )
+    expect(providerAppDirectory(instance, "", 24)).toEqual({
+      items: [],
+      total: 1,
+    })
+    expect(providerAppDirectory({ ...instance, adapter: {} }, "", 0)).toBeNull()
+    expect(
+      providerAppDirectory({ ...instance, provider: "claude" }, "", 0)
+    ).toBeNull()
+    expect(
+      providerAppDirectory(
+        {
+          ...instance,
+          environment: [{ name: "CODEX_API_KEY", value: "private" }],
+        },
+        "",
+        0
+      )
+    ).toBeNull()
+    expect(listAccountConnectors).toHaveBeenCalledOnce()
+
+    observeCodexRuntimeConnectors(instance.adapter, "account/updated", {
+      authMode: null,
+    })
+    expect(providerAppDirectory(instance, "", 0)).toBeNull()
+    await collectProviderConnectors(instance, "auto")
+    expect(providerAppDirectory(instance, "", 0)).toEqual(page)
+    listAccountConnectors.mockResolvedValueOnce(codexConnectorSnapshot([]))
+    await collectProviderConnectors(instance, "force")
+    expect(providerAppDirectory(instance, "", 0)).toBeNull()
+  })
+
+  it("reads files offline, reuses fresh account results, and never revives revoked apps on disk", async () => {
+    await write("cache/codex_apps_tools/index.json", {
+      tools: [{ connector_name: "Old" }],
+    })
+    await write("config.toml", "[mcp_servers.local]")
+    const active = codexConnectorSnapshot([
+      { name: "Drive", isAccessible: true, isEnabled: true },
+      { name: "Blocked", isAccessible: true, isEnabled: false },
+    ])
+    const listAccountConnectors = vi
+      .fn()
+      .mockResolvedValueOnce(active)
+      .mockResolvedValueOnce(codexConnectorSnapshot([]))
+      .mockRejectedValueOnce(new Error("private diagnostic"))
+    const instance = {
+      driver: "codex",
+      provider: "codex",
+      config: { homePath: home },
+      adapter: { listAccountConnectors },
+    } as const
+    const local = { name: "local", source: "mcp", status: "configured" }
+    const offline = await collectProviderConnectors(instance)
+    expect(offline.items).toMatchObject([
+      local,
+      { name: "Old", status: "reported" },
+    ])
+    expect(listAccountConnectors).not.toHaveBeenCalled()
+    const first = await collectProviderConnectors(instance, "auto")
+    expect(first.items).toMatchObject([
+      { name: "Blocked", status: "disabled" },
+      { name: "Drive", status: "available" },
+      local,
+    ])
+    expect(await collectProviderConnectors(instance, "auto")).toEqual(first)
+    expect(await collectProviderConnectors(instance, "force")).toEqual({
+      items: [local],
+      partial: false,
+    })
+    expect(await collectProviderConnectors(instance, "force")).toEqual({
+      items: [local],
+      partial: true,
+    })
+    expect(await collectProviderConnectors(instance)).toEqual({
+      items: [local],
+      partial: false,
+    })
+    expect(listAccountConnectors.mock.calls).toEqual([
+      [{ force: false }],
+      [{ force: true }],
+      [{ force: true }],
+    ])
+  })
+
+  it.each(["codex", "claude"] as const)(
+    "marks expired or failed %s availability as cached and retries automatically",
+    async (provider) => {
+      const active =
+        provider === "codex"
+          ? codexConnectorSnapshot([
+              { name: "Docs", isAccessible: true, isEnabled: true },
+            ])
+          : claudeConnectorSnapshot([
+              { name: "claude.ai Docs", status: "connected" },
+            ])
+      const cached = provider === "codex" ? "reported" : "previous"
+      const missing = Object.assign(new Error("private path"), {
+        code: "ENOENT",
+      })
+      const listAccountConnectors = vi
+        .fn()
+        .mockResolvedValueOnce(active)
+        .mockRejectedValueOnce(missing)
+        .mockResolvedValue(active)
+      const instance = {
+        driver: provider,
+        provider,
+        config: { homePath: home },
+        adapter: { listAccountConnectors },
+      }
+      const now = vi.spyOn(Date, "now").mockReturnValue(0)
+      const live = await collectProviderConnectors(instance, "auto")
+      expect(live.items[0]?.status).toBe("available")
+      const failed = await collectProviderConnectors(instance, "force")
+      expect(failed).toMatchObject({
+        items: [{ name: "Docs", status: cached }],
+        partial: true,
+      })
+      expect(await collectProviderConnectors(instance, "auto")).toEqual(live)
+      now.mockReturnValue(60_001)
+      expect((await collectProviderConnectors(instance)).items[0]?.status).toBe(
+        cached
+      )
+      expect(await collectProviderConnectors(instance, "auto")).toEqual(live)
+      expect(listAccountConnectors).toHaveBeenCalledTimes(4)
+    }
+  )
+
+  it("falls back to labeled disk history after a failed first probe, but never through an account overlay", async () => {
+    await write("cache/codex_apps_tools/index.json", {
+      tools: [{ connector_name: "Old" }],
+    })
+    const instance = {
+      driver: "codex",
+      provider: "codex",
+      config: { homePath: home },
+      adapter: {
+        listAccountConnectors: vi
+          .fn()
+          .mockRejectedValue(new Error("private diagnostic")),
+      },
+    } as const
+    const offline = await collectProviderConnectors(instance, "auto")
+    expect(offline).toMatchObject({
+      partial: true,
+      items: [{ name: "Old", status: "reported" }],
+    })
+    expect(JSON.stringify(offline)).not.toContain("private")
+    const isolated = await collectProviderConnectors(
+      {
+        ...instance,
+        config: { homePath: home, shadowHomePath: "other" },
+      },
+      "auto"
+    )
+    expect(isolated).toEqual({ partial: true, items: [] })
+  })
+
+  it("discards a prior login even when sign-out occurs during a local settings read", async () => {
+    await write("config.toml", "[mcp_servers.local]")
+    const adapter = {}
+    observeCodexRuntimeConnectors(adapter, "app/list/updated", {
+      data: [{ name: "Old", isAccessible: true, isEnabled: true }],
+    })
+    vi.spyOn(fs, "readFile").mockImplementationOnce(async () => {
+      observeCodexRuntimeConnectors(adapter, "account/updated", {
+        authMode: null,
+      })
+      return "[mcp_servers.local]"
+    })
+    const result = await collectProviderConnectors({
+      driver: "codex",
+      provider: "codex",
+      config: { homePath: home },
+      adapter,
+    })
+    expect(result.items).toEqual([
+      { name: "local", source: "mcp", status: "configured" },
+    ])
+  })
+
   it("reports Claude history separately, without reading commands, credentials or other projects into the response", async () => {
     await write(".claude.json", {
       mcpServers: {
@@ -111,12 +342,23 @@ describe("CLI connector discovery", () => {
       ["codex", "OPENAI_API_KEY"],
       ["claude", "ANTHROPIC_AUTH_TOKEN"],
     ] as const) {
-      const result = await collectProviderConnectors({
-        driver: provider,
-        provider,
-        config: { homePath: home },
-        environment: [{ name, value: "fixture" }],
-      })
+      const adapter = { listAccountConnectors: vi.fn() }
+      if (provider === "codex") {
+        observeCodexRuntimeConnectors(adapter, "app/list/updated", {
+          data: [{ name: "Drive", isAccessible: true, isEnabled: true }],
+        })
+      }
+      const result = await collectProviderConnectors(
+        {
+          driver: provider,
+          provider,
+          adapter,
+          config: { homePath: home },
+          environment: [{ name, value: "fixture" }],
+        },
+        "force"
+      )
+      expect(adapter.listAccountConnectors).not.toHaveBeenCalled()
       expect(result.items.map((item) => item.name)).toEqual(["docs"])
     }
   })

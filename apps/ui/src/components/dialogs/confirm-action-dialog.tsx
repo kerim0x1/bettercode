@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react"
 import {
   Dialog,
   DialogContent,
@@ -11,6 +12,8 @@ import { cn } from "@/lib/utils"
 import type { ConfirmAction } from "@/lib/confirm-action"
 
 export type { ConfirmAction }
+
+const RestorePointDialog = lazy(() => import("./restore-point-dialog"))
 
 /**
  * Generic destructive-action confirmation dialog.
@@ -30,6 +33,21 @@ export function ConfirmActionDialog({
   onClear: () => void
   minimalChat: boolean
 }) {
+  if (action?.kind === "restore-point") {
+    return (
+      <Suspense fallback={null}>
+        <RestorePointDialog
+          key={JSON.stringify([
+            action.threadId,
+            action.messageId,
+            action.initialScope,
+          ])}
+          target={action}
+          onClear={onClear}
+        />
+      </Suspense>
+    )
+  }
   return (
     <Dialog
       open={action !== null}

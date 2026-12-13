@@ -8,7 +8,8 @@ import {
   Trash2Icon,
 } from "lucide-react"
 import type { ChatThread } from "@betterc0de/schema"
-import { MessageResponse } from "@/components/ai-elements/message"
+import { AssistantResponse } from "@/components/chat/assistant-response"
+import { turnProvider } from "@/components/chat/answer-heading"
 import { Spinner } from "@/components/kibo-ui/spinner"
 import { Button } from "@/components/ui/button"
 import {
@@ -411,7 +412,12 @@ function ArchivedChatReader({
                   </p>
                 ) : (
                   <div className="text-[13px]">
-                    <MessageResponse>{message.content}</MessageResponse>
+                    <AssistantResponse
+                      modelId={message.modelId}
+                      providerKind={turnProvider(message.toolCalls)}
+                    >
+                      {message.content}
+                    </AssistantResponse>
                   </div>
                 )}
               </li>

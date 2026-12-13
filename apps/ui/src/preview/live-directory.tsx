@@ -1,11 +1,11 @@
-import { useState, useEffect, useMemo } from "react"
+import { useState, useEffect, useMemo, useRef } from "react"
 import {
   Check,
   ChevronDown,
   ChevronRight,
   ExternalLink,
   History,
-  Plug,
+  CircleAlert,
   Pause,
   Plus,
   RefreshCw,
@@ -28,6 +28,7 @@ import {
   DropdownMenuItem,
 } from "@/components/ui/dropdown-menu"
 import { ProviderIcon } from "@/components/provider-icon"
+import { useLiveElapsedMs } from "@/components/chat/live-elapsed-time"
 import { ConfirmActionDialog } from "@/components/confirm-action-dialog"
 import {
   useMarketplaceCatalog,
@@ -67,10 +68,20 @@ import {
   type WorkspaceProjectMcpServer,
 } from "@/services/backend/workspaceApi"
 import { closeLivePage, newLiveChat } from "./live-navigation"
-import { AppBadge, detectOptions } from "./integrations"
+import { detectOptions } from "./integrations"
+import { AppBadge } from "./app-badge"
+import { claudeAppLink } from "./claude-directory"
 import { providerTitle } from "./integration-data"
-import { directoryItems, type LiveItem } from "./live-catalog"
+import {
+  catalogLink,
+  directoryItems,
+  directoryView,
+  withCodexApps,
+  type DirectoryFilter,
+  type LiveItem,
+} from "./live-catalog"
 import { useProviderConnectors } from "./use-provider-connectors"
+import { useProviderApps } from "./use-provider-apps"
 import { Button as AffectButton } from "./affect/button"
 import "./studio.css"
 import "./integrations.css"
@@ -186,7 +197,7 @@ function ProviderBar({
         <RefreshCw
           className={scanning ? "motion-safe:animate-spin" : undefined}
         />{" "}
-        {scanning ? "Detecting…" : "Detect"}
+        {scanning ? "Syncing…" : "Sync"}
       </button>
       {usable ? (
         <button onClick={start}>
@@ -201,16 +212,32 @@ function ProviderBar({
 
 // Authentication and consent are provider-owned. Only open a fixed directory
 // after a click. Never pass a home path, connector name or account credentials.
-function providerDirectory(provider: UiProvider) {
+function providerDirectory(provider: UiProvider, row?: LiveItem) {
+  if (row?.channel === "server") return null
   switch (provider.providerKind ?? provider.id) {
     case "claude":
-    case "claude-terminal":
+    case "claude-terminal": {
+      const link =
+        row &&
+        (row.channel === "suggestion" ||
+          row.connector?.status === "unavailable" ||
+          row.connector?.status === "previous")
+          ? claudeAppLink(row.name)
+          : null
       return {
-        title: "Claude connectors",
-        url: "https://claude.ai/customize/connectors",
+        account: "Claude",
+        title: link ? "Open in Claude" : "Claude connectors",
+        url: link ?? "https://claude.ai/customize/connectors",
       }
-    case "codex":
-      return { title: "ChatGPT apps", url: "https://chatgpt.com/apps/" }
+    }
+    case "codex": {
+      const link = catalogLink(row?.app)
+      return {
+        account: "ChatGPT",
+        title: link ? "Open in ChatGPT" : "ChatGPT apps",
+        url: link ?? "https://chatgpt.com/apps/",
+      }
+    }
     default:
       return null
   }
@@ -234,6 +261,7 @@ function Details({
   catalog,
   close,
   configure,
+  openApps,
 }: {
   row: LiveItem
   provider: UiProvider
@@ -241,15 +269,10 @@ function Details({
   catalog: MarketplaceCatalog
   close: () => void
   configure: () => void
+  openApps: () => void
 }) {
   const { item, server, skill } = row
-  const directory =
-    !isSkill &&
-    (row.connector?.source === "claude-ai" ||
-      row.connector?.source === "codex-app" ||
-      row.enabled === undefined)
-      ? providerDirectory(provider)
-      : null
+  const directory = isSkill ? null : providerDirectory(provider, row)
   const desktop = canManageRuntimeConfig()
   const [saving, setSaving] = useState(false)
   async function toggleSkill() {
@@ -306,8 +329,11 @@ function Details({
         )}
         {row.name}
       </DialogTitle>
-      <DialogDescription>{row.description}</DialogDescription>
-      {row.source && (
+      <DialogDescription>
+        {row.description ||
+          "Review this app’s permissions before connecting your account."}
+      </DialogDescription>
+      {row.source && !directory && (
         <p className="text-xs break-all text-muted-foreground">{row.source}</p>
       )}
       {row.auth && (
@@ -316,11 +342,14 @@ function Details({
       {row.connector && (
         <div className="rounded-lg border border-border bg-muted/50 px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
           {row.connector.status === "available" &&
-            "The provider confirmed this tool in its last session."}
+            providerTitle(provider) +
+              " confirmed access to this app for the current account."}
           {row.connector.status === "unavailable" &&
-            "The provider could not use this tool. Check its connection in the provider and try again."}
+            "Check access or reconnect this app in " +
+              providerTitle(provider) +
+              "."}
           {row.connector.status === "reported" &&
-            "The provider listed this app in its local tool catalog. Access can change when you switch accounts."}
+            "This app appeared in an earlier report. Sync to confirm access."}
           {row.connector.status === "configured" &&
             "The CLI has a configuration for this server. It may still require sign-in."}
           {row.connector.status === "disabled" &&
@@ -342,31 +371,33 @@ function Details({
       )}
       {directory && (
         <p className="text-xs leading-relaxed text-muted-foreground">
-          Review access in {directory.title} using the same account as your CLI.
-          After reconnecting, start a new session and choose Detect.
+          {row.connector?.status === "available"
+            ? "Manage this connection in " + directory.account + "."
+            : "Review access in " +
+              directory.account +
+              " using the same account you use here."}{" "}
+          Your apps will sync when you return.
         </p>
       )}
       <div className="flex flex-wrap justify-end gap-2">
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={
-            row.connector
-              ? () => {
-                  close()
-                  settings("models")
-                }
-              : manage
-          }
-        >
-          <Settings /> {row.connector ? "Provider settings" : "Manage"}
-        </Button>
-        {directory && (
+        {!directory && (
           <Button
+            variant="ghost"
             size="sm"
-            variant={row.connector ? "default" : "outline"}
-            onClick={() => openDirectory(directory.url)}
+            onClick={
+              row.connector
+                ? () => {
+                    close()
+                    settings("models")
+                  }
+                : manage
+            }
           >
+            <Settings /> {row.connector ? "Provider settings" : "Manage"}
+          </Button>
+        )}
+        {directory && (
+          <Button size="sm" variant="default" onClick={openApps}>
             {directory.title}
             <ExternalLink aria-hidden="true" />
           </Button>
@@ -426,9 +457,9 @@ function Details({
             Install skill
           </Button>
         )}
-        {desktop && !isSkill && row.enabled === undefined && (
+        {desktop && !directory && !isSkill && row.enabled === undefined && (
           <Button size="sm" onClick={configure}>
-            Configure MCP
+            Add server
           </Button>
         )}
       </div>
@@ -441,26 +472,28 @@ function directoryStatus(row: LiveItem) {
     case "previous":
       return { label: null, icon: History }
     case "unavailable":
-      return { label: "Unavailable", icon: Pause }
+      return { label: "Check access", icon: CircleAlert }
     case "disabled":
       return { label: "Disabled", icon: Pause }
     case "reported":
-      return { label: "Detected", icon: Plug }
+      return { label: "Last seen", icon: History }
     case "available":
       return { label: "Connected", icon: Check }
   }
   if (row.enabled === false) return { label: "Disabled", icon: Pause }
-  if (row.connector) return { label: null, icon: Plug }
+  if (row.connector) return { label: null, icon: ChevronRight }
   return { label: null, icon: row.enabled ? Check : null }
 }
 
 function DirectoryGroups({
   groups,
+  directoryTotal,
   skills,
   canInstall,
   onSelect,
 }: {
   groups: Map<string, LiveItem[]>
+  directoryTotal?: number
   skills: boolean
   canInstall: boolean
   onSelect: (row: LiveItem) => void
@@ -469,7 +502,11 @@ function DirectoryGroups({
     <section className="int-category" key={group}>
       <h2>
         {group}
-        <small>{items.length}</small>
+        <small>
+          {items[0]?.app && directoryTotal
+            ? directoryTotal.toLocaleString()
+            : items.length}
+        </small>
       </h2>
       <div>
         {items.map((row) => {
@@ -498,9 +535,14 @@ function DirectoryGroups({
               <span>
                 <strong>
                   {row.name}
-                  {status.label && <small>{status.label}</small>}
+                  {status.label &&
+                    (row.connector?.status === "available" ? (
+                      <span className="sr-only">{status.label}</span>
+                    ) : (
+                      <small>{status.label}</small>
+                    ))}
                 </strong>
-                <span>{row.description}</span>
+                {row.description && <span>{row.description}</span>}
               </span>
               <span>
                 <Action />
@@ -513,33 +555,216 @@ function DirectoryGroups({
   ))
 }
 
-export default function LiveDirectory({ page, providers, cwd }: Props) {
-  const skills = page === "skills"
-  const title = skills ? "Skills" : "Integrations"
-  const desktop = canManageRuntimeConfig()
-  const catalog = useMarketplaceCatalog({ includeSkills: skills })
-  const options = useMemo(() => detectOptions(providers), [providers])
-  const prefs = useAppPreferences(null)
-  const [picked, pick] = useState(prefs.selectedProviderId)
-  const active = options.find((p) => p.id === picked) ?? options[0]!
-  const [query, search] = useState("")
-  const [filter, select] = useState("All")
-  const [revision, reload] = useState(0)
-  const providerEnabled =
-    providers.includes(active) && active.status !== "disabled"
-  const discovery = useProviderConnectors(
-    active,
-    !skills && providerEnabled,
-    revision,
-    cwd
+function DirectoryTools({
+  page,
+  view,
+  filter,
+  select,
+  loading,
+  query,
+  search,
+  directory,
+  openApps,
+  add,
+}: {
+  page: Props["page"]
+  view: ReturnType<typeof directoryView>
+  filter: DirectoryFilter
+  select: (filter: DirectoryFilter) => void
+  loading: boolean
+  query: string
+  search: (term: string) => void
+  directory: ReturnType<typeof providerDirectory>
+  openApps: () => void
+  add?: () => void
+}) {
+  const { filters, connected, installed, servers } = view
+  function selectFilter(next: DirectoryFilter) {
+    if ((filter === "Servers") !== (next === "Servers")) search("")
+    select(next)
+  }
+  return (
+    <div className="int-tools">
+      <div role="group" aria-label={"Filter " + page}>
+        {filters.map((f) => (
+          <button
+            key={f}
+            aria-pressed={filter === f}
+            onClick={() => selectFilter(f)}
+          >
+            {f}
+            {f === "Connected" && !loading && <small>{connected}</small>}
+            {f === "Installed" && <small>{installed}</small>}
+            {f === "Servers" && <small>{servers}</small>}
+          </button>
+        ))}
+      </div>
+      <label>
+        <Search />
+        <input
+          maxLength={160}
+          placeholder={
+            filter === "Servers" ? "Search servers" : "Search " + page
+          }
+          aria-label={"Search " + page}
+          value={query}
+          onChange={(e) => search(e.target.value)}
+        />
+        {query && (
+          <button aria-label="Clear search" onClick={() => search("")}>
+            <X />
+          </button>
+        )}
+      </label>
+      {directory && (
+        <AffectButton icon={<ExternalLink />} size="sm" onClick={openApps}>
+          {directory.title}
+        </AffectButton>
+      )}
+      {add && !directory && (
+        <AffectButton icon={<Plus />} size="sm" onClick={add}>
+          {page === "skills" ? "New skill" : "Add server"}
+        </AffectButton>
+      )}
+    </div>
   )
+}
+
+function DirectoryFooter({
+  directory,
+  empty,
+  clear,
+  emptyText,
+}: {
+  directory: ReturnType<typeof useProviderApps>
+  empty: boolean
+  clear: () => void
+  emptyText: string
+}) {
+  if (directory.loading)
+    return (
+      <p className="int-note" role="status">
+        Loading apps…
+      </p>
+    )
+  if (directory.failed)
+    return (
+      <p className="int-note" role="status">
+        The app directory couldn’t load.
+        <Button variant="link" onClick={directory.loadMore}>
+          Try again
+        </Button>
+      </p>
+    )
+  if (directory.page && directory.more)
+    return (
+      <div className="int-page-more">
+        <span>
+          {directory.page.items.length.toLocaleString()} of{" "}
+          {directory.page.total.toLocaleString()} apps
+        </span>
+        <Button variant="ghost" size="sm" onClick={directory.loadMore}>
+          Show more <ChevronDown />
+        </Button>
+      </div>
+    )
+  if (!empty) return null
+  return (
+    <p className="py-12 text-center text-sm text-muted-foreground">
+      {emptyText}{" "}
+      <Button variant="link" onClick={clear}>
+        Clear filters
+      </Button>
+    </p>
+  )
+}
+
+function SyncProgress({ name, cached }: { name: string; cached: boolean }) {
+  const [start] = useState(() => Date.now())
+  const seconds = Math.floor((useLiveElapsedMs(start, true, 1000) ?? 0) / 1000)
+  return (
+    <>
+      <strong>Checking {name} apps…</strong>
+      {seconds > 0 && (
+        <span className="tabular-nums" aria-hidden="true">
+          {" · "}
+          {seconds}s
+        </span>
+      )}
+      {cached
+        ? " · Showing the last report while we sync."
+        : seconds >= 10 && " · A large directory can take a minute to load."}
+    </>
+  )
+}
+
+function AccountSummary({
+  name,
+  enabled,
+  discovery,
+  connected,
+  reported,
+  needsAccess,
+}: {
+  name: string
+  enabled: boolean
+  discovery: ReturnType<typeof useProviderConnectors>
+  connected: number
+  reported: number
+  needsAccess: number
+}) {
+  if (!enabled) return <>Set up {name} to see your connected apps.</>
+  if (discovery.syncing)
+    return (
+      <SyncProgress
+        key={discovery.key}
+        name={name}
+        cached={reported + connected > 0}
+      />
+    )
+  if (discovery.failed)
+    return <>Couldn’t reach {name}. Check your sign-in and sync again.</>
+  const updated = discovery.items.find(
+    (item) => item.source !== "mcp" && item.status === "available"
+  )?.observedAt
+  const time = updated && Date.parse(updated)
+  return (
+    <>
+      {time && Number.isFinite(time) ? (
+        <span className="int-synced">
+          <Check aria-hidden="true" /> Synced at{" "}
+          <time dateTime={updated}>
+            {new Date(time).toLocaleTimeString([], {
+              hour: "2-digit",
+              minute: "2-digit",
+            })}
+          </time>
+        </span>
+      ) : (
+        <strong>
+          {connected} {connected === 1 ? "app" : "apps"} connected
+        </strong>
+      )}
+      {needsAccess > 0 &&
+        " · " +
+          needsAccess +
+          (needsAccess === 1 ? " needs attention" : " need attention")}
+      {reported > 0 && " · " + reported + " last seen"}
+      {discovery.partial && " · Sync incomplete. Check your sign-in and retry."}
+    </>
+  )
+}
+
+function useProjectDirectory(
+  skills: boolean,
+  revision: number,
+  cwd?: string | null
+) {
   const [error, warn] = useState(false)
   const [project, setProject] = useState<{
     skills: WorkspaceProjectSkill[]
     servers: WorkspaceProjectMcpServer[]
   }>({ skills: [], servers: [] })
-  const [dialog, show] = useState<"new" | "catalog" | LiveItem | null>(null)
-  const [preset, prefill] = useState<LiveItem | null>(null)
   useEffect(() => {
     let stale = false
     setProject({ skills: [], servers: [] })
@@ -562,14 +787,53 @@ export default function LiveDirectory({ page, providers, cwd }: Props) {
       stale = true
     }
   }, [cwd, skills, revision])
+  return { project, error }
+}
+
+export default function LiveDirectory({ page, providers, cwd }: Props) {
+  const skills = page === "skills"
+  const title = skills ? "Skills" : "Integrations"
+  const desktop = canManageRuntimeConfig()
+  const catalog = useMarketplaceCatalog({ includeSkills: skills })
+  const options = useMemo(() => detectOptions(providers), [providers])
+  const prefs = useAppPreferences(null)
+  const [picked, pick] = useState(prefs.selectedProviderId)
+  const active = options.find((p) => p.id === picked) ?? options[0]!
+  const [query, search] = useState("")
+  const [filter, select] = useState<DirectoryFilter>("All")
+  const [revision, reload] = useState(0)
+  const providerEnabled =
+    providers.includes(active) && active.status !== "disabled"
+  const discovery = useProviderConnectors(
+    active,
+    !skills && providerEnabled,
+    revision,
+    cwd
+  )
+  const { project, error } = useProjectDirectory(skills, revision, cwd)
+  const [dialog, show] = useState<"new" | "catalog" | LiveItem | null>(null)
+  const [preset, prefill] = useState<LiveItem | null>(null)
   function refresh() {
     void catalog.refresh()
     refreshProviderStatus()
     refreshProviderInstances(cwd)
     reload((n) => n + 1)
   }
-  const groups = new Map<string, LiveItem[]>()
-  const rows = directoryItems(
+  const directory = skills ? null : providerDirectory(active)
+  const apps = !!directory && filter !== "Servers"
+  const codexApps =
+    apps &&
+    (active.providerKind ?? active.id) === "codex" &&
+    (filter === "All" || filter === "Available")
+  const availableApps = useProviderApps(
+    codexApps && providerEnabled && !discovery.syncing && !discovery.failed
+      ? active.providerInstanceId || active.id
+      : null,
+    discovery.key,
+    query,
+    cwd
+  )
+  const localRows = directoryItems(
     page,
     catalog,
     active,
@@ -577,6 +841,9 @@ export default function LiveDirectory({ page, providers, cwd }: Props) {
     discovery.items,
     providerEnabled
   )
+  const rows = codexApps
+    ? withCodexApps(localRows, availableApps.page)
+    : localRows
   const modal =
     dialog && typeof dialog === "object"
       ? rows.find((row) => row.key === dialog.key)
@@ -584,40 +851,38 @@ export default function LiveDirectory({ page, providers, cwd }: Props) {
   useEffect(() => {
     if (dialog && !modal) show(null)
   }, [dialog, modal])
-  const detected = rows.filter(
-    (row) => row.enabled !== undefined && row.connector?.status !== "previous"
-  ).length
-  const history = rows.filter(
-    (row) => row.connector?.status === "previous"
-  ).length
-  const filters = skills
-    ? ["All", "Installed", "Available"]
-    : [
-        "All",
-        "Detected",
-        ...(history || filter === "Previous" ? ["Previous"] : []),
-        "Available",
-      ]
-  for (const row of rows) {
-    const previous = row.connector?.status === "previous"
-    if (
-      filter !== "All" &&
-      (filter === "Previous"
-        ? !previous
-        : filter === "Available"
-          ? row.enabled !== undefined
-          : previous || row.enabled === undefined)
-    )
-      continue
-    if (
-      ![row.name, row.description, row.source]
-        .join(" ")
-        .toLowerCase()
-        .includes(query.trim().toLowerCase())
-    )
-      continue
-    if (!groups.has(row.group)) groups.set(row.group, [])
-    groups.get(row.group)!.push(row)
+  const view = directoryView(
+    rows,
+    filter,
+    query,
+    skills ? "skills" : directory ? "apps" : "tools"
+  )
+  const { groups, connected, servers, reported, needsAccess } = view
+  const content = useRef<HTMLElement>(null)
+  const syncOnReturn = useRef<string | null>(null)
+  useEffect(() => {
+    const onFocus = () => {
+      if (syncOnReturn.current !== active.id) return
+      syncOnReturn.current = null
+      // A linked app leaves Available, and an account row has no catalog
+      // slug. Show the refreshed account even after a slug-only search.
+      select("All")
+      search("")
+      if (content.current) content.current.scrollTop = 0
+      reload((n) => n + 1)
+    }
+    window.addEventListener("focus", onFocus)
+    return () => window.removeEventListener("focus", onFocus)
+  }, [active.id])
+  function openApps() {
+    const target =
+      modal && typeof modal === "object"
+        ? providerDirectory(active, modal)
+        : directory
+    if (!target) return
+    show(null)
+    syncOnReturn.current = active.id
+    openDirectory(target.url)
   }
   const close = () => {
     show(null)
@@ -628,7 +893,11 @@ export default function LiveDirectory({ page, providers, cwd }: Props) {
     refresh()
   }
   return (
-    <main className="int-page skill-library live-directory" aria-label={title}>
+    <main
+      ref={content}
+      className="int-page skill-library live-directory"
+      aria-label={title}
+    >
       <div className="int-content">
         <div className="int-top">
           <h2>{title}</h2>
@@ -644,112 +913,100 @@ export default function LiveDirectory({ page, providers, cwd }: Props) {
         <p data-slot="dialog-description">
           {skills
             ? "Find reusable instructions from your provider, project and skill library."
-            : "See which tools each provider reports and configure MCP servers for your workspace."}
+            : "Choose a provider to see its connected apps and manage access."}
         </p>
         <ProviderBar
           providers={providers}
           options={options}
           active={active}
           refresh={refresh}
-          scanning={discovery.loading}
+          scanning={discovery.syncing}
           change={(id) => {
+            syncOnReturn.current = null
             pick(id)
             select("All")
             search("")
           }}
         />
-        <div className="int-tools">
-          <div role="group" aria-label={"Filter " + page}>
-            {filters.map((f) => (
-              <button
-                key={f}
-                aria-pressed={filter === f}
-                onClick={() => select(f)}
-              >
-                {f}
-                {f === "Detected" && !discovery.loading && (
-                  <small>{detected}</small>
-                )}
-                {f === "Previous" && !discovery.loading && (
-                  <small>{history}</small>
-                )}
-              </button>
-            ))}
-          </div>
-          <label>
-            <Search />
-            <input
-              placeholder={"Search " + page}
-              aria-label={"Search " + page}
-              value={query}
-              onChange={(e) => search(e.target.value)}
-            />
-            {query && (
-              <button aria-label="Clear search" onClick={() => search("")}>
-                <X />
-              </button>
-            )}
-          </label>
-          {desktop && (
-            <AffectButton icon={<Plus />} size="sm" onClick={() => show("new")}>
-              {skills ? "New skill" : "Add server"}
-            </AffectButton>
-          )}
-        </div>
+        <DirectoryTools
+          page={page}
+          query={query}
+          search={search}
+          view={view}
+          filter={filter}
+          select={select}
+          loading={discovery.syncing && !connected}
+          directory={apps ? directory : null}
+          openApps={openApps}
+          add={desktop ? () => show("new") : undefined}
+        />
         <div className="live-directory-actions">
-          <span role="status">
+          <span role="status" aria-live="polite">
             {skills ? (
               "Installed skills include your project and provider libraries."
-            ) : discovery.loading ? (
-              "Checking " + providerTitle(active) + "…"
+            ) : apps ? (
+              <AccountSummary
+                name={providerTitle(active)}
+                enabled={providerEnabled}
+                discovery={discovery}
+                connected={connected}
+                reported={reported}
+                needsAccess={needsAccess}
+              />
             ) : (
               <>
                 <strong>
-                  {detected} {detected === 1 ? "integration" : "integrations"}{" "}
-                  detected
+                  {servers} {servers === 1 ? "server" : "servers"} configured
                 </strong>
-                {history > 0 && " · " + history + " previously connected"}
-                {!providerEnabled
-                  ? " · This provider is unavailable in this workspace."
-                  : discovery.failed
-                    ? " · Couldn’t read this CLI’s catalog. Check the desktop connection and retry Detect."
-                    : discovery.partial
-                      ? " · Some CLI files could not be read."
-                      : null}
                 {error && " · Project access unavailable."}
-                {!desktop && " · Manage connections in the desktop app."}
+                {discovery.failed && " · Provider settings unavailable."}
+                {!desktop && " · Manage servers in the desktop app."}
               </>
             )}
           </span>
-          {desktop && (
+          {desktop && !apps && (
             <button onClick={() => show("catalog")}>
               Browse catalog <ChevronRight />
             </button>
           )}
-          <button onClick={() => settings(skills ? "skills" : "tools")}>
-            Manage <Settings />
-          </button>
+          {!apps && (
+            <button onClick={() => settings(skills ? "skills" : "tools")}>
+              Manage <Settings />
+            </button>
+          )}
         </div>
+        {apps && discovery.syncing && !groups.size && (
+          <div
+            className="int-skeleton motion-safe:animate-pulse"
+            aria-hidden="true"
+          >
+            {Array.from({ length: 8 }, (_, i) => (
+              <span key={i} />
+            ))}
+          </div>
+        )}
         <DirectoryGroups
           groups={groups}
+          directoryTotal={availableApps.page?.total}
           skills={skills}
-          canInstall={desktop}
+          canInstall={desktop || apps}
           onSelect={show}
         />
-        {!groups.size && (
-          <p className="py-12 text-center text-sm text-muted-foreground">
-            No matching {page}.{" "}
-            <Button
-              variant="link"
-              onClick={() => {
-                select("All")
-                search("")
-              }}
-            >
-              Clear filters
-            </Button>
-          </p>
-        )}
+        <DirectoryFooter
+          directory={availableApps}
+          empty={!groups.size && !(discovery.syncing && apps)}
+          emptyText={
+            filter === "Connected" && !query
+              ? "No confirmed apps for " + providerTitle(active) + "."
+              : codexApps && availableApps.page === null
+                ? "Open ChatGPT apps to explore the directory."
+                : "No matching " + page + "."
+          }
+          clear={() => {
+            select("All")
+            search("")
+          }}
+        />
       </div>
       <Dialog
         open={!!modal && modal !== "catalog"}
@@ -761,7 +1018,7 @@ export default function LiveDirectory({ page, providers, cwd }: Props) {
           {modal === "new" ? (
             <>
               <DialogTitle>
-                {skills ? "Create skill" : "Configure MCP server"}
+                {skills ? "Create skill" : "Add server"}
               </DialogTitle>
               <DialogDescription>
                 {skills
@@ -794,6 +1051,7 @@ export default function LiveDirectory({ page, providers, cwd }: Props) {
               isSkill={skills}
               catalog={catalog}
               close={close}
+              openApps={openApps}
               configure={() => {
                 prefill(modal)
                 show("new")

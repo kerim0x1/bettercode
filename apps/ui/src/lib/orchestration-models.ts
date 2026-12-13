@@ -9,6 +9,7 @@ import {
   type OrchestratorSelectedModel,
   type ProviderOptionChoice,
 } from "@betterc0de/schema"
+import { thinkingOptionLabel } from "./model-capabilities"
 import type { UiProvider } from "./provider-types"
 
 export interface SubagentModelChoice {
@@ -112,6 +113,9 @@ export function orchestrationThinkingOptions(
     { mode: "auto", label: "Auto" },
     ...choice.reasoningOptions
       .filter((option) => option.id !== "auto")
-      .map((option) => ({ mode: option.id, label: option.label })),
+      .map((option) => ({
+        mode: option.id,
+        label: thinkingOptionLabel(option.id, option.label),
+      })),
   ]
 }

@@ -376,8 +376,7 @@ function ThinkingLabels({
       className={cn("relative mt-1.5 h-3", affectUI && "thinking-labels")}
     >
       {options.map((option, index) => {
-        const label =
-          affectUI && modeKey(option.mode) === "xhigh" ? "XHigh" : option.label
+        const label = option.label
         const shortAt =
           alignStops && label === "Ultracode"
             ? 5

@@ -47,6 +47,8 @@ import {
 } from "../../ws/threadActivityBroadcast"
 import {
   latestCheckpointTurnCount,
+  readThreadRestorePoint,
+  restoreThreadCheckpointFiles,
   revertThreadCheckpoint,
   withCheckpointMaintenance,
 } from "../../services/checkpoint-revert-saga"
@@ -782,6 +784,32 @@ export function registerThreadsRoutes(api: Hono, state: AppState): void {
     )
   )
 
+  api.get("/threads/:id/messages/:messageId/restore-point", async (c) =>
+    contractResult(
+      c,
+      "threadRestorePoint",
+      await readThreadRestorePoint(
+        state,
+        c.req.param("id"),
+        c.req.param("messageId")
+      )
+    )
+  )
+
+  api.post("/threads/:id/checkpoint/restore-files", (c) =>
+    handleHttpContract(
+      c,
+      "restoreThreadCheckpointFiles",
+      async (parsed) => {
+        const threadId = c.req.param("id")
+        return withCheckpointMaintenance(state, threadId, () =>
+          restoreThreadCheckpointFiles(state, threadId, parsed)
+        )
+      },
+      { operation: "restore thread checkpoint files" }
+    )
+  )
+
   api.post("/threads/:id/checkpoint/revert", (c) =>
     handleHttpContract(
       c,
@@ -793,6 +821,8 @@ export function registerThreadsRoutes(api: Hono, state: AppState): void {
             state,
             threadId,
             turnCount: parsed.turnCount,
+            expectedMessageId: parsed.expectedMessageId,
+            expectedLastMessageId: parsed.expectedLastMessageId,
             updatedAt: parsed.updatedAt ?? new Date().toISOString(),
             preserveFuture: parsed.preserveFuture,
           })

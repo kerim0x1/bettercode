@@ -1,23 +1,31 @@
 import { checkpointRefForThreadTurn } from "@betterc0de/schema"
+import type { ThreadRestorePoint } from "@betterc0de/schema/http-contracts"
+import path from "node:path"
 import type { AppState } from "../appState"
+import { HttpError } from "../errors"
 import { logger } from "../observability/logger"
+import type { Db } from "../persistence/db"
 import type { ThreadId } from "../provider/runtime/contracts"
 import type {
   CheckpointRevertOperation,
   CheckpointRevertOperationStore,
 } from "./checkpoint-revert-operations"
 import { assertCheckpointRevertTurnRange } from "./checkpoint-revert-operations"
-import { recoveryWorkspacesForThread } from "./checkpoint-recovery-fence"
+import {
+  assertThreadRecoveryComplete,
+  assertWorkspaceRecoveryComplete,
+  recoveryWorkspacesForThread,
+} from "./checkpoint-recovery-fence"
 import * as git from "./git"
 import { parseThreadCheckpointRevertRequest } from "./threads"
+import { resolveChatWorkspaceRoot } from "./workspace/authorization"
 
 /**
  * Checkpoint revert saga.
  *
- * Moved verbatim out of `http/routes/threads.ts`: the route owns transport
- * (parsing, the recovery fence middleware); this module owns the multi-phase
- * filesystem → provider → database revert and its startup recovery. The
- * phases are journaled in `CheckpointRevertOperationStore` before each
+ * The route owns transport and the recovery fence middleware. This module
+ * owns the multi-phase filesystem → provider → database revert and its
+ * startup recovery. Phases are journaled in `CheckpointRevertOperationStore` before each
  * external side effect so a crash resumes at the right boundary instead of
  * applying a rollback twice.
  */
@@ -82,10 +90,176 @@ export async function withCheckpointMaintenance<T>(
   return state.threadTurnCoordinator.withMaintenance(threadId, runProviders)
 }
 
+/** Both chat-only and combined restores check the tail the user confirmed. */
+export function lastMessageId(db: Db, threadId: string): string | undefined {
+  const last = db
+    .prepare(
+      `SELECT message_id FROM projection_messages
+       WHERE thread_id = ? ORDER BY sequence DESC, message_id DESC LIMIT 1`
+    )
+    .get(threadId) as { message_id: string } | undefined
+  return last?.message_id
+}
+
+/**
+ * Use the same stored message boundary as truncateAfterTurnCount. Match refs
+ * by turn identity too: a missing paired ref must never fall back to another
+ * turn's identically numbered legacy slot. No diff or message bodies are read.
+ */
+function checkpointForMessage(
+  state: AppState,
+  threadId: string,
+  messageId: string
+): ThreadRestorePoint | null {
+  const rows = state.db
+    .prepare(
+      `SELECT turn.turn_index, checkpoint.checkpoint_ref
+       FROM turn_diffs AS turn
+       JOIN projection_messages AS message
+         ON message.thread_id = turn.thread_id
+        AND message.message_id = turn.boundary_message_id
+        AND message.sequence = turn.boundary_sequence
+        AND message.role = 'assistant'
+        AND (turn.turn_id IS NULL OR message.turn_id IS NULL OR
+             message.turn_id IN (turn.turn_id, turn.dispatch_turn_id))
+       JOIN checkpoint_diffs AS checkpoint
+         ON checkpoint.thread_id = turn.thread_id
+        AND checkpoint.turn_id IN (
+          turn.dispatch_turn_id, turn.turn_id, 'turn:' || turn.turn_index
+        )
+       WHERE turn.thread_id = ? AND turn.boundary_message_id = ?`
+    )
+    .all(threadId, messageId) as Array<{
+    turn_index: number
+    checkpoint_ref: string
+  }>
+  const turnCount = rows[0]?.turn_index
+  if (!turnCount || rows.some((row) => row.turn_index !== turnCount))
+    return null
+  assertCheckpointRevertTurnRange(turnCount, turnCount)
+  const checkpointRef = resolveTargetCheckpointRef(
+    threadId,
+    turnCount,
+    rows.map((row) => row.checkpoint_ref)
+  )
+  return checkpointRef ? { turnCount, checkpointRef } : null
+}
+
+function staleRestorePoint(): never {
+  throw new HttpError(
+    409,
+    "This checkpoint no longer matches the chat. Open the restore dialog again.",
+    "checkpoint_changed"
+  )
+}
+
+function assertRestorePoint(
+  state: AppState,
+  threadId: string,
+  messageId: string,
+  turnCount: number,
+  checkpointRef: string | null
+): void {
+  const point = checkpointForMessage(state, threadId, messageId)
+  if (point?.turnCount !== turnCount || point.checkpointRef !== checkpointRef) {
+    staleRestorePoint()
+  }
+}
+
+async function trustedRestoreWorkspace(
+  state: AppState,
+  threadId: string,
+  boundCwd: string
+): Promise<string> {
+  if (!path.isAbsolute(boundCwd)) staleRestorePoint()
+  const cwd = await resolveChatWorkspaceRoot(state, threadId, boundCwd)
+  if (
+    !cwd ||
+    state.providerSessionBindings.getLatestForThread(threadId)?.cwd !== boundCwd
+  ) {
+    staleRestorePoint()
+  }
+  state.agentPermissions.assertWorkspaceTrusted({
+    workspacePath: cwd,
+    operation: "restore checkpoint files",
+  })
+  return cwd
+}
+
+export async function readThreadRestorePoint(
+  state: AppState,
+  threadId: string,
+  messageId: string
+): Promise<ThreadRestorePoint | null> {
+  const point = checkpointForMessage(state, threadId, messageId)
+  const boundCwd =
+    state.providerSessionBindings.getLatestForThread(threadId)?.cwd
+  if (!point || !boundCwd) return null
+  const cwd = await trustedRestoreWorkspace(state, threadId, boundCwd)
+  const exists = await git
+    .hasCheckpointRef({ cwd, checkpointRef: point.checkpointRef })
+    .catch(() => false)
+  return exists ? point : null
+}
+
+/**
+ * Runs under thread maintenance. A files-only restore never starts a revert
+ * journal: replaying that journal would roll back the provider and the chat.
+ * Keep live terminals intact by refusing a busy checkout instead of draining it.
+ */
+export async function restoreThreadCheckpointFiles(
+  state: AppState,
+  threadId: string,
+  input: ThreadRestorePoint & { messageId: string }
+) {
+  const boundCwd =
+    state.providerSessionBindings.getLatestForThread(threadId)?.cwd
+  if (!boundCwd) staleRestorePoint()
+  const workspaces = recoveryWorkspacesForThread(state, threadId, boundCwd)
+  const lease = state.workspaceRecoveryGate.tryAcquireExclusive(workspaces)
+  if (!lease) {
+    throw new HttpError(
+      409,
+      "The workspace is busy. Wait for running tasks to finish and close open project terminals before restoring code.",
+      "checkpoint_workspace_busy"
+    )
+  }
+  try {
+    assertThreadRecoveryComplete(state, threadId)
+    for (const workspace of workspaces) {
+      assertWorkspaceRecoveryComplete(state, workspace)
+    }
+    const cwd = await trustedRestoreWorkspace(state, threadId, boundCwd)
+    assertRestorePoint(
+      state,
+      threadId,
+      input.messageId,
+      input.turnCount,
+      input.checkpointRef
+    )
+    const result = await git.restoreCheckpoint({
+      cwd,
+      checkpointRef: input.checkpointRef,
+      fallbackToHead: false,
+    })
+    return result.restored
+      ? result
+      : {
+          ...result,
+          reason:
+            "The checkpoint or a pre-restore safety snapshot is unavailable.",
+        }
+  } finally {
+    lease.release()
+  }
+}
+
 export async function revertThreadCheckpoint(input: {
   readonly state: AppState
   readonly threadId: string
   readonly turnCount: number
+  readonly expectedMessageId?: string
+  readonly expectedLastMessageId?: string
   readonly updatedAt: string
   readonly preserveFuture?: boolean
 }): Promise<{
@@ -118,8 +292,36 @@ export async function revertThreadCheckpoint(input: {
     assertCheckpointRevertTurnRange(turnCount, currentTurnCount)
   }
 
+  const targetCheckpointRef = resolveTargetCheckpointRef(
+    threadId,
+    turnCount,
+    checkpointRefs
+  )
+  const verifySelection = () => {
+    if (input.expectedMessageId) {
+      assertRestorePoint(
+        state,
+        threadId,
+        input.expectedMessageId,
+        turnCount,
+        targetCheckpointRef
+      )
+    }
+    if (
+      input.expectedLastMessageId &&
+      lastMessageId(state.db, threadId) !== input.expectedLastMessageId
+    ) {
+      staleRestorePoint()
+    }
+  }
+  // Reject a stale dialog before closing any terminal, then check again
+  // after waiting for any concurrent workspace writes to finish.
+  verifySelection()
+  const cwd = input.expectedMessageId
+    ? await trustedRestoreWorkspace(state, threadId, binding.cwd)
+    : binding.cwd
   const recoveryWorkspaces = [
-    binding.cwd,
+    cwd,
     ...recoveryWorkspacesForThread(state, threadId),
   ]
   const exclusiveLease =
@@ -138,7 +340,7 @@ export async function revertThreadCheckpoint(input: {
       }
     )
   try {
-    const repo = await git.isRepo(binding.cwd)
+    const repo = await git.isRepo(cwd)
     if (!repo.is_repo) {
       return failRevert(state, {
         threadId,
@@ -160,11 +362,7 @@ export async function revertThreadCheckpoint(input: {
       })
     }
 
-    const targetCheckpointRef = resolveTargetCheckpointRef(
-      threadId,
-      turnCount,
-      checkpointRefs
-    )
+    verifySelection()
     if (!targetCheckpointRef) {
       return failRevert(state, {
         threadId,
@@ -180,7 +378,7 @@ export async function revertThreadCheckpoint(input: {
       turnCount,
       currentTurnCount,
       updatedAt,
-      cwd: binding.cwd,
+      cwd,
       providerKind: binding.providerKind,
       providerInstanceId: binding.providerInstanceId,
       targetCheckpointRef,

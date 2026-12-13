@@ -5,6 +5,7 @@ import { ensurePreferencesLoaded } from "@/lib/preferences-store"
 import { useSettingsStore } from "@/lib/settings-store"
 import { useUserIdentityStore } from "@/lib/user-identity-store"
 import { gitUserProfile } from "@/services/backend/gitApi"
+import { isOfflineDemo } from "@/services/backend/runtime"
 
 /**
  * Startup initialization for persisted state + local git user info.
@@ -78,6 +79,7 @@ export function useStartupInit(gitCwd?: string | null) {
       })
   }, [])
   useEffect(() => {
+    if (isOfflineDemo()) return
     // Hydrate persisted settings (chat folders, pins, snoozes, archived chats)
     // on app startup so sidebar state never starts empty until Settings opens.
     void useSettingsStore.getState().init()
@@ -97,6 +99,7 @@ export function useStartupInit(gitCwd?: string | null) {
   const [gitHubUser, setGitHubUser] = useState(initialCached?.githubUser ?? "")
 
   useEffect(() => {
+    if (isOfflineDemo()) return
     let cancelled = false
 
     void loadGitProfileCached(gitCwd)

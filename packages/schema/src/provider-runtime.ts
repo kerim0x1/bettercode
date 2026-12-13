@@ -1276,6 +1276,18 @@ export type ProviderSteerTurnResult =
       readonly reason?: string
     }
 
+/** Only account-level app names and availability leave the provider adapter. */
+export interface ProviderAccountConnectors {
+  readonly source: "claude-ai" | "codex-app"
+  readonly observedAt: string
+  readonly items: ReadonlyArray<{
+    readonly name: string
+    readonly source: "claude-ai" | "codex-app"
+    readonly status: "available" | "disabled" | "unavailable"
+    readonly observedAt: string
+  }>
+}
+
 export interface ProviderAdapterShape {
   readonly provider: ProviderKind
   readonly displayName: string
@@ -1284,6 +1296,9 @@ export interface ProviderAdapterShape {
   availableModels(input?: {
     readonly force?: boolean
   }): Promise<ReadonlyArray<ProviderModel>>
+  listAccountConnectors?(input?: {
+    readonly force?: boolean
+  }): Promise<ProviderAccountConnectors>
   availableSkills?(input?: {
     readonly cwd?: string | null
     readonly force?: boolean

@@ -93,9 +93,6 @@
       [data-prompt-actions] {
         gap: 0.22rem;
       }
-      [data-model-source] {
-        display: none;
-      }
       [data-model-name] {
         max-width: 8rem;
         color: var(--foreground);

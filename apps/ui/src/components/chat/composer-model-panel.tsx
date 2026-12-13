@@ -53,6 +53,7 @@ import { groupProviders, providerGroup } from "./model-provider-groups"
 import { ProviderIcon } from "@/components/provider-icon"
 import { Switch } from "@/components/ui/switch"
 import { mapSortedModelsByProvider } from "@/lib/model-ordering"
+import { formatContextTokens } from "@/lib/context-usage"
 import { modelIconProvider } from "@/lib/model-vendor-logo"
 import {
   isProviderUnconfigured,
@@ -83,10 +84,10 @@ export const MODEL_PANEL_CLASS = cn(
   affectUI && "preview-model-picker"
 )
 
-const ROW_HEIGHT = affectUI ? 36 : 32
-const HEADING_HEIGHT = affectUI ? 28 : 26
+const ROW_HEIGHT = affectUI ? 30 : 32
+const HEADING_HEIGHT = affectUI ? 24 : 26
 const BODY_MIN = 5 * ROW_HEIGHT + 8
-const BODY_MAX = affectUI ? 420 : 352
+const BODY_MAX = affectUI ? 384 : 352
 
 /** Shared with the chip's Fast bolt. */
 export const FAST_COLOR = affectUI
@@ -112,6 +113,22 @@ interface ModelGroup {
   /** Heading, or `null` for the entries that lead without one. */
   readonly heading: string | null
   readonly models: ReadonlyArray<UiProviderModel>
+}
+
+/** A line separates generations already named on every row (GPT-6.2 Astra,
+ * GPT-6.2 Sol). Keep headings that supply information, such as Claude 5. */
+function showGroupHeading({ heading, models }: ModelGroup): boolean {
+  if (!heading) return false
+  if (!affectUI) return true
+  const prefix = heading.toLowerCase()
+  return models.some((model) => !model.name.toLowerCase().startsWith(prefix))
+}
+
+/** Unreported context sizes can carry a source label such as "runtime". */
+function modelContextLabel(model: UiProviderModel): string | null {
+  if (/\d/.test(model.context)) return model.context
+  const tokens = model.catalog?.limit?.context
+  return tokens && tokens > 0 ? formatContextTokens(tokens) : null
 }
 
 /**
@@ -239,26 +256,33 @@ function navigateModelColumns(
   }
 }
 
-/** Keep the height stable as the user switches accounts. In the preview,
- * allow 32px per provider, 30px per group and a row for locked accounts. */
+/** Keep the height stable as the user switches accounts. Match the row,
+ * heading and compact divider sizes in preview/model-picker.css. */
 function modelPanelHeight(
   ready: UiProvider[],
   hasLocked: boolean,
   modelsOf: (provider: UiProvider) => ReadonlyArray<UiProviderModel>
 ) {
   const railHeight = affectUI
-    ? ready.length * 32 +
-      groupProviders(ready).length * 30 +
-      (hasLocked ? 36 : 0)
+    ? ready.length * ROW_HEIGHT +
+      groupProviders(ready).length * HEADING_HEIGHT +
+      (hasLocked ? ROW_HEIGHT + 4 : 0)
     : (ready.length + 1) * ROW_HEIGHT
   const tallest = Math.max(
     railHeight,
     ...ready.map(
       (provider) =>
         Math.max(1, provider.models.length) * ROW_HEIGHT +
-        groupModels(modelsOf(provider)).filter((group) => group.heading)
-          .length *
-          HEADING_HEIGHT
+        groupModels(modelsOf(provider)).reduce(
+          (sum, group, index) =>
+            sum +
+            (showGroupHeading(group)
+              ? HEADING_HEIGHT
+              : affectUI && index
+                ? 8
+                : 0),
+          0
+        )
     )
   )
   return Math.min(BODY_MAX, Math.max(BODY_MIN, tallest + 8))
@@ -506,7 +530,7 @@ export function ComposerModelPanel({
                 navigateModelColumns(event, listRef.current, searchRef.current)
             : undefined
         }
-        style={{ height: bodyHeight }}
+        style={{ height: affectUI ? `${bodyHeight / 16}rem` : bodyHeight }}
       >
         <ProviderRail
           providers={providers}
@@ -604,7 +628,10 @@ function SectionRows({
   return (
     <>
       {sections.map((section) => (
-        <div key={section.provider.id} className="mt-2 first:mt-0">
+        <div
+          key={section.provider.id}
+          className={affectUI ? "model-section" : "mt-2 first:mt-0"}
+        >
           {searching && (
             <div className={cn(HEADING, "flex items-center gap-1.5")}>
               <ProviderIcon
@@ -626,8 +653,13 @@ function SectionRows({
             </div>
           )}
           {section.groups.map((group) => (
-            <div key={group.heading ?? ""} className="mt-2 first:mt-0">
-              {group.heading && <div className={HEADING}>{group.heading}</div>}
+            <div
+              key={group.heading ?? ""}
+              className={affectUI ? "model-group" : "mt-2 first:mt-0"}
+            >
+              {showGroupHeading(group) && (
+                <div className={HEADING}>{group.heading}</div>
+              )}
               {group.models.map((model) => {
                 const key = rowKey(section.provider.id, model.id)
                 return (
@@ -1017,6 +1049,7 @@ function ModelRow({
   onPick: (event: PickEvent) => void
 }) {
   const slug = model.name !== model.id && model.id.includes("/")
+  const context = affectUI ? modelContextLabel(model) : null
   return (
     <button
       type="button"
@@ -1046,7 +1079,7 @@ function ModelRow({
       />
       <span
         className="min-w-0 flex-1"
-        title={model.name !== model.id ? model.id : undefined}
+        title={affectUI || model.name !== model.id ? model.id : undefined}
       >
         <span
           className={cn(
@@ -1064,12 +1097,9 @@ function ModelRow({
           </span>
         )}
       </span>
-      {affectUI && model.context && (
-        <span
-          className="model-context"
-          title={`${model.context} context window`}
-        >
-          {model.context}
+      {context && (
+        <span className="model-context" title={`${context} context window`}>
+          {context}
         </span>
       )}
       {selected && (

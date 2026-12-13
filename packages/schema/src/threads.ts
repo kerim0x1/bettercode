@@ -240,6 +240,8 @@ export type ThreadTruncateBody = z.infer<typeof threadTruncateSchema>
 
 export const threadCheckpointRevertSchema = z.object({
   turnCount: z.coerce.number().int().nonnegative(),
+  expectedMessageId: threadSaveMessageSchema.shape.id.optional(),
+  expectedLastMessageId: threadSaveMessageSchema.shape.id.optional(),
   updatedAt: z.string().min(1, "updatedAt is required").optional(),
   preserveFuture: z.boolean().optional().default(false),
 })

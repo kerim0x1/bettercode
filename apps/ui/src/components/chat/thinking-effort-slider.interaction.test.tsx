@@ -227,6 +227,14 @@ describe("reasoning slider interactions", () => {
     }
   })
 
+  it("spells out Extra High on the scale as well as the thumb", () => {
+    preview.affectUI = true
+    render("xHigh")
+    const label = host.querySelector(".thinking-labels [data-current]")
+    expect(label?.textContent).toBe("Extra High")
+    expect(slider().getAttribute("aria-valuetext")).toBe("Extra High")
+  })
+
   it("previews a drag across the track and commits only on release", () => {
     preview.affectUI = true
     render()

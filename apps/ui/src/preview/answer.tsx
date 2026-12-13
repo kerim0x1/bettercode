@@ -1,14 +1,11 @@
-import { useEffect, useRef, useState, type RefObject } from "react"
+import { useRef, useState, type RefObject } from "react"
 import {
   ArrowRight,
   Check,
   Copy,
   ThumbsUp,
   ThumbsDown,
-  ChevronDown,
-  Globe,
   RotateCcw,
-  Search,
   X,
 } from "lucide-react"
 import {
@@ -17,6 +14,7 @@ import {
   PopoverContent,
 } from "@/components/ui/popover"
 import { Button } from "@/components/ui/button"
+import { ThinkingState } from "@/components/chat/thinking-state"
 import { Mark } from "./marks"
 import {
   addTurn,
@@ -110,7 +108,7 @@ function Reference({
 }: {
   source: Source
   index: number
-  variant?: "tile" | "tag" | "ref"
+  variant?: "tile" | "ref"
   extra?: boolean
 }) {
   const [name, title, excerpt] = source
@@ -129,23 +127,6 @@ function Reference({
                 <small>{index + 1}</small>
               </span>
               <strong>{title}</strong>
-            </>
-          ) : variant === "tag" ? (
-            <>
-              <Mark name={name} />
-              {name}{" "}
-              <span>
-                –{" "}
-                {name === "Airbnb"
-                  ? "Alfama"
-                  : name === "Google Flights"
-                    ? "LIS"
-                    : name === "Booking.com"
-                      ? "Lisbon"
-                      : name === "Wikipedia"
-                        ? "Lisbon"
-                        : title.split(" – ")[0]}
-              </span>
             </>
           ) : (
             <>
@@ -168,39 +149,68 @@ function Reference({
   )
 }
 
-function Thinking({
-  sources,
+function researchSteps(travel: boolean) {
+  return travel
+    ? [
+        "Reading 7 sources about the trip",
+        "Comparing flights and hotels",
+        "Checking dates against the team calendar",
+        "Drafting the offsite agenda",
+      ]
+    : [
+        "Reading 7 sources from the workspace",
+        "Comparing monthly usage and model shares",
+        "Checking the latest export against the team budget",
+        "Estimating how long the remaining tokens will last",
+      ]
+}
+
+function ResearchThinking({
   travel,
-  running,
+  seconds,
+  id,
 }: {
-  sources: Source[]
   travel: boolean
-  running: boolean
+  seconds: number
+  id: number | null
 }) {
-  const [all, expand] = useState(false)
+  const phase = useDemo((s) => (id === null ? undefined : s.replays[id]))
+  const startedAt = useDemo((s) =>
+    id === null ? undefined : s.runningSince[id]
+  )
+  const active = phase !== undefined
+  const chips = travel
+    ? [
+        ["Slack", "#team-offsite"],
+        ["X", "@lisbonguide"],
+        ["Notion", "Offsite plan"],
+        ["Wikipedia", "Lisbon"],
+        ["Google Flights", "LIS"],
+        ["Booking.com", "Lisbon"],
+        ["Airbnb", "Alfama"],
+      ].map(([brand, label]) => ({
+        brand,
+        label,
+        excerpt: lisbon.find(([name]) => name === brand)?.[2],
+      }))
+    : budget.map(([brand, title, excerpt]) => ({
+        brand,
+        label: title.split(" – ")[0],
+        excerpt,
+      }))
+  // The replay clock is isolated from live turns, which only use provider events.
+  const count = active ? Math.min(4, Math.floor((phase * 5) / seconds)) : 4
   return (
-    <div className="thinking-rail">
-      <div>
-        <Globe />
-        Searched
-      </div>
-      <div className="thinking-tags">
-        {(all ? sources : sources.slice(0, 4)).map((s, i) => (
-          <Reference key={s[0]} source={s} index={i} variant="tag" />
-        ))}
-        <button onClick={() => expand(!all)}>
-          {all ? "Show less" : "Show 3 more"}
-        </button>
-      </div>
-      <div>
-        Reading 7 sources {travel ? "about the trip" : "from the workspace"}
-      </div>
-      <div data-current={running}>
-        {travel
-          ? "Comparing flights and hotels"
-          : "Comparing monthly usage and model shares"}
-      </div>
-    </div>
+    <ThinkingState
+      active={active}
+      startedAt={startedAt}
+      durationMs={active ? 0 : seconds * 1000}
+      search={count === 0 ? "searching" : "searched"}
+      sources={chips}
+      steps={researchSteps(travel)
+        .slice(0, count)
+        .map((label) => ({ label }))}
+    />
   )
 }
 
@@ -256,12 +266,8 @@ export function ResearchAnswer({ chat }: { chat: Example }) {
   const travel = chat.research === "lisbon"
   const sources = travel ? lisbon : budget
   const [more, setMore] = useState(false)
-  const [thinking, inspect] = useState(false)
   const id = useSampleId()
   const running = useDemo((s) => id !== null && s.replays[id] !== undefined)
-  useEffect(() => {
-    if (!running) inspect(false)
-  }, [running])
   const cite = (phrase: string, index: number, extra = false) => (
     <span className="cited-phrase">
       {phrase}{" "}
@@ -282,42 +288,41 @@ export function ResearchAnswer({ chat }: { chat: Example }) {
   return (
     <section className="research-answer">
       <h2>{chat.prompt}</h2>
-      <div className="research-sources">
-        {sources.slice(0, more ? 6 : 3).map((s, i) => (
-          <Reference key={s[0]} source={s} index={i} />
-        ))}
-        <button
-          className="show-sources"
-          aria-expanded={more}
-          aria-label={more ? "Fewer sources" : "3 more sources"}
-          onClick={() => setMore(!more)}
-        >
-          {more ? <X /> : "+3"}
-          <small>{more ? "less" : "more"}</small>
-        </button>
-      </div>
-      <div className="answer-bar">
-        <span className="answer-orb" aria-hidden="true" />
-        {running ? "Researching" : "Answer"}
-        <button aria-expanded={thinking} onClick={() => inspect(!thinking)}>
-          <ChevronDown />
-          Thinking {chat.seconds}s
-        </button>
-      </div>
-      {thinking && (
-        <Thinking sources={sources} running={running} travel={travel} />
+      <ResearchThinking
+        key={id}
+        id={id}
+        travel={travel}
+        seconds={chat.seconds}
+      />
+      {!running && (
+        <>
+          <div className="research-sources">
+            {sources.slice(0, more ? 6 : 3).map((s, i) => (
+              <Reference key={s[0]} source={s} index={i} />
+            ))}
+            <button
+              className="show-sources"
+              aria-expanded={more}
+              aria-label={more ? "Fewer sources" : "3 more sources"}
+              onClick={() => setMore(!more)}
+            >
+              {more ? <X /> : "+3"}
+              <small>{more ? "less" : "more"}</small>
+            </button>
+          </div>
+          <div className="answer-bar">
+            <span className="answer-orb" aria-hidden="true" />
+            Answer
+          </div>
+        </>
       )}
       {running ? (
-        <div className="research-wait" role="status">
-          <Search />
-          Checking sources…
+        <div className="research-wait">
           <button
-            onClick={() => {
-              if (id !== null) replaySample(id, 0)
-              inspect(false)
-            }}
+            type="button"
+            onClick={() => id !== null && replaySample(id, 0)}
           >
-            Skip
+            Skip replay
           </button>
         </div>
       ) : (
@@ -383,13 +388,14 @@ export function ResearchAnswer({ chat }: { chat: Example }) {
           title="Replay demo"
           disabled={running}
           onClick={() => {
-            inspect(true)
-            if (id !== null) replaySample(id, 5)
+            if (id !== null) replaySample(id, chat.seconds)
           }}
         >
           <RotateCcw />
         </Button>
-        <span>{running ? "Working…" : "Answered in 3.4s"}</span>
+        <span>
+          {running ? "Working…" : "Answered in " + chat.seconds + "s"}
+        </span>
       </footer>
       {!running && (
         <div className="answer-related">

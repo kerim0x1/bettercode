@@ -505,8 +505,9 @@ export class CodexRpcClient extends EventEmitter {
     } catch {
       // Malformed JSON on a well-formed line is a protocol violation, not
       // routine noise — the stream is newline-delimited JSON by contract.
+      // Even a truncated response may include private account or app data.
       logger.warn(
-        { bytes: line.length, preview: line.slice(0, 200) },
+        { bytes: Buffer.byteLength(line) },
         "codex rpc line was not valid JSON"
       )
       return

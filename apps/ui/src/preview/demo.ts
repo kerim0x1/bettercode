@@ -1,4 +1,5 @@
 import { useContext } from "react"
+import type { ThreadGoal } from "@betterc0de/schema"
 import {
   flattenColumns,
   type PaneLayoutState,
@@ -141,6 +142,8 @@ export const examples = [
 ]
 export type Example = (typeof examples)[number] & {
   draft?: boolean
+  goal?: ThreadGoal
+  dialogue?: boolean
   fleetTask?: string
   orchestrator?: boolean
   research?: "budget" | "lisbon"
@@ -187,7 +190,7 @@ const lisbon: Example = {
   model: "GPT-6 Mini",
   contextTokens: 32600,
   time: "6m",
-  seconds: 5,
+  seconds: 7,
   prompt: "Where should we hold the team offsite in Lisbon?",
   result:
     "Alfama is the best fit for the 12-person offsite. The team can stay in two nearby houses for three nights, 14–16 May, for €2,880.",
@@ -281,7 +284,49 @@ type Sample = {
   logs: boolean
   mobile: "main" | "left" | "right"
 }
-const sampleChats = [...examples, budget, lisbon, orchestrator]
+const sampleChats: Example[] = [...examples, budget, lisbon, orchestrator]
+if (enabled && landing === "goal") {
+  const dashboard = sampleChats[0]!
+  const now = Date.now()
+  sampleChats[0] = {
+    ...dashboard,
+    goal: {
+      source: "betterc0de",
+      status: "achieved",
+      objective: "Show daily token usage and the share for each model",
+      startedAt: now - dashboard.seconds * 1000,
+      updatedAt: now,
+      turns: 1,
+      tokens: 6820,
+      tokenBudget: 24000,
+      timeUsedSeconds: dashboard.seconds,
+      lastReason:
+        "Added both charts and verified the totals for 7 and 30 days.",
+    },
+  }
+}
+if (enabled && landing === "dialogue") {
+  sampleChats.push({
+    ...examples[0]!,
+    dialogue: true,
+    draft: true,
+    title: "Review the usage chart with Claude",
+    prompt: "Ask Claude how we should show missing days on the usage chart.",
+    result: [
+      "I asked **Claude Sonnet 5.5** to review the chart.",
+      "**Me:** “What should we show on days when the report never arrived?”",
+      "**Claude:** “Leave a gap. A zero would tell people they used no tokens that day.”",
+      "**Me:** “What if the report only covers part of the day?”",
+      "**Claude:** “Keep the count and mark it as **partial**. Show the last sync time in the tooltip.”",
+      "I’ll use a gap for missing reports and a dotted line for partial days.",
+    ].join("\n\n"),
+    test: "dialogue",
+    seconds: 9,
+    additions: 0,
+    removed: 0,
+    time: "Now",
+  } satisfies Example)
+}
 if (enabled) {
   sampleChats.forEach((chat, id) => {
     const model = sampleModel(chat.model)
@@ -289,18 +334,21 @@ if (enabled) {
   })
 }
 const initialId =
-  enabled && landing === "new"
-    ? null
-    : landing === "changes" ||
-        (initialPanel && initialPanel !== "Browser" && !landing)
-      ? 0
-      : sampleChats.indexOf(
-          landing === "orchestrator"
-            ? orchestrator
-            : landing === "lisbon"
-              ? lisbon
-              : budget
-        )
+  enabled && landing === "dialogue"
+    ? sampleChats.length - 1
+    : enabled && landing === "new"
+      ? null
+      : landing === "goal" ||
+          landing === "changes" ||
+          (initialPanel && initialPanel !== "Browser" && !landing)
+        ? 0
+        : sampleChats.indexOf(
+            landing === "orchestrator"
+              ? orchestrator
+              : landing === "lisbon" || landing === "thinking"
+                ? lisbon
+                : budget
+          )
 function initialStatus(chat: Example): Sample["statuses"][number] {
   if (chat.orchestrator) return "working"
   if (chat.research) return chat.research === "budget" ? "done" : "idle"
@@ -604,10 +652,17 @@ export function replaySample(id: number, steps: number) {
     }))
     replayTimers.set(
       id,
-      setTimeout(() => tick(step + 1), 950)
+      setTimeout(
+        () => tick(step + 1),
+        useDemo.getState().examples[id]?.research ? 1000 : 950
+      )
     )
   }
   tick(0)
+}
+
+if (enabled && landing === "thinking" && initialId !== null) {
+  replaySample(initialId, lisbon.seconds)
 }
 
 export function addTurn(question: string, answer?: string) {

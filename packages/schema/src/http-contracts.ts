@@ -325,6 +325,7 @@ import {
   threadCheckpointRevertSchema,
   threadMessageSchema,
   threadRenameSchema,
+  threadSaveMessageSchema,
   threadSaveSchema,
   threadSettingsSchema,
   threadUpdateSchema,
@@ -829,6 +830,12 @@ export const commitMessageResponseSchema = z
   .object({ subject: text, body: text, branch: text.optional() })
   .passthrough()
 
+const restorePreviewSchema = z.object({
+  modified: z.array(text),
+  removed: z.array(text),
+  truncated: z.boolean(),
+})
+
 /** A checkpoint restore: `reverted: false` comes with the reason. */
 export const threadCheckpointRevertResponseSchema = z
   .object({
@@ -836,9 +843,28 @@ export const threadCheckpointRevertResponseSchema = z
     rolledBackTurns: count,
     deletedMessages: count,
     boundaryMessageId: text.nullable(),
+    safetyRef: text.nullable().optional(),
+    restorePreview: restorePreviewSchema.nullable().optional(),
     reason: text.optional(),
   })
   .passthrough()
+
+/** A saved assistant message's exact Git checkpoint, independent of chat pagination. */
+const threadRestorePointSchema = z.object({
+  turnCount: z.number().int().positive(),
+  checkpointRef: text.min(1).max(1_024),
+})
+export type ThreadRestorePoint = z.infer<typeof threadRestorePointSchema>
+
+const threadFileRestoreResultSchema = z.object({
+  restored: z.boolean(),
+  reason: text.optional(),
+  safetyRef: text.nullable(),
+  preview: restorePreviewSchema.nullable(),
+})
+export type ThreadFileRestoreResult = z.infer<
+  typeof threadFileRestoreResultSchema
+>
 
 export const chatSendResponseSchema = z
   .object({
@@ -1103,6 +1129,21 @@ export const httpContracts = {
     "/threads/:id/checkpoint/revert",
     threadCheckpointRevertSchema,
     threadCheckpointRevertResponseSchema
+  ),
+  threadRestorePoint: endpoint(
+    "GET",
+    "/threads/:id/messages/:messageId/restore-point",
+    noBody,
+    threadRestorePointSchema.nullable()
+  ),
+  // An older host would ignore a new flag on /checkpoint/revert and cut the chat.
+  restoreThreadCheckpointFiles: endpoint(
+    "POST",
+    "/threads/:id/checkpoint/restore-files",
+    threadRestorePointSchema
+      .extend({ messageId: threadSaveMessageSchema.shape.id })
+      .strict(),
+    threadFileRestoreResultSchema
   ),
   gitBranches: endpoint(
     "POST",

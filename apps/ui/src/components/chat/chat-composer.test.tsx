@@ -48,6 +48,7 @@ describe("Simple chat input", () => {
       const html = render()
       expect(html.match(/<textarea/g)).toHaveLength(1)
       expect(html).not.toContain("data-project-picker")
+      expect(html).not.toContain(">CLI<")
       expect(html).not.toContain('aria-label="Choose project"')
       expect(html.match(/aria-label="Reasoning effort:/g)).toHaveLength(1)
       expect(html).toContain('aria-label="Orchestration: Off"')
@@ -68,6 +69,7 @@ describe("Simple chat input", () => {
       const html = render({ newChat: true })
       expect(html.match(/<textarea/g)).toHaveLength(1)
       expect(html).toContain("Help me brainstorm ideas for…")
+      expect(html).not.toContain(">CLI<")
       expect(html).toContain('aria-label="Ask first"')
       expect(html).toContain('aria-label="Reasoning effort: High"')
       expect(html).not.toContain('aria-label="Choose project"')
@@ -83,7 +85,7 @@ describe("Simple chat input", () => {
     expect(html).toMatch(
       /aria-label="Add".*<textarea.*What should we build\?.*GPT-6/
     )
-    expect(html).toContain(">CLI<")
+    expect(html).not.toContain(">CLI<")
     expect(html).toContain('aria-label="Reasoning effort: High"')
     expect(html).toContain('aria-label="Choose project"')
     expect(html).toMatch(/<button[^>]*type="submit"[^>]*disabled/)

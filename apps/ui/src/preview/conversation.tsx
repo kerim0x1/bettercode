@@ -1,5 +1,7 @@
 import { lazy, Suspense, useEffect, useRef } from "react"
 import { Button } from "@/components/ui/button"
+import { AssistantResponse } from "@/components/chat/assistant-response"
+import { AnswerMark, answerIdentity } from "@/components/chat/answer-heading"
 import { StatusPing } from "./status-ping"
 import { fleetTeam, useFleet } from "./fleet-data"
 import {
@@ -22,7 +24,6 @@ import {
   RotateCcw,
   Search,
   SquareTerminal,
-  WandSparkles,
   type LucideIcon,
 } from "lucide-react"
 import {
@@ -32,7 +33,7 @@ import {
 import { Changes } from "./changes"
 import { AnswerActions, ResearchAnswer } from "./answer"
 import { SampleMenu } from "./sidebar"
-import { ThinkingLoader } from "./affect/thinking-loader"
+import { ThinkingState } from "@/components/chat/thinking-state"
 import {
   OrchestratorThread,
   OrchestratorName,
@@ -94,23 +95,6 @@ function Tools({ chat, again }: { chat: Example; again: () => void }) {
   ]
   return (
     <div className="demo-tools">
-      <details className="reasoning">
-        <summary>
-          <WandSparkles />
-          Thought for {chat.seconds}s<ChevronRight />
-        </summary>
-        <div className="reasoning-body">
-          <p>{chat.note}</p>
-          <div className="run-segments">
-            <span />
-            <span />
-            <span />
-          </div>
-          <button onClick={() => showOverlay("Agents")}>
-            3 agents · 13 tool calls <ArrowUpRight />
-          </button>
-        </div>
-      </details>
       <details open className="tool-group">
         <summary>
           <ListChecks />4 steps completed <ChevronDown />
@@ -199,6 +183,9 @@ export function Conversation({ chat }: { chat: Example }) {
   const step = useDemo((s) =>
     id === null ? phases.length : (s.replays[id] ?? phases.length)
   )
+  const startedAt = useDemo((s) =>
+    id === null ? undefined : s.runningSince[id]
+  )
   const pending = useDemo(
     (s) =>
       id !== null &&
@@ -232,31 +219,47 @@ export function Conversation({ chat }: { chat: Example }) {
             <div className="sample-question">{chat.prompt}</div>
             <article>
               <div className="answer-name">
-                <Layers />
-                Agent <span>Demo</span>
+                {chat.dialogue ? (
+                  <AnswerMark
+                    logo={answerIdentity({ providerKind: "codex" }).logo}
+                  />
+                ) : (
+                  <Layers />
+                )}
+                {chat.dialogue ? "Codex" : "Agent"} <span>Demo</span>
                 {!chat.draft && (
                   <button
                     onClick={() => showOverlay("Agents")}
                     aria-label="Agent overview"
                   >
                     <Clock3 />
-                    {chat.seconds}s
+                    3 agents · 13 tool calls <ArrowUpRight />
                   </button>
                 )}
               </div>
-              {step < phases.length ? (
+              {!chat.draft && (
                 <div className="demo-thinking">
-                  <ThinkingLoader
-                    phases={phases}
-                    phase={step}
-                    size="sm"
-                    variant="plain"
+                  <ThinkingState
+                    active={step < phases.length}
+                    startedAt={startedAt}
+                    durationMs={step < phases.length ? 0 : chat.seconds * 1000}
+                    steps={phases
+                      .slice(1, step + 1)
+                      .map((label, index) =>
+                        index === 0 ? { label, detail: chat.note } : { label }
+                      )}
                   />
-                  <button onClick={() => id !== null && replaySample(id, 0)}>
-                    Skip
-                  </button>
+                  {step < phases.length && (
+                    <button
+                      type="button"
+                      onClick={() => id !== null && replaySample(id, 0)}
+                    >
+                      Skip
+                    </button>
+                  )}
                 </div>
-              ) : (
+              )}
+              {step >= phases.length && (
                 <>
                   {!chat.draft && (
                     <Tools
@@ -266,7 +269,13 @@ export function Conversation({ chat }: { chat: Example }) {
                       }
                     />
                   )}
-                  <p>{chat.result}</p>
+                  {chat.dialogue ? (
+                    <AssistantResponse providerKind="codex">
+                      {chat.result}
+                    </AssistantResponse>
+                  ) : (
+                    <p>{chat.result}</p>
+                  )}
                   {!chat.draft && <Changes chat={chat} summary />}
                   <AnswerActions text={chat.result} />
                 </>

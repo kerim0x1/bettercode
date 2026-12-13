@@ -135,7 +135,7 @@
   font-size: 0.895rem;
   letter-spacing: -0.012em;
   h2 {
-    font-size: clamp(1rem, 2.95cqi, 1.135rem);
+    font-size: calc(clamp(1rem, 2.95cqi, 1.135rem) * var(--transcript-scale));
     font-weight: 620;
     letter-spacing: -0.03em;
     line-height: 1.4;
@@ -203,14 +203,14 @@
     display: flex;
     align-items: center;
     gap: 0.53rem;
-    font-size: 0.839rem;
+    font-size: var(--transcript-heading);
     font-weight: 535;
     margin: 1.01rem 0 0.45rem;
     color: var(--ui-label);
     button {
       margin-left: auto;
       color: var(--muted-foreground);
-      font-size: 0.758rem;
+      font-size: var(--transcript-meta);
       font-weight: 420;
       display: flex;
       gap: 0.3rem;
@@ -282,7 +282,9 @@
   .answer-prose {
     line-height: 1.62;
     text-wrap: pretty;
-    font-size: clamp(0.854rem, 2.36cqi, 0.947rem);
+    font-size: calc(
+      clamp(0.854rem, 2.36cqi, 0.947rem) * var(--transcript-scale)
+    );
     color: color-mix(in srgb, var(--foreground) 70%, var(--muted-foreground));
     font-weight: 405;
     b {
@@ -340,7 +342,7 @@
       padding: 0.74rem 0 0.29rem;
       text-align: left;
       color: var(--ui-label);
-      font-size: 0.85rem;
+      font-size: calc(0.85rem * var(--transcript-scale));
       svg {
         color: var(--muted-foreground);
       }
@@ -369,7 +371,7 @@
     }
     > span {
       margin-left: auto;
-      font-size: 0.73rem;
+      font-size: var(--transcript-meta);
       order: 3;
     }
   }
@@ -399,83 +401,8 @@
     color: var(--ui-label);
   }
 }
-.thinking-rail {
-  --rail: color-mix(in srgb, var(--muted-foreground) 38%, transparent);
-  position: relative;
-  padding-left: 1.91rem;
-  color: var(--muted-foreground);
-  font-size: 0.853rem;
-  display: grid;
-  gap: 0.58rem;
-  margin: 0.65rem 0 1.18rem;
-  line-height: 1.5;
-  &::before {
-    content: "";
-    position: absolute;
-    top: 1.46rem;
-    left: 0.61rem;
-    width: 1px;
-    bottom: 1.6rem;
-    background: var(--sample-edge);
-  }
-  > div {
-    position: relative;
-  }
-  > div:first-child svg {
-    position: absolute;
-    left: -1.8rem;
-    top: 0.15rem;
-  }
-  > div:nth-last-child(-n + 2)::before {
-    position: absolute;
-    content: "";
-    background: var(--rail);
-    height: 0.43rem;
-    width: 0.43rem;
-    left: -1.5rem;
-    top: 0.44rem;
-    border-radius: 50%;
-    box-shadow: 0 0 0 3px var(--background);
-  }
-  > div:last-child {
-    color: var(--foreground);
-    &::before {
-      background: currentColor;
-    }
-  }
-  .thinking-tags {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.35rem;
-    max-width: 27rem;
-    button {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.29rem;
-      max-width: 100%;
-      font-size: 0.766rem;
-      padding: 0.22rem 0.44rem;
-      border-radius: 0.49rem;
-      background: var(--demo-raised);
-      color: var(--foreground);
-      font-weight: 460;
-      &:hover {
-        background: var(--accent);
-      }
-      span:last-child {
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-        max-width: 10rem;
-      }
-    }
-    button:last-child {
-      font-weight: 400;
-      background: transparent;
-      box-shadow: inset 0 0 0 1px var(--sample-edge);
-      color: var(--muted-foreground);
-    }
-  }
+.research-answer > .thought-trail {
+  margin: 0.94rem 0 1.24rem;
 }
 .research-wait {
   display: flex;
@@ -505,7 +432,7 @@
 @container chat (height < 44rem) {
   .research-answer .answer-prose {
     line-height: 1.5;
-    font-size: 0.875rem;
+    font-size: calc(0.875rem * var(--transcript-scale));
   }
   .research-answer .answer-related {
     margin-top: 0.8rem;

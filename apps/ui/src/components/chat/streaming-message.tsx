@@ -1,10 +1,6 @@
 import { memo, useMemo } from "react"
 import { BrainIcon, CheckIcon, ClockIcon } from "lucide-react"
-import {
-  Message,
-  MessageContent,
-  MessageResponse,
-} from "@/components/ai-elements/message"
+import { Message, MessageContent } from "@/components/ai-elements/message"
 import {
   LiveThinkingTimer,
   Reasoning,
@@ -26,7 +22,9 @@ import {
   QueueSectionTrigger,
 } from "@/components/ai-elements/queue"
 import { AgentActivity } from "@/components/ai-elements/agent-activity"
-import { AnswerHeading } from "./answer-heading"
+import { AnswerHeading, turnProvider } from "./answer-heading"
+import { AssistantResponse } from "./assistant-response"
+import { TurnThinking } from "./turn-thinking"
 import { affectUI } from "@/lib/ui-preview"
 import type { ReasoningSegment } from "@/lib/chat/types"
 import { PlanImplementationCard } from "@/components/chat/plan-implementation-card"
@@ -141,6 +139,7 @@ function StreamingMessageInner({
       : candidates
   }, [streamingTools, streamingText, workspaceRoot])
   const hasReasoning = showThinking && Boolean(reasoning.text || isReasoning)
+  const providerKind = turnProvider(streamingTools, streamingWork)
   const hasVisibleBody = Boolean(
     hasReasoning ||
     streamingWork.length > 0 ||
@@ -154,7 +153,9 @@ function StreamingMessageInner({
   )
   return (
     <Message from="assistant" data-streaming-answer="">
-      {affectUI && <AnswerHeading modelId={modelId} />}
+      {affectUI && (
+        <AnswerHeading modelId={modelId} providerKind={providerKind} />
+      )}
       <MessageContent
         className={
           compact
@@ -162,7 +163,22 @@ function StreamingMessageInner({
             : undefined
         }
       >
-        {hasReasoning && (
+        {affectUI && showThinking && (
+          <TurnThinking
+            text={reasoning.text}
+            tools={streamingTools}
+            work={streamingWork}
+            streaming
+            waiting={!hasVisibleBody}
+            reasoning={isReasoning}
+            answering={Boolean(streamingText || streamingPlanText)}
+            startedAt={reasoningStartedAt}
+            turnStartedAt={turnStartedAt}
+            durationMs={reasoning.durationSeconds * 1000}
+            showSummary={showReasoningSummaries}
+          />
+        )}
+        {!affectUI && hasReasoning && (
           <Reasoning
             data-slot="turn-reasoning"
             isStreaming={isReasoning}
@@ -231,7 +247,7 @@ function StreamingMessageInner({
             streaming
             workspaceRoot={workspaceRoot}
           />
-        ) : hasVisibleBody ? (
+        ) : hasVisibleBody || (affectUI && showThinking) ? (
           <>
             {streamingDiffs.length > 0 && (
               <ChatFileChanges
@@ -282,46 +298,60 @@ function StreamingMessageInner({
                 type itself out. The per-token fade made a finished reply feel
                 slower than it was and fought with the shimmer above it. */}
             {streamingText && (
-              <MessageResponse
+              <AssistantResponse
+                modelId={modelId}
+                providerKind={providerKind}
                 concealCodeBlocks={concealCodeBlocks}
                 workspaceRoot={workspaceRoot}
                 streaming
               >
                 {streamingText}
-              </MessageResponse>
+              </AssistantResponse>
             )}
           </>
         ) : (
           <AgentActivity
             state="breathing"
-            label={shimmerPhase >= 2 ? "Still working..." : "Thinking..."}
+            label={
+              shimmerPhase >= 2
+                ? "Still working..."
+                : affectUI
+                  ? "Working..."
+                  : "Thinking..."
+            }
             startedAt={turnStartedAt}
             className="turn-waiting"
           />
         )}
 
-        {hasVisibleBody && typeof turnStartedAt === "number" && (
-          <div
-            data-slot="live-working-timer"
-            className="not-prose mt-1 flex flex-wrap items-center gap-2 text-[10.5px] text-muted-foreground/75"
-          >
-            <span className="inline-flex items-center gap-1">
-              <ClockIcon className="size-3 shrink-0" aria-hidden="true" />
-              <LiveElapsedTime
-                startedAt={turnStartedAt}
-                prefix="Working"
-                className="font-medium text-muted-foreground"
-              />
-            </span>
-            {!isReasoning && reasoning.durationSeconds > 0 && (
-              <span className="inline-flex items-center gap-1 text-muted-foreground/65 tabular-nums">
-                <span aria-hidden="true">·</span>
-                <BrainIcon className="size-3 shrink-0" aria-hidden="true" />
-                Thought {formatDuration(reasoning.durationSeconds * 1000)}
+        {hasVisibleBody &&
+          (!affectUI ||
+            !showThinking ||
+            streamingText ||
+            streamingPlanText ||
+            !hasReasoning) &&
+          typeof turnStartedAt === "number" && (
+            <div
+              data-slot="live-working-timer"
+              className="not-prose mt-1 flex flex-wrap items-center gap-2 text-[10.5px] text-muted-foreground/75"
+            >
+              <span className="inline-flex items-center gap-1">
+                <ClockIcon className="size-3 shrink-0" aria-hidden="true" />
+                <LiveElapsedTime
+                  startedAt={turnStartedAt}
+                  prefix="Working"
+                  className="font-medium text-muted-foreground"
+                />
               </span>
-            )}
-          </div>
-        )}
+              {!isReasoning && reasoning.durationSeconds > 0 && (
+                <span className="inline-flex items-center gap-1 text-muted-foreground/65 tabular-nums">
+                  <span aria-hidden="true">·</span>
+                  <BrainIcon className="size-3 shrink-0" aria-hidden="true" />
+                  Thought {formatDuration(reasoning.durationSeconds * 1000)}
+                </span>
+              )}
+            </div>
+          )}
       </MessageContent>
     </Message>
   )

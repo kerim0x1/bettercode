@@ -4649,6 +4649,48 @@
               }
             ]
           },
+          "safetyRef": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "restorePreview": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "modified": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "removed": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "truncated": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "modified",
+                  "removed",
+                  "truncated"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "reason": {
             "type": "string"
           }
@@ -4660,6 +4702,100 @@
           "boundaryMessageId"
         ],
         "additionalProperties": {}
+      }
+    },
+    "threadRestorePoint": {
+      "method": "GET",
+      "path": "/threads/:id/messages/:messageId/restore-point",
+      "response": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "turnCount": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "checkpointRef": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              }
+            },
+            "required": [
+              "turnCount",
+              "checkpointRef"
+            ]
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "restoreThreadCheckpointFiles": {
+      "method": "POST",
+      "path": "/threads/:id/checkpoint/restore-files",
+      "response": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "restored": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "safetyRef": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "modified": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "removed": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "truncated": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "modified",
+                  "removed",
+                  "truncated"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "restored",
+          "safetyRef",
+          "preview"
+        ]
       }
     },
     "gitBranches": {
@@ -11142,6 +11278,66 @@
           "partial"
         ],
         "additionalProperties": false
+      }
+    },
+    "providerAppDirectory": {
+      "method": "GET",
+      "path": "/providers/instances/:id/app-directory",
+      "response": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "items": {
+                "maxItems": 24,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100
+                    },
+                    "slug": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9_-]{0,135}$"
+                    },
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[a-zA-Z0-9_-]{5,145}$"
+                    },
+                    "description": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 220
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "slug",
+                    "id"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "total": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "items",
+              "total"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "null"
+          }
+        ]
       }
     },
     "providerSessions": {

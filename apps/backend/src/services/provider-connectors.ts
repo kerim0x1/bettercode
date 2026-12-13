@@ -1,11 +1,14 @@
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import { isRecord } from "@betterc0de/schema"
+import { isRecord, type ProviderAdapterShape } from "@betterc0de/schema"
 import type { HttpContractResponse } from "@betterc0de/schema/http-contracts"
+import { searchCodexAppDirectory } from "../provider/runtime/codex/CodexAppDirectory"
+import { connectorDisplayName } from "../provider/runtime/providerConnectorText"
 import {
-  connectorDisplayName,
   getRuntimeConnectorSnapshot,
+  isConnectorSnapshotStale,
+  syncAccountConnectors,
 } from "../provider/runtime/providerConnectorObservations"
 import { expandHomePath } from "../pathExpansion"
 import type { ProviderRuntimeInstance } from "../provider/runtime/ProviderHubTypes"
@@ -15,10 +18,10 @@ type Item = Snapshot["items"][number]
 type Instance = Pick<
   ProviderRuntimeInstance,
   "driver" | "provider" | "environment" | "config"
-> & { adapter?: object }
+> & { adapter?: Pick<ProviderAdapterShape, "listAccountConnectors"> }
 
-// Read only names and availability. Starting a CLI or a server to list its
-// tools would run arbitrary user-configured commands just by opening this page.
+// The fast, offline pass reads only names and availability. An account sync
+// uses the selected provider's metadata API, never workspace server commands.
 const MAX_CONFIG_BYTES = 8 * 1024 * 1024
 const MAX_CATALOG_BYTES = 32 * 1024 * 1024
 
@@ -54,7 +57,7 @@ class Catalog {
     status: Item["status"],
     observedAt?: string
   ) {
-    const label = connectorDisplayName(name)
+    const label = connectorDisplayName(name, source)
     if (!label || this.entries.size >= 1000) return
     const key = source + ":" + label.toLowerCase()
     this.entries.set(key, {
@@ -80,6 +83,24 @@ class Catalog {
         JSON.parse(await readFile(file, MAX_CONFIG_BYTES))
       )
     )
+  }
+
+  applyAccount(adapter: object) {
+    // A login, logout or full account result can arrive while files are being
+    // read. Use the latest observation, even if it has no apps.
+    const snapshot = getRuntimeConnectorSnapshot(adapter)
+    if (!snapshot) return
+    const stale = isConnectorSnapshotStale(adapter)
+    const files = this.entries
+    this.entries = new Map()
+    for (const item of snapshot.items) {
+      const cached = item.source === "codex-app" ? "reported" : "previous"
+      const status = stale && item.status === "available" ? cached : item.status
+      this.add(item.name, item.source, status, item.observedAt)
+    }
+    for (const item of files.values()) {
+      if (item.source === "mcp") this.add(item.name, item.source, item.status)
+    }
   }
 
   // Cache filenames identify different CLI snapshots. Taking only the newest
@@ -247,8 +268,44 @@ async function readCodex(
   }
 }
 
+function hasExplicitLogin(instance: Instance) {
+  // An API-key-backed profile can share a CLI home with a different login.
+  // Local MCP settings still apply, but its OAuth history belongs to that login.
+  const keys =
+    (instance.provider ?? instance.driver) === "codex"
+      ? ["OPENAI_API_KEY", "CODEX_API_KEY"]
+      : ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]
+  return instance.environment?.some(
+    (entry) =>
+      keys.includes(entry.name.toUpperCase()) &&
+      (entry.value || entry.secretState?.configured)
+  )
+}
+
+/** Search the last completed directory in memory. Never launch a CLI on a
+ * keystroke or read account directories from shared files. */
+export function providerAppDirectory(
+  instance: Instance,
+  search: string,
+  offset: number
+): {
+  items: { name: string; slug: string; id: string; description?: string }[]
+  total: number
+} | null {
+  if (
+    (instance.provider ?? instance.driver) !== "codex" ||
+    hasExplicitLogin(instance)
+  )
+    return null
+  const snapshot = getRuntimeConnectorSnapshot(instance.adapter)
+  return snapshot?.source === "codex-app"
+    ? searchCodexAppDirectory(snapshot, search, offset)
+    : null
+}
+
 export async function collectProviderConnectors(
-  instance: Instance
+  instance: Instance,
+  refresh?: "auto" | "force"
 ): Promise<Snapshot> {
   const catalog = new Catalog()
   const config = asRecord(instance.config)
@@ -259,23 +316,20 @@ export async function collectProviderConnectors(
       .find((item) => item.name === key)
       ?.value.trim() || process.env[key]?.trim()
   const provider = instance.provider ?? instance.driver
-  // An API-key-backed profile can share a CLI home with a different login.
-  // Local MCP settings still apply, but its OAuth history belongs to that login.
-  const keys =
-    provider === "codex"
-      ? ["OPENAI_API_KEY", "CODEX_API_KEY"]
-      : ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]
-  const explicitLogin = instance.environment?.some(
-    (entry) =>
-      keys.includes(entry.name) &&
-      (entry.value || entry.secretState?.configured)
+  if (
+    provider !== "codex" &&
+    provider !== "claude" &&
+    provider !== "claude-terminal"
   )
-  // Prefer events from the current adapter, even when it reports zero apps.
-  const snapshot = getRuntimeConnectorSnapshot(instance.adapter)
-  if (snapshot) {
-    for (const item of snapshot.items)
-      catalog.add(item.name, item.source, item.status, item.observedAt)
+    return catalog.result()
+  const explicitLogin = hasExplicitLogin(instance)
+  const adapter = explicitLogin ? undefined : instance.adapter
+  if (refresh && adapter?.listAccountConnectors) {
+    await catalog.read(() =>
+      syncAccountConnectors(adapter, refresh === "force")
+    )
   }
+  const includeCloud = !explicitLogin && !getRuntimeConnectorSnapshot(adapter)
   if (provider === "codex") {
     const dir =
       home ||
@@ -290,9 +344,9 @@ export async function collectProviderConnectors(
     await readCodex(
       catalog,
       path.resolve(expandHomePath(dir)),
-      !overlay && !snapshot && !explicitLogin
+      !overlay && includeCloud
     )
-  } else if (provider === "claude" || provider === "claude-terminal") {
+  } else {
     const explicit = environment("CLAUDE_CONFIG_DIR")
     const base = home ? path.resolve(expandHomePath(home)) : os.homedir()
     const useExplicit = explicit && !home
@@ -305,7 +359,8 @@ export async function collectProviderConnectors(
       useExplicit ? root : path.dirname(root),
       ".claude.json"
     )
-    await readClaude(catalog, root, global, !snapshot && !explicitLogin)
+    await readClaude(catalog, root, global, includeCloud)
   }
+  if (adapter) catalog.applyAccount(adapter)
   return catalog.result()
 }

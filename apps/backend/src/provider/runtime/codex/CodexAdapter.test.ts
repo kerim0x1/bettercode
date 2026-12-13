@@ -10,6 +10,7 @@ import {
   parseCodexModelListResponse,
 } from "./CodexAdapter"
 import { CodexSessionRuntime } from "./CodexSessionRuntime"
+import { searchCodexAppDirectory } from "./CodexAppDirectory"
 import { CodexRpcClient } from "./rpc"
 import type { ThreadId } from "../contracts"
 import { getRuntimeConnectorSnapshot } from "../providerConnectorObservations"
@@ -80,6 +81,33 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
         planType: "pro",
       },
       requiresOpenaiAuth: false,
+    });
+    return;
+  }
+  if (message.method === "app/list") {
+    if (!process.env.FAKE_CODEX_HOME || process.env.CODEX_HOME !== process.env.FAKE_CODEX_HOME) {
+      sendError(message.id, -32602, "wrong account environment");
+      return;
+    }
+    if (message.params.cursor === "page-2") {
+      send(message.id, {
+        data: [{ name: "Disabled", isAccessible: true, isEnabled: false }],
+        nextCursor: null,
+      });
+      return;
+    }
+    process.stdout.write(JSON.stringify({
+      method: "app/list/updated",
+      params: { data: [{ name: "Partial", isAccessible: true, isEnabled: true }] },
+    }) + "\\n");
+    send(message.id, {
+      data: [
+        { name: "Drive", isAccessible: true, isEnabled: true, id: "private", installUrl: "private" },
+        { name: "Unlinked", isAccessible: false, isEnabled: true,
+          id: "app_123", distributionChannel: "ECOSYSTEM_DIRECTORY",
+          installUrl: "https://chatgpt.com/apps/unlinked/app_123" },
+      ],
+      nextCursor: "page-2",
     });
     return;
   }
@@ -375,6 +403,162 @@ afterEach(async () => {
       retryDelay: 50,
     })
   }
+})
+
+describe("CodexAdapter account apps", () => {
+  function makeAdapter() {
+    const fake = makeFakeCodexBinary()
+    const adapter = new CodexAdapter({
+      providerInstanceId: "codex-work",
+      continuationKey: "codex-work",
+      binaryPath: fake.binaryPath,
+      homePath: fake.dir,
+      environment: [{ name: "FAKE_CODEX_HOME", value: fake.dir }],
+      clientInfo: { name: "test", title: "Test", version: "0.0.0" },
+      getStoredProviderThreadId: () => null,
+      persistProviderThreadId: vi.fn(),
+    })
+    sessionAdapters.push(adapter)
+    return adapter
+  }
+
+  afterEach(() => vi.restoreAllMocks())
+
+  it.each([false, true])(
+    "reads linked apps for the selected instance without a thread (refresh %s)",
+    async (force) => {
+      const adapter = makeAdapter()
+      const calls = vi.spyOn(CodexRpcClient.prototype, "call")
+      const close = vi.spyOn(CodexRpcClient.prototype, "close")
+      const result = await adapter.listAccountConnectors(force ? { force } : {})
+      const { observedAt } = result
+      expect(result).toEqual({
+        source: "codex-app",
+        observedAt,
+        items: [
+          {
+            source: "codex-app",
+            name: "Drive",
+            status: "available",
+            observedAt,
+          },
+          {
+            source: "codex-app",
+            name: "Disabled",
+            status: "disabled",
+            observedAt,
+          },
+        ],
+      })
+      expect(getRuntimeConnectorSnapshot(adapter)).toBeUndefined()
+      expect(searchCodexAppDirectory(result, "", 0)).toEqual({
+        items: [{ name: "Unlinked", slug: "unlinked", id: "app_123" }],
+        total: 1,
+      })
+      expect(
+        calls.mock.calls.map(([method, params]) => [method, params])
+      ).toEqual([
+        [
+          "initialize",
+          expect.objectContaining({ capabilities: { experimentalApi: true } }),
+        ],
+        ["account/read", { refreshToken: false }],
+        ["app/list", { cursor: null, limit: 10_000, forceRefetch: force }],
+        ["app/list", { cursor: "page-2", limit: 10_000, forceRefetch: false }],
+      ])
+      expect(close).toHaveBeenCalledOnce()
+    }
+  )
+
+  it.each(["signed out", "revoked", "using an API key"])(
+    "returns an authoritative empty snapshot when %s",
+    async (state) => {
+      const adapter = makeAdapter()
+      vi.spyOn(CodexRpcClient.prototype, "spawnChild").mockResolvedValue()
+      const calls = vi
+        .spyOn(CodexRpcClient.prototype, "call")
+        .mockResolvedValueOnce({})
+        .mockResolvedValueOnce({
+          account:
+            state === "signed out"
+              ? null
+              : { type: state === "revoked" ? "chatgpt" : "apiKey" },
+        })
+        .mockResolvedValueOnce({
+          data: [{ name: "Unlinked", isAccessible: false, isEnabled: true }],
+        })
+      const result = await adapter.listAccountConnectors()
+      expect(result).toMatchObject({
+        source: "codex-app",
+        items: [],
+      })
+      expect(calls).toHaveBeenCalledTimes(state === "revoked" ? 3 : 2)
+      if (state !== "revoked")
+        expect(searchCodexAppDirectory(result, "", 0)).toBeNull()
+    }
+  )
+
+  it.each([
+    "RPC error",
+    "malformed page",
+    "repeated cursor",
+    "unending cursors",
+    "oversized page",
+  ])("discards partial results and closes the client on %s", async (mode) => {
+    const adapter = makeAdapter()
+    const close = vi.spyOn(CodexRpcClient.prototype, "close")
+    vi.spyOn(CodexRpcClient.prototype, "spawnChild").mockResolvedValue()
+    let pages = 0
+    vi.spyOn(CodexRpcClient.prototype, "call")
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({ account: { type: "chatgpt" } })
+      .mockImplementation(async () => {
+        pages++
+        if (pages === 1)
+          return {
+            data: [{ name: "Partial", isAccessible: true, isEnabled: true }],
+            nextCursor: "first",
+          }
+        if (mode === "RPC error" || pages > 20)
+          throw new Error("private diagnostic")
+        if (mode === "malformed page") return { data: null }
+        if (mode === "oversized page") return { data: Array(20_001).fill(null) }
+        return {
+          data: [],
+          nextCursor: mode === "repeated cursor" ? "first" : String(pages),
+        }
+      })
+    await expect(adapter.listAccountConnectors()).rejects.toThrow(
+      "Could not read apps from the Codex CLI."
+    )
+    expect(pages).toBe(mode === "unending cursors" ? 20 : 2)
+    expect(close).toHaveBeenCalledOnce()
+    expect(getRuntimeConnectorSnapshot(adapter)).toBeUndefined()
+  })
+
+  it("uses a single deadline for all pages", async () => {
+    const adapter = makeAdapter()
+    vi.spyOn(CodexRpcClient.prototype, "spawnChild").mockResolvedValue()
+    const clock = vi.spyOn(Date, "now").mockReturnValue(0)
+    const calls = vi
+      .spyOn(CodexRpcClient.prototype, "call")
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({ account: { type: "chatgpt" } })
+      .mockImplementationOnce(async () => {
+        clock.mockReturnValue(65_000)
+        return { data: [], nextCursor: "second" }
+      })
+      .mockImplementationOnce(async () => {
+        clock.mockReturnValue(75_000)
+        return { data: [], nextCursor: "third" }
+      })
+    await expect(adapter.listAccountConnectors()).rejects.toThrow(
+      "Could not read apps from the Codex CLI."
+    )
+    expect(calls.mock.calls.slice(2).map(([, , timeout]) => timeout)).toEqual([
+      75_000, 10_000,
+    ])
+  })
 })
 
 describe("CodexAdapter", () => {

@@ -141,9 +141,39 @@ export type ConnectorSnapshot = HttpContractResponse<"providerConnectors">
 export const listProviderConnectors = (
   id: string,
   cwd?: string | null,
+  signal?: AbortSignal,
+  refresh?: "auto" | "force"
+): Promise<ConnectorSnapshot> => {
+  const query = new URLSearchParams()
+  if (cwd) query.set("cwd", cwd)
+  if (refresh) query.set("refresh", refresh)
+  return invokeContract("providerConnectors", {
+    id,
+    query: query.size ? "?" + query.toString() : "",
+    signal,
+    timeoutMs: refresh ? 90_000 : undefined,
+  })
+}
+
+export type AppDirectoryPage = HttpContractResponse<"providerAppDirectory">
+export const listProviderApps = (
+  id: string,
+  search: string,
+  offset: number,
+  cwd?: string | null,
   signal?: AbortSignal
-): Promise<ConnectorSnapshot> =>
-  invokeContract("providerConnectors", { id, query: cwdQuery(cwd), signal })
+): Promise<AppDirectoryPage> => {
+  const query = new URLSearchParams()
+  if (cwd) query.set("cwd", cwd)
+  if (search) query.set("q", search.trim().slice(0, 160))
+  if (offset) query.set("offset", String(offset))
+  return invokeContract("providerAppDirectory", {
+    id,
+    query: query.size ? "?" + query.toString() : "",
+    silentStatuses: [404],
+    signal,
+  })
+}
 
 export const listProviderInstanceModels = (
   instanceId: string,

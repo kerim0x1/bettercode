@@ -33,3 +33,20 @@ export const rewindThreadToMessage = (
       updatedAt: new Date().toISOString(),
     },
   })
+
+/** Keeps the answer and all files. Older servers reject this strict request. */
+export const rewindChatAfterAnswer = (
+  threadId: string,
+  messageId: string,
+  expectedLastMessageId?: string
+): Promise<ThreadRewindResult> =>
+  invokeContract("rewindThread", {
+    id: threadId,
+    params: { messageId },
+    body: {
+      anchor: "after-assistant",
+      expectedLastMessageId,
+      revertFiles: false,
+      updatedAt: new Date().toISOString(),
+    },
+  })

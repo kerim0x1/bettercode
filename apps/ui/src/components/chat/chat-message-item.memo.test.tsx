@@ -52,6 +52,23 @@ describe("ChatMessageItem memo comparator", () => {
     ).toBe(false)
   })
 
+  it("refreshes the author when activity gains a provider or a parent", () => {
+    const tool = { id: "run", name: "command", input: {} }
+    const source = { ...tool, providerKind: "codex" }
+    expect(
+      chatMessageItemPropsEqual(
+        { ...base, activityTools: [tool] },
+        { ...base, activityTools: [source] }
+      )
+    ).toBe(false)
+    expect(
+      chatMessageItemPropsEqual(
+        { ...base, activityTools: [source] },
+        { ...base, activityTools: [{ ...source, parentAgentId: "main" }] }
+      )
+    ).toBe(false)
+  })
+
   it("refreshes same-size output and changed agent details", () => {
     const tool = {
       id: "read",

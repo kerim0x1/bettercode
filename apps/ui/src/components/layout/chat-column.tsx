@@ -321,6 +321,11 @@ export function ChatColumn({
   return (
     <div
       data-chat-column={appMode}
+      data-chat-started={
+        affectUI && (demo || hasTranscript || isStreaming || storedHistory)
+          ? ""
+          : undefined
+      }
       onMouseDownCapture={onActivate}
       onFocusCapture={onActivate}
       className={cn(

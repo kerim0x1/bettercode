@@ -35,6 +35,7 @@ import { openSourceTarget } from "@/lib/source-opener"
 import { toolFailureText } from "@/lib/execution-diagnostics"
 import type { ToolFullOutputRef } from "@/lib/tool-full-output"
 import { ExecutionFailure } from "./execution-failure"
+import { ClaudeCliBadge, invokesClaudeCli } from "./command-cli"
 import { ChatImageGallery } from "./chat-image-gallery"
 import {
   CrossChatToolPreview,
@@ -170,6 +171,7 @@ export const ToolCallItem = memo(function ToolCallItem({
   const inp = tc.input as Record<string, unknown> | null
   const description = describeTool(tc)
   const action = description.action
+  const claudeCommand = invokesClaudeCli(description)
   // Only a file gets an editor link. A search scope or a listed directory is
   // context for the row, not something the editor can open.
   const filePath =
@@ -339,15 +341,16 @@ export const ToolCallItem = memo(function ToolCallItem({
               )}
             />
           )}
-          {showProviderBadge && (
-            <span
-              data-step-provider=""
-              title={providerLabel}
-              className="max-w-[120px] shrink-0 truncate rounded bg-muted px-1 py-px text-[9px] font-medium text-muted-foreground"
-            >
-              {providerLabel}
-            </span>
-          )}
+          {showProviderBadge &&
+            !(claudeCommand && providerLabel === "Claude CLI") && (
+              <span
+                data-step-provider=""
+                title={providerLabel}
+                className="max-w-[120px] shrink-0 truncate rounded bg-muted px-1 py-px text-[9px] font-medium text-muted-foreground"
+              >
+                {providerLabel}
+              </span>
+            )}
           <span
             data-step-name=""
             className={cn(
@@ -357,6 +360,7 @@ export const ToolCallItem = memo(function ToolCallItem({
           >
             {displayName}
           </span>
+          {claudeCommand && <ClaudeCliBadge />}
           {fileName && (
             <span
               data-step-detail=""

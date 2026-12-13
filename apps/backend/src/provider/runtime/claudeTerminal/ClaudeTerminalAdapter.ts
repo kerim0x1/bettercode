@@ -1,6 +1,9 @@
 import { asRecord, readNumber, readString } from "@betterc0de/schema"
 import { toolNameCategory } from "../tool-name-category"
-import { observeClaudeRuntimeConnectors } from "../providerConnectorObservations"
+import {
+  observeClaudeRuntimeConnectors,
+  type RuntimeConnectorSnapshot,
+} from "../providerConnectorObservations"
 import { randomUUID } from "node:crypto"
 import { EventEmitter } from "node:events"
 import fs from "node:fs"
@@ -244,6 +247,12 @@ export class ClaudeTerminalAdapter implements ProviderAdapterShape {
 
   async availableModels(): Promise<ReadonlyArray<ProviderModel>> {
     return this.modelCatalog.availableModels()
+  }
+
+  listAccountConnectors(
+    input: { readonly force?: boolean } = {}
+  ): Promise<RuntimeConnectorSnapshot> {
+    return this.modelCatalog.listAccountConnectors(input)
   }
 
   async availableSkills(): Promise<ReadonlyArray<ProviderSkill>> {
@@ -781,9 +790,10 @@ export class ClaudeTerminalAdapter implements ProviderAdapterShape {
   async stopAll(): Promise<void> {
     this.stoppingAll = true
     const keys = Array.from(this.sessions.keys())
-    const results = await Promise.allSettled(
-      keys.map((key) => this.stopSession(key as ThreadId))
-    )
+    const results = await Promise.allSettled([
+      ...keys.map((key) => this.stopSession(key as ThreadId)),
+      this.modelCatalog.stopAll(),
+    ])
     const failures = results.flatMap((result) =>
       result.status === "rejected" ? [result.reason] : []
     )

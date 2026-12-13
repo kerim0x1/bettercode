@@ -4,8 +4,7 @@
   --step-height: 2.26rem;
   --step-gutter: 0.72rem;
   &:not(.chat-prose--editor) {
-    max-width: min(52rem, var(--chat-max-width));
-    padding: clamp(1.44rem, 4.4cqi, 2.4rem) clamp(1.1rem, 5.1cqi, 3rem) 1rem;
+    padding-block: clamp(1.44rem, 4.4cqi, 2.4rem) 1rem;
     row-gap: 1.4rem;
   }
   &.chat-prose .is-user {
@@ -27,7 +26,7 @@
     letter-spacing: -0.009em;
   }
   [data-prompt-author] {
-    font-size: 0.71rem;
+    font-size: var(--transcript-meta);
     color: var(--muted-foreground);
   }
   .is-assistant > [data-message-content] {
@@ -38,7 +37,7 @@
     display: flex;
     align-items: center;
     gap: 0.48rem;
-    font-size: 0.84rem;
+    font-size: var(--transcript-heading);
     font-weight: 580;
     :is(img, svg) {
       flex: none;
@@ -51,7 +50,7 @@
       background: var(--muted);
       border-radius: 0.32rem;
       padding: 0.07rem 0.32rem;
-      font-size: 0.7rem;
+      font-size: var(--transcript-meta);
       font-weight: 460;
     }
   }
@@ -81,7 +80,7 @@
     gap: 0.5rem;
     > span {
       flex-wrap: wrap;
-      font-size: 0.72rem;
+      font-size: var(--transcript-meta);
       flex-shrink: 1;
     }
     button svg {
@@ -90,13 +89,11 @@
     }
   }
   [data-slot="live-working-timer"] {
-    font-size: 0.72rem;
+    font-size: var(--transcript-meta);
     color: var(--muted-foreground);
   }
 
-  /* The summary stays quiet. The activity orb and elapsed timer reflect the
-     active request, even before a provider starts emitting text. */
-  :is([data-turn-steps], [data-slot="turn-reasoning"]) {
+  [data-turn-steps] {
     margin: 0;
     min-width: 0;
     > [data-slot="collapsible-trigger"] {
@@ -125,16 +122,6 @@
         font-size: 0.71rem;
       }
     }
-  }
-  [data-slot="turn-reasoning"] > [data-slot="collapsible-content"] {
-    margin: 0.42rem 0 0.58rem 0.42rem;
-    max-width: 32rem;
-    padding-inline: 0.92rem 0;
-    border-left: 1.5px solid var(--ui-line);
-    color: var(--ui-label);
-    font-size: 0.814rem;
-    line-height: 1.6;
-    overflow-wrap: anywhere;
   }
   :is([data-step-list], [data-turn-tasks], [data-turn-panel]) {
     margin: 0.54rem 0 0.55rem;

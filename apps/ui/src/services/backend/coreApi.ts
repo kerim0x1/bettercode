@@ -8,7 +8,9 @@ import type {
   ThreadActivityFullOutput,
   ThreadCheckpointSummary,
   ThreadDiffsPage,
+  ThreadFileRestoreResult,
   ThreadMessageSearchResult,
+  ThreadRestorePoint,
   ThreadUsageStats,
 } from "@betterc0de/schema/http-contracts"
 import { invokeContract } from "./contracts"
@@ -28,8 +30,10 @@ export type {
   ThreadActivityFullOutput,
   ThreadCheckpointSummary,
   ThreadDiffsPage,
+  ThreadFileRestoreResult,
   ThreadMessageSearchHit,
   ThreadMessageSearchResult,
+  ThreadRestorePoint,
   ThreadUsageStats,
   UsageDailyPoint,
   UsageEntry,
@@ -138,21 +142,38 @@ export const truncateThreadMessages = (
     body: { messageId, updatedAt: new Date().toISOString() },
   })
 
+export const loadThreadRestorePoint = (
+  threadId: string,
+  messageId: string
+): Promise<ThreadRestorePoint | null> =>
+  invokeContract("threadRestorePoint", { id: threadId, params: { messageId } })
+
+export const restoreThreadCheckpointFiles = (
+  threadId: string,
+  turnCount: number,
+  checkpointRef: string,
+  messageId: string
+): Promise<ThreadFileRestoreResult> =>
+  invokeContract("restoreThreadCheckpointFiles", {
+    id: threadId,
+    body: { turnCount, checkpointRef, messageId },
+  })
+
 export const revertThreadCheckpoint = (
   threadId: string,
   turnCount: number,
-  options: { preserveFuture?: boolean } = {}
-): Promise<{
-  reverted: boolean
-  rolledBackTurns: number
-  deletedMessages: number
-  boundaryMessageId: string | null
-  reason?: string
-}> =>
+  options: {
+    preserveFuture?: boolean
+    expectedMessageId?: string
+    expectedLastMessageId?: string
+  } = {}
+) =>
   invokeContract("revertThreadCheckpoint", {
     id: threadId,
     body: {
       turnCount,
+      expectedMessageId: options.expectedMessageId,
+      expectedLastMessageId: options.expectedLastMessageId,
       updatedAt: new Date().toISOString(),
       preserveFuture: options.preserveFuture ?? false,
     },

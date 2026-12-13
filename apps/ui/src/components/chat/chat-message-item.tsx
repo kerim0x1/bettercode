@@ -1,7 +1,3 @@
-import {
-  CHECKPOINT_RESTORE_BODY,
-  CHECKPOINT_RESTORE_TITLE,
-} from "@betterc0de/schema/chat-controls"
 import { copyText } from "@/lib/clipboard"
 import React from "react"
 import {
@@ -31,7 +27,6 @@ import {
   MessageAction,
   MessageActions,
   MessageContent,
-  MessageResponse,
   MessageToolbar,
 } from "@/components/ai-elements/message"
 import {
@@ -69,17 +64,10 @@ import {
 import { useChatStore, type ChatMessage } from "@/lib/chat-store"
 import { displayUserMessageText } from "@/lib/user-message-display"
 import { ClampedUserText } from "@/components/chat/clamped-user-text"
-import { AnswerHeading } from "./answer-heading"
+import { AnswerHeading, turnProvider } from "./answer-heading"
+import { AssistantResponse } from "./assistant-response"
+import { TurnThinking } from "./turn-thinking"
 import { affectUI } from "@/lib/ui-preview"
-import {
-  useCheckpointStore,
-  type Checkpoint as StoredCheckpoint,
-} from "@/lib/checkpoint-store"
-import {
-  revertThreadCheckpoint,
-  truncateThreadMessages,
-} from "@/services/backend/coreApi"
-import { rollbackProviderConversation } from "@/services/backend/providersApi"
 import {
   ToolCallGroup,
   type ToolCallGroupWorkEntry,
@@ -103,89 +91,6 @@ import {
   type ToolCallData,
 } from "@/components/chat/tool-call-item"
 import { handleError } from "@/lib/errors"
-import { getElectronApi } from "@/services/ipc-facade"
-
-function countAssistantTurnsAfter(
-  messages: readonly ChatMessage[],
-  index: number
-): number {
-  return messages
-    .slice(index + 1)
-    .filter((message) => message.role === "assistant").length
-}
-
-function latestCheckpointTurnNumber(
-  checkpoints: readonly StoredCheckpoint[]
-): number | null {
-  const values = checkpoints
-    .map((checkpoint) => checkpoint.turnNumber)
-    .filter((value): value is number => typeof value === "number")
-  return values.length > 0 ? Math.max(...values) : null
-}
-
-async function rollbackProviderConversationAfter(
-  threadId: string | null,
-  messages: readonly ChatMessage[],
-  index: number,
-  checkpoints: readonly StoredCheckpoint[] = [],
-  targetTurnNumber?: number
-): Promise<void> {
-  if (!threadId) return
-  const latestTurnNumber = latestCheckpointTurnNumber(checkpoints)
-  const numTurns =
-    typeof targetTurnNumber === "number" && latestTurnNumber !== null
-      ? Math.max(0, latestTurnNumber - targetTurnNumber)
-      : countAssistantTurnsAfter(messages, index)
-  if (numTurns <= 0) return
-
-  const thread = useChatStore
-    .getState()
-    .threads.find((candidate) => candidate.id === threadId)
-  const result = await rollbackProviderConversation(threadId, numTurns, {
-    providerKind: thread?.session?.providerKind ?? null,
-    providerInstanceId: thread?.session?.providerInstanceId ?? null,
-  })
-  if (!result.rolledBack) {
-    throw new Error("Provider conversation could not be rolled back.")
-  }
-}
-
-async function persistThreadTruncation(
-  threadId: string | null,
-  messageId: string
-): Promise<void> {
-  if (!threadId) return
-  await truncateThreadMessages(threadId, messageId)
-}
-
-function replaceThreadMessages(
-  threadId: string | null,
-  messages: readonly ChatMessage[]
-): void {
-  if (!threadId) return
-  const keep = [...messages]
-  useChatStore.setState((s) => ({
-    threads: s.threads.map((t) =>
-      t.id === threadId
-        ? {
-            ...t,
-            messages: keep,
-            // Older pages may not be loaded, so count what was removed
-            // rather than what is left in memory.
-            messageCount:
-              t.messageCount === undefined
-                ? keep.length
-                : Math.max(
-                    keep.length,
-                    t.messageCount -
-                      Math.max(0, t.messages.length - keep.length)
-                  ),
-            updatedAt: new Date().toISOString(),
-          }
-        : t
-    ),
-  }))
-}
 
 /**
  * The transcript as it is when the user clicks. The memoized item can hold a
@@ -205,22 +110,6 @@ function freshTranscript(
   return current && index >= 0
     ? { messages: current, index }
     : { messages: fallback, index: fallbackIndex }
-}
-
-function pruneCheckpointsAfter(
-  threadId: string | null,
-  messages: readonly ChatMessage[],
-  index: number,
-  targetTurnNumber?: number
-): void {
-  if (!threadId) return
-  const deletedMessageIds = messages
-    .slice(index + 1)
-    .map((message) => message.id)
-  useCheckpointStore.getState().deleteCheckpointsAfter(threadId, {
-    messageIds: deletedMessageIds,
-    turnNumber: targetTurnNumber,
-  })
 }
 
 /**
@@ -244,12 +133,8 @@ function pruneCheckpointsAfter(
  *
  * State access:
  *  - `msg` + derived state comes in by prop (pure render).
- *  - The retry / revert / restore-checkpoint callbacks need thread context
- *    (active thread, all messages, message index) — those are threaded
- *    through as props rather than reading the store again, so the item
- *    stays a dumb renderer.
- *  - Store writes for revert/restore go through `useChatStore.setState`
- *    directly; those are conceptually global ops, not per-pane.
+ *  - Retry looks up the current history. Both restore entry points send
+ *    the IDs of this pane's thread and answer to the same scope picker.
  *
  * [PERF] Exported via `React.memo` with a custom comparator so streaming
  * deltas on a fresh assistant message don't cause the entire history to
@@ -378,7 +263,14 @@ function ChatMessageItemInner({
     [activityTools, msg.toolCalls]
   )
   const renderedTools = hideToolCalls ? [] : allTurnTools
+  const providerKind = turnProvider(allTurnTools, activityWork)
   const renderedWork = hideToolCalls ? [] : activityWork
+  const workedMs =
+    turnDuration !== undefined
+      ? turnDuration
+      : msg.role === "assistant"
+        ? turnDurationMs(messages, idx)
+        : null
   const surfacedImages = React.useMemo(() => {
     if (msg.role !== "assistant" || allTurnTools.length === 0) return []
     const candidates = extractImagesFromTools(allTurnTools, workspaceRoot, {
@@ -398,6 +290,16 @@ function ChatMessageItemInner({
   }
   // Edit and resend: the inline editor replaces the user's bubble.
   const [editing, setEditing] = React.useState(false)
+  const openRestore = (initialScope: "chat" | "both") => {
+    if (!activeThreadId) return
+    onOpenConfirm({
+      kind: "restore-point",
+      threadId: activeThreadId,
+      messageId: msg.id,
+      imported: Boolean(imported),
+      initialScope,
+    })
+  }
   const canEdit =
     msg.role === "user" &&
     !crossChatMessage &&
@@ -407,7 +309,7 @@ function ChatMessageItemInner({
     <React.Fragment>
       <Message from={msg.role as "user" | "assistant"}>
         {affectUI && msg.role === "assistant" && !hidePlanCard && (
-          <AnswerHeading modelId={msg.modelId} />
+          <AnswerHeading modelId={msg.modelId} providerKind={providerKind} />
         )}
         {showMeta && (
           <span
@@ -505,46 +407,63 @@ function ChatMessageItemInner({
             </div>
           ) : null}
 
-          {msg.role === "assistant" && showThinking && msg.reasoning && (
-            <Reasoning
-              data-slot="turn-reasoning"
-              isStreaming={false}
-              defaultOpen={false}
-            >
-              <ReasoningTrigger
-                getThinkingMessage={() => {
-                  // Prefer the persisted wall-clock thinking time; older
-                  // messages (saved before the field existed) fall back to
-                  // the vague "a few seconds" label.
-                  const duration =
-                    typeof msg.reasoningDurationMs === "number" &&
-                    msg.reasoningDurationMs > 0
-                      ? formatDuration(msg.reasoningDurationMs)
-                      : null
-                  const summary = showReasoningSummaries
-                    ? buildReasoningSummary(msg.reasoning ?? "")
-                    : null
-                  const base =
-                    summary ??
-                    (duration
-                      ? `Thought for ${duration}`
-                      : "Thought for a few seconds")
-                  return (
-                    <span>
-                      {base}
-                      {summary && duration ? (
-                        <span className="text-muted-foreground/60">
-                          {" · "}
-                          {duration}
-                        </span>
-                      ) : null}
-                    </span>
-                  )
-                }}
+          {affectUI &&
+            msg.role === "assistant" &&
+            showThinking &&
+            !hidePlanCard && (
+              <TurnThinking
+                text={msg.reasoning ?? ""}
+                tools={renderedTools}
+                work={renderedWork}
+                durationMs={msg.reasoningDurationMs || workedMs}
+                showSummary={showReasoningSummaries}
+                answering={!!msg.content}
+                stopped={msg.dispatchFailed || msg.dispatchStatus === "failed"}
               />
-              <ReasoningContent>{msg.reasoning || ""}</ReasoningContent>
-            </Reasoning>
-          )}
+            )}
+          {!affectUI &&
+            msg.role === "assistant" &&
+            showThinking &&
+            msg.reasoning && (
+              <Reasoning
+                data-slot="turn-reasoning"
+                isStreaming={false}
+                defaultOpen={false}
+              >
+                <ReasoningTrigger
+                  getThinkingMessage={() => {
+                    // Prefer the persisted wall-clock thinking time; older
+                    // messages (saved before the field existed) fall back to
+                    // the vague "a few seconds" label.
+                    const duration =
+                      typeof msg.reasoningDurationMs === "number" &&
+                      msg.reasoningDurationMs > 0
+                        ? formatDuration(msg.reasoningDurationMs)
+                        : null
+                    const summary = showReasoningSummaries
+                      ? buildReasoningSummary(msg.reasoning ?? "")
+                      : null
+                    const base =
+                      summary ??
+                      (duration
+                        ? `Thought for ${duration}`
+                        : "Thought for a few seconds")
+                    return (
+                      <span>
+                        {base}
+                        {summary && duration ? (
+                          <span className="text-muted-foreground/60">
+                            {" · "}
+                            {duration}
+                          </span>
+                        ) : null}
+                      </span>
+                    )
+                  }}
+                />
+                <ReasoningContent>{msg.reasoning || ""}</ReasoningContent>
+              </Reasoning>
+            )}
 
           {msg.role === "assistant" &&
           (renderedTools.length > 0 || renderedWork.length > 0) ? (
@@ -582,14 +501,16 @@ function ChatMessageItemInner({
             "assistant" ? (
             // `contents`: no box of its own; find in chat reads its text.
             <div className="contents" data-chat-find-text="true">
-              <MessageResponse
+              <AssistantResponse
+                modelId={msg.modelId}
+                providerKind={providerKind}
                 concealCodeBlocks={concealCodeBlocks}
                 workspaceRoot={workspaceRoot}
               >
                 {msg.questions?.length
                   ? stripQuestionLines(msg.content, msg.questions)
                   : msg.content}
-              </MessageResponse>
+              </AssistantResponse>
             </div>
           ) : msg.answeredQuestions?.length ? (
             <AnsweredQuestionsSummary questions={msg.answeredQuestions} />
@@ -667,10 +588,7 @@ function ChatMessageItemInner({
             className="mt-1 justify-start gap-2"
           >
             {(() => {
-              const ms =
-                turnDuration !== undefined
-                  ? turnDuration
-                  : turnDurationMs(messages, idx)
+              const ms = workedMs
               const thinkMs =
                 typeof msg.reasoningDurationMs === "number" &&
                 Number.isFinite(msg.reasoningDurationMs) &&
@@ -750,38 +668,8 @@ function ChatMessageItemInner({
               <MessageAction
                 tooltip="Revert to here"
                 className="text-muted-foreground hover:text-foreground"
-                onClick={() =>
-                  onOpenConfirm({
-                    title: "Revert to here?",
-                    description:
-                      "All messages after this point will be permanently deleted.",
-                    action: async () => {
-                      try {
-                        const fresh = freshTranscript(
-                          activeThreadId,
-                          msg.id,
-                          messages,
-                          idx
-                        )
-                        await rollbackProviderConversationAfter(
-                          activeThreadId,
-                          fresh.messages,
-                          fresh.index
-                        )
-                        const keep = fresh.messages.slice(0, fresh.index + 1)
-                        await persistThreadTruncation(activeThreadId, msg.id)
-                        pruneCheckpointsAfter(
-                          activeThreadId,
-                          fresh.messages,
-                          fresh.index
-                        )
-                        replaceThreadMessages(activeThreadId, keep)
-                      } catch (error) {
-                        handleError(error, { source: "message-revert" })
-                      }
-                    },
-                  })
-                }
+                disabled={!activeThreadId}
+                onClick={() => openRestore("chat")}
               >
                 <UndoIcon className="size-3.5" />
               </MessageAction>
@@ -796,116 +684,9 @@ function ChatMessageItemInner({
           <Checkpoint>
             <CheckpointIcon />
             <CheckpointTrigger
-              tooltip="Restore to this point (messages + files)"
-              onClick={() =>
-                onOpenConfirm({
-                  title: CHECKPOINT_RESTORE_TITLE,
-                  // Say what this actually does. `restoreCheckpoint` runs
-                  // `git restore --worktree --staged -- .` followed by
-                  // `git clean -fd -- .` across the WHOLE worktree: it reverts
-                  // every tracked file (not only the ones the agent touched, so
-                  // edits you made by hand while it ran are discarded too) and
-                  // deletes every untracked file created since this point.
-                  // BetterC0de snapshots the current worktree first so the
-                  // operation can be undone, but the old wording ("file changes
-                  // will be reverted") did not describe deletion at all.
-                  description: CHECKPOINT_RESTORE_BODY,
-                  action: async () => {
-                    try {
-                      const fresh = freshTranscript(
-                        activeThreadId,
-                        msg.id,
-                        messages,
-                        idx
-                      )
-                      // 1. Find the user message before this assistant message (for SDK rewindFiles)
-                      const userMsgBefore = previousVisibleUserMessage(
-                        fresh.messages,
-                        fresh.index
-                      )
-
-                      // 2. Try checkpoint-store first, then SDK plugin
-                      const cpStore = useCheckpointStore.getState()
-                      const msgCheckpoints = cpStore.getCheckpointsForThread(
-                        activeThreadId || ""
-                      )
-                      const matchingCp =
-                        msgCheckpoints.find(
-                          (cp) => cp.messageId === msg.id && cp.checkpointRef
-                        ) ??
-                        msgCheckpoints.find((cp) => cp.messageId === msg.id)
-                      let serverReverted = false
-                      if (
-                        activeThreadId &&
-                        matchingCp?.checkpointRef &&
-                        typeof matchingCp.turnNumber === "number"
-                      ) {
-                        const result = await revertThreadCheckpoint(
-                          activeThreadId,
-                          matchingCp.turnNumber
-                        )
-                        if (!result.reverted) {
-                          throw new Error(
-                            result.reason ??
-                              `Checkpoint turn ${matchingCp.turnNumber} could not be restored.`
-                          )
-                        }
-                        serverReverted = true
-                      }
-
-                      if (!serverReverted) {
-                        const desktopBridge = getElectronApi()
-                        if (matchingCp?.checkpointRef) {
-                          throw new Error(
-                            "This Git checkpoint has no server turn boundary and cannot be restored safely."
-                          )
-                        } else if (matchingCp) {
-                          await cpStore.restoreCheckpoint(matchingCp.id)
-                        } else if (
-                          userMsgBefore &&
-                          activeThreadId &&
-                          desktopBridge?.rewindFiles
-                        ) {
-                          await desktopBridge.rewindFiles(
-                            "claude",
-                            activeThreadId,
-                            userMsgBefore.id
-                          )
-                        } else {
-                          throw new Error(
-                            "No restorable filesystem checkpoint is available for this message."
-                          )
-                        }
-                      }
-
-                      if (!serverReverted) {
-                        await rollbackProviderConversationAfter(
-                          activeThreadId,
-                          fresh.messages,
-                          fresh.index,
-                          msgCheckpoints,
-                          matchingCp?.turnNumber
-                        )
-                      }
-
-                      // 3. Remove messages after checkpoint
-                      const keep = fresh.messages.slice(0, fresh.index + 1)
-                      if (!serverReverted) {
-                        await persistThreadTruncation(activeThreadId, msg.id)
-                      }
-                      pruneCheckpointsAfter(
-                        activeThreadId,
-                        fresh.messages,
-                        fresh.index,
-                        matchingCp?.turnNumber
-                      )
-                      replaceThreadMessages(activeThreadId, keep)
-                    } catch (error) {
-                      handleError(error, { source: "checkpoint-revert" })
-                    }
-                  },
-                })
-              }
+              tooltip="Choose what to restore at this reply"
+              disabled={!activeThreadId}
+              onClick={() => openRestore("both")}
             >
               Restore checkpoint
             </CheckpointTrigger>
@@ -923,6 +704,19 @@ function ChatMessageItemInner({
  * actually change (state / completion / error / output size) is both correct
  * and O(n) over a handful of rows.
  */
+function sameActivitySource(
+  a: ToolCallData | ToolCallGroupWorkEntry,
+  b: ToolCallData | ToolCallGroupWorkEntry
+) {
+  return (
+    a.providerKind === b.providerKind &&
+    a.providerInstanceId === b.providerInstanceId &&
+    a.parentAgentId === b.parentAgentId &&
+    a.parentTaskId === b.parentTaskId &&
+    a.parentToolId === b.parentToolId
+  )
+}
+
 function sameActivityTools(
   a: ToolCallData[] | undefined,
   b: ToolCallData[] | undefined
@@ -934,6 +728,7 @@ function sameActivityTools(
     const y = b[i]
     if (
       x.id !== y.id ||
+      !sameActivitySource(x, y) ||
       x.name !== y.name ||
       x.title !== y.title ||
       x.kind !== y.kind ||
@@ -963,6 +758,7 @@ function sameActivityWork(
     const y = b[i]
     if (
       x.id !== y.id ||
+      !sameActivitySource(x, y) ||
       x.label !== y.label ||
       x.detail !== y.detail ||
       x.diagnostics !== y.diagnostics ||

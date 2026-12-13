@@ -1,5 +1,9 @@
 import { toolNameCategory } from "../tool-name-category"
-import { observeClaudeRuntimeConnectors } from "../providerConnectorObservations"
+import {
+  observeClaudeRuntimeConnectors,
+  type RuntimeConnectorSnapshot,
+} from "../providerConnectorObservations"
+import { probeClaudeAccountConnectors } from "./claudeAccountConnectors"
 import { describeClaudeAccount } from "./account-label"
 import { EventEmitter } from "node:events"
 import { randomUUID } from "node:crypto"
@@ -429,6 +433,7 @@ const MAX_RETAINED_TEXT_CHARS = 2_000
 const PROVIDER_METADATA_CACHE_TTL_MS = 30_000
 const CLAUDE_MODEL_CACHE_TTL_MS = 15 * 60_000
 const CLAUDE_COMMAND_PROBE_TIMEOUT_MS = 8_000
+const CLAUDE_CONNECTOR_PROBE_TIMEOUT_MS = 13_000
 const MINIMUM_CLAUDE_OPUS_4_7_VERSION = "2.1.111"
 
 const CLAUDE_LOW_TO_HIGH_OPTIONS = [
@@ -1911,6 +1916,35 @@ export class ClaudeAdapter implements ProviderAdapterShape {
         { transient: !missing }
       )
     }
+  }
+
+  listAccountConnectors(
+    _input: { readonly force?: boolean } = {}
+  ): Promise<RuntimeConnectorSnapshot> {
+    return this.runMetadataWork(async () => {
+      const launch = await resolveClaudeSdkExecutable(
+        this.claudeBinaryPath() ?? "claude"
+      )
+      const env = this.makeEnvironment()
+      const configDir = this.claudeConfigDir()
+      const globalDir =
+        this.homePath() || !env.CLAUDE_CONFIG_DIR
+          ? path.dirname(configDir)
+          : configDir
+      return probeClaudeAccountConnectors(configDir, globalDir, (cwd, args) =>
+        runClaudeCommandProbe({
+          launch,
+          args,
+          cwd,
+          env: { ...env, NO_COLOR: "1", DISABLE_AUTOUPDATER: "1" },
+          timeoutMs: CLAUDE_CONNECTOR_PROBE_TIMEOUT_MS,
+          retainFailedCleanup: (child) => this.metadataChildren.add(child),
+        })
+      )
+    }).catch(() => {
+      // Neither CLI diagnostics nor filesystem errors are safe for the UI.
+      throw new Error("Claude Code could not list account connectors.")
+    })
   }
 
   async availableModels(): Promise<ReadonlyArray<ProviderModel>> {
@@ -4867,6 +4901,7 @@ function runClaudeCommandProbe(input: {
     const child = spawn(spawnCommand, spawnArgs, {
       cwd: input.cwd,
       env: input.env,
+      stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
       windowsVerbatimArguments: viaCmd,
       detached: !isWindows,

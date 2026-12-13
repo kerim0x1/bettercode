@@ -5,6 +5,7 @@ import { Hono } from "hono"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { AppState } from "../../appState"
 import { logger } from "../../observability/logger"
+import { codexAccountAppSnapshot } from "../../provider/runtime/codex/CodexAppDirectory"
 
 const openRouterMocks = vi.hoisted(() => ({
   getOpenRouterCatalogModels: vi.fn(async () => []),
@@ -365,13 +366,26 @@ describe("provider routes", () => {
     const root = await fs.mkdtemp(
       path.join(os.tmpdir(), "bc0de-provider-connectors-")
     )
+    const listAccountConnectors = vi.fn(async () =>
+      codexAccountAppSnapshot([
+        { name: "Notion", isAccessible: true, isEnabled: true },
+        {
+          name: "Canva",
+          id: "connector_canva",
+          isAccessible: false,
+          isEnabled: true,
+          distributionChannel: "DEFAULT_OAI_CATALOG",
+          installUrl: "https://chatgpt.com/apps/canva/connector_canva",
+        },
+      ])
+    )
     const instance = {
       instanceId: "codex",
       driver: "codex",
       provider: "codex",
       enabled: true,
       config: { homePath: root },
-      adapter: {},
+      adapter: { listAccountConnectors } as object,
     }
     const getInstance = vi.fn(() => instance)
     const state = {
@@ -382,6 +396,7 @@ describe("provider routes", () => {
     } as unknown as AppState
     const app = registerProviderTestRoutes(state)
     const url = "/providers/instances/codex/connectors"
+    const directory = "/providers/instances/codex/app-directory"
     try {
       await fs.writeFile(path.join(root, "config.toml"), "[mcp_servers.local]")
       await fs.writeFile(
@@ -389,18 +404,60 @@ describe("provider routes", () => {
         JSON.stringify({ disabled_providers: ["codex"] })
       )
       const forbidden = await app.request(
-        url + "?cwd=" + encodeURIComponent(root)
+        url + "?refresh=force&cwd=" + encodeURIComponent(root)
       )
       expect(forbidden.status).toBe(403)
+      expect(
+        (await app.request(directory + "?cwd=" + encodeURIComponent(root)))
+          .status
+      ).toBe(403)
+      expect(await (await app.request(directory)).json()).toBeNull()
       const normal = await app.request(url)
       expect(normal.status).toBe(200)
       expect(await normal.json()).toMatchObject({ items: [{ name: "local" }] })
+      expect(listAccountConnectors).not.toHaveBeenCalled()
+      const automatic = await app.request(url + "?refresh=auto")
+      expect(automatic.status).toBe(200)
+      expect(((await automatic.json()) as { items: unknown[] }).items).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            name: "Notion",
+            status: "available",
+            source: "codex-app",
+          }),
+          expect.objectContaining({ name: "local", source: "mcp" }),
+        ])
+      )
+      expect(listAccountConnectors).toHaveBeenLastCalledWith({ force: false })
+      const directoryMatches = await app.request(directory + "?q=CAN")
+      expect(directoryMatches.status).toBe(200)
+      expect(directoryMatches.headers.get("cache-control")).toBe("no-store")
+      expect(await directoryMatches.json()).toEqual({
+        items: [{ name: "Canva", slug: "canva", id: "connector_canva" }],
+        total: 1,
+      })
+      expect(await (await app.request(directory + "?offset=1")).json()).toEqual(
+        { items: [], total: 1 }
+      )
+      expect((await app.request(directory + "?offset=-1")).status).toBe(400)
+      expect(
+        (await app.request(directory + "?q=" + "a".repeat(161))).status
+      ).toBe(400)
+      expect(listAccountConnectors).toHaveBeenCalledTimes(1)
+      const manual = await app.request(url + "?refresh=force")
+      expect(manual.status).toBe(200)
+      expect(listAccountConnectors).toHaveBeenCalledTimes(2)
+      expect(listAccountConnectors).toHaveBeenLastCalledWith({ force: true })
       getInstance
         .mockReturnValueOnce(instance)
         .mockReturnValueOnce({ ...instance, adapter: {} })
-      const replaced = await app.request(url)
+      const replaced = await app.request(url + "?refresh=auto")
       expect(replaced.status).toBe(409)
-      expect(await replaced.text()).not.toContain("local")
+      expect(await replaced.text()).not.toMatch(/local|Notion/)
+      getInstance
+        .mockReturnValueOnce(instance)
+        .mockReturnValueOnce({ ...instance, adapter: {} })
+      expect((await app.request(directory)).status).toBe(409)
     } finally {
       await fs.rm(root, { recursive: true, force: true })
     }

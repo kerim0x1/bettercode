@@ -1,0 +1,61 @@
+.app-mark {
+  display: inline-block;
+  flex: none;
+  width: 1em;
+  height: 1em;
+  object-fit: contain;
+  vertical-align: middle;
+  user-select: none;
+}
+.dark .app-mark[data-mono] {
+  filter: invert(1);
+}
+.dark .app-mark[data-app="box"] {
+  filter: brightness(1.38);
+}
+.app-mark[data-app="openai"] {
+  /* The provider SVG includes extra whitespace around the knot. */
+  scale: 1.28;
+}
+
+.app-badge {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+
+  > .app-mark {
+    width: min(74%, 1.3125rem);
+    height: min(74%, 1.3125rem);
+  }
+}
+
+.app-initials {
+  --initials-color: var(--sample-amber);
+  &[data-tone="1"] {
+    --initials-color: var(--demo-grape);
+  }
+  &[data-tone="2"] {
+    --initials-color: var(--sample-green);
+  }
+  &[data-tone="3"] {
+    --initials-color: var(--demo-pink);
+  }
+  &[data-tone="4"] {
+    --initials-color: var(--ui-label);
+  }
+
+  container-type: inline-size;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 27%;
+  background: color-mix(in srgb, var(--initials-color) 15%, transparent);
+  color: color-mix(in srgb, var(--initials-color) 68%, var(--foreground));
+  > span {
+    font-weight: 670;
+    font-size: 46cqi;
+    line-height: 1;
+    letter-spacing: -0.035em;
+  }
+}

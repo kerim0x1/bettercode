@@ -1,4 +1,16 @@
 [data-ui="affect"] .live-directory {
+  .int-page-more {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    border-top: 1px solid var(--sample-edge);
+    padding-block: 0.9rem;
+    margin-top: 1rem;
+    color: var(--muted-foreground);
+    font-variant-numeric: tabular-nums;
+    font-size: 0.75rem;
+  }
   .live-directory-actions {
     display: flex;
     align-items: center;
@@ -44,17 +56,17 @@
     font-weight: 535;
     color: var(--ui-label);
   }
-  .int-item:is([data-status="reported"], [data-status="available"]) {
-    strong small {
-      background: color-mix(in srgb, var(--sample-green) 11%, transparent);
-      color: var(--sample-green);
-    }
-    > span:last-child {
+  .int-synced {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.28rem;
+    font-variant-numeric: tabular-nums;
+    svg {
       color: var(--sample-green);
     }
   }
-  .int-item[data-status="available"] > span:last-child {
-    color: var(--background);
+  .live-directory-actions + .int-category {
+    margin-top: 1.65rem;
   }
   .int-tools > div {
     flex-wrap: wrap;
@@ -63,8 +75,56 @@
     color: var(--warning);
     background: color-mix(in srgb, var(--warning) 12%, transparent);
   }
-  .int-item[data-status="previous"] > span:last-child {
+  .int-item:is([data-status="previous"], [data-status="reported"])
+    > span:last-child {
     color: var(--muted-foreground);
+  }
+  .int-item[data-status="reported"] strong small {
+    color: var(--muted-foreground);
+    background: var(--demo-raised);
+  }
+  .int-item[data-status="unavailable"] > span:last-child {
+    color: var(--warning);
+  }
+  .int-item strong small {
+    flex-shrink: 0;
+    line-height: 1.4;
+    font-weight: 500;
+    letter-spacing: 0;
+    padding: 0.06rem 0.35rem;
+    border-radius: var(--radius-sm);
+  }
+  .int-skeleton {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+    gap: 1.5rem 2rem;
+    margin-top: 2rem;
+    > span {
+      display: flex;
+      align-items: center;
+      gap: 0.68rem;
+      height: 2.45rem;
+      color: var(--demo-raised);
+      &::before,
+      &::after {
+        content: "";
+        background: currentColor;
+      }
+      &::before {
+        width: 2rem;
+        height: 2rem;
+        border-radius: 0.55rem;
+      }
+      &::after {
+        width: 38%;
+        height: 0.65rem;
+        border-radius: var(--radius-sm);
+        margin-top: -1.12rem;
+        box-shadow:
+          0 1.14rem currentColor,
+          3rem 1.14rem currentColor;
+      }
+    }
   }
   .int-item > span:first-child:not(.app-badge[data-name]) {
     color: var(--ui-label);

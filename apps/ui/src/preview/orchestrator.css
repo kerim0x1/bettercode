@@ -1,6 +1,5 @@
 [data-orchestrator] .demo-feed {
-  width: min(100%, 48.5rem);
-  font-size: 0.86rem;
+  --transcript-base: 0.86rem;
   padding-block: 1.75rem 1rem;
   line-height: 1.53;
   letter-spacing: -0.012em;
@@ -20,7 +19,7 @@
     display: flex;
     align-items: center;
     gap: 0.55rem;
-    font-size: 0.81rem;
+    font-size: var(--transcript-heading);
     font-weight: 555;
     .agent-glyph {
       box-shadow:
@@ -30,7 +29,7 @@
         0.29rem 0.29rem;
     }
     time {
-      font-size: 0.72rem;
+      font-size: var(--transcript-meta);
       color: var(--muted-foreground);
       font-weight: 425;
     }
@@ -241,7 +240,7 @@
 }
 @container chat (width < 32rem) {
   [data-orchestrator] .demo-feed {
-    font-size: 0.822rem;
+    --transcript-base: 0.822rem;
     .sample-question {
       max-width: 94%;
     }

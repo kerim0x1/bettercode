@@ -211,10 +211,6 @@ main.int-page {
     .app-badge {
       width: 1.35rem;
       height: 1.35rem;
-      > span img {
-        width: 81%;
-        height: 81%;
-      }
     }
     &[aria-expanded="true"] svg {
       rotate: 90deg;
@@ -229,7 +225,27 @@ main.int-page {
     color: var(--ui-label);
   }
 }
+.demo-integrations {
+  .int-detect {
+    margin-top: 1.65rem;
+  }
+  .int-note {
+    overflow-wrap: anywhere;
+  }
+  .int-providers small[data-unavailable] {
+    color: var(--muted-foreground);
+  }
+  @container (max-width: 355px) {
+    .int-providers > span {
+      flex-basis: 0;
+    }
+  }
+}
 .int-detail {
+  [data-slot="dialog-title"] {
+    padding-right: 2rem;
+    overflow-wrap: anywhere;
+  }
   [data-slot="dialog-title"],
   form,
   > div {

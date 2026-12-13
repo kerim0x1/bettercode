@@ -131,6 +131,21 @@ describe("CodexRpcClient child stream lifecycle", () => {
     }
   )
 
+  it("does not log the contents of truncated app or account responses", () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {})
+    try {
+      const child = attachFakeChild(new CodexRpcClient({ binaryPath: "codex" }))
+      const line = '{"id":3,"result":{"data":[{"name":"private"'
+      child.stdout.write(line + "\n")
+      expect(warn).toHaveBeenCalledWith(
+        { bytes: Buffer.byteLength(line) },
+        "codex rpc line was not valid JSON"
+      )
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   it("ignores non-object JSON and malformed request ids without crashing", () => {
     const client = new CodexRpcClient({ binaryPath: "codex" })
     const child = attachFakeChild(client)

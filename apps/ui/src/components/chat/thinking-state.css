@@ -1,0 +1,309 @@
+.thought-trail[data-thinking-state] {
+  --thought-accent: var(--sample-amber, var(--primary));
+  --thought-ink: color-mix(
+    in srgb,
+    var(--foreground) 18%,
+    var(--muted-foreground)
+  );
+  --thought-line: color-mix(in srgb, var(--muted-foreground) 23%, transparent);
+  --thought-gap: 0.75rem;
+  --thought-indent: 1.56rem;
+  --thought-line-height: 1.5em;
+
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  color: var(--thought-ink);
+  font-size: max(
+    11.5px,
+    var(--transcript-base, 15px) * 0.96 * var(--transcript-scale, 0.92)
+  );
+  line-height: var(--thought-line-height);
+  font-weight: 465;
+  letter-spacing: -0.013em;
+  overflow-wrap: anywhere;
+
+  :is(a, button):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 3px;
+  }
+  .thought-heading {
+    display: flex;
+    align-items: center;
+    width: fit-content;
+    max-width: 100%;
+    padding: 0.16rem 0;
+    background: transparent;
+    border-radius: var(--radius-sm);
+    color: var(--foreground);
+    font-weight: 600;
+    text-align: start;
+  }
+  .thought-title {
+    display: flex;
+    align-items: baseline;
+    gap: 0.42rem;
+    min-width: 0;
+    > span:first-child {
+      flex: none;
+    }
+  }
+  .thought-time,
+  .thought-summary {
+    color: var(--muted-foreground);
+    font-weight: 450;
+    font-variant-numeric: tabular-nums;
+  }
+  .thought-summary {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    &::before {
+      content: "· ";
+    }
+  }
+  .thought-grid {
+    flex: none;
+    width: 0.75rem;
+    height: 0.75rem;
+    margin-inline: 0.12rem calc(var(--thought-indent) - 0.87rem);
+    color: var(--thought-accent);
+  }
+  .thought-caret,
+  .thought-detail > button > svg {
+    width: 0.83rem;
+    height: 0.83rem;
+    margin-inline-start: 0.36rem;
+    flex: none;
+    opacity: 0;
+    color: var(--muted-foreground);
+  }
+  [aria-expanded="false"] > .thought-caret {
+    rotate: -90deg;
+    opacity: 1;
+  }
+  .thought-detail [aria-expanded="true"] > svg {
+    rotate: 180deg;
+    opacity: 1;
+  }
+  button:is(:hover, :focus-visible) > :is(.thought-caret, svg:last-child) {
+    opacity: 1;
+  }
+  .thought-body {
+    padding-block: 0.8rem 0.3rem;
+  }
+  .thought-list {
+    display: grid;
+    gap: var(--thought-gap);
+  }
+  .thought-row {
+    position: relative;
+    display: grid;
+    grid-template-columns: var(--thought-indent) minmax(0, 1fr);
+    align-items: start;
+    > * {
+      min-width: 0;
+    }
+    &:not(:last-child)::before {
+      content: "";
+      position: absolute;
+      inset-inline-start: calc(0.5rem - 0.5px);
+      top: calc(var(--thought-line-height) / 2 + 0.5rem);
+      height: calc(100% + var(--thought-gap) - 1rem);
+      width: 1px;
+      background: var(--thought-line);
+    }
+    &.thought-search::before {
+      margin-top: 0.22rem;
+      height: calc(100% + var(--thought-gap) - 1.22rem);
+    }
+    &[data-current] {
+      color: var(--foreground);
+    }
+    &[data-current] .thought-marker::before {
+      border-radius: 0;
+      background: var(--thought-accent);
+    }
+  }
+  .thought-marker {
+    display: grid;
+    place-items: center;
+    position: relative;
+    height: var(--thought-line-height);
+    width: 1rem;
+    &:empty::before {
+      content: "";
+      width: 0.29rem;
+      height: 0.29rem;
+      border-radius: 50%;
+      background: color-mix(in srgb, currentColor 52%, transparent);
+    }
+    svg {
+      width: 0.93rem;
+      height: 0.93rem;
+      stroke-width: 1.5;
+    }
+  }
+  .thought-search .thought-marker svg + svg {
+    position: absolute;
+    inset-inline-end: -0.06rem;
+    bottom: 0.11rem;
+    width: 0.58rem;
+    height: 0.58rem;
+    background: var(--background);
+    border-radius: 50%;
+    stroke-width: 2.4;
+  }
+  .thought-finish {
+    font-weight: 585;
+    color: var(--foreground);
+    .thought-marker svg {
+      width: 0.82rem;
+      height: 0.82rem;
+      padding: 0.12rem;
+      stroke-width: 3.35;
+      color: var(--background);
+      background: var(--thought-accent);
+      border-radius: 50%;
+    }
+  }
+  &[data-thinking-state="stopped"] .thought-finish .thought-marker svg {
+    color: var(--destructive);
+    background: transparent;
+    padding: 0;
+    stroke-width: 2;
+  }
+  .thought-detail > button,
+  .thought-earlier {
+    display: flex;
+    width: fit-content;
+    max-width: 100%;
+    align-items: baseline;
+    text-align: start;
+    border-radius: var(--radius-sm);
+    > svg {
+      align-self: center;
+    }
+    &:hover {
+      color: var(--foreground);
+    }
+  }
+  .thought-detail > [data-slot="collapsible-content"] {
+    max-width: 42rem;
+    padding: 0.18rem 0.9rem;
+    margin-top: 0.45rem;
+    border-inline-start: 1px solid var(--thought-line);
+    font-size: inherit;
+    line-height: 1.62;
+  }
+  .thought-sources {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.29rem;
+    max-width: 23rem;
+    margin-block: 0.46rem 0.12rem;
+  }
+  .thought-source,
+  .thought-more {
+    display: inline-flex;
+    min-width: 0;
+    max-width: 100%;
+    min-height: 1.68rem;
+    align-items: center;
+    gap: 0.32rem;
+    border: 1px solid
+      color-mix(in srgb, var(--muted-foreground) 14%, transparent);
+    border-radius: 0.49rem;
+    padding: 0.14rem 0.44rem;
+    background: color-mix(in srgb, var(--foreground) 3.5%, transparent);
+    font-size: max(11px, 0.935em);
+    line-height: 1.38;
+    font-weight: 515;
+    color: var(--foreground);
+    text-decoration: none;
+    letter-spacing: -0.014em;
+    > span:last-child {
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+    > svg,
+    > .source-mark {
+      flex: none;
+      height: 0.93rem;
+      width: 0.93rem;
+      border-radius: 0.24rem;
+    }
+    > .source-mark[data-mark="X"] {
+      background: var(--demo-face, var(--background));
+    }
+  }
+  .thought-more {
+    color: var(--thought-ink);
+    background: transparent;
+    font-weight: 490;
+    border-radius: 0.34rem;
+    min-height: 1.53rem;
+  }
+  :is(button, a):is(.thought-source, .thought-more):hover {
+    color: var(--foreground);
+    background: var(--accent);
+    border-color: var(--thought-line);
+  }
+
+  &[data-thinking-state="active"] .thought-heading {
+    color: var(--thought-ink);
+    font-weight: 540;
+    &:hover {
+      color: var(--foreground);
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    &[data-thinking-state="active"] {
+      .thought-grid rect,
+      .thought-row[data-current] .thought-marker::before {
+        animation: thought-pulse 1.48s ease-in-out infinite;
+      }
+      .thought-grid rect:nth-child(2n) {
+        animation-delay: -1.18s;
+      }
+      .thought-grid rect:nth-child(3n) {
+        animation-delay: -0.84s;
+      }
+      .thought-grid rect:nth-child(4n) {
+        animation-delay: -0.42s;
+      }
+      .thought-row,
+      .thought-source {
+        animation: thought-appear 180ms ease-out;
+      }
+    }
+    .thought-caret,
+    .thought-detail > button > svg {
+      transition:
+        rotate 140ms ease,
+        opacity 140ms ease;
+    }
+  }
+}
+
+@keyframes thought-pulse {
+  0%,
+  100% {
+    opacity: 0.34;
+  }
+  48% {
+    opacity: 1;
+  }
+}
+@keyframes thought-appear {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

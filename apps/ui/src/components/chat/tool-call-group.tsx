@@ -41,6 +41,7 @@ import { foldRepeatedToolRuns, foldedRunLabel } from "@/lib/tool-run-folding"
 import { affectUI } from "@/lib/ui-preview"
 
 import { ExecutionFailure } from "./execution-failure"
+import { ClaudeCliBadge, invokesClaudeCli } from "./command-cli"
 import { LiveElapsedTime } from "./live-elapsed-time"
 
 const TOOL_ACTIVITY_ORB = {
@@ -130,16 +131,22 @@ export const ToolCallGroup = memo(function ToolCallGroup({
   // Adjacent rows with the same action fold into one countable row whose
   // label spells out what differed (the files, patterns or commands), and
   // that still expands to the originals. Rows with children never fold.
-  const foldedTree = useMemo(
-    () =>
-      foldRepeatedToolRuns(tree, (node) => ({
-        id: node.id,
-        kind: node.kind,
-        ...toolRowFoldKey(node, streaming),
-        hasChildren: node.children.length > 0,
-      })),
-    [tree, streaming]
-  )
+  const { foldedTree, claudeCommands } = useMemo(() => {
+    const descriptions = new Map<string, ToolActivityDescription>()
+    const claudeCommands = new Set<string>()
+    for (const tool of tools) {
+      const description = describeTool(tool)
+      descriptions.set(tool.id, description)
+      if (invokesClaudeCli(description)) claudeCommands.add(tool.id)
+    }
+    const foldedTree = foldRepeatedToolRuns(tree, (node) => ({
+      id: node.id,
+      kind: node.kind,
+      ...toolRowFoldKey(node, streaming, descriptions),
+      hasChildren: node.children.length > 0,
+    }))
+    return { foldedTree, claudeCommands }
+  }, [tree, tools, streaming])
   const [collapsedNodeIds, setCollapsedNodeIds] = useState<Set<string>>(() =>
     readCollapsedNodes(treeKey)
   )
@@ -273,6 +280,9 @@ export const ToolCallGroup = memo(function ToolCallGroup({
         ) : (
           <span className="font-medium">{stepLabel}</span>
         )}
+        {!open &&
+          claudeCommands.size > 0 &&
+          sharedProviderLabel !== "Claude CLI" && <ClaudeCliBadge />}
         {isWorking && groupStartMs !== null ? (
           <LiveElapsedTime
             startedAt={groupStartMs}
@@ -310,6 +320,12 @@ export const ToolCallGroup = memo(function ToolCallGroup({
                   entry.details
                 )}
                 count={entry.nodes.length}
+                hasClaudeCommand={entry.nodes.some(
+                  (node) =>
+                    node.kind === "tool" &&
+                    node.value &&
+                    claudeCommands.has(node.value.id)
+                )}
               >
                 {entry.nodes.map(renderNode)}
               </FoldedToolRun>
@@ -332,10 +348,12 @@ export const ToolCallGroup = memo(function ToolCallGroup({
 function FoldedToolRun({
   label,
   count,
+  hasClaudeCommand,
   children,
 }: {
   label: string
   count: number
+  hasClaudeCommand: boolean
   children: React.ReactNode
 }) {
   const [open, setOpen] = useState(false)
@@ -348,7 +366,10 @@ function FoldedToolRun({
         className="flex w-full cursor-pointer items-center gap-1.5 rounded-md px-1 py-1 text-left text-[11px] text-muted-foreground transition-colors duration-150 hover:bg-muted/40 hover:text-foreground"
       >
         <LayersIcon className="size-3.5 shrink-0" strokeWidth={1.75} />
-        <span className="min-w-0 flex-1 wrap-anywhere">{label}</span>
+        <span className="min-w-0 flex-1 wrap-anywhere">
+          {!open && hasClaudeCommand && <ClaudeCliBadge />}
+          {label}
+        </span>
         <span className="shrink-0 text-[10px] text-muted-foreground/60 tabular-nums">
           {count}
         </span>
@@ -736,7 +757,8 @@ function uniqueProviderLabel(
  */
 function toolRowFoldKey(
   node: GroupTreeNode,
-  streaming: boolean
+  streaming: boolean,
+  descriptions: ReadonlyMap<string, ToolActivityDescription>
 ): {
   signature: string
   detail?: string
@@ -759,7 +781,7 @@ function toolRowFoldKey(
   const state = toolStepState(tool)
   if (state === "failed" || (streaming && state === "pending"))
     return { signature: "" }
-  const description = describeTool(tool)
+  const description = descriptions.get(tool.id)!
   const detail = foldDetail(description)
   return detail
     ? { signature: description.summary, detail }

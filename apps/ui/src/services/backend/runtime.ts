@@ -5,6 +5,7 @@ import type {
   RuntimeConfig,
 } from "./types"
 import { HttpError, TimeoutError, AppError } from "@/lib/errors"
+import { demoAvailable } from "@/lib/ui-preview"
 
 const BACKEND_MODE_STORAGE_KEY = "betterc0de.backend.mode"
 const REMOTE_BASE_URL_STORAGE_KEY = "betterc0de.remote.baseUrl"
@@ -139,12 +140,24 @@ function watchRuntimeConfigInjection(): boolean {
   return true
 }
 
+// The sample workspace has no sidecar. In particular, never fall back to a
+// desktop app that happens to be listening on the default port.
+export function isOfflineDemo(): boolean {
+  return demoAvailable && !isRemoteRuntime()
+}
+
+function demoBackendError() {
+  return new AppError("The browser demo runs without a desktop backend.", {
+    code: "BACKEND_UNAVAILABLE",
+  })
+}
+
 /**
  * Resolves with the backend port once the backend can take requests: right
  * away when the shell already published it, otherwise on the shell's "ready"
  * signal. Replaces fixed-interval polling for `window.__BETTERC0DE__.port`.
  * Remote runtimes resolve immediately; their requests do not use the port.
- * Rejects only when `signal` aborts.
+ * Rejects when `signal` aborts or in the isolated browser demo.
  */
 export function whenBackendReady(signal?: AbortSignal): Promise<number> {
   if (signal?.aborted) {
@@ -154,6 +167,7 @@ export function whenBackendReady(signal?: AbortSignal): Promise<number> {
   if (getBackendMode() === "remote_http") {
     return Promise.resolve(injectedBackendPort() ?? 0)
   }
+  if (isOfflineDemo()) return Promise.reject(demoBackendError())
   if (!window.electronAPI?.onBackendStatus) {
     // No shell (a plain browser page): nothing will announce a port, so use
     // the same fallback as getConfig() instead of waiting forever.
@@ -201,6 +215,7 @@ export function onBackendReady(listener: (port: number) => void): () => void {
 }
 
 function requireLocalBackendAvailable() {
+  if (isOfflineDemo()) throw demoBackendError()
   observeLocalBackendStatus()
   if (backendUnavailable && getBackendMode() !== "remote_http") {
     throw new AppError(

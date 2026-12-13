@@ -65,6 +65,70 @@ function foldMarkers(html: string): string[] {
 }
 
 describe("ToolCallGroup folding", () => {
+  it("shows Claude CLI in both collapsed summaries and keeps the Codex actor and native command text", () => {
+    const tools = ["claude --version", "claude auth status", "git status"].map(
+      (command, index) => ({
+        ...bash(String(index), command),
+        providerKind: "codex",
+        durationMs: 1000,
+      })
+    )
+    const closed = renderToStaticMarkup(<ToolCallGroup tools={tools} />)
+    const folded = render(tools)
+    for (const html of [closed, folded]) {
+      expect(html).toContain("Codex CLI")
+      expect(html).toContain("3 steps")
+      expect(html).toContain("3.0s")
+      expect(html.match(/data-command-cli="claude"/g)).toHaveLength(1)
+      expect(html).toContain("/providers/claude.svg")
+      expect(html).toContain("Claude CLI")
+    }
+    expect(folded).toContain(
+      "Ran command ×3 · claude --version, claude auth status, git status"
+    )
+  })
+
+  it.each(
+    [
+      "claude --version",
+      ["powershell.exe", "-NoProfile", "-Command", "claude auth status"],
+      "cd src && /usr/local/bin/claude -p 'hello'",
+      '& "C:\\Program Files\\Claude\\CLAUDE.EXE" --version',
+      "bash -lc 'echo hello | claude -p'",
+      "FOO=1 claude.cmd --version",
+    ].map((command) => ({ command }))
+  )("keeps a failed command marked as failed for $command", ({ command }) => {
+    const html = renderToStaticMarkup(
+      <ToolCallItem
+        tc={{
+          ...bash("failed", ""),
+          name: "command_execution",
+          input: { command },
+          state: "output-error",
+          error: "Permission denied",
+        }}
+      />
+    )
+    expect(html).toContain('data-command-cli="claude"')
+    expect(html).toContain("Ran command")
+    expect(html).toContain('data-tool-step="failed"')
+    expect(html).toContain("Failed")
+  })
+
+  it.each([
+    "Get-Content .claude/settings.json",
+    "Get-Command claude",
+    "cat /opt/bin/claude",
+    "echo 'first; claude --version'",
+    'printf "read\\nclaude auth status"',
+    "git status # check; claude auth status",
+    "claude-helper auth status",
+    "claude.md",
+  ])("ignores mentions in %s", (command) => {
+    const html = render([bash("a", command), grokRead("b", "claude")])
+    expect(html).not.toContain("data-command-cli")
+  })
+
   it.each([
     ["grok_cli", "grok.svg"],
     ["claude", "claude.svg"],

@@ -1,0 +1,153 @@
+[data-thread-goal] {
+  container: thread-goal / inline-size;
+  --goal-ink: color-mix(
+    in srgb,
+    var(--ui-label, var(--foreground)) 48%,
+    var(--muted-foreground)
+  );
+  --goal-tone: var(--goal-ink);
+  &[data-thread-goal="achieved"] {
+    --goal-tone: var(--sample-green, var(--success));
+  }
+  &[data-thread-goal="blocked"] {
+    --goal-tone: var(--sample-red, var(--destructive));
+  }
+  &:is(
+    [data-thread-goal="active"],
+    [data-thread-goal="usageLimited"],
+    [data-thread-goal="budgetLimited"]
+  ) {
+    --goal-tone: var(--sample-amber, var(--warning));
+  }
+  .goal-header {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 0.375rem;
+    padding: 0.5rem 0.625rem 0.5rem 0.375rem;
+  }
+  &[data-state="open"] .goal-header {
+    padding-bottom: 0.25rem;
+  }
+  button.goal-toggle {
+    justify-self: start;
+    font-weight: 560;
+    font-size: 0.8125rem;
+    line-height: 1.125rem;
+    color: var(--goal-tone);
+    overflow-wrap: anywhere;
+    &[aria-expanded="false"] .goal-chevron {
+      transform: rotate(-90deg);
+    }
+  }
+  .goal-actions {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .goal-preview {
+    font-size: 0.8125rem;
+    font-weight: 480;
+  }
+  .goal-usage {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.85rem;
+    padding-left: 0.75rem;
+    border-left: 1px solid var(--ui-line, var(--border));
+    color: var(--goal-ink);
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+    line-height: 1rem;
+    &:empty {
+      display: none;
+    }
+    span {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.32rem;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    svg {
+      flex: none;
+      width: 0.8125rem;
+      height: 0.8125rem;
+      color: var(--muted-foreground);
+    }
+  }
+  .goal-details {
+    margin: 0 0.875rem 0.75rem 2.25rem;
+    max-height: min(11rem, 27dvh);
+    overflow-y: auto;
+    scrollbar-width: thin;
+    font-size: 0.875rem;
+    font-weight: 500;
+    letter-spacing: -0.012em;
+    line-height: 1.35rem;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    &:focus-visible {
+      outline: 2px solid var(--ui-focus, var(--ring));
+      outline-offset: 2px;
+    }
+    .goal-report {
+      margin-top: 0.15rem;
+      color: var(--goal-ink);
+      font-size: 0.79rem;
+      font-weight: 400;
+      line-height: 1.15rem;
+    }
+  }
+  @container thread-goal (width < 32rem) {
+    .goal-header {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+    .goal-actions {
+      grid-column: 2;
+    }
+    .goal-usage,
+    .goal-preview {
+      grid-column: 1 / -1;
+      border-left: 0;
+      padding-left: 1.875rem;
+      margin-block: 0.25rem 0.125rem;
+    }
+  }
+  @media (pointer: coarse) {
+    button {
+      min-height: 2.125rem;
+      min-width: 2.125rem;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    & *,
+    & [data-slot="collapsible-content"][data-state],
+    & button[data-variant] {
+      animation: none;
+      transition: none;
+    }
+  }
+}
+
+[data-ui="affect"] [data-thread-goal] {
+  border-color: var(--sample-edge);
+  background: var(--demo-tile);
+  box-shadow: var(--ui-lift);
+  /* Keep the status readable on the card itself while details are open. */
+  button.goal-toggle:enabled[aria-expanded] {
+    background: transparent;
+    color: color-mix(in srgb, var(--goal-tone) 88%, var(--foreground));
+    &:hover {
+      background: var(--demo-raised);
+    }
+  }
+  .goal-actions button {
+    border-color: var(--ui-line);
+    background: var(--demo-raised);
+    box-shadow: var(--ui-lift);
+    &:hover,
+    &[aria-expanded="true"] {
+      background: color-mix(in srgb, var(--foreground) 10%, var(--demo-tile));
+    }
+  }
+}

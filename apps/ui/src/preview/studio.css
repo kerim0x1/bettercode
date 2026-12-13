@@ -159,63 +159,12 @@
   z-index: 9;
   box-shadow: var(--ui-overlay);
 }
-.app-badge {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  width: 2rem;
-  height: 2rem;
+.app-badge:not([data-name]) {
   background: var(--demo-tile);
   border: 1px solid var(--border);
   border-radius: 0.58rem;
   color: var(--sample-amber);
-  .source-mark {
-    background: none;
-    color: inherit;
-    width: 100%;
-    height: 100%;
-    svg,
-    img {
-      width: 61%;
-      height: 61%;
-    }
-  }
-  &[data-name="Slack"] svg {
-    stroke: none;
-  }
-  &[data-name="Linear"] img,
-  &[data-name="Stripe"] img,
-  &[data-name="Figma"] img {
-    filter: hue-rotate(35deg);
-  }
-  &[data-name="Google Drive"],
-  &[data-name="Google Sheets"],
-  &[data-name="Spotify"],
-  &[data-name="WhatsApp"],
-  &[data-name="Google Calendar"] {
-    color: var(--sample-green);
-  }
-  &[data-name="HubSpot"],
-  &[data-name="YouTube"],
-  &[data-name="Gmail"] {
-    color: var(--sample-red);
-  }
-  &[data-name="Discord"],
-  &[data-name="Dropbox"],
-  &[data-name="Zoom"],
-  &[data-name="Calendly"] {
-    color: var(--demo-grape);
-  }
 }
 .dark .studio-frame > nav .studio-brand img {
   filter: none;
-}
-.dark
-  .app-badge:is(
-    [data-name="Notion"],
-    [data-name="GitHub"],
-    [data-name="Vercel"]
-  )
-  img {
-  filter: invert(1);
 }

@@ -136,7 +136,7 @@ function ReasoningPicker({
               affectUI && reasoningColorClass(active.mode)
             )}
           >
-            {active.mode === "xHigh" ? "XHigh" : active.label}
+            {active.label}
           </span>
           <ChevronDownIcon className="size-3.5 opacity-60" />
         </PromptInputButton>
@@ -319,12 +319,6 @@ export function ComposerMinimalFooter({
       : null
   const thinkingLabel =
     getThinkingModeLabel(currentProvider, selectedModel, thinkingMode) ?? "Off"
-  const cli =
-    currentProvider?.authType === "cli" ||
-    currentProvider?.openaiTransport === "cli" ||
-    ["codex", "claude", "cursor", "antigravity", "grok_cli"].includes(
-      currentProvider?.providerKind ?? currentProvider?.id ?? ""
-    )
 
   // Same table the menu renders, so the chip and the checked row always agree.
   const permissionLabel = permissionLevelLabel(permissionLevel)
@@ -745,14 +739,6 @@ export function ComposerMinimalFooter({
                   }
                 >
                   {currentModelName}
-                </span>
-              )}
-              {simple && cli && !compare.active && (
-                <span
-                  data-model-source=""
-                  className="rounded bg-foreground/5 px-1 text-[11px] leading-4 font-semibold @max-[480px]:hidden"
-                >
-                  CLI
                 </span>
               )}
               {!isLmStudio && !compare.active && !simple && (

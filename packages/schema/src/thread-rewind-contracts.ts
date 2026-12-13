@@ -2,10 +2,9 @@ import { z } from "zod"
 import { endpoint, noBody, type RecordSchema } from "./http-endpoint"
 
 /**
- * Edit and resend (`apps/backend/src/http/routes/thread-rewind.ts`): the
- * conversation goes back to just before one of the user's messages, which
- * is then sent again with new text. `GET` describes what the rewind would
- * remove, `POST` performs it.
+ * Edit and resend rewinds to just before a user's message. The chat-only
+ * restore keeps the selected answer and removes everything after it.
+ * `GET` previews an edit and `POST` performs either kind of rewind.
  */
 
 const text = z.string()
@@ -66,13 +65,22 @@ const threadRewindPlanSchema: RecordSchema<ThreadRewindPlan> = z
   })
   .passthrough()
 
-/** `revertFiles` restores the project folder to the checkpoint as well. */
+/** Only edit and resend can also restore files through this endpoint. */
 export const threadRewindRequestSchema = z
   .object({
+    anchor: z.literal("after-assistant").optional(),
+    expectedLastMessageId: z.string().min(1).max(512).optional(),
     revertFiles: bool,
     updatedAt: z.string().max(64).optional(),
   })
   .strict()
+  .refine(
+    (request) =>
+      request.anchor === "after-assistant"
+        ? !request.revertFiles
+        : request.expectedLastMessageId === undefined,
+    "An answer can only be used to rewind chat history."
+  )
 
 /**
  * How the agent's session forgot the removed turns: rolled back in place,

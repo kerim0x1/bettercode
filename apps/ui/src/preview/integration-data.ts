@@ -34,10 +34,63 @@ const known = Object.values(groups)
   .flat()
   .map(([name]) => name)
 const normalize = (key: string) => key.toLowerCase().replace(/[-_ .]/g, "")
+const aliases: Record<string, string> = {
+  openaideveloperdocs: "OpenAI Developer Docs",
+  noderepl: "Node REPL",
+  unreal: "Unreal Engine",
+  cuarepl: "CUA REPL",
+  metaads: "Meta Ads",
+  googledocs: "Google Docs",
+  googlecontacts: "Google Contacts",
+  claudeai: "Claude",
+}
+
 export function connectorName(key: string) {
   const label = key.replace(/^claude[._ ]ai[_ ]+/i, "").trim()
-  const slug = normalize(label.replace(/^mcp[-_]|[-_]mcp$/gi, ""))
+  const slug = normalize(label.replace(/^mcp[-_ ]|[-_ ]mcp$/gi, ""))
+  if (Object.hasOwn(aliases, slug)) return aliases[slug]!
   return known.find((n) => normalize(n) === slug) ?? label
+}
+
+const descriptions: Record<string, string> = {
+  "Google Contacts": "Find people and look up contact details.",
+  "Google Docs": "Read, draft and edit shared documents.",
+  "Claude Code Remote": "Work with Claude Code sessions across devices.",
+  "Claude Docs": "Create documents and review drafts in Claude.",
+  ClickUp: "Find tasks, track projects and update team work.",
+  Nimble: "Search the web and extract data from pages.",
+  "Crypto.com": "Look up prices and market data.",
+  "Meta Ads": "Review campaigns, ad sets and performance.",
+  Spotify: "Find songs, explore playlists and manage playback.",
+  "ChatGPT Ads Manager": "Review campaigns, audiences and account activity.",
+  "ChatGPT Space": "Find pages and work on shared documents.",
+  "Codex Document Control": "Work with open document sessions.",
+  "Daybreak Defense Factory": "Review security scans and findings.",
+  Hotline: "Find local crisis support resources.",
+  "Safety Settings": "Review family and account safety settings.",
+  Automations: "Manage scheduled tasks and reminders.",
+  Pets: "Manage your workspace companion.",
+  "Plugin Creator": "Create and update private plugins.",
+  "Plugin Management": "Manage installed apps and plugins.",
+  Sites: "Build, preview and publish sites.",
+  "Video Understanding": "Review videos and find specific moments.",
+  "OpenAI Developer Docs": "Search the OpenAI API and developer guides.",
+  "Node REPL": "Run JavaScript in a persistent Node.js session.",
+  "Unreal Engine": "Work with projects and assets in the editor.",
+  "CUA REPL": "Interact with browser tabs and desktop apps.",
+  Obsidian: "Search notes and work with your vault.",
+  Paper: "Search and read research papers.",
+}
+
+export function appDescription(name: string) {
+  const base = name.split(/\s+[-–]\s+/)[0]!
+  const common = Object.values(groups)
+    .flat()
+    .find(([key]) => key === base)
+  return (
+    common?.[1] ??
+    (Object.hasOwn(descriptions, base) ? descriptions[base] : undefined)
+  )
 }
 export function providerTitle(provider: UiProvider) {
   switch (provider.id) {

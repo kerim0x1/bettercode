@@ -537,9 +537,10 @@ export function ChatTranscript({
     >
       <TranscriptScrollBridge threadId={activeThreadId} isVisible={isVisible} />
       <ConversationContent
-        scrollClassName={
-          isEmptyThread ? "flex flex-col [scrollbar-gutter:auto]!" : undefined
-        }
+        scrollClassName={cn(
+          "chat-scroll-viewport",
+          isEmptyThread && "flex flex-col [scrollbar-gutter:auto]!"
+        )}
         data-betterc0de-chat-transcript-content="true"
         data-live-transcript={isEmptyThread ? undefined : ""}
         className={cn(

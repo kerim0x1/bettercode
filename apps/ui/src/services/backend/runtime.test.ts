@@ -187,6 +187,58 @@ describe("local sidecar runtime config", () => {
   })
 })
 
+describe("browser sample isolation", () => {
+  async function loadRuntime(search = "?ui=affect&demo=on") {
+    window.location.search = search
+    vi.resetModules()
+    return import("./runtime")
+  }
+
+  it("keeps background listeners, reads and writes off the desktop port", async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal("fetch", fetchMock)
+    const runtime = await loadRuntime()
+    const offline = { code: "BACKEND_UNAVAILABLE" }
+
+    await expect(runtime.whenBackendReady()).rejects.toMatchObject(offline)
+    expect(() => runtime.getConfig()).toThrow(/browser demo/)
+    await expect(runtime.invoke("/providers/status")).rejects.toMatchObject(
+      offline
+    )
+    await expect(
+      runtime.invoke("/settings", { method: "PATCH", body: {} })
+    ).rejects.toMatchObject(offline)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it("still discovers the default port without an explicit demo request", async () => {
+    const runtime = await loadRuntime("?ui=affect&view=thinking")
+    await expect(runtime.whenBackendReady()).resolves.toBe(3773)
+    expect(runtime.getConfig().port).toBe(3773)
+  })
+
+  it("keeps the desktop bridge and paired browsers live even with the demo query", async () => {
+    window.electronAPI = {} as NonNullable<Window["electronAPI"]>
+    window.__BETTERC0DE__ = { port: 4321, mode: "electron" }
+    const desktop = await loadRuntime()
+    await expect(desktop.whenBackendReady()).resolves.toBe(4321)
+    expect(desktop.getConfig().port).toBe(4321)
+
+    delete window.electronAPI
+    window.__BETTERC0DE__ = { port: 4773, mode: "remote_http" }
+    const paired = await loadRuntime()
+    await expect(paired.whenBackendReady()).resolves.toBe(4773)
+    expect(paired.getConfig().mode).toBe("remote_http")
+  })
+
+  it("preserves a manually configured remote runtime", async () => {
+    storage.set("betterc0de.backend.mode", "remote_http")
+    const runtime = await loadRuntime()
+    expect(runtime.isOfflineDemo()).toBe(false)
+    await expect(runtime.whenBackendReady()).resolves.toBe(0)
+  })
+})
+
 describe("backend-served remote runtime", () => {
   it("uses the exact page origin, cookie credentials, and no JavaScript bearer", async () => {
     Object.defineProperty(window, "location", {

@@ -1,0 +1,53 @@
+[data-command-cli="claude"] {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.1rem 0.36rem;
+  border-radius: var(--radius-md);
+  color: var(--foreground);
+  background: color-mix(
+    in srgb,
+    var(--sample-amber, var(--foreground)) 10%,
+    transparent
+  );
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--sample-amber, var(--foreground)) 18%, transparent);
+  font-size: 0.72rem;
+  line-height: 1.5;
+  font-weight: 525;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+[data-command-cli="claude"] img {
+  width: 0.9rem;
+  height: 0.9rem;
+  object-fit: contain;
+}
+
+[data-folded-steps] > button [data-command-cli] {
+  margin-inline-end: 0.45rem;
+}
+
+[data-step-trigger]:has(> [data-command-cli]),
+[data-turn-steps] > button:has(> [data-command-cli]) {
+  flex-wrap: wrap;
+}
+
+[data-step-trigger]:has(> [data-command-cli]) > [data-step-detail] {
+  flex: 1 1 9rem;
+}
+
+@container chat (width < 32rem) {
+  [data-live-transcript]
+    [data-turn-steps]
+    > button[data-slot]:has(> [data-command-cli]) {
+    gap: 0.26rem;
+  }
+  [data-live-transcript]
+    [data-step-trigger]:has(> [data-command-cli])
+    > [data-step-detail] {
+    flex-basis: 6rem;
+  }
+}

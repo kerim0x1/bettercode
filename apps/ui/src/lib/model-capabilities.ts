@@ -127,6 +127,13 @@ export function getModelSelectDescriptor(
   )
 }
 
+/** Expand the provider shorthand in the UI while retaining its original value. */
+export function thinkingOptionLabel(mode: string | null, label: string) {
+  return mode && normalizeThinkingModeValue(mode) === "xhigh"
+    ? "Extra High"
+    : label
+}
+
 export function getModelThinkingOptions(
   provider: ProviderCapabilitySource | null | undefined,
   modelId: string | null | undefined
@@ -135,6 +142,9 @@ export function getModelThinkingOptions(
     providerKind: getProviderKey(provider),
     modelId: modelId ?? "",
     capabilities: getProviderModel(provider, modelId)?.capabilities,
+  }).map((option) => {
+    const label = thinkingOptionLabel(option.mode, option.label)
+    return label === option.label ? option : { ...option, label }
   })
 }
 
@@ -150,7 +160,7 @@ export function getThinkingModeLabel(
       option.mode
         ? normalizeThinkingModeValue(option.mode) === normalized
         : false
-    )?.label ?? thinkingMode
+    )?.label ?? thinkingOptionLabel(thinkingMode, thinkingMode)
   )
 }
 

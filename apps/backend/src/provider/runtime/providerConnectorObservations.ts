@@ -1,61 +1,153 @@
-import { isRecord } from "@betterc0de/schema"
+import {
+  isRecord,
+  type ProviderAccountConnectors,
+  type ProviderAdapterShape,
+} from "@betterc0de/schema"
+import { connectorDisplayName } from "./providerConnectorText"
 
 type CloudSource = "claude-ai" | "codex-app"
 type Availability = "available" | "disabled" | "unavailable"
 type Observation = { name: unknown; status: Availability }
 
-export interface RuntimeConnectorSnapshot {
-  readonly source: CloudSource
-  readonly observedAt: string
-  readonly items: ReadonlyArray<{
-    readonly name: string
-    readonly source: CloudSource
-    readonly status: Availability
-    readonly observedAt: string
-  }>
+export type RuntimeConnectorSnapshot = ProviderAccountConnectors
+type AccountReader = Pick<ProviderAdapterShape, "listAccountConnectors">
+interface ObservationState {
+  snapshot: RuntimeConnectorSnapshot
+  expiresAt: number
+  origin: "account" | "session" | "signed-out"
 }
 
 // An instance ID or a CLI cache directory can be reused by another account.
 // Key by the actual adapter, so a draining generation cannot affect its replacement.
-const observations = new WeakMap<object, RuntimeConnectorSnapshot>()
+const observations = new WeakMap<object, ObservationState>()
+interface AccountProbe {
+  force: boolean
+  request: Promise<void>
+  replace: (replacement?: Promise<void>) => void
+}
+const probes = new WeakMap<object, AccountProbe>()
+const ACCOUNT_CACHE_MS = 60_000
 
-/** Use the same label allow-list for cached and live data. Never retain a
- * command, URL, account address or control characters in a display name. */
-export function connectorDisplayName(value: unknown): string | null {
-  if (typeof value !== "string") return null
-  const name = value.trim()
-  return name && name.length <= 100 && /^[\p{L}\p{N} _.+&'()–-]+$/u.test(name)
-    ? name
-    : null
+function changeAccount(
+  adapter: object,
+  source: CloudSource,
+  signedOut: boolean
+) {
+  // Detach the old login's request so a new login can refresh immediately.
+  probes.get(adapter)?.replace()
+  probes.delete(adapter)
+  observations.set(adapter, {
+    snapshot: { source, observedAt: new Date().toISOString(), items: [] },
+    origin: signedOut ? "signed-out" : "session",
+    expiresAt: 0,
+  })
+}
+
+function observeSession(adapter: object, snapshot: RuntimeConnectorSnapshot) {
+  const prior = observations.get(adapter)
+  // Codex can send a directory-only update before the accessible apps load.
+  // A session starting up must not displace a complete, fresh account read.
+  if (
+    prior?.origin === "signed-out" ||
+    (prior?.origin === "account" && prior.expiresAt > Date.now())
+  )
+    return
+  observations.set(adapter, {
+    snapshot,
+    origin: "session",
+    expiresAt: Date.now() + ACCOUNT_CACHE_MS,
+  })
+}
+
+/** Split panes share requests. An explicit refresh can supersede an automatic
+ * read without waiting for two back-to-back CLI timeouts. */
+export async function syncAccountConnectors(
+  adapter: AccountReader,
+  force: boolean
+) {
+  if (!adapter.listAccountConnectors) return
+  const pending = probes.get(adapter)
+  if (pending && (!force || pending.force)) return pending.request
+  const prior = observations.get(adapter)
+  if (!force && prior?.origin === "account" && prior.expiresAt > Date.now())
+    return
+
+  // All readers of the old probe follow its replacement immediately. The
+  // superseded CLI process may finish first, last or time out independently.
+  const read = adapter.listAccountConnectors({ force })
+  let replace!: AccountProbe["replace"]
+  const request = new Promise<void>((resolve, reject) => {
+    replace = resolve
+    void read.then(
+      (snapshot) => {
+        if (probes.get(adapter)?.request !== request) return
+        observations.set(adapter, {
+          snapshot,
+          origin: "account",
+          expiresAt: Date.now() + ACCOUNT_CACHE_MS,
+        })
+        resolve()
+      },
+      () => {
+        if (probes.get(adapter)?.request !== request) return
+        const current = observations.get(adapter)
+        if (current) current.expiresAt = 0
+        reject(new Error("Could not update account connectors."))
+      }
+    )
+  })
+  probes.set(adapter, { request, force, replace })
+  pending?.replace(request)
+  try {
+    await request
+  } finally {
+    if (probes.get(adapter)?.request === request) probes.delete(adapter)
+  }
 }
 
 /** An observed empty list supersedes older data. Undefined means no evidence. */
 export function getRuntimeConnectorSnapshot(
   adapter: object | null | undefined
 ): RuntimeConnectorSnapshot | undefined {
-  return adapter ? observations.get(adapter) : undefined
+  return adapter ? observations.get(adapter)?.snapshot : undefined
 }
 
-function replace(
-  adapter: object,
+export function isConnectorSnapshotStale(adapter: object) {
+  const state = observations.get(adapter)
+  return !!state && state.expiresAt <= Date.now()
+}
+
+function sanitizeSnapshot(
   source: CloudSource,
   rows: unknown[],
   parse: (row: Record<string, unknown>) => Observation | undefined
-): void {
+): RuntimeConnectorSnapshot {
   const observedAt = new Date().toISOString()
   const items = new Map<string, RuntimeConnectorSnapshot["items"][number]>()
   for (const row of rows) {
     if (!isRecord(row)) continue
     const item = parse(row)
     if (!item || typeof item.name !== "string") continue
-    const name = connectorDisplayName(item.name)
+    const name = connectorDisplayName(item.name, source)
     if (!name) continue
     const key = name.toLowerCase()
     if (!items.has(key) || item.status !== "available")
       items.set(key, { name, source, status: item.status, observedAt })
     if (items.size >= 1000) break
   }
-  observations.set(adapter, { source, observedAt, items: [...items.values()] })
+  return { source, observedAt, items: [...items.values()] }
+}
+
+export function claudeConnectorSnapshot(
+  rows: unknown[]
+): RuntimeConnectorSnapshot {
+  return sanitizeSnapshot("claude-ai", rows, claudeServer)
+}
+
+export function codexConnectorSnapshot(
+  rows: unknown[]
+): RuntimeConnectorSnapshot {
+  return sanitizeSnapshot("codex-app", rows, codexApp)
 }
 
 function claudeServer(row: Record<string, unknown>): Observation | undefined {
@@ -88,16 +180,19 @@ export function observeClaudeRuntimeConnectors(
 ): void {
   if (!isRecord(message)) return
   if (
-    message.type === "auth_status" &&
-    (message.isAuthenticating === true || message.error)
+    (message.type === "auth_status" &&
+      (typeof message.isAuthenticating === "boolean" || message.error)) ||
+    (message.type === "assistant" &&
+      (message.error === "authentication_failed" ||
+        message.error === "oauth_org_not_allowed"))
   ) {
-    replace(adapter, "claude-ai", [], claudeServer)
+    changeAccount(adapter, "claude-ai", !!message.error)
   } else if (
     message.type === "system" &&
     message.subtype === "init" &&
     Array.isArray(message.mcp_servers)
   ) {
-    replace(adapter, "claude-ai", message.mcp_servers, claudeServer)
+    observeSession(adapter, claudeConnectorSnapshot(message.mcp_servers))
   }
 }
 
@@ -113,12 +208,22 @@ export function observeCodexRuntimeConnectors(
   params: unknown
 ): void {
   if (method === "account/updated" || method === "account/login/completed") {
-    replace(adapter, "codex-app", [], codexApp)
+    const signedOut =
+      isRecord(params) &&
+      (params.authMode === null ||
+        params.account === null ||
+        params.success === false)
+    changeAccount(adapter, "codex-app", signedOut)
   } else if (
     method === "app/list/updated" &&
     isRecord(params) &&
     Array.isArray(params.data)
   ) {
-    replace(adapter, "codex-app", params.data, codexApp)
+    const snapshot = codexConnectorSnapshot(params.data)
+    // While an account read is pending, the first public-directory batch
+    // alone cannot establish that all previously observed access was revoked.
+    if (probes.has(adapter) && params.data.length && !snapshot.items.length)
+      return
+    observeSession(adapter, snapshot)
   }
 }

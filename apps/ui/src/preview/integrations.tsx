@@ -1,40 +1,18 @@
-import { useSampleComposer } from "./sample-context"
+import { initializeSampleSelection, useSampleSelection } from "./sample-context"
+import { sampleTab } from "./sample-panes"
+import { useDemo } from "./demo"
 import { Button as AffectButton } from "./affect/button"
-import { useEffect, useRef, useState } from "react"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { useRef, useState } from "react"
 import {
-  DiscordIcon,
-  DropboxIcon,
-  GitlabIcon,
-  GoogleDocIcon,
-  GoogleDriveIcon,
-  GoogleSheetIcon,
-  MicrosoftIcon,
-  SpotifyIcon,
-  TrelloIcon,
-  WhatsappIcon,
-  YoutubeIcon,
-  ZoomIcon,
-} from "@hugeicons/core-free-icons"
-import {
-  BadgeCheck,
-  BarChart3,
-  CalendarDays,
   Check,
   ChevronDown,
   ChevronRight,
-  FileSpreadsheet,
   FolderOpen,
-  Mail,
-  MessageCircle,
-  Network,
+  Pause,
   Plug,
   Plus,
-  RefreshCw,
   Search,
-  Settings2,
   X,
-  type LucideIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
@@ -51,24 +29,15 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { ProviderIcon } from "@/components/provider-icon"
 import { useAppPreferences } from "@/hooks/use-app-preferences"
-import { useAppUiStore } from "@/lib/app-ui-store"
 import { builtinProviders } from "@/lib/builtin-providers"
 import { resolveThreadProviderSelection } from "@/lib/composer-settings"
 import {
   resolveProviderModelSelection,
   resolveProviderModelSwitchSelection,
 } from "@/lib/provider-model-selection"
-import {
-  refreshProviderInstances,
-  refreshProviderStatus,
-} from "@/lib/provider-catalog-store"
 import type { UiProvider } from "@/lib/provider-types"
-import { canManageRuntimeConfig, listRuntimeMcps } from "@/lib/runtime-config"
-import { listProjectMcpServers } from "@/services/backend/workspaceApi"
 import {
-  connectionActive,
   closeIntegrations,
-  showStudio,
   toggleConnection,
   useStudio,
   type Detection,
@@ -77,63 +46,15 @@ import {
   groups,
   providerTitle,
   readServerNames,
-  runtimeServers,
   toolsFor,
 } from "./integration-data"
-import { Mark } from "./marks"
+import { AppBadge } from "./app-badge"
+import "./studio.css"
+import "./integrations.css"
+import "./skills.css"
+import "./live-directory.css"
 
-const serviceIcons = {
-  "Google Drive": GoogleDriveIcon,
-  "Google Docs": GoogleDocIcon,
-  "Google Sheets": GoogleSheetIcon,
-  Dropbox: DropboxIcon,
-  Discord: DiscordIcon,
-  GitLab: GitlabIcon,
-  "Microsoft 365": MicrosoftIcon,
-  Spotify: SpotifyIcon,
-  Trello: TrelloIcon,
-  WhatsApp: WhatsappIcon,
-  YouTube: YoutubeIcon,
-  Zoom: ZoomIcon,
-}
-
-const symbols: Record<string, LucideIcon> = {
-  "Google Calendar": CalendarDays,
-  "Google Analytics": BarChart3,
-  Gmail: Mail,
-  HubSpot: Network,
-  Intercom: MessageCircle,
-  Calendly: CalendarDays,
-  Typeform: FileSpreadsheet,
-}
-export function AppBadge({ name }: { name: string }) {
-  const service = Object.hasOwn(serviceIcons, name)
-    ? serviceIcons[name as keyof typeof serviceIcons]
-    : undefined
-  const Symbol =
-    (Object.hasOwn(symbols, name) ? symbols[name] : null) ??
-    (Object.values(groups).some((rows) => rows.some(([n]) => n === name))
-      ? null
-      : Plug)
-  return (
-    <span className="app-badge" data-name={name} aria-hidden>
-      {service ? (
-        <HugeiconsIcon icon={service} size={17} strokeWidth={1.8} />
-      ) : Symbol ? (
-        <Symbol />
-      ) : (
-        <Mark name={name} />
-      )}
-    </span>
-  )
-}
-
-function settings(tab: string) {
-  showStudio(null)
-  const ui = useAppUiStore.getState()
-  ui.setSettingsTab(tab)
-  ui.setSettingsOpen(true)
-}
+export { AppBadge }
 
 type Props = { inline?: boolean; providers: UiProvider[]; cwd?: string | null }
 export function detectOptions(providers: UiProvider[]) {
@@ -148,65 +69,91 @@ export function detectOptions(providers: UiProvider[]) {
   for (const p of providers) if (!byId.has(p.id)) byId.set(p.id, p)
   return [...byId.values()]
 }
+const filters = ["All", "Connected", "Available", "Servers"] as const
+type Filter = (typeof filters)[number]
+type Row = {
+  name: string
+  description: string
+  connected: boolean
+  server?: Detection
+}
+const catalog = new Map(Object.values(groups).flat())
+const serverScope = (provider: string) => "servers:" + provider
+
+function accountTitle(provider: UiProvider) {
+  switch (provider.providerKind ?? provider.id) {
+    case "claude":
+    case "claude-terminal":
+      return "Claude connectors"
+    case "codex":
+      return "Codex apps"
+    default:
+      return providerTitle(provider) + " apps"
+  }
+}
+
 function IntegrationGroup({
   title,
   items,
-  connected,
-  detected,
   choose,
   compact,
 }: {
   title: string
-  items: [string, string][]
-  connected: string[]
-  detected: Detection[]
-  choose: (name: string) => void
+  items: Row[]
+  choose: (row: Row) => void
   compact: boolean
 }) {
   const [expanded, expand] = useState(false)
-  const extra = compact ? items.slice(6) : []
+  const extra = compact && items.length > 7 ? items.slice(6) : []
   if (!items.length) return null
   return (
     <section className="int-category">
-      <h2>{title}</h2>
+      <h2>
+        {title}
+        <small>{items.length}</small>
+      </h2>
       <div>
-        {(expanded || !compact ? items : items.slice(0, 6)).map(
-          ([name, detail]) => {
-            const active = connected.includes(name)
-            const source = detected.find((d) => d.name === name)
-            return (
-              <button
-                key={name}
-                className="int-item"
-                data-connected={active}
-                onClick={() => choose(name)}
-                aria-label={(active ? "Manage " : "Connect ") + name}
-              >
-                <AppBadge name={name} />
-                <span>
-                  <strong>
-                    {name}
-                    {source ? (
-                      <small>
-                        {source.disabled
-                          ? "Disabled"
-                          : source.authenticated
-                            ? "Authenticated"
-                            : active
-                              ? "Detected · Demo"
-                              : "Detected"}
-                      </small>
-                    ) : title === "Popular" ? (
-                      <BadgeCheck />
-                    ) : null}
-                  </strong>
-                  <span>{detail}</span>
-                </span>
-                <span>{active ? <Check /> : <Plus />}</span>
-              </button>
-            )
-          }
-        )}
+        {(expanded || !extra.length ? items : items.slice(0, 6)).map((row) => {
+          const { name, description, connected, server } = row
+          const inspect = server?.disabled || server?.authenticated
+          return (
+            <button
+              key={name}
+              className="int-item"
+              data-connected={connected}
+              onClick={() => choose(row)}
+              aria-haspopup="dialog"
+              aria-label={
+                (inspect ? "View " : connected ? "Manage " : "Connect ") + name
+              }
+              aria-description={
+                server?.disabled
+                  ? "Disabled"
+                  : connected
+                    ? "Connected"
+                    : description
+              }
+            >
+              <AppBadge name={name} />
+              <span>
+                <strong>
+                  {name}
+                  {server?.disabled && <small>Disabled</small>}
+                </strong>
+                <span>{description}</span>
+              </span>
+              <span>
+                {server?.disabled ? (
+                  <Pause />
+                ) : connected ? (
+                  <Check />
+                ) : (
+                  <Plus />
+                )}
+              </span>
+            </button>
+          )
+        })}
       </div>
       {extra.length > 0 && (
         <button
@@ -215,18 +162,11 @@ function IntegrationGroup({
           onClick={() => expand(!expanded)}
         >
           <span>
-            {extra.slice(0, 3).map(([name]) => (
+            {extra.slice(0, 3).map(({ name }) => (
               <AppBadge key={name} name={name} />
             ))}
           </span>
-          {expanded
-            ? "Show less"
-            : extra[0]![0] +
-              ", " +
-              extra[1]![0] +
-              " and " +
-              (extra.length - 2) +
-              " more"}
+          {expanded ? "Show less" : "Show " + extra.length + " more"}
           <ChevronRight />
         </button>
       )}
@@ -234,74 +174,115 @@ function IntegrationGroup({
   )
 }
 
-export default function Integrations({ providers, cwd, inline }: Props) {
+function demoDirectory(
+  active: UiProvider,
+  { connections, reported, detected }: ReturnType<typeof useStudio.getState>,
+  filter: Filter,
+  query: string
+) {
+  const id = active.id
+  // Server access is separate from simulated account access even for a
+  // same-named entry in a file. Never scan a workspace from the preview.
+  const serverKey = serverScope(id)
+  const servers = new Map<string, Detection>()
+  for (const server of [
+    ...toolsFor(active),
+    ...(reported[id] ?? []),
+    ...(detected[id] ?? []),
+  ])
+    servers.set(server.name, server)
+  const connected = (connections[id] ?? []).filter((name) => catalog.has(name))
+  const list = new Map<string, Row[]>()
+  const needle = query.trim().toLowerCase()
+  function add(title: string, row: Row) {
+    if (
+      ![row.name, row.description, title]
+        .join(" ")
+        .toLowerCase()
+        .includes(needle)
+    )
+      return
+    if (!list.has(title)) list.set(title, [])
+    list.get(title)!.push(row)
+  }
+  const showingServers = filter === "Servers"
+  if (showingServers) {
+    for (const server of servers.values()) {
+      add(providerTitle(active) + " servers", {
+        name: server.name,
+        description: server.source,
+        connected:
+          !server.disabled &&
+          (server.authenticated ||
+            connections[serverKey]?.includes(server.name) === true),
+        server,
+      })
+    }
+  } else {
+    if (filter !== "Available")
+      for (const name of connected)
+        add(accountTitle(active), {
+          name,
+          description: catalog.get(name)!,
+          connected: true,
+        })
+    if (filter !== "Connected")
+      for (const [title, rows] of Object.entries(groups))
+        for (const [name, description] of rows)
+          if (!connected.includes(name))
+            add(title, { name, description, connected: false })
+  }
+  return { connected, servers, showingServers, serverKey, list, needle }
+}
+
+export default function Integrations({ providers, inline }: Props) {
   const studio = useStudio()
-  const { provider, target, detected, reported, requests } = studio
-  const prefs = useSampleComposer(useAppPreferences(null))
+  const { provider, target, connections, requests } = studio
+  const prefs = useAppPreferences(null)
+  const tab = useDemo((state) => sampleTab(state.id).id)
+  const selection = useSampleSelection(tab)
   const current = resolveProviderModelSelection({
     providers,
-    selectedProviderId: prefs.selectedProviderId,
-    selectedModel: prefs.selectedModel,
+    selectedProviderId:
+      selection?.selectedProviderId ?? prefs.selectedProviderId,
+    selectedModel: selection?.selectedModel ?? prefs.selectedModel,
   }).provider
   const options = detectOptions(providers)
   const active =
     options.find((p) => p.id === (provider || current?.id)) ?? options[0]!
   const id = active.id
-  const [filter, setFilter] = useState("All")
+  const [filter, setFilter] = useState<Filter>("All")
   const [query, search] = useState("")
-  const [picked, choose] = useState(target)
-  const [request, ask] = useState(false)
-  const [config, inspect] = useState(false)
-  const [revision, reread] = useState(0)
-  const servers = reported[id] ?? []
-  useEffect(() => {
-    let stale = false
-    Promise.all([
-      canManageRuntimeConfig() ? listRuntimeMcps() : [],
-      cwd ? listProjectMcpServers(cwd).catch(() => []) : [],
-    ]).then(([local, project]) => {
-      if (stale) return
-      const items = runtimeServers([...local, ...project], active)
-      useStudio.setState((s) => ({ reported: { ...s.reported, [id]: items } }))
-    })
-    return () => {
-      stale = true
-    }
-  }, [active, cwd, revision, id])
-  const known: Detection[] = [
-    ...servers,
-    ...(detected[id] ?? []),
-    ...toolsFor(active),
-  ]
-  const apps = new Set(
-    Object.values(groups)
-      .flat()
-      .map((i) => i[0])
+  const [picked, choose] = useState<Row | "request" | null>(() =>
+    target
+      ? {
+          name: target,
+          description: catalog.get(target) ?? "",
+          connected: connections[id]?.includes(target) ?? false,
+        }
+      : null
   )
-  const connected = [...apps, ...known.map((server) => server.name)].filter(
-    (name) => connectionActive(studio, id, name)
-  )
-  const extra: [string, string][] = [...new Set(known.map((d) => d.name))]
-    .filter((name) => !apps.has(name))
-    .map((name) => [name, "MCP server · " + providerTitle(active)])
-  const list = Object.entries({
-    ...(extra.length ? { "Detected servers": extra } : {}),
-    ...groups,
-  }).map(([title, rows]) => ({
-    title,
-    items: rows.filter(
-      ([name, desc]) =>
-        (name + " " + desc)
-          .toLowerCase()
-          .includes(query.trim().toLowerCase()) &&
-        (filter === "All" ||
-          (filter === "Connected"
-            ? connected.includes(name)
-            : filter === "Detected"
-              ? known.some((d) => d.name === name)
-              : !connected.includes(name)))
-    ),
-  }))
+  const contentRef = useRef<HTMLDivElement>(null)
+  const opener = useRef<HTMLButtonElement | null>(null)
+  function open(row: Row | "request") {
+    opener.current =
+      document.activeElement instanceof HTMLButtonElement
+        ? document.activeElement
+        : null
+    choose(row)
+  }
+  function restoreFocus() {
+    // A changed connection can move to another section or leave this filter.
+    const element = opener.current
+    if (element?.isConnected) element.focus()
+    else
+      contentRef.current
+        ?.querySelector<HTMLButtonElement>('.int-tools [aria-pressed="true"]')
+        ?.focus()
+  }
+
+  const { connected, servers, showingServers, serverKey, list, needle } =
+    demoDirectory(active, studio, filter, query)
   const available =
     providers.some((p) => p.id === id) &&
     active.configured !== false &&
@@ -311,7 +292,6 @@ export default function Integrations({ providers, cwd, inline }: Props) {
     active.models.length > 0
   function change(next: string) {
     useStudio.setState({ provider: next })
-    inspect(false)
     setFilter("All")
     search("")
   }
@@ -327,18 +307,20 @@ export default function Integrations({ providers, cwd, inline }: Props) {
       thinkingMode:
         saved && "thinkingMode" in saved
           ? (saved.thinkingMode ?? null)
-          : prefs.thinkingMode,
+          : (selection?.thinkingMode ?? prefs.thinkingMode),
     })
-    prefs.setSelectedModel(next.modelId, id)
-    prefs.setThinkingMode(next.thinkingMode, id)
-    prefs.setContextWindow(next.contextWindow, id)
+    initializeSampleSelection(tab, {
+      ...selection,
+      selectedProviderId: id,
+      selectedModel: next.modelId,
+      thinkingMode: next.thinkingMode,
+    })
   }
   const activeTitle = providerTitle(active)
-  const intro =
-    "Connect tools to your chat and manage access for each provider."
+  const intro = "Choose a provider to see its connected apps and manage access."
   const content = (
     <>
-      <div className="int-content">
+      <div className="int-content" ref={contentRef}>
         <div className="int-top">
           {inline ? (
             <h2>Integrations</h2>
@@ -375,14 +357,18 @@ export default function Integrations({ providers, cwd, inline }: Props) {
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button
-                  aria-label="More providers"
+                  aria-label={
+                    options.indexOf(active) > 2
+                      ? activeTitle + ", more providers"
+                      : "More providers"
+                  }
                   aria-pressed={options.indexOf(active) > 2}
                 >
                   {options.indexOf(active) > 2 ? activeTitle : "More"}
                   <ChevronDown />
                 </button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent className="preview-menu">
+              <DropdownMenuContent className="preview-menu max-h-80 overflow-y-auto">
                 {options.slice(3).map((p) => (
                   <DropdownMenuItem key={p.id} onSelect={() => change(p.id)}>
                     <ProviderIcon provider={p} className="size-4" />
@@ -394,14 +380,6 @@ export default function Integrations({ providers, cwd, inline }: Props) {
             </DropdownMenu>
           )}
           <span />
-          <button
-            aria-label="Detect"
-            onClick={() => inspect(!config)}
-            aria-expanded={config}
-          >
-            <RefreshCw /> Detect{" "}
-            {known.length ? new Set(known.map((d) => d.name)).size : null}
-          </button>
           {current?.id === id ? (
             <small>
               <Check />
@@ -410,30 +388,24 @@ export default function Integrations({ providers, cwd, inline }: Props) {
           ) : available ? (
             <button onClick={useInChat}>Use in chat</button>
           ) : (
-            <button onClick={() => settings("models")}>Set up provider</button>
+            <small data-unavailable>Unavailable in demo</small>
           )}
         </div>
-        {config && (
-          <ConfigurationPanel
-            active={active}
-            options={options}
-            cwd={cwd}
-            refresh={() => reread((r) => r + 1)}
-            onFilter={(filter) => {
-              setFilter(filter)
-              search("")
-            }}
-          />
-        )}
         <div className="int-tools">
           <div role="group" aria-label="Filter integrations">
-            {["All", "Connected", "Available", "Detected"].map((f) => (
+            {filters.map((f) => (
               <button
                 key={f}
-                onClick={() => setFilter(f)}
+                onClick={() => {
+                  if (showingServers !== (f === "Servers")) search("")
+                  setFilter(f)
+                }}
+                aria-label={f}
                 aria-pressed={filter === f}
               >
                 {f}
+                {f === "Connected" && <small>{connected.length}</small>}
+                {f === "Servers" && <small>{servers.size}</small>}
               </button>
             ))}
           </div>
@@ -446,50 +418,72 @@ export default function Integrations({ providers, cwd, inline }: Props) {
               onChange={(e) => search(e.target.value)}
             />
             {query && (
-              <button aria-label="Clear search" onClick={() => search("")}>
+              <button
+                aria-label="Clear search"
+                onClick={(event) => {
+                  search("")
+                  event.currentTarget.parentElement
+                    ?.querySelector("input")
+                    ?.focus()
+                }}
+              >
                 <X />
               </button>
             )}
           </label>
-          <AffectButton size="sm" icon={<Plus />} onClick={() => ask(true)}>
-            Request
-          </AffectButton>
+          {!showingServers && (
+            <AffectButton
+              size="sm"
+              icon={<Plus />}
+              aria-haspopup="dialog"
+              onClick={() => open("request")}
+            >
+              Request
+            </AffectButton>
+          )}
         </div>
-        <p className="int-note">
-          Browser preview · Connections and requests are simulated. Detected
-          servers show their reported status.
-        </p>
-        {list.map((group) => (
+        <div className="live-directory-actions">
+          <span role="status">
+            <strong>Browser demo</strong> · Connections and requests are
+            simulated.
+          </span>
+        </div>
+        {showingServers && (
+          <ConfigurationPanel
+            active={active}
+            options={options}
+            clearSearch={() => search("")}
+          />
+        )}
+        {[...list].map(([title, items]) => (
           <IntegrationGroup
-            key={group.title}
-            {...group}
-            choose={choose}
-            compact={group.title === "Popular" && filter === "All" && !query}
-            connected={connected}
-            detected={known}
+            key={title}
+            title={title}
+            items={items}
+            choose={open}
+            compact={title === "Popular" && filter === "All" && !needle}
           />
         ))}
-        {!list.some((g) => g.items.length) && (
+        {!list.size && (!showingServers || needle) && (
           <div className="int-empty">
             <Plug />
-            {filter === "Detected" && !query
-              ? "No MCP servers reported for " + activeTitle
+            {filter === "Connected" && !needle
+              ? "No apps connected to " + activeTitle
               : "No matching integrations"}
             <Button
               size="sm"
               variant="outline"
               onClick={() => {
-                if (filter === "Detected") inspect(true)
                 search("")
-                setFilter("All")
+                if (!showingServers) setFilter("All")
               }}
             >
-              {filter === "Detected" ? "Check configuration" : "Show all"}
+              {showingServers ? "Clear search" : "Show all"}
             </Button>
           </div>
         )}
-        {!!requests.length && (
-          <p className="int-note">
+        {!showingServers && !!requests.length && (
+          <p className="int-note" role="status">
             Requested in this preview · {requests.join(", ")}
           </p>
         )}
@@ -497,19 +491,23 @@ export default function Integrations({ providers, cwd, inline }: Props) {
       <IntegrationDialog
         active={active}
         picked={picked}
-        linked={connected.includes(picked)}
-        source={known.find((d) => d.name === picked)}
-        request={request}
-        close={() => {
-          choose("")
-          ask(false)
+        close={() => choose(null)}
+        restoreFocus={restoreFocus}
+        toggle={(row) => {
+          useStudio.setState({ provider: id })
+          toggleConnection(row.server ? serverKey : id, row.name)
+          choose(null)
+          if (target) closeIntegrations()
         }}
       />
     </>
   )
   if (inline)
     return (
-      <main className="int-page" aria-label="Integrations">
+      <main
+        className="int-page skill-library live-directory demo-integrations"
+        aria-label="Integrations"
+      >
         {content}
       </main>
     )
@@ -520,7 +518,10 @@ export default function Integrations({ providers, cwd, inline }: Props) {
         if (!v) closeIntegrations()
       }}
     >
-      <DialogContent className="studio-dialog int-page" showCloseButton={false}>
+      <DialogContent
+        className="studio-dialog int-page skill-library live-directory demo-integrations"
+        showCloseButton={false}
+      >
         {content}
       </DialogContent>
     </Dialog>
@@ -530,21 +531,17 @@ export default function Integrations({ providers, cwd, inline }: Props) {
 function ConfigurationPanel({
   active,
   options,
-  cwd,
-  refresh,
-  onFilter,
+  clearSearch,
 }: {
   active: UiProvider
   options: UiProvider[]
-  cwd?: string | null
-  refresh: () => void
-  onFilter: (filter: string) => void
+  clearSearch: () => void
 }) {
   const [note, report] = useState("")
   const input = useRef<HTMLInputElement>(null)
+  const browse = useRef<HTMLButtonElement>(null)
   const detected = useStudio((s) => s.detected)
   const id = active.id
-  const activeTitle = providerTitle(active)
   async function read(file: File) {
     try {
       if (file.size > 5_000_000) throw new Error()
@@ -560,30 +557,25 @@ function ConfigurationPanel({
       useStudio.setState((s) => ({
         provider: dest,
         detected: { ...s.detected, [dest]: result.items },
+        connections: { ...s.connections, [serverScope(dest)]: [] },
       }))
       report(
-        result.items.length + " MCP servers detected in the selected file."
+        result.items.length === 1
+          ? "1 server found in this file."
+          : result.items.length + " servers found in this file."
       )
-      onFilter("Detected")
+      clearSearch()
     } catch {
-      report("Choose a valid MCP JSON or Codex TOML file under 5 MB.")
+      report("Choose a valid JSON or TOML configuration up to 5 MB.")
     }
   }
 
   return (
     <div className="int-detect">
-      <strong>
-        {activeTitle} ·{" "}
-        {active.configured === true
-          ? "Configured"
-          : active.configured === false
-            ? "Setup needed"
-            : "Status unavailable"}
-      </strong>
+      <strong>Preview a local configuration</strong>
       <p>
-        Provider tools appear automatically. Select a local Claude or Gemini MCP
-        JSON file or a Codex config.toml. Only server names and status stay in
-        this tab.
+        Choose a Claude or Gemini JSON file or Codex config.toml. This tab keeps
+        only server names and status. The file stays on your device.
       </p>
       <div>
         <input
@@ -599,6 +591,7 @@ function ConfigurationPanel({
           }}
         />
         <Button
+          ref={browse}
           size="xs"
           variant="outline"
           onClick={() => input.current?.click()}
@@ -606,34 +599,18 @@ function ConfigurationPanel({
           <FolderOpen />
           Choose config
         </Button>
-        <Button
-          size="xs"
-          variant="outline"
-          onClick={() => {
-            refreshProviderStatus()
-            refreshProviderInstances(cwd)
-            refresh()
-            report(
-              "Refresh requested. The browser only sees tools reported by the provider."
-            )
-          }}
-        >
-          Refresh
-        </Button>
-        <Button size="xs" variant="ghost" onClick={() => settings("tools")}>
-          <Settings2 />
-          MCP settings
-        </Button>
         {detected[id]?.length ? (
           <Button
             size="xs"
             variant="ghost"
             onClick={() => {
-              useStudio.setState({
-                detected: { ...detected, [id]: [] },
-              })
+              useStudio.setState((s) => ({
+                detected: { ...s.detected, [id]: [] },
+                connections: { ...s.connections, [serverScope(id)]: [] },
+              }))
               report("")
-              onFilter("All")
+              clearSearch()
+              browse.current?.focus()
             }}
           >
             Clear file
@@ -647,32 +624,33 @@ function ConfigurationPanel({
 function IntegrationDialog({
   active,
   picked,
-  source,
-  linked,
-  request,
   close,
+  restoreFocus,
+  toggle,
 }: {
   active: UiProvider
-  picked: string
-  source?: Detection
-  linked: boolean
-  request: boolean
+  picked: Row | "request" | null
   close: () => void
+  restoreFocus: () => void
+  toggle: (row: Row) => void
 }) {
-  const { requests, target } = useStudio()
-  const id = active.id
+  const requests = useStudio((state) => state.requests)
   const activeTitle = providerTitle(active)
   return (
     <Dialog
-      open={Boolean(picked) || request}
+      open={!!picked}
       onOpenChange={(v) => {
-        if (!v) {
-          close()
-        }
+        if (!v) close()
       }}
     >
-      <DialogContent className="preview-dialog int-detail">
-        {request ? (
+      <DialogContent
+        className="preview-dialog int-detail"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          restoreFocus()
+        }}
+      >
+        {picked === "request" ? (
           <>
             <DialogTitle>Request an integration</DialogTitle>
             <DialogDescription>
@@ -702,56 +680,34 @@ function IntegrationDialog({
               <Button size="sm">Save request</Button>
             </form>
           </>
-        ) : (
+        ) : picked ? (
           <>
             <DialogTitle>
-              <AppBadge name={picked} />
-              {picked}
+              <AppBadge name={picked.name} />
+              {picked.name}
             </DialogTitle>
-            <DialogDescription>
-              {activeTitle} ·{" "}
-              {source
-                ? source.source +
-                  (source.authenticated
-                    ? " · Authenticated"
-                    : source.disabled
-                      ? " · Disabled"
-                      : " · Detected, authorization unverified")
-                : "Demo connection"}
-            </DialogDescription>
+            <DialogDescription>{picked.description}</DialogDescription>
             <p>
-              {source?.disabled
-                ? "Enable this server in its original configuration first."
-                : source?.authenticated
-                  ? "Manage this connection in its original configuration."
-                  : "This changes the preview for " +
+              {picked.server?.disabled
+                ? "This server is disabled in the selected configuration."
+                : picked.server?.authenticated
+                  ? "This server was reported as authenticated."
+                  : "This changes the " +
                     activeTitle +
-                    " only. No account data is accessed."}
+                    " demo only. No account data is accessed."}
             </p>
-            <div>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => settings("tools")}
-              >
-                MCP settings
-              </Button>
-              {!source?.authenticated && !source?.disabled && (
-                <AffectButton
-                  size="sm"
-                  onClick={() => {
-                    useStudio.setState({ provider: id })
-                    toggleConnection(id, picked)
-                    close()
-                    if (target) closeIntegrations()
-                  }}
-                >
-                  {linked ? "Disconnect demo" : "Connect demo"}
+            {!picked.server?.authenticated && !picked.server?.disabled && (
+              <div>
+                <Button variant="ghost" size="sm" onClick={close}>
+                  Cancel
+                </Button>
+                <AffectButton size="sm" onClick={() => toggle(picked)}>
+                  {picked.connected ? "Disconnect demo" : "Connect demo"}
                 </AffectButton>
-              )}
-            </div>
+              </div>
+            )}
           </>
-        )}
+        ) : null}
       </DialogContent>
     </Dialog>
   )

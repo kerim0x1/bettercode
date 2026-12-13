@@ -28,12 +28,13 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  scrollbar-gutter: stable both-edges;
   scrollbar-width: thin;
   .demo-feed {
-    width: min(100%, 52rem);
+    --transcript-base: 0.885rem;
     margin-inline: auto;
-    padding: clamp(1.44rem, 4.4cqi, 2.4rem) clamp(1.1rem, 5.1cqi, 3rem) 1rem;
-    font-size: 0.885rem;
+    padding-block: clamp(1.44rem, 4.4cqi, 2.4rem) 1rem;
+    font-size: var(--transcript-base);
     line-height: 1.55;
     letter-spacing: -0.009em;
   }
@@ -49,14 +50,17 @@
   }
   article {
     margin-top: 1.56rem;
+    > [data-assistant-response] {
+      margin-top: 1rem;
+    }
   }
   .answer-name {
     display: flex;
     gap: 0.48rem;
     align-items: center;
-    font-size: 0.84rem;
+    font-size: var(--transcript-heading);
     font-weight: 580;
-    > svg {
+    > :is(img, svg) {
       color: var(--sample-amber);
       width: 1.14rem;
       height: 1.14rem;
@@ -71,7 +75,7 @@
       font-weight: 460;
     }
     button {
-      font-size: 0.705rem;
+      font-size: var(--transcript-meta);
       color: var(--muted-foreground);
       display: flex;
       align-items: center;
@@ -89,7 +93,6 @@
     margin: 0.71rem 0 1.05rem;
     position: relative;
     summary,
-    .reasoning-body button,
     .replay {
       display: flex;
       align-items: center;
@@ -111,7 +114,6 @@
     summary {
       min-height: 1.76rem;
     }
-    .reasoning[open] > summary svg:last-child,
     .call-rows details[open] summary svg:last-child {
       rotate: 90deg;
     }
@@ -126,18 +128,6 @@
       &:hover {
         background: var(--accent);
       }
-    }
-  }
-  .reasoning-body {
-    margin: 0.42rem 0 0.58rem 0.42rem;
-    max-width: 28rem;
-    border-left: 1.5px solid var(--ui-line);
-    padding: 0.2rem 0.92rem;
-    color: var(--ui-label);
-    font-size: 0.814rem;
-    .run-segments {
-      max-width: 12rem;
-      margin: 0.63rem 0;
     }
   }
   .call-rows {
@@ -198,31 +188,26 @@
   }
   .demo-thinking {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 0.63rem;
-    margin-top: 1rem;
-    color: var(--muted-foreground);
-    font-size: 0.8rem;
-    i {
-      width: 0.68rem;
-      height: 0.68rem;
-      border-radius: 50%;
-      background: var(--sample-amber);
-    }
-    button {
+    margin-top: 0.8rem;
+    > button {
       margin-left: auto;
-      color: var(--foreground);
+      color: var(--muted-foreground);
+      font-size: var(--transcript-heading);
+      &:hover {
+        color: var(--foreground);
+      }
     }
   }
 }
 .sample-replies {
   flex: none;
-  width: min(54rem, var(--chat-max-width), 100%);
   align-self: center;
   display: flex;
   align-items: center;
   gap: 0.42rem;
-  padding: 0.48rem clamp(0.75rem, 2.2cqi, 1.5rem) 0.16rem;
+  padding-block: 0.48rem 0.16rem;
   overflow-x: auto;
   scrollbar-width: none;
   button {
@@ -253,7 +238,7 @@
     padding: 0.32rem 0.55rem;
   }
   [data-demo-transcript] .demo-feed {
-    font-size: 0.835rem;
+    --transcript-base: 0.835rem;
   }
   [data-demo-transcript] .sample-question {
     max-width: 94%;
@@ -277,18 +262,8 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   html:not(.animations-disabled) {
-    .demo-thinking i {
-      animation: sample-think 1s ease-in-out infinite alternate;
-    }
     :is(.demo-feed, .extra-turn, .browser-content > section, .inspect-panel) {
       animation: preview-appear 0.24s ease-out backwards;
     }
-  }
-}
-@keyframes sample-think {
-  to {
-    opacity: 0.5;
-    box-shadow: 0 0 0 6px
-      color-mix(in srgb, var(--sample-amber) 14%, transparent);
   }
 }

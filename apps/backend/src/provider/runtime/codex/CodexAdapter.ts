@@ -1,4 +1,9 @@
-import { asRecord, readBoolean, readTrimmed } from "@betterc0de/schema"
+import {
+  asRecord,
+  isRecord,
+  readBoolean,
+  readTrimmed,
+} from "@betterc0de/schema"
 import { EventEmitter } from "node:events"
 import { randomUUID } from "node:crypto"
 import fs from "node:fs"
@@ -24,7 +29,11 @@ import {
   threadId as toThreadId,
 } from "../contracts"
 import { withDispatchTurnId } from "../dispatchTurnId"
-import { observeCodexRuntimeConnectors } from "../providerConnectorObservations"
+import {
+  codexConnectorSnapshot,
+  observeCodexRuntimeConnectors,
+  type RuntimeConnectorSnapshot,
+} from "../providerConnectorObservations"
 import { logger } from "../../../observability/logger"
 import {
   resolveTurnBooleanOption,
@@ -50,6 +59,7 @@ import {
 } from "../../attachments"
 import { type CodexHomeLayout, resolveCodexHomeLayout } from "./CodexHomeLayout"
 import { codexProcessEnvironment } from "./CodexBinaryPath"
+import { codexAccountAppSnapshot } from "./CodexAppDirectory"
 import { buildCodexCollaborationMode } from "./CodexDeveloperInstructions"
 import { CodexRpcClient } from "./rpc"
 import { errorMessage } from "../errorMessage"
@@ -180,6 +190,14 @@ export const CODEX_CLI_DEFAULT_MODEL_ID = "__codex_cli_default__"
 const PROVIDER_METADATA_CACHE_TTL_MS = 30_000
 const PROVIDER_MODELS_CACHE_TTL_MS = 15 * 60_000
 const MAX_CODEX_MODEL_PAGES = 100
+// The app directory includes thousands of unlinked entries. The first call
+// waits for both the directory and the account's accessible apps to load.
+// A cold account catalog can take over 40 seconds on Windows. The desktop
+// shows the last report in parallel and gives this bounded probe 15s grace.
+const CODEX_APP_PROBE_TIMEOUT_MS = 75_000
+const CODEX_APP_PAGE_SIZE = 10_000
+const MAX_CODEX_APP_PAGES = 20
+const MAX_CODEX_APP_ROWS = 20_000
 
 export function nativeCodexModelId(
   modelId: string | null | undefined
@@ -691,6 +709,70 @@ export class CodexAdapter implements ProviderAdapterShape {
     })
     this.skillsInFlight.set(cwd, probe)
     return probe
+  }
+
+  async listAccountConnectors(
+    input: { readonly force?: boolean } = {}
+  ): Promise<RuntimeConnectorSnapshot> {
+    const failed = new Error("Could not read apps from the Codex CLI.")
+    if (!this.isConfigured()) throw failed
+    const deadline = Date.now() + CODEX_APP_PROBE_TIMEOUT_MS
+    try {
+      return await this.withInitializedProbeClient(
+        "Codex apps probe",
+        process.cwd(),
+        async (client) => {
+          const { account } = asRecord(
+            await client.call("account/read", { refreshToken: false })
+          )
+          // A signed-out CLI must supersede any old account's saved apps.
+          if (account === null) return codexConnectorSnapshot([])
+          if (!isRecord(account)) throw failed
+          if (account.type !== "chatgpt") return codexConnectorSnapshot([])
+
+          // Only the RPC result is complete. An earlier app/list/updated
+          // notification may contain just the public directory.
+          const rows: unknown[] = []
+          const seen = new Set<string>()
+          let cursor: string | null = null
+          for (let page = 0; page < MAX_CODEX_APP_PAGES; page++) {
+            const remaining = deadline - Date.now()
+            if (remaining <= 0) throw failed
+            const response = asRecord(
+              await client.call(
+                "app/list",
+                {
+                  cursor,
+                  limit: CODEX_APP_PAGE_SIZE,
+                  forceRefetch: page === 0 && input.force === true,
+                },
+                remaining
+              )
+            )
+            const { data, nextCursor } = response
+            if (
+              !Array.isArray(data) ||
+              rows.length + data.length > MAX_CODEX_APP_ROWS
+            )
+              throw failed
+            rows.push(...data)
+            if (nextCursor == null) return codexAccountAppSnapshot(rows)
+            if (
+              typeof nextCursor !== "string" ||
+              !nextCursor.trim() ||
+              seen.has(nextCursor)
+            )
+              throw failed
+            seen.add(nextCursor)
+            cursor = nextCursor
+          }
+          throw failed
+        }
+      )
+    } catch {
+      // RPC errors and process diagnostics may contain account details.
+      throw failed
+    }
   }
 
   private cacheStatus(
@@ -1465,6 +1547,18 @@ export class CodexAdapter implements ProviderAdapterShape {
   private async fetchSkills(
     cwd: string
   ): Promise<ReadonlyArray<ProviderSkill>> {
+    return this.withInitializedProbeClient(
+      "Codex skills probe",
+      cwd,
+      (client) => this.fetchSkillsOnClient(client, cwd)
+    )
+  }
+
+  private async withInitializedProbeClient<T>(
+    source: string,
+    cwd: string,
+    operation: (client: CodexRpcClient) => Promise<T>
+  ): Promise<T> {
     const client = new CodexRpcClient({
       binaryPath: this.options.binaryPath,
       cwd,
@@ -1472,7 +1566,7 @@ export class CodexAdapter implements ProviderAdapterShape {
       callTimeoutMs: 8_000,
     })
     return this.withTrackedProbeClient(
-      "Codex skills probe",
+      source,
       client,
       async (trackedClient) => {
         await trackedClient.spawnChild()
@@ -1481,7 +1575,7 @@ export class CodexAdapter implements ProviderAdapterShape {
           capabilities: { experimentalApi: true },
         })
         trackedClient.notify("initialized", {})
-        return this.fetchSkillsOnClient(trackedClient, cwd)
+        return operation(trackedClient)
       }
     )
   }
@@ -1516,24 +1610,10 @@ export class CodexAdapter implements ProviderAdapterShape {
   }
 
   private async fetchModels(): Promise<ReadonlyArray<ProviderModel>> {
-    const client = new CodexRpcClient({
-      binaryPath: this.options.binaryPath,
-      cwd: process.cwd(),
-      env: this.makeEnvironment(),
-      callTimeoutMs: 8_000,
-    })
-    return this.withTrackedProbeClient(
+    return this.withInitializedProbeClient(
       "Codex models probe",
-      client,
-      async (trackedClient) => {
-        await trackedClient.spawnChild()
-        await trackedClient.call("initialize", {
-          clientInfo: this.options.clientInfo,
-          capabilities: { experimentalApi: true },
-        })
-        trackedClient.notify("initialized", {})
-        return this.fetchModelsOnClient(trackedClient)
-      }
+      process.cwd(),
+      (client) => this.fetchModelsOnClient(client)
     )
   }
 }
