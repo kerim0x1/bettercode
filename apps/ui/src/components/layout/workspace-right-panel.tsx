@@ -18,6 +18,7 @@ import { toast } from "@/lib/toast"
 import { affectUI } from "@/lib/ui-preview"
 import { cn } from "@/lib/utils"
 import { WorkspaceHeader, WorkspacePlaceholder } from "@/preview/live-workspace"
+import type { WorkspaceFileActions } from "@/preview/live-workspace-changes"
 import {
   hasNativeFolderPicker,
   openWorkspace,
@@ -70,6 +71,9 @@ const LiveWorkspaceOverview = lazy(
   () => import("@/preview/live-workspace-overview")
 )
 const LiveWorkspacePlan = lazy(() => import("@/preview/live-workspace-plan"))
+const LiveWorkspaceRepoMap = lazy(
+  () => import("@/preview/live-workspace-repo-map")
+)
 const LiveWorkspaceFiles = lazy(() => import("@/preview/live-workspace-files"))
 const SystemBrowserDialog = lazy(() =>
   import("@/components/dialogs/system-browser-dialog").then((module) => ({
@@ -226,6 +230,78 @@ function WorkspaceBrowser({
   )
 }
 
+const sourceLabels = {
+  files: "Files",
+  "repo-map": "Repo Map",
+  git: "Git",
+  diff: "Changes",
+}
+
+/** The file tree and map use relative paths. Git and Changes pass absolute paths. */
+function WorkspaceSourceView({
+  tab,
+  projectPath,
+  threadId,
+  openFile,
+  setEditingFile,
+  review,
+  select,
+  initialDiff,
+}: WorkspaceFileActions & {
+  tab: keyof typeof sourceLabels
+  threadId: string | null
+  setEditingFile: (path: string) => void
+  select: (tab: WorkspaceTab) => void
+  initialDiff: EditorDiffTarget | undefined
+}) {
+  const label = sourceLabels[tab]
+  const actions = { projectPath, openFile, review }
+  return (
+    <ErrorBoundary label={label}>
+      <Suspense fallback={<LoadingView label={label} />}>
+        {tab === "repo-map" && (
+          <LiveWorkspaceRepoMap threadId={threadId} {...actions} />
+        )}
+        {tab === "files" &&
+          (affectUI ? (
+            <LiveWorkspaceFiles {...actions} openGit={() => select("git")} />
+          ) : (
+            <div className="h-full overflow-y-auto p-2">
+              <ProjectFileTree
+                projectPath={projectPath}
+                defaultOpen
+                onFileSelect={openFile}
+              />
+            </div>
+          ))}
+        {tab === "git" &&
+          (affectUI ? (
+            <WorkspaceGit
+              cwd={projectPath}
+              threadId={threadId}
+              openFile={setEditingFile}
+              openFiles={() => select("files")}
+            />
+          ) : (
+            <GitPanel cwd={projectPath} appMode="agent" />
+          ))}
+        {tab === "diff" && (
+          <DiffPanel
+            open
+            onClose={() => select("overview")}
+            cwd={projectPath}
+            threadId={threadId}
+            initialDiff={initialDiff}
+            onOpenGit={affectUI ? () => select("git") : undefined}
+            reviewMode={affectUI ? "expandable" : undefined}
+            onOpenFile={affectUI ? setEditingFile : undefined}
+          />
+        )}
+      </Suspense>
+    </ErrorBoundary>
+  )
+}
+
 /** Workspace actions follow the focused pane, including its worktree. */
 export const WorkspaceRightPanel = React.memo(function WorkspaceRightPanel({
   rightSidebarOpen,
@@ -253,7 +329,10 @@ export const WorkspaceRightPanel = React.memo(function WorkspaceRightPanel({
   const threadId = activeThread?.id ?? null
   const projectPath = resolveThreadRuntimePath(activeThread)
   const tab =
-    !affectUI && (workspaceTab === "agents" || workspaceTab === "activity")
+    !affectUI &&
+    (workspaceTab === "agents" ||
+      workspaceTab === "activity" ||
+      workspaceTab === "repo-map")
       ? "overview"
       : workspaceTab
   const [initialDiff, setInitialDiff] = useState<EditorDiffTarget>()
@@ -429,63 +508,24 @@ export const WorkspaceRightPanel = React.memo(function WorkspaceRightPanel({
             )}
           </div>
         )}
-        {rightSidebarOpen && tab === "files" && projectPath && (
-          <ErrorBoundary label="Files">
-            <Suspense fallback={<LoadingView label="files" />}>
-              {affectUI ? (
-                <LiveWorkspaceFiles
-                  key={projectPath}
-                  projectPath={projectPath}
-                  openFile={openFile}
-                  review={review}
-                  openGit={() => select("git")}
-                />
-              ) : (
-                <div className="h-full overflow-y-auto p-2">
-                  <ProjectFileTree
-                    projectPath={projectPath}
-                    defaultOpen
-                    onFileSelect={openFile}
-                  />
-                </div>
-              )}
-            </Suspense>
-          </ErrorBoundary>
-        )}
-        {rightSidebarOpen && tab === "git" && projectPath && (
-          <ErrorBoundary label="Git">
-            <Suspense fallback={<LoadingView label="Git" />}>
-              {affectUI ? (
-                <WorkspaceGit
-                  key={projectPath}
-                  cwd={projectPath}
-                  threadId={threadId}
-                  openFile={setEditingFile}
-                  openFiles={() => select("files")}
-                />
-              ) : (
-                <GitPanel key={projectPath} cwd={projectPath} appMode="agent" />
-              )}
-            </Suspense>
-          </ErrorBoundary>
-        )}
-        {rightSidebarOpen && tab === "diff" && projectPath && (
-          <ErrorBoundary label="Changes">
-            <Suspense fallback={<LoadingView label="changes" />}>
-              <DiffPanel
-                key={projectPath}
-                open
-                onClose={() => select("overview")}
-                cwd={projectPath}
-                threadId={threadId}
-                initialDiff={initialDiff}
-                onOpenGit={affectUI ? () => select("git") : undefined}
-                reviewMode={affectUI ? "expandable" : undefined}
-                onOpenFile={affectUI ? setEditingFile : undefined}
-              />
-            </Suspense>
-          </ErrorBoundary>
-        )}
+        {rightSidebarOpen &&
+          projectPath &&
+          (tab === "repo-map" ||
+            tab === "files" ||
+            tab === "git" ||
+            tab === "diff") && (
+            <WorkspaceSourceView
+              key={projectPath + ":" + tab}
+              tab={tab}
+              projectPath={projectPath}
+              threadId={threadId}
+              openFile={openFile}
+              setEditingFile={setEditingFile}
+              review={review}
+              select={select}
+              initialDiff={initialDiff}
+            />
+          )}
         {projectPath && fullTerminal && inlineTerminal && (
           <div className="flex h-full flex-col items-center justify-center gap-3 p-4 text-xs text-muted-foreground">
             The terminal is open below the chat.

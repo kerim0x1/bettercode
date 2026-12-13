@@ -6403,6 +6403,93 @@ describe("BetterC0de watcher ignores", () => {
 })
 
 describe("workspace map", () => {
+  it("reports a relative Git prefix for a nested package without scanning its siblings", async () => {
+    const root = await makeWorkspace()
+    const nested = path.join(root, "apps", "ui")
+    await fs.mkdir(nested, { recursive: true })
+    await fs.mkdir(path.join(root, ".git", "objects"), { recursive: true })
+    await fs.writeFile(
+      path.join(root, ".git", "HEAD"),
+      "ref: refs/heads/main\n"
+    )
+    await fs.writeFile(path.join(nested, "entry.ts"), "export {}\n")
+    await fs.writeFile(
+      path.join(root, "outside.txt"),
+      "not part of this package"
+    )
+    const map = await workspaceMap(nested, { includeLineCounts: true })
+    expect(map.gitPrefix).toBe("apps/ui")
+    expect(map.files.map((file) => file.path)).toEqual(["entry.ts"])
+    expect(await workspaceMap(nested)).not.toHaveProperty("gitPrefix")
+    expect(
+      await workspaceMap(root, { includeLineCounts: true })
+    ).not.toHaveProperty("gitPrefix")
+  })
+
+  it("counts physical text lines only on request, including an unterminated last line", async () => {
+    const root = await makeWorkspace()
+    await fs.mkdir(path.join(root, "src"))
+    await fs.writeFile(
+      path.join(root, "src", "main.ts"),
+      "one\r\n\r\ntwo\nthree\rfour"
+    )
+    await fs.writeFile(path.join(root, "README.md"), "# Café\n\n")
+    await fs.writeFile(path.join(root, "empty.txt"), "")
+    await fs.writeFile(path.join(root, "one.txt"), "\r")
+
+    const plain = await workspaceMap(root)
+    expect(plain.files.every((file) => !("lineCount" in file))).toBe(true)
+    const counted = await workspaceMap(root, { includeLineCounts: true })
+    expect(
+      Object.fromEntries(
+        counted.files.map((file) => [file.path, file.lineCount])
+      )
+    ).toEqual({
+      "src/main.ts": 5,
+      "README.md": 2,
+      "empty.txt": 0,
+      "one.txt": 1,
+    })
+    expect(counted.importantFiles).toContainEqual(
+      expect.objectContaining({ path: "README.md", lineCount: 2 })
+    )
+    expect(counted.largestFiles[0]).toMatchObject({
+      path: "src/main.ts",
+      lineCount: 5,
+    })
+    expect(counted.totalBytes).toBe(plain.totalBytes)
+    expect(JSON.stringify(counted)).not.toContain("Café")
+  })
+
+  it("omits unavailable counts, respecting map exclusions and directory links", async () => {
+    const root = await makeWorkspace()
+    const outside = await makeWorkspace()
+    await fs.writeFile(path.join(outside, "secret.txt"), "outside\n")
+    await fs.symlink(
+      outside,
+      path.join(root, "link"),
+      process.platform === "win32" ? "junction" : "dir"
+    )
+    await fs.writeFile(path.join(root, ".gitignore"), "private.txt\n")
+    await fs.writeFile(path.join(root, "private.txt"), "ignored")
+    await fs.writeFile(path.join(root, "binary.txt"), "before\0after\n")
+    await fs.writeFile(path.join(root, "invalid.txt"), Buffer.from([255, 10]))
+    await fs.writeFile(
+      path.join(root, "large.txt"),
+      Buffer.alloc(2 * 1024 * 1024 + 1, 97)
+    )
+    const map = await workspaceMap(root, { includeLineCounts: true })
+    expect(map.files.map((file) => file.path)).toEqual([
+      ".gitignore",
+      "binary.txt",
+      "invalid.txt",
+      "large.txt",
+    ])
+    expect(map.files[0].lineCount).toBe(1)
+    for (const file of map.files.slice(1))
+      expect(file).not.toHaveProperty("lineCount")
+  })
+
   it("aggregates directories, extensions, and important files", async () => {
     const root = await makeWorkspace()
     await fs.mkdir(path.join(root, "src", "components"), { recursive: true })

@@ -91,7 +91,10 @@ export function registerWorkspaceRoutes(api: Hono, state: AppState): void {
       "workspaceMap",
       async (b) => {
         const cwd = await resolveApprovedWorkspaceRoot(state, b.cwd)
-        return workspace.workspaceMap(cwd, { maxFiles: b.maxFiles })
+        return workspace.workspaceMap(cwd, {
+          maxFiles: b.maxFiles,
+          includeLineCounts: b.includeLineCounts,
+        })
       },
       { operation: "workspace map" }
     )

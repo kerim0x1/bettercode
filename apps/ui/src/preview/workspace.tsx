@@ -13,6 +13,7 @@ import {
   GitBranch,
   Globe,
   LayoutDashboard,
+  PanelsTopLeft,
   ListChecks,
   Monitor,
   PanelRight,
@@ -35,12 +36,15 @@ import type { WorkspaceRightPanelProps } from "@/hooks/use-app-shell-bundles"
 import { usePreferencesStore } from "@/lib/preferences-store"
 import { Agents, WorkspaceOverview } from "./agent-summary"
 import { WorkspaceFiles } from "./project-files"
+import { projectFiles } from "./workspace-data"
+import { RepoMapPanel } from "./repo-map-panel"
 import { WorkspacePlan, WorkspaceGit } from "./project-status"
 import { UsageChart } from "./usage-widgets"
 import { Changes, Review } from "./changes"
 import {
   examples,
   openPanel,
+  reviewFile,
   workspaceViews,
   useDemo,
   type Example,
@@ -50,6 +54,7 @@ import {
 const icons: Record<View, LucideIcon> = {
   Overview: LayoutDashboard,
   Files,
+  "Repo Map": PanelsTopLeft,
   Changes: FileDiff,
   Plan: ListChecks,
   Git: GitBranch,
@@ -172,11 +177,59 @@ function Browser({
   )
 }
 
+function SampleRepoMap({ chat }: { chat: Example }) {
+  const staged = useDemo((s) => s.staged)
+  const files = projectFiles(chat)
+  const changed = files.filter((file) => file.patch)
+  const name = (path: string) =>
+    files.find((file) => file.path === path)?.name ?? path
+  return (
+    <RepoMapPanel
+      title="Pulse"
+      branch={"feat/" + chat.test}
+      changedFiles={changed.length}
+      files={files.map((file) => ({
+        path: file.path,
+        lines: file.start - 1 + file.lines.length,
+        ...(file.patch
+          ? {
+              status: staged.includes(file.path)
+                ? ("staged" as const)
+                : ("unstaged" as const),
+              added: file.patch.added,
+              removed: file.patch.removed,
+              agentIds: ["developer"],
+            }
+          : {}),
+      }))}
+      agents={[
+        { id: "developer", name: "Developer" },
+        {
+          id: "explorer",
+          name: "Explorer",
+          file: "src/" + chat.read,
+          action: "read",
+        },
+        {
+          id: "reviewer",
+          name: "Reviewer",
+          file: "tests/" + chat.test + ".test.ts",
+          action: "read",
+        },
+      ]}
+      onOpenFile={(path) => openPanel("Files", name(path))}
+      onReviewFile={(path) => reviewFile(name(path))}
+    />
+  )
+}
+
 function Details({ view, chat }: { view: View; chat: Example }) {
   return (
     <div className="inspect-panel">
       {view === "Overview" ? (
         <WorkspaceOverview chat={chat} />
+      ) : view === "Repo Map" ? (
+        <SampleRepoMap chat={chat} />
       ) : view === "Files" ? (
         <WorkspaceFiles chat={chat} />
       ) : view === "Plan" ? (
@@ -289,22 +342,24 @@ export function SampleWorkspace({
           </DropdownMenuContent>
         </DropdownMenu>
         <span />
-        {(["Files", "Changes"] as const).map((name) => {
-          const Shortcut = icons[name]
-          return panel === name ? null : (
-            <Button
-              className="desk-shortcut"
-              key={name}
-              size="icon-xs"
-              variant="ghost"
-              title={name}
-              aria-label={"Show " + name.toLowerCase()}
-              onClick={() => openPanel(name)}
-            >
-              <Shortcut />
-            </Button>
-          )
-        })}
+        {([panel === "Files" ? "Repo Map" : "Files", "Changes"] as const).map(
+          (name) => {
+            const Shortcut = icons[name]
+            return panel === name ? null : (
+              <Button
+                className="desk-shortcut"
+                key={name}
+                size="icon-xs"
+                variant="ghost"
+                title={name}
+                aria-label={"Show " + name.toLowerCase()}
+                onClick={() => openPanel(name)}
+              >
+                <Shortcut />
+              </Button>
+            )
+          }
+        )}
         {panel !== "Browser" && (
           <Button
             size="icon-xs"

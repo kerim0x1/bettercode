@@ -6082,6 +6082,9 @@
           "rootName": {
             "type": "string"
           },
+          "gitPrefix": {
+            "type": "string"
+          },
           "totalFiles": {
             "type": "number"
           },
@@ -6116,6 +6119,11 @@
                 },
                 "sizeBytes": {
                   "type": "number"
+                },
+                "lineCount": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
                 },
                 "kind": {
                   "type": "string",
@@ -6220,6 +6228,11 @@
                 "sizeBytes": {
                   "type": "number"
                 },
+                "lineCount": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
                 "kind": {
                   "type": "string",
                   "enum": [
@@ -6260,6 +6273,11 @@
                 },
                 "sizeBytes": {
                   "type": "number"
+                },
+                "lineCount": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
                 },
                 "kind": {
                   "type": "string",

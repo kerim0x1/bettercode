@@ -237,6 +237,7 @@ const reportView =
 export const workspaceViews = [
   "Overview",
   "Files",
+  "Repo Map",
   "Changes",
   "Plan",
   "Git",
@@ -245,7 +246,10 @@ export const workspaceViews = [
 ] as const
 export type View = (typeof workspaceViews)[number]
 const initialPanel = enabled
-  ? workspaceViews.find((v) => v.toLowerCase() === previewParams?.get("panel"))
+  ? workspaceViews.find(
+      (v) =>
+        v.toLowerCase().replaceAll(" ", "-") === previewParams?.get("panel")
+    )
   : undefined
 export type Overlay =
   | "Scheduled"

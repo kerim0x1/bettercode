@@ -1,0 +1,408 @@
+.repo-map {
+  min-width: 0;
+  color: var(--foreground);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+  container: repo-map / inline-size;
+
+  [data-tone="0"] {
+    --map-tone: var(--demo-grape);
+  }
+  [data-tone="1"] {
+    --map-tone: var(--sample-green);
+  }
+  [data-tone="2"] {
+    --map-tone: var(--sample-amber);
+  }
+  [data-tone="3"] {
+    --map-tone: var(--demo-pink);
+  }
+  [data-tone="4"] {
+    --map-tone: var(--ui-label);
+  }
+  .repo-map-summary,
+  .repo-map-project,
+  .repo-map-agents {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+  .repo-map-summary {
+    justify-content: space-between;
+    flex-wrap: wrap;
+    > span:last-child {
+      color: var(--muted-foreground);
+      font-size: 0.745rem;
+      white-space: nowrap;
+    }
+  }
+  strong {
+    color: var(--foreground);
+    font-weight: 610;
+  }
+  .repo-map-project {
+    min-width: 0;
+    flex: 1 1 auto;
+    > span {
+      min-width: 0;
+      max-width: 56%;
+      display: flex;
+      align-items: center;
+      gap: 0.18rem;
+      padding: 0.13rem 0.34rem;
+      border-radius: 0.34rem;
+      background: var(--demo-raised);
+      color: var(--ui-label);
+      font-size: 0.71rem;
+      font-weight: 490;
+      svg {
+        flex: none;
+      }
+    }
+    strong,
+    > span > span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+  }
+  .repo-map-agents {
+    margin-top: 0.5rem;
+    flex-wrap: wrap;
+    gap: 0.23rem;
+    [data-repo-agent] {
+      max-width: 100%;
+      height: 1.73rem;
+      gap: 0.38rem;
+      padding-inline: 0.46rem 0.3rem;
+      border-radius: 0.48rem;
+      font-size: 0.744rem;
+      font-weight: 550;
+      background-color: var(--demo-tile);
+      &:hover,
+      &[aria-pressed="true"] {
+        background-color: color-mix(
+          in srgb,
+          var(--map-tone) 13%,
+          var(--demo-tile)
+        );
+      }
+      &[aria-pressed="true"] {
+        border-color: color-mix(in srgb, var(--map-tone) 62%, transparent);
+      }
+    }
+    small {
+      border-radius: 0.3rem;
+      font-size: 0.68rem;
+      padding: 0.12rem 0.34rem;
+      line-height: 1.26;
+      background: var(--demo-raised);
+      color: var(--ui-label);
+    }
+  }
+}
+@container repo-map (width < 300px) {
+  .repo-map .repo-map-project {
+    flex-basis: 100%;
+  }
+}
+
+.repo-map-board {
+  margin-top: 0.8rem;
+  position: relative;
+  background: var(--demo-face);
+  border-radius: 0.7rem;
+  box-shadow: inset 0 0 0 1px var(--sample-edge);
+}
+.repo-map-folder {
+  position: absolute;
+  border-radius: 0.68rem;
+  background: color-mix(in srgb, var(--foreground) 2.5%, transparent);
+  background-clip: padding-box;
+  border: 2px solid transparent;
+  > span {
+    display: block;
+    margin: 3px 7px 0;
+    text-align: left;
+    font-size: 0.717rem;
+    font-weight: 520;
+    line-height: 16px;
+    color: var(--muted-foreground);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+.repo-map-tile {
+  position: absolute;
+  /* The folder coordinates include its transparent two-pixel border. */
+  margin: -2px;
+  padding: 1.5px;
+  container: repo-file / size;
+  [data-repo-file] {
+    display: flex;
+    width: 100%;
+    height: 100%;
+    flex-direction: column;
+    text-align: left;
+    position: relative;
+    overflow: hidden;
+    font-size: 0.735rem;
+    color: var(--foreground);
+    font-weight: 510;
+    border-radius: 0.375rem;
+    padding: 0.36rem 0.39rem;
+    border: 1px solid color-mix(in srgb, var(--foreground) 3%, transparent);
+    background-color: var(--demo-raised);
+    strong,
+    .repo-map-meta {
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      flex: none;
+    }
+    strong {
+      display: flex;
+      > span,
+      .repo-map-suffix > span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .repo-map-suffix {
+        display: flex;
+        flex: none;
+        max-width: 100%;
+      }
+    }
+    .repo-map-meta {
+      font-size: 0.7rem;
+      color: color-mix(in srgb, var(--foreground) 17%, var(--muted-foreground));
+      .patch-delta {
+        font-size: inherit;
+        gap: 0.26rem;
+        > span:first-child {
+          color: color-mix(in srgb, var(--sample-green) 80%, var(--foreground));
+        }
+        > span:last-child {
+          color: color-mix(in srgb, var(--sample-red) 80%, var(--foreground));
+        }
+      }
+    }
+    &[data-tone],
+    &[data-changed] {
+      --shade: var(--map-tone, var(--sample-amber));
+      background-color: color-mix(in srgb, var(--shade) 12%, var(--demo-tile));
+      border-color: color-mix(in srgb, var(--shade) 18%, transparent);
+    }
+    &[data-new]:not([data-tone]) {
+      --shade: var(--sample-green);
+    }
+    &[data-live="read"] {
+      border-style: dashed;
+      border-color: var(--map-tone);
+      &:not([data-changed]) {
+        background-color: var(--demo-raised);
+      }
+    }
+    &[data-live="edit"] {
+      border-color: color-mix(in srgb, var(--map-tone) 55%, transparent);
+    }
+    &[data-conflict] {
+      --map-tone: var(--warning);
+      border-color: var(--warning);
+    }
+    &[data-faded]:not(:hover, :focus-visible) {
+      background-color: var(--demo-tile);
+      border-color: transparent;
+      strong {
+        color: var(--muted-foreground);
+      }
+    }
+    &:hover,
+    &:focus-visible {
+      border-color: var(--map-tone, var(--ui-label));
+      box-shadow: inset 0 0 0 1px var(--sample-edge);
+    }
+  }
+  .repo-map-live {
+    display: inline-flex;
+    align-self: flex-start;
+    align-items: center;
+    justify-content: center;
+    gap: 0.22rem;
+    margin-top: auto;
+    margin-left: -0.15rem;
+    margin-bottom: -0.15rem;
+    border: 1px solid color-mix(in srgb, var(--map-tone) 30%, transparent);
+    border-radius: 0.345rem;
+    height: 1.45rem;
+    flex: none;
+    padding-inline: 0.31rem;
+    color: var(--map-tone);
+    background-color: color-mix(in srgb, var(--map-tone) 12%, var(--demo-face));
+    small {
+      font-size: 0.6875rem;
+    }
+  }
+  [data-repo-review] {
+    display: none;
+    position: absolute;
+    bottom: 4px;
+    right: 4px;
+    border-radius: 0.32rem;
+    background: var(--popover);
+    color: var(--popover-foreground);
+    box-shadow: var(--ui-lift);
+  }
+  &:hover,
+  &:focus-within {
+    [data-repo-review] {
+      display: inline-flex;
+    }
+  }
+  @media (hover: none) {
+    [data-repo-review] {
+      display: inline-flex;
+    }
+  }
+}
+
+@container repo-file (height >= 64px) {
+  .repo-map-tile [data-repo-file]:not([data-live]) strong {
+    flex-wrap: wrap;
+  }
+}
+@container repo-file (height < 72px) {
+  .repo-map-tile [data-live] .repo-map-live {
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
+    margin: 0;
+    height: 1.2rem;
+    padding-inline: 0.2rem;
+    small {
+      display: none;
+    }
+  }
+  .repo-map-tile [data-live] .repo-map-meta {
+    max-width: calc(100% - 1.4rem);
+  }
+  /* The diff action occupies the lower-right corner on touch screens. */
+  .repo-map-tile:has([data-repo-review]) [data-live] {
+    strong {
+      padding-left: 1rem;
+    }
+    .repo-map-live {
+      inset: 0.26rem auto auto 0.26rem;
+      padding: 0;
+      height: 1rem;
+      background: none;
+      border: none;
+    }
+  }
+}
+@container repo-file (height < 43px) {
+  .repo-map-tile [data-repo-file] {
+    padding-block: 0.19rem;
+  }
+}
+@container repo-file (height < 37px) {
+  .repo-map-tile [data-repo-file] {
+    justify-content: center;
+    .repo-map-meta {
+      display: none;
+    }
+    &[data-live] strong {
+      max-width: calc(100% - 1.25rem);
+    }
+  }
+}
+@container repo-file (width < 74px) {
+  .repo-map-tile [data-repo-file] {
+    padding-inline: 0.22rem;
+    font-size: 0.703rem;
+  }
+}
+
+[data-slot="tooltip-content"].repo-file-card {
+  display: grid;
+  gap: 0.4rem;
+  max-width: min(21rem, 85vw);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  border: 1px solid var(--ui-line);
+  padding: 0.625rem 0.72rem;
+  overflow-wrap: anywhere;
+  box-shadow: var(--ui-overlay);
+  > span {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    svg {
+      flex: none;
+    }
+  }
+  .repo-file-path {
+    font-weight: 570;
+  }
+  .repo-file-warning {
+    color: color-mix(in srgb, var(--warning) 70%, var(--foreground));
+  }
+  .repo-file-stats,
+  .repo-file-hint,
+  .repo-file-person small {
+    flex-wrap: wrap;
+    color: var(--ui-label);
+    font-size: 0.706rem;
+  }
+  .repo-file-stats:empty {
+    display: none;
+  }
+  .repo-file-person small {
+    display: block;
+    max-height: 3.2em;
+    overflow: hidden;
+  }
+  .repo-file-hint {
+    margin-top: 0.16rem;
+    padding-top: 0.42rem;
+    border-top: 1px solid var(--sample-edge);
+    kbd {
+      margin-left: auto;
+    }
+  }
+  > span > svg:not([class*="lucide"]) {
+    background-color: var(--popover);
+    fill: var(--popover);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .repo-map-tile [data-live="edit"]::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(
+      110deg,
+      transparent 26%,
+      color-mix(in srgb, var(--map-tone) 11%, transparent) 50%,
+      transparent 74%
+    );
+    animation: repo-map-edit 3.2s ease-in-out infinite;
+  }
+  .repo-map-tile [data-conflict]::before {
+    animation-duration: 1.9s;
+  }
+}
+@keyframes repo-map-edit {
+  from {
+    transform: translateX(-100%);
+  }
+  86%,
+  to {
+    transform: translateX(100%);
+  }
+}

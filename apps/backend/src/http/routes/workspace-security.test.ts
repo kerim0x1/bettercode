@@ -130,6 +130,7 @@ describe("workspace route root authorization", () => {
       ["/workspace/search-content", { cwd: outside, query: "needle" }],
       ["/workspace/quick-open", { cwd: outside }],
       ["/workspace/map", { cwd: outside }],
+      ["/workspace/map", { cwd: outside, includeLineCounts: true }],
       ["/workspace/project-commands", { cwd: outside }],
       ["/workspace/project-agents", { cwd: outside }],
       ["/workspace/project-skills", { cwd: outside }],
@@ -256,6 +257,15 @@ describe("workspace route root authorization", () => {
         }),
       })
       expect(read.status).toBe(200)
+      const map = await api.request("/workspace/map", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ cwd: requestedRoot, includeLineCounts: true }),
+      })
+      expect(map.status).toBe(200)
+      expect(await map.json()).toMatchObject({
+        files: [{ path: "readable.txt", lineCount: 1 }],
+      })
       expect(assertWorkspaceTrusted).not.toHaveBeenCalled()
 
       const mutations: Array<[string, Record<string, unknown>]> = [

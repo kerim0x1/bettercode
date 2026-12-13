@@ -27,6 +27,7 @@ import { HttpError } from "@/lib/errors"
 import {
   getContextArtifact,
   getEffectiveRules,
+  getWorkspaceMap,
   isRemoteTerminalSwitchOffError,
   readBinaryFile,
   readFile,
@@ -591,6 +592,52 @@ describe("context artifact client", () => {
       method: "POST",
       body: { cwd: "/repo", targetPath: "." },
     })
+  })
+})
+
+describe("workspace map", () => {
+  it("requests line counts only for callers that opt in", async () => {
+    runtime.invoke.mockReset()
+    const file = {
+      name: "main.ts",
+      path: "main.ts",
+      directory: "",
+      extension: "ts",
+      sizeBytes: 16,
+      kind: "source",
+    }
+    const overview = {
+      rootName: "repo",
+      totalFiles: 1,
+      scannedFiles: 1,
+      codeFiles: 1,
+      totalBytes: file.sizeBytes,
+      truncated: false,
+      files: [file],
+      topDirectories: [],
+      extensions: [],
+      importantFiles: [],
+      largestFiles: [],
+    }
+    runtime.invoke.mockResolvedValueOnce(overview).mockResolvedValueOnce({
+      ...overview,
+      files: [{ ...file, lineCount: 2 }],
+    })
+
+    await expect(getWorkspaceMap("/repo")).resolves.toEqual(overview)
+    const counted = await getWorkspaceMap("/repo", 100, {
+      includeLineCounts: true,
+    })
+    expect(counted.files[0].lineCount).toBe(2)
+    expect(
+      runtime.invoke.mock.calls.map(([url, options]) => [url, options.body])
+    ).toEqual([
+      ["/workspace/map", { cwd: "/repo", maxFiles: 5000 }],
+      [
+        "/workspace/map",
+        { cwd: "/repo", maxFiles: 100, includeLineCounts: true },
+      ],
+    ])
   })
 })
 

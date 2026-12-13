@@ -1,9 +1,18 @@
+import type {
+  WorkspaceMapDirectory,
+  WorkspaceMapExtension,
+  WorkspaceMapFile,
+  WorkspaceMapFileKind,
+  WorkspaceMapOverview,
+} from "@betterc0de/schema/http-contracts"
 import { isWholeWordMatch } from "@betterc0de/schema/search-text"
 import ignore, { type Ignore } from "ignore"
+import { isUtf8 } from "node:buffer"
 import fs from "node:fs/promises"
 import path from "node:path"
 import { HttpError } from "../../errors"
 import { compileBoundedGlob } from "../bounded-glob"
+import { locateGitWorktreeDir } from "../git/status"
 import { readWorkspaceFile } from "./files"
 import { RegexSearch } from "./regex-search"
 import {
@@ -54,45 +63,12 @@ export interface QuickOpenFile {
   name: string
 }
 
-export type WorkspaceMapFileKind = "source" | "config" | "docs" | "data"
-
-export interface WorkspaceMapFile {
-  path: string
-  name: string
-  directory: string
-  extension: string
-  sizeBytes: number
-  kind: WorkspaceMapFileKind
-}
-
-export interface WorkspaceMapDirectory {
-  path: string
-  name: string
-  fileCount: number
-  codeFileCount: number
-  totalBytes: number
-}
-
-export interface WorkspaceMapExtension {
-  extension: string
-  label: string
-  fileCount: number
-  codeFileCount: number
-  totalBytes: number
-}
-
-export interface WorkspaceMapOverview {
-  rootName: string
-  totalFiles: number
-  scannedFiles: number
-  codeFiles: number
-  totalBytes: number
-  truncated: boolean
-  files: WorkspaceMapFile[]
-  topDirectories: WorkspaceMapDirectory[]
-  extensions: WorkspaceMapExtension[]
-  importantFiles: WorkspaceMapFile[]
-  largestFiles: WorkspaceMapFile[]
+export type {
+  WorkspaceMapDirectory,
+  WorkspaceMapExtension,
+  WorkspaceMapFile,
+  WorkspaceMapFileKind,
+  WorkspaceMapOverview,
 }
 
 /**
@@ -136,6 +112,7 @@ const QUICK_OPEN_MAX_DEPTH = 12
 const QUICK_OPEN_MAX_SCANNED_FILES = 20_000
 
 const WORKSPACE_MAP_MAX_DEPTH = 12
+const WORKSPACE_MAP_MAX_FILE_BYTES = 2 * 1024 * 1024
 
 export const PROJECT_CACHE_MAX_ENTRIES = 128
 
@@ -933,9 +910,61 @@ export async function quickOpenFiles(
     .map(({ score: _score, ...file }) => file)
 }
 
+// Count physical lines directly in the UTF-8 bytes. A CRLF is one ending,
+// and the last line counts even when it has no ending.
+function countTextLines(content: Buffer): number {
+  const lf = 10
+  const cr = 13
+  let count = 0
+  for (let index = 0; index < content.length; index += 1) {
+    const byte = content[index]
+    if (byte === lf || (byte === cr && content[index + 1] !== lf)) count += 1
+  }
+  const last = content.at(-1)
+  return last === undefined || last === lf || last === cr ? count : count + 1
+}
+
+async function addWorkspaceMapLineCounts(
+  root: string,
+  files: readonly WorkspaceMapFile[]
+): Promise<void> {
+  // One pool across the entire tree. Reserve bytes before awaiting a read,
+  // so concurrent files can't overshoot the content-search budget.
+  let remainingBytes = CONTENT_SEARCH_MAX_SCANNED_BYTES
+  const deadline = performance.now() + CONTENT_SEARCH_MAX_DURATION_MS
+  await runWithConcurrency(
+    files,
+    WORKSPACE_WALK_CONCURRENCY,
+    async (file) => {
+      if (
+        file.sizeBytes > WORKSPACE_MAP_MAX_FILE_BYTES ||
+        file.sizeBytes > remainingBytes
+      ) {
+        return
+      }
+      remainingBytes -= file.sizeBytes
+      // A missing, unreadable or concurrently replaced file keeps its metadata.
+      const result = await readWorkspaceFile(root, file.path, file.sizeBytes, {
+        expectedCanonicalRoot: root,
+      }).catch(() => null)
+      if (!result) return
+      const { content } = result
+      if (
+        content.length !== file.sizeBytes ||
+        content.includes(0) ||
+        !isUtf8(content)
+      ) {
+        return
+      }
+      file.lineCount = countTextLines(content)
+    },
+    () => performance.now() >= deadline
+  )
+}
+
 export async function workspaceMap(
   cwd: string,
-  options: { maxFiles?: number } = {}
+  options: { maxFiles?: number; includeLineCounts?: boolean } = {}
 ): Promise<WorkspaceMapOverview> {
   const root = path.resolve(cwd)
   const rootName = path.basename(root) || root
@@ -1079,8 +1108,28 @@ export async function workspaceMap(
 
   await walk(root, "", 0)
 
+  // Prioritize the largest tiles if the read budget runs out.
+  const bySize = files.slice().sort((a, b) => b.sizeBytes - a.sizeBytes)
+  let gitPrefix: string | undefined
+  if (options.includeLineCounts) {
+    await addWorkspaceMapLineCounts(root, bySize)
+    // Git porcelain paths start at the checkout root, even when the user
+    // opened only one package. Return the relative prefix, never a parent path.
+    const checkout = await locateGitWorktreeDir(root).catch(() => null)
+    if (checkout) {
+      const prefix = path.relative(checkout.worktreeRoot, root)
+      if (
+        prefix &&
+        !path.isAbsolute(prefix) &&
+        !prefix.split(path.sep).includes("..")
+      )
+        gitPrefix = prefix.split(path.sep).join("/")
+    }
+  }
+
   return {
     rootName,
+    ...(gitPrefix && { gitPrefix }),
     totalFiles: files.length,
     scannedFiles: files.length,
     codeFiles,
@@ -1119,10 +1168,7 @@ export async function workspaceMap(
       })
       .slice(0, 14)
       .map((entry) => entry.file),
-    largestFiles: files
-      .slice()
-      .sort((a, b) => b.sizeBytes - a.sizeBytes)
-      .slice(0, 8),
+    largestFiles: bySize.slice(0, 8),
   }
 }
 

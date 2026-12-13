@@ -10,6 +10,7 @@ import type { PlanEntry } from "@/hooks/use-chat-streaming-state"
 import type { EditorDiffTarget } from "@/lib/editor-diff"
 import { usePreferencesStore, type WorkspaceTab } from "@/lib/preferences-store"
 import * as workspaceApi from "@/services/backend/workspaceApi"
+import * as gitApi from "@/services/backend/gitApi"
 
 const data = vi.hoisted(() => {
   const thread = {
@@ -81,7 +82,8 @@ const data = vi.hoisted(() => {
 })
 
 vi.mock("@/lib/ui-preview", () => ({ affectUI: true, demoAvailable: false }))
-vi.mock("@/lib/workspace-git-store", () => ({
+vi.mock("@/lib/workspace-git-store", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/workspace-git-store")>()),
   useWorkspaceGit: () => ({
     isRepo: data.gitError ? null : true,
     status: data.gitError ? null : data.gitStatus,
@@ -178,6 +180,15 @@ describe("live workspace", () => {
   const setEditingFile = vi.fn()
   const setPlanModalContent = vi.fn()
   beforeEach(() => {
+    const staged =
+      "diff --git a/staged.ts b/staged.ts\n+one\n+two\n-old\ndiff --git a/mixed.ts b/mixed.ts\n+staged\n"
+    vi.spyOn(gitApi, "gitDiffStaged").mockResolvedValue({
+      diff: staged,
+      diff_text: staged,
+      diffText: staged,
+      truncated: false,
+      totalBytes: staged.length,
+    })
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
     vi.stubGlobal(
       "ResizeObserver",
@@ -238,6 +249,221 @@ describe("live workspace", () => {
     JSON.parse(
       host.querySelector<HTMLElement>("[data-review]")!.dataset.review!
     )
+  function mapResult(paths: string[]): workspaceApi.WorkspaceMapOverview {
+    return {
+      rootName: "test-checkout",
+      totalFiles: paths.length,
+      scannedFiles: paths.length,
+      truncated: false,
+      files: paths.map((path, index) => ({
+        path,
+        name: path.split("/").at(-1)!,
+        directory: "",
+        extension: "ts",
+        sizeBytes: 920,
+        kind: "source",
+        lineCount: 20 + index,
+      })),
+      totalBytes: paths.length * 920,
+      codeFiles: paths.length,
+      topDirectories: [],
+      extensions: [],
+      importantFiles: [],
+      largestFiles: [],
+    }
+  }
+
+  it("opens Repo Map from Files and joins line counts and Git details at the focused worktree", async () => {
+    const scan = vi
+      .spyOn(workspaceApi, "getWorkspaceMap")
+      .mockResolvedValue(
+        mapResult(["mixed.ts", "staged.ts", "src/new.ts", "src/session.ts"])
+      )
+    await render("files")
+    await click('[aria-label="Show repo map"]')
+    expect(setWorkspaceTab).toHaveBeenCalledWith("repo-map")
+    await render("repo-map")
+    expect(scan).toHaveBeenCalledWith(data.thread.worktreePath, 20000, {
+      includeLineCounts: true,
+    })
+    expect(host.querySelector(".repo-map-summary")?.textContent).toContain(
+      "3 of 4 files changed"
+    )
+    expect(host.querySelector(".repo-map-summary")?.textContent).toContain(
+      data.thread.branch
+    )
+    expect(
+      host
+        .querySelector('[data-repo-file="mixed.ts"]')
+        ?.getAttribute("aria-label")
+    ).toContain("20 lines, Unstaged, 4 added, 2 removed")
+    expect(gitApi.gitDiffStaged).toHaveBeenCalledWith(data.thread.worktreePath)
+    expect(
+      host
+        .querySelector('[data-repo-file="staged.ts"]')
+        ?.getAttribute("aria-label")
+    ).toContain("Staged, 2 added, 1 removed")
+    expect(host.querySelector('[data-repo-review="src/new.ts"]')).toBeNull()
+    await click('[data-repo-file="src/session.ts"]')
+    expect(setEditingFile).toHaveBeenCalledWith("C:\\worktree\\src\\session.ts")
+    await click('[aria-label="Changed files only"]')
+    expect(host.querySelectorAll("[data-repo-file]")).toHaveLength(3)
+    await click('[data-repo-review="mixed.ts"]')
+    expect(setWorkspaceTab).toHaveBeenCalledWith("diff")
+    await render("diff")
+    expect(review()).toEqual({
+      cwd: data.thread.worktreePath,
+      path: "mixed.ts",
+      source: "unstaged",
+    })
+  })
+  it("keeps all indexed paths searchable, pages a large map and routes deleted files to review", async () => {
+    const scan = vi
+      .spyOn(workspaceApi, "getWorkspaceMap")
+      .mockResolvedValue(
+        mapResult([
+          "mixed.ts",
+          "src/other-repo-map.tsx",
+          "lib/src/repo-map.tsx",
+          ...Array.from({ length: 32 }, (_, i) => "src/test-" + i + ".ts"),
+          "src/repo-map.tsx",
+          "repo-map.tsx",
+        ])
+      )
+    await render("repo-map")
+    expect(host.querySelectorAll("[data-repo-file]")).toHaveLength(24)
+    await click('[aria-label="Next files"]')
+    expect(
+      host.querySelector('[data-repo-file="src/test-31.ts"]')
+    ).not.toBeNull()
+    const input = host.querySelector<HTMLInputElement>(
+      '[aria-label="Find a file on the map"]'
+    )!
+    const enterText = (text: string) =>
+      act(() => {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value"
+        )!.set!.call(input, text)
+        input.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+    const pressEnter = (shiftKey = false) =>
+      act(() => {
+        input.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Enter",
+            shiftKey,
+            bubbles: true,
+          })
+        )
+      })
+    enterText("TEST-2.")
+    expect(host.querySelectorAll("[data-repo-file]")).toHaveLength(1)
+    pressEnter()
+    expect(setEditingFile).toHaveBeenLastCalledWith(
+      "C:\\worktree\\src\\test-2.ts"
+    )
+    enterText("repo-map.tsx")
+    expect(host.querySelectorAll("[data-repo-file]")).toHaveLength(4)
+    pressEnter()
+    expect(setEditingFile).toHaveBeenLastCalledWith(
+      "C:\\worktree\\repo-map.tsx"
+    )
+    enterText(".\\src\\REPO-MAP.tsx")
+    expect(host.querySelectorAll("[data-repo-file]")).toHaveLength(2)
+    pressEnter()
+    expect(setEditingFile).toHaveBeenLastCalledWith(
+      "C:\\worktree\\src\\repo-map.tsx"
+    )
+    enterText("mixed.ts")
+    pressEnter(true)
+    expect(setWorkspaceTab).toHaveBeenCalledWith("diff")
+    expect(scan).toHaveBeenCalledTimes(1)
+    await click('[aria-label="Clear file search"]')
+    await click('[data-repo-file="staged.ts"]')
+    await render("diff")
+    expect(review()).toEqual({
+      cwd: data.thread.worktreePath,
+      path: "staged.ts",
+      source: "staged",
+    })
+  })
+  it("uses the spelling on disk for the editor and the Git spelling for a diff on Windows", async () => {
+    vi.spyOn(workspaceApi, "getWorkspaceMap").mockResolvedValue(
+      mapResult(["Mixed.ts", "staged.ts", "src/new.ts"])
+    )
+    await render("repo-map")
+    expect(host.querySelectorAll("[data-repo-file]")).toHaveLength(3)
+    await click('[data-repo-file="Mixed.ts"]')
+    expect(setEditingFile).toHaveBeenCalledWith("C:\\worktree\\Mixed.ts")
+    await click('[data-repo-review="Mixed.ts"]')
+    await render("diff")
+    expect(review()).toEqual({
+      cwd: data.thread.worktreePath,
+      path: "mixed.ts",
+      source: "unstaged",
+    })
+  })
+
+  it("coalesces edits inside this checkout, ignores staging and stops scanning when the map closes", async () => {
+    const scan = vi
+      .spyOn(workspaceApi, "getWorkspaceMap")
+      .mockResolvedValue(mapResult(["src/a.ts"]))
+    await render("repo-map")
+    vi.useFakeTimers()
+    const change = (detail: object) =>
+      window.dispatchEvent(
+        new CustomEvent("betterc0de:file-changed", { detail })
+      )
+    const wait = () =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(1000)
+      })
+    change({ path: "C:\\worktree-other\\src\\a.ts" })
+    change({ projectPath: data.thread.worktreePath, source: "diff-review" })
+    const mutate = (kind: string) =>
+      window.dispatchEvent(
+        new CustomEvent("betterc0de:git-mutated", {
+          detail: { cwd: data.thread.worktreePath, kind },
+        })
+      )
+    mutate("stage")
+    await wait()
+    expect(scan).toHaveBeenCalledTimes(1)
+    change({ path: "c:\\WORKTREE\\src\\a.ts" })
+    change({ projectPath: data.thread.worktreePath, path: "src/a.ts" })
+    expect(scan).toHaveBeenCalledTimes(1)
+    await wait()
+    expect(scan).toHaveBeenCalledTimes(2)
+    mutate("checkout")
+    await wait()
+    expect(scan).toHaveBeenCalledTimes(3)
+    change({ path: "C:\\worktree\\src\\a.ts" })
+    act(() => root.render(null))
+    change({ path: "C:\\worktree\\src\\b.ts" })
+    await wait()
+    expect(scan).toHaveBeenCalledTimes(3)
+  })
+
+  it("allows retry and never reuses a previous map after switching worktrees", async () => {
+    const scan = vi
+      .spyOn(workspaceApi, "getWorkspaceMap")
+      .mockRejectedValueOnce(new Error("Cannot read directory."))
+      .mockResolvedValueOnce(mapResult(["original.ts"]))
+      .mockResolvedValueOnce(mapResult(["new-checkout.ts"]))
+    await render("repo-map")
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+      "Cannot read directory."
+    )
+    await click('[role="alert"] button')
+    expect(host.querySelector('[data-repo-file="original.ts"]')).not.toBeNull()
+    await render("repo-map", { ...data.thread, worktreePath: "C:\\other" })
+    expect(scan.mock.calls.at(-1)?.[0]).toBe("C:\\other")
+    expect(host.querySelector('[data-repo-file="original.ts"]')).toBeNull()
+    expect(
+      host.querySelector('[data-repo-file="new-checkout.ts"]')
+    ).not.toBeNull()
+  })
   it("uses the focused worktree, de-duplicates changed files and opens the right version", async () => {
     await render("overview")
     expect(host.textContent).toContain(data.thread.title)

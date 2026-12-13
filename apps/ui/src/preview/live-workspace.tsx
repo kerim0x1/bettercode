@@ -9,6 +9,7 @@ import {
   GitBranch,
   Globe,
   LayoutDashboard,
+  PanelsTopLeft,
   ListChecks,
   PanelRight,
   SquareTerminal,
@@ -37,6 +38,7 @@ import "./live-workspace.css"
 const views = {
   overview: { label: "Overview", icon: LayoutDashboard },
   files: { label: "Files", icon: Files },
+  "repo-map": { label: "Repo Map", icon: PanelsTopLeft },
   diff: { label: affectUI ? "Changes" : "Diff", icon: FileDiff },
   plan: { label: "Plan", icon: ListChecks },
   git: { label: "Git", icon: GitBranch },
@@ -169,7 +171,11 @@ function WorkspaceMenu({
     <>
       {affectUI && <DropdownMenuLabel>Workspace</DropdownMenuLabel>}
       {(Object.keys(views) as WorkspaceTab[]).map((key) => {
-        if (!affectUI && (key === "agents" || key === "activity")) return null
+        if (
+          !affectUI &&
+          (key === "agents" || key === "activity" || key === "repo-map")
+        )
+          return null
         const { label, icon: Icon } = views[key]
         return (
           <DropdownMenuItem
@@ -266,7 +272,13 @@ export function WorkspaceHeader({
           <>
             <span />
             {externalTools}
-            {(["files", "diff", "browser"] as const).map((key) => {
+            {(
+              [
+                tab === "files" ? "repo-map" : "files",
+                "diff",
+                "browser",
+              ] as const
+            ).map((key) => {
               if (key === tab) return null
               const { label: name, icon: Shortcut } = views[key]
               return (

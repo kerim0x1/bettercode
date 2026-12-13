@@ -38,6 +38,7 @@ export type WorkspaceQuickOpenBody = z.infer<typeof workspaceQuickOpenSchema>
 export const workspaceMapSchema = z.object({
   cwd: z.string().min(1).max(MAX_PATH_LEN),
   maxFiles: z.coerce.number().int().min(100).max(20_000).default(5_000),
+  includeLineCounts: z.boolean().optional(),
 })
 export type WorkspaceMapBody = z.infer<typeof workspaceMapSchema>
 

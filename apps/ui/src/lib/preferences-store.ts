@@ -21,6 +21,7 @@ export type WorkspaceTab =
   | "activity"
   | "plan"
   | "files"
+  | "repo-map"
   | "git"
   | "diff"
   | "browser"
@@ -252,6 +253,7 @@ const ENUM_PREFERENCE_VALUES: Partial<
     "activity",
     "plan",
     "files",
+    "repo-map",
     "git",
     "diff",
     "browser",
