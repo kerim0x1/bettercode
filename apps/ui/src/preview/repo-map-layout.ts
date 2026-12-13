@@ -46,15 +46,10 @@ function partition<T>(
     weight += items[i - 1].weight
     const a = minimum(i)
     const b = minimum(items.length - i)
+    if (a + b > span) continue
     const target = span * (weight / total)
-    const pixels =
-      a + b > span
-        ? (span * a) / (a + b)
-        : Math.max(a, Math.min(span - b, target))
-    const score =
-      Math.max(0, a + b - span) +
-      Math.abs(target - pixels) +
-      Math.abs(pixels - span / 2)
+    const pixels = Math.max(a, Math.min(span - b, target))
+    const score = Math.abs(target - pixels) + Math.abs(pixels - span / 2)
     if (score < best) {
       best = score
       split = i
@@ -151,46 +146,55 @@ export function repoMapLayout(files: readonly RepoFile[], width: number) {
   const typicalName = median(
     files.map(({ path }) => repoPath(path).split("/").at(-1)?.length)
   )
-  const minTile = Math.round(Math.min(104, Math.max(68, typicalName * 5)))
-  let height = Math.round(
+  const tileWidth = Math.round(
+    Math.min(114, Math.max(98, typicalName * 5 + 32))
+  )
+  const tileHeight = 58
+  const header = 24
+  const inset = 3
+  const folderWidth = Math.max(112, tileWidth + 2 * inset)
+  const folderHeight = header + tileHeight + inset
+  const columns = Math.max(1, Math.floor(available / folderWidth))
+  const height = Math.round(
     Math.max(
       112,
       Math.min(338, 48 + count * 22),
-      (count * (8500 + (minTile - 68) * 80) + groups.length * 3400) /
-        Math.max(available, 320)
+      Math.ceil(groups.length / columns) * folderHeight,
+      (count * tileWidth * 86 + groups.length * 3400) / Math.max(available, 320)
     )
   )
-  function pack() {
-    const area = { left: 0, top: 0, width: available, height }
-    return partition(groups, area, 83, 78).map(
-      ({ box, value: { path, entries } }) => ({
-        path,
-        box,
-        tiles: partition(
-          entries,
-          {
-            left: 3,
-            top: 21,
-            width: Math.max(1, box.width - 6),
-            height: Math.max(1, box.height - 24),
-          },
-          minTile,
-          43
-        ),
-      })
+  const area = { left: 0, top: 0, width: available, height }
+  const groupsByArea = partition(groups, area, folderWidth, folderHeight)
+  // Stretch shared horizontal edges just enough to fit each folder's rows.
+  // A folder full of tiny files needs room for their icons and stats too.
+  const edges = new Map([[0, 0]])
+  for (const { box, value } of [...groupsByArea].sort(
+    (a, b) => a.box.top - b.box.top
+  )) {
+    const across = Math.max(1, Math.floor((box.width - 2 * inset) / tileWidth))
+    const rows = Math.ceil(value.entries.length / across)
+    const bottom = box.top + box.height
+    const required = Math.max(box.height, header + rows * tileHeight + inset)
+    edges.set(
+      bottom,
+      Math.max(edges.get(bottom) ?? 0, edges.get(box.top)! + required)
     )
   }
-  let folders = pack()
-  // Very narrow sidebars and folders with many tiny files may need more rows.
-  for (let i = 0; i < 8; i++) {
-    if (
-      folders.every((folder) =>
-        folder.tiles.every(({ box }) => box.width >= 48 && box.height >= 32)
-      )
+  const folders = groupsByArea.map(({ box, value: { path, entries } }) => {
+    const top = edges.get(box.top)!
+    const height = edges.get(box.top + box.height)! - top
+    const tiles = partition(
+      entries,
+      {
+        left: inset,
+        top: header,
+        width: Math.max(1, box.width - 2 * inset),
+        height: height - header - inset,
+      },
+      tileWidth,
+      tileHeight
     )
-      break
-    height = Math.ceil(height * 1.1)
-    folders = pack()
-  }
-  return { folders, height }
+    return { path, box: { ...box, top, height }, tiles }
+  })
+  return { folders, height: edges.get(height)! }
 }

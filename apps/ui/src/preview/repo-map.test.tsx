@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { RepoMap, type RepoAgent, type RepoFile } from "./repo-map"
 import { repoMapLayout } from "./repo-map-layout"
+import { RepoMapPanel } from "./repo-map-panel"
 
 describe("repo map layout", () => {
   it("uses the next directory after a shared package prefix in a large checkout", () => {
@@ -37,7 +38,7 @@ describe("repo map layout", () => {
     expect(area[1] / area[0]).toBeCloseTo(2, 1)
   })
 
-  it.each([240, 280, 320, 420, 720, 1000])(
+  it.each([208, 240, 280, 320, 420, 425, 720, 1000])(
     "keeps all tiles in bounds at %d px",
     (width) => {
       const files = Array.from({ length: 25 }, (_, i) => ({
@@ -59,8 +60,8 @@ describe("repo map layout", () => {
         expect(tile.y).toBeGreaterThanOrEqual(0)
         expect(tile.x + tile.w).toBeLessThanOrEqual(width)
         expect(tile.y + tile.h).toBeLessThanOrEqual(height)
-        expect(tile.w).toBeGreaterThanOrEqual(40)
-        expect(tile.h).toBeGreaterThanOrEqual(28)
+        expect(tile.w).toBeGreaterThanOrEqual(98)
+        expect(tile.h).toBeGreaterThanOrEqual(58)
         const collision = tiles.some(
           (other) =>
             other !== tile &&
@@ -103,7 +104,9 @@ describe("RepoMap", () => {
   const open = vi.fn()
   const review = vi.fn()
   const file = (path: string) =>
-    host.querySelector<HTMLButtonElement>('[data-repo-file="' + path + '"]')!
+    Array.from(
+      host.querySelectorAll<HTMLButtonElement>("[data-repo-file]")
+    ).find((tile) => tile.dataset.repoFile === path)!
   const key = async (key: string, shiftKey = false) =>
     act(async () => {
       document.activeElement?.dispatchEvent(
@@ -152,6 +155,42 @@ describe("RepoMap", () => {
     vi.unstubAllGlobals()
   })
 
+  it("shows each file's Material icon on the tile, including path-specific and compound matches", async () => {
+    const icons = [
+      ["src/components/login.tsx", "react_ts"],
+      ["src/style.css", "css"],
+      ["src/types.d.ts", "typescript-def"],
+      ["index.html", "html"],
+      ["package.json", "nodejs"],
+      [".github\\FUNDING.yml", "github-sponsors"],
+      [".gitattributes", "git"],
+    ]
+    await render(
+      [],
+      icons.map(([path]) => ({ path, lines: 12 }))
+    )
+    for (const [path, icon] of icons) {
+      const tile = file(path)
+      const image = tile.querySelector("img")!
+      expect(image.getAttribute("src")).toBe(`/file-icons/${icon}.svg`)
+      expect(image.alt).toBe("")
+      expect(image.draggable).toBe(false)
+      expect(tile.getAttribute("aria-label")).toContain(path)
+      expect(tile.querySelector("strong")?.textContent).toBe(
+        path.split(/[/\\]/).at(-1)
+      )
+    }
+    const folder = host.querySelector(
+      '.repo-map-folder-label[title="src/components"] img'
+    )
+    expect(folder?.getAttribute("src")).toBe(
+      "/file-icons/folder-components-open.svg"
+    )
+    expect(
+      host.querySelector(".repo-map-project img")?.getAttribute("src")
+    ).toBe("/file-icons/folder-app-open.svg")
+  })
+
   it("distinguishes known editors, passive reads, live editing collisions and unknown file lengths", async () => {
     await render()
     expect(host.textContent).toContain("4 of 51 files changed")
@@ -177,6 +216,41 @@ describe("RepoMap", () => {
     expect(host.querySelector(".repo-map-agents")).toBeNull()
   })
 
+  it("keeps the scroll position for live updates and returns to the top when navigating", async () => {
+    const page = Array.from({ length: 28 }, (_, index) => ({
+      ...files[0],
+      path: "src/part-" + index + ".ts",
+    }))
+    const show = (activity: RepoAgent[]) =>
+      act(async () =>
+        root.render(
+          <RepoMapPanel
+            title="my-workspace"
+            files={page}
+            agents={activity}
+            onOpenFile={open}
+          />
+        )
+      )
+    await show([])
+    expect(
+      host.querySelector(".repo-map-project .project-folder-icon")
+    ).not.toBeNull()
+    const viewport = host.querySelector("[data-repo-map]")!.parentElement!
+    viewport.scrollTop = 320
+    await show([{ ...agents[0], file: page[0].path }])
+    expect(viewport.scrollTop).toBe(320)
+    const button = (label: string) =>
+      host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!
+    await act(async () => button("Next files").click())
+    expect(viewport.scrollTop).toBe(0)
+    expect(file(page[24].path)).toBeDefined()
+    viewport.scrollTop = 44
+    await act(async () => button("Changed files only").click())
+    expect(viewport.scrollTop).toBe(0)
+    expect(file(page[0].path)).toBeDefined()
+  })
+
   it("toggles only the matching agent's files and clears the highlight with Escape", async () => {
     await render()
     const chip = host.querySelector<HTMLButtonElement>('[data-repo-agent="b"]')!
@@ -187,11 +261,13 @@ describe("RepoMap", () => {
     })
     expect(chip.getAttribute("aria-pressed")).toBe("true")
     expect(file(files[0].path).dataset.faded).toBeUndefined()
+    expect(file(files[0].path).dataset.tone).toBe(chip.dataset.tone)
     expect(file(files[1].path).dataset.faded).toBe("true")
     expect(file(files[2].path).dataset.faded).toBeUndefined()
     await key("Escape")
     expect(chip.getAttribute("aria-pressed")).toBe("false")
     expect(host.querySelector("[data-faded]")).toBeNull()
+    expect(file(files[0].path).dataset.tone).toBe("0")
   })
 
   it("roves one tab stop across folders and separates opening from reviewing", async () => {

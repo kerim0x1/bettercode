@@ -105,7 +105,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 ### Added
 
 - **Redesigned workspace.** New chats show recent conversations, activity, file edits and usage. In a conversation the input stays at the bottom. Expand tool calls, review diffs and approvals, and open files, Git, the terminal and browser from the workspace panel. Drag chats into panes to compare them while keeping their own drafts and model choices.
-- **Repo Map** in the right sidebar groups files by folder and shows the active branch, Git changes and reported agent activity. Search the checkout, highlight an agent or filter by changed files. Select a tile to open the file, or press Shift+Enter to review its diff.
+- **Repo Map** in the right sidebar groups files by folder and shows the active branch, Git changes and reported agent activity. Folder headers and file tiles use the same Material icons as Files. Search and paging controls stay visible as you scroll. Highlight an agent or filter by changed files. Select a tile to open the file, or press Shift+Enter to review its diff.
 - **Fleet and workflows.** Choose Fleet from the chat list to follow orchestrators and open individual workers. Browse agents, manage desktop agents and inspect scheduled and webhook automations with their run history.
 - **Workspace settings and usage.** Keep the chat sidebar open while adjusting settings or checking usage. Export daily token counts, sessions and reported costs as CSV.
 - **Checkpoint restore options.** Choose to restore the chat, project files or both. Restoring files requires a Git checkpoint and saves a safety snapshot before changing the working tree.

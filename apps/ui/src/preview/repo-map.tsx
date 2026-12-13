@@ -7,6 +7,7 @@ import {
 } from "react"
 import { FileDiff, GitBranch, TriangleAlert } from "lucide-react"
 import { formatByteSize } from "@betterc0de/schema/output-bounds"
+import { ProjectFolderIcon } from "@/components/file-tree/project-tree-header"
 import { Button } from "@/components/ui/button"
 import {
   Tooltip,
@@ -82,12 +83,13 @@ function FileName({ path }: { path: string }) {
   const stem = name.slice(0, split)
   // Keep the extension and the distinguishing part of e.g. repo-map-files.ts
   // together. Tall tiles can wrap once at a natural separator.
-  const end =
-    Math.max(
-      stem.lastIndexOf("-"),
-      stem.lastIndexOf("_"),
-      stem.lastIndexOf(".")
-    ) + 1
+  const separator = Math.max(
+    stem.lastIndexOf("-"),
+    stem.lastIndexOf("_"),
+    stem.lastIndexOf("."),
+    stem.search(/[a-z][A-Z][^A-Z]*$/)
+  )
+  const end = separator > 0 ? separator + 1 : 0
   return (
     <strong>
       {end > 0 && <span>{stem.slice(0, end)}</span>}
@@ -120,7 +122,10 @@ function FileTile({
   const conflict = writers.length > 1
   const ownerId = file.agentIds?.at(-1)
   const owner =
-    writers.at(-1) ?? people.find((agent) => agent.id === ownerId) ?? live[0]
+    people.find((agent) => agent.id === selected) ??
+    writers.at(-1) ??
+    people.find((agent) => agent.id === ownerId) ??
+    live[0]
   const active = live.length ? (writers.length ? "edit" : "read") : undefined
   const faded = selected && !people.some((agent) => agent.id === selected)
   const review =
@@ -167,6 +172,7 @@ function FileTile({
               }
             }}
           >
+            <FileGlyph name={file.path} size={15} />
             <FileName path={file.path} />
             <span className="repo-map-meta">{fileDelta(file)}</span>
             {live.length > 0 && (
@@ -315,7 +321,7 @@ export function RepoMap({
     >
       <div className="repo-map-summary">
         <span className="repo-map-project">
-          <FileGlyph name={title} root size={16} />
+          <ProjectFolderIcon path={title} open />
           <strong title={title}>{title}</strong>
           {branch && (
             <span title={branch}>
@@ -383,8 +389,11 @@ export function RepoMap({
                 key={folder.path}
                 style={folder.box}
               >
-                <span title={folder.path} dir="rtl">
-                  <bdi>{folder.path}</bdi>
+                <span className="repo-map-folder-label" title={folder.path}>
+                  <FileGlyph name={folder.path} expanded size={14} />
+                  <span dir="rtl">
+                    <bdi>{folder.path}</bdi>
+                  </span>
                 </span>
                 {folder.tiles.map(({ box, value: file }) => (
                   <div className="repo-map-tile" key={file.path} style={box}>

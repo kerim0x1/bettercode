@@ -1,4 +1,11 @@
-import { useMemo, useState, type ComponentProps, type ReactNode } from "react"
+import {
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react"
 import {
   ChevronLeft,
   ChevronRight,
@@ -30,6 +37,7 @@ export function RepoMapPanel({
   const [query, setQuery] = useState("")
   const [changed, setChanged] = useState(false)
   const [page, setPage] = useState(0)
+  const viewport = useRef<HTMLDivElement>(null)
   const term = repoPath(query.trim()).toLowerCase()
   const matching = useMemo(() => {
     if (!term) return changed ? files.filter((file) => file.status) : files
@@ -54,6 +62,10 @@ export function RepoMapPanel({
     () => matching.slice(start, start + PAGE_SIZE),
     [matching, start]
   )
+  // Only reset on navigation. Live agent or Git updates preserve the viewport.
+  useLayoutEffect(() => {
+    if (viewport.current) viewport.current.scrollTop = 0
+  }, [term, changed, current])
   const first = visible[0]
   const review =
     first?.status && first.status !== "untracked" ? map.onReviewFile : undefined
@@ -62,7 +74,7 @@ export function RepoMapPanel({
     setQuery(next)
   }
   return (
-    <div data-repo-panel="" className="flex min-w-0 flex-col gap-3">
+    <div data-repo-panel="" className="flex h-full min-w-0 flex-col gap-3">
       <div className="file-tools">
         <label>
           <Search />
@@ -131,11 +143,16 @@ export function RepoMapPanel({
       </div>
       {notice}
       {visible.length ? (
-        <RepoMap
-          {...map}
-          files={visible}
-          totalFiles={map.totalFiles ?? files.length}
-        />
+        <div
+          ref={viewport}
+          className="min-h-36 overflow-y-auto [scrollbar-width:thin]"
+        >
+          <RepoMap
+            {...map}
+            files={visible}
+            totalFiles={map.totalFiles ?? files.length}
+          />
+        </div>
       ) : (
         <p
           role="status"
