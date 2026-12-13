@@ -8,6 +8,7 @@ import {
   useMemo,
   useState,
   type DragEvent,
+  type ReactNode,
 } from "react"
 import {
   ArchiveIcon,
@@ -81,6 +82,7 @@ import {
   useChatJumpSlot,
   useChatRowBehavior,
   useClearBackWhenActive,
+  useSidebarRowMenu,
   useSnoozeWakeTick,
 } from "@/components/sidebar/chat-row-behavior"
 import { ChatOrganizeMenuItems } from "@/components/sidebar/chat-organize-menu"
@@ -624,7 +626,12 @@ export const SidebarThreadList = memo(function SidebarThreadList({
             open={openProjects.has(projectName)}
             onOpenChange={() => toggleProject(projectName)}
           >
-            <div className="group/project flex w-full items-center">
+            <ProjectHeader
+              projectName={projectName}
+              threads={projectThreads}
+              onConfirm={onConfirm}
+              extended
+            >
               <CollapsibleTrigger className="group flex flex-1 cursor-pointer items-center gap-1.5 rounded-md px-1 py-1 text-[10px] text-muted-foreground transition-colors duration-75 hover:bg-foreground/10">
                 {affectUI ? (
                   <FileGlyph
@@ -645,37 +652,7 @@ export const SidebarThreadList = memo(function SidebarThreadList({
                   {projectThreads.length}
                 </span>
               </CollapsibleTrigger>
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    className="mr-1 size-5 shrink-0 text-muted-foreground/35 transition-colors hover:text-foreground"
-                  >
-                    <EllipsisIcon className="size-3" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" side="right">
-                  <DropdownMenuItem
-                    variant="destructive"
-                    onClick={() => {
-                      if (onConfirm) {
-                        onConfirm({
-                          title: "Delete project chats?",
-                          description: `All ${projectThreads.length} chat(s) in "${projectName}" will be deleted. Undo is available for a few seconds.`,
-                          action: () => {
-                            deleteChats(projectThreads.map((t) => t.id))
-                          },
-                        })
-                      }
-                    }}
-                  >
-                    <Trash2Icon className="size-3.5" />
-                    Delete All Chats
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
+            </ProjectHeader>
             <CollapsibleContent className="betterc0de-collapsible-content">
               {projectThreads.length === 0 ? (
                 <p className="ml-3 border-l border-border/50 py-1 pl-4 text-[10px] text-muted-foreground/30">
@@ -737,6 +714,72 @@ interface ProjectSectionProps {
   }) => void
 }
 
+/** Both project list variants use the same chat-only actions. */
+function ProjectHeader({
+  projectName,
+  threads,
+  onConfirm,
+  children,
+  extended,
+  containsActive,
+}: Pick<ProjectSectionProps, "projectName" | "threads" | "onConfirm"> & {
+  children: ReactNode
+  extended?: boolean
+  containsActive?: boolean
+}) {
+  const { menuOpen, setMenuOpen, menuPosition, onContextMenu, onMenuKeyDown } =
+    useSidebarRowMenu()
+  return (
+    <div
+      onContextMenu={onContextMenu}
+      onKeyDown={onMenuKeyDown}
+      className={cn(
+        "group/project flex w-full items-center",
+        !extended &&
+          "rounded-md pr-1 transition-colors duration-75 hover:bg-foreground/[0.06]",
+        containsActive && "bg-foreground/[0.07]"
+      )}
+    >
+      {children}
+      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label={`${projectName} actions`}
+            className={cn(
+              "size-5 shrink-0 text-muted-foreground/50 transition-[color,opacity] hover:text-foreground focus-visible:opacity-100 data-[state=open]:opacity-100",
+              extended
+                ? "mr-1"
+                : "ml-0.5 opacity-0 group-hover/project:opacity-100"
+            )}
+          >
+            <EllipsisIcon className="size-3" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" side="right" {...menuPosition}>
+          <DropdownMenuItem
+            variant="destructive"
+            disabled={!onConfirm || !threads.length}
+            onSelect={() =>
+              onConfirm?.({
+                title: "Delete project chats?",
+                description: `Delete ${threads.length} ${threads.length === 1 ? "chat" : "chats"} from “${projectName}”? Project files stay on disk. Undo is available for a few seconds.`,
+                action: () => {
+                  deleteChats(threads.map((thread) => thread.id))
+                },
+              })
+            }
+          >
+            <Trash2Icon className="size-3.5" />
+            Delete All Chats
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  )
+}
+
 /**
  * One Codex-style project group: folder + name row (highlighted while a
  * thread inside is active), plain-text thread rows beneath, and a
@@ -778,11 +821,11 @@ const ProjectSection = memo(function ProjectSection({
     <div className="px-2 pb-1">
       {/* The fill spans the whole row, actions included, so its right edge
           lines up with the chat rows below. */}
-      <div
-        className={cn(
-          "group/project flex w-full items-center rounded-md pr-1 transition-colors duration-75 hover:bg-foreground/[0.06]",
-          containsActive && "bg-foreground/[0.07]"
-        )}
+      <ProjectHeader
+        projectName={projectName}
+        threads={threads}
+        onConfirm={onConfirm}
+        containsActive={containsActive}
       >
         <button
           type="button"
@@ -814,38 +857,7 @@ const ProjectSection = memo(function ProjectSection({
             {threads.length}
           </span>
         </button>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label={`${projectName} actions`}
-              className="ml-0.5 size-5 shrink-0 text-muted-foreground/50 opacity-0 transition-[color,opacity] group-hover/project:opacity-100 hover:text-foreground focus-visible:opacity-100 data-[state=open]:opacity-100"
-            >
-              <EllipsisIcon className="size-3" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" side="right">
-            <DropdownMenuItem
-              variant="destructive"
-              onClick={() => {
-                if (onConfirm) {
-                  onConfirm({
-                    title: "Delete project chats?",
-                    description: `All ${threads.length} chat(s) in "${projectName}" will be deleted. Undo is available for a few seconds.`,
-                    action: () => {
-                      deleteChats(threads.map((t) => t.id))
-                    },
-                  })
-                }
-              }}
-            >
-              <Trash2Icon className="size-3.5" />
-              Delete All Chats
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
+      </ProjectHeader>
       {expanded &&
         (threads.length === 0 ? (
           <p className="py-1 pl-[30px] text-[11px] text-sidebar-foreground/30">
@@ -1053,7 +1065,7 @@ const ThreadListRow = memo(function ThreadListRow({
   const isRunning = useThreadIsRunning(threadId)
   const attention = useThreadAttention(threadId)
   const attentionEnabled = useSettingsStore((s) => s.attentionBadges)
-  const { selected, menuOpen, setMenuOpen, hoverCard, rowProps } =
+  const { selected, menuOpen, setMenuOpen, menuPosition, hoverCard, rowProps } =
     useChatRowBehavior({
       threadId,
       title,
@@ -1145,7 +1157,7 @@ const ThreadListRow = memo(function ThreadListRow({
                 <EllipsisIcon className="size-3" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" side="right">
+            <DropdownMenuContent align="start" side="right" {...menuPosition}>
               <ChatOrganizeMenuItems threadId={threadId} />
               <DropdownMenuSeparator />
               <DropdownMenuItem
@@ -1353,11 +1365,12 @@ const ExtendedProjectRow = memo(function ExtendedProjectRow({
   const isStreaming = useChatStore(
     (s) => !!s.streamingByThread[threadId]?.isStreaming
   )
-  const { selected, menuOpen, setMenuOpen, rowProps } = useChatRowBehavior({
-    threadId,
-    title,
-    openThread,
-  })
+  const { selected, menuOpen, setMenuOpen, menuPosition, rowProps } =
+    useChatRowBehavior({
+      threadId,
+      title,
+      openThread,
+    })
   const draft = useChatHasDraft(threadId)
   const slot = useChatJumpSlot(threadId)
   useClearBackWhenActive(threadId, active, back)
@@ -1436,7 +1449,7 @@ const ExtendedProjectRow = memo(function ExtendedProjectRow({
             <EllipsisIcon className="size-3" />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" side="right">
+        <DropdownMenuContent align="start" side="right" {...menuPosition}>
           <ChatOrganizeMenuItems threadId={threadId} />
           <DropdownMenuSeparator />
           <DropdownMenuItem

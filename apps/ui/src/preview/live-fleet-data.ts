@@ -8,6 +8,7 @@ import type {
 } from "@betterc0de/schema"
 import { useAttentionStore } from "@/lib/attention-store"
 import { useChatStore, useSidebarThreads } from "@/lib/chat-store"
+import { getWorkspaceGitSnapshot } from "@/lib/workspace-git-store"
 import { usePendingDeletesStore } from "@/lib/pending-thread-deletes"
 import { useSettingsStore } from "@/lib/settings-store"
 import { useChatResumeStore, useResumeClock } from "@/lib/chat-resume-store"
@@ -42,13 +43,16 @@ const jobSignals = {
   completed: ["done", "Done"],
   failed: ["error", "Failed"],
   cancelled: ["paused", "Cancelled"],
-  interrupted: ["error", "Interrupted"],
+  interrupted: ["paused", "Interrupted"],
 } as const satisfies Record<OrchestratorJob["status"], [CompactStatus, string]>
 
 export interface LiveChat {
   id: string
   name: string
   project: string
+  path?: string
+  branch?: string
+  worktreePath?: string
   role: "Chat" | "Fork" | "Sub-agent" | "Orchestrator"
   model: string
   icon: UiProvider
@@ -187,6 +191,15 @@ export function useLiveFleet(providers: UiProvider[]) {
     )
   )
   const attention = useAttentionStore((s) => s.byThread)
+  const streamModels = useChatStore(
+    useShallow((s) =>
+      Object.fromEntries(
+        Object.entries(s.streamingByThread)
+          .filter(([, stream]) => stream.isStreaming && stream.streamingModelId)
+          .map(([id, stream]) => [id, stream.streamingModelId])
+      )
+    )
+  )
   const archived = useSettingsStore((s) => s.archivedThreadIds)
   const deleted = usePendingDeletesStore((s) => s.hidden)
   const resumes = useChatResumeStore((s) => s.byThread)
@@ -214,7 +227,12 @@ export function useLiveFleet(providers: UiProvider[]) {
       const session = teams?.get(t.id)?.session
       if (session)
         for (const job of session.jobs) {
-          if (!hidden.has(job.threadId))
+          const previous = jobs.get(job.threadId)?.job
+          if (
+            !hidden.has(job.threadId) &&
+            (!previous ||
+              Date.parse(job.createdAt) >= Date.parse(previous.createdAt))
+          )
             jobs.set(job.threadId, { session, job })
         }
     }
@@ -244,11 +262,12 @@ export function useLiveFleet(providers: UiProvider[]) {
           : parentThreadId
             ? "Fork"
             : "Chat"
-      const memberModel = member ?? session?.team.main
+      const memberModel = job ? member : session?.team.main
       const providerId =
         memberModel?.providerInstanceId ||
+        thread?.session?.providerInstanceId ||
         config?.selectedProviderId ||
-        thread?.session?.providerInstanceId
+        thread?.settings?.selectedProviderId
       const kind = memberModel?.providerKind ?? thread?.session?.providerKind
       const provider = providers.find(
         (p) =>
@@ -256,32 +275,71 @@ export function useLiveFleet(providers: UiProvider[]) {
           (p.id === providerId || p.providerInstanceId === providerId)
       )
       const modelId =
-        memberModel?.modelId ||
+        streamModels[id] ||
         (thread && lastRecordedModelId(thread)) ||
-        config?.selectedModel
+        memberModel?.modelId ||
+        config?.selectedModel ||
+        thread?.settings?.selectedModel
       const modelLabel = provider?.models.find((m) => m.id === modelId)?.name
       const model = compactModel(modelId, provider?.id || kind, modelLabel)
       const latest = activities[id]
-      const needsInput = !!attention[id]?.total || streams[id] === "waiting"
+      const run = autonomy[id] ?? thread?.autonomy
+      const question = streams[id] === "waiting" || !!attention[id]?.questions
       const signal = compactStatus({
         thread: {
           messages: thread?.messages ?? [],
+          lastMessage: thread?.lastMessage,
+          lastTurn: thread?.lastTurn,
           session: thread?.session,
-          autonomy: autonomy[id] ?? thread?.autonomy,
+          autonomy: run,
         },
         signal: lastTurnSignal(latest),
+        attention: attention[id],
+        question,
         running: streams[id] === "running",
         limited: isLimitedNow(resumes[id], now),
       })
-      const [ping, label] = needsInput
-        ? ["approval" as const, "Needs you"]
-        : job && signal !== "limited"
+      // A worker can continue in its own chat after the original job ended.
+      const chatContinued =
+        job?.finishedAt &&
+        (signal === "working" ||
+          Date.parse(
+            thread?.messages.at(-1)?.createdAt ||
+              thread?.lastMessage?.createdAt ||
+              ""
+          ) > Date.parse(job.finishedAt))
+      const [ping, label] =
+        job &&
+        !chatContinued &&
+        signal !== "limited" &&
+        signal !== "approval" &&
+        !question
           ? jobSignals[job.status]
           : [signal, statusLabels[signal]]
+      const path =
+        thread?.projectPath?.trim() ||
+        session?.projectPath?.trim() ||
+        thread?.session?.cwd?.trim() ||
+        undefined
+      const worktreePath = thread?.worktreePath?.trim() || undefined
+      // Reuse a known branch only for the exact checkout. No Git pollers
+      // or filesystem probes for historical directories in the roster.
+      const cached =
+        !thread?.branch?.trim() && (worktreePath || path)
+          ? getWorkspaceGitSnapshot(worktreePath || path)
+          : null
+      const branch =
+        thread?.branch?.trim() ||
+        (cached?.isRepo &&
+          !cached.error &&
+          cached.updatedAt &&
+          cached.status?.branch?.trim()) ||
+        undefined
       const project =
-        thread?.projectName ||
-        session?.projectPath.split(/[/\\]/).filter(Boolean).at(-1) ||
+        thread?.projectName?.trim() ||
+        (path || worktreePath)?.split(/[/\\]/).filter(Boolean).at(-1) ||
         ""
+      const activity = latest?.at(-1)
       rows.push({
         id,
         parentThreadId,
@@ -290,6 +348,9 @@ export function useLiveFleet(providers: UiProvider[]) {
         job,
         session,
         project,
+        path,
+        branch,
+        worktreePath,
         name:
           job?.name ||
           member?.name ||
@@ -298,16 +359,24 @@ export function useLiveFleet(providers: UiProvider[]) {
             : thread?.title) ||
           "New chat",
         model:
-          modelLabel || (modelId && model.name) || provider?.name || model.name,
+          modelLabel ||
+          (modelId && model.name) ||
+          provider?.name ||
+          (kind && model.name) ||
+          "No model recorded",
         icon: model.icon.logo || !provider ? model.icon : provider,
         signal: ping,
         status: label,
         work:
-          job?.error ||
-          thread?.session?.lastError ||
-          job?.task ||
-          latest?.at(-1)?.summary ||
+          (ping === "error" && !chatContinued && job?.error) ||
+          (run?.status === "working" &&
+            run.tasks.find((task) => !task.done)?.text) ||
+          (!chatContinued && job?.task) ||
+          config?.goal?.objective ||
           thread?.goal?.objective ||
+          (activity?.tone !== "error" &&
+            !activity?.kind.startsWith("turn.") &&
+            activity?.summary) ||
           project ||
           role,
         createdAt: thread?.createdAt ?? job!.createdAt,
@@ -324,6 +393,7 @@ export function useLiveFleet(providers: UiProvider[]) {
     activities,
     autonomy,
     streams,
+    streamModels,
     attention,
     archived,
     deleted,

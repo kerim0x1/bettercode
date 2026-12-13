@@ -348,8 +348,9 @@ export const loadThreadActivityOutput = (
     ...(options.signal ? { signal: options.signal } : {}),
   })
 
-export const deleteThreadDb = (threadId: string): Promise<void> =>
-  invokeContract("deleteThread", { id: threadId })
+export const deleteThreadDb = async (threadId: string): Promise<void> => {
+  await invokeContract("deleteChat", { id: threadId })
+}
 
 /** The projects the desktop knows: opened workspaces, or from older data, chats. */
 export const listProjects = (): Promise<ProjectSummary[]> =>

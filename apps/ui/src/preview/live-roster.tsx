@@ -1,13 +1,19 @@
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import {
+  ArrowUpRight,
   Bot,
+  ChevronRight,
+  GitBranch,
+  GitFork,
   LayoutGrid,
   List,
   MessageSquare,
+  MessagesSquare,
   Pencil,
   Plus,
   RefreshCw,
   Search,
+  UsersRound,
 } from "lucide-react"
 import { ProviderIcon } from "@/components/provider-icon"
 import { Button } from "@/components/ui/button"
@@ -20,8 +26,10 @@ import {
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { useActiveThreadMeta, useChatStore } from "@/lib/chat-store"
+import { useResumeClock } from "@/lib/chat-resume-store"
 import { extractBetterC0deMentions } from "@/lib/chat-commands/input-context"
 import { slugifyRuntimeId } from "@/lib/cli-parse"
+import { timeAgo } from "@/lib/format"
 import {
   canManageRuntimeConfig,
   saveRuntimeSubagent,
@@ -30,6 +38,7 @@ import {
 import { resolveThreadRuntimePath } from "@/lib/thread-context"
 import { listProjectAgents } from "@/services/backend/workspaceApi"
 import { ipcApi } from "@/services/ipc-facade"
+import { compactModel } from "./compact-info"
 import type { LiveAgentsProps } from "./live-agents"
 import {
   openFleetThread,
@@ -38,22 +47,39 @@ import {
   type LiveChat,
 } from "./live-fleet-data"
 import { LiveChatDetails } from "./live-fleet"
+import { FileGlyph } from "./patch-ui"
 import "./roster.css"
+import "./live-roster.css"
 
 type SavedAgent = RuntimeSubagent & { project?: boolean }
-type AgentRow =
-  | { kind: "chat"; data: LiveChat }
-  | { kind: "saved"; data: SavedAgent }
-const filters = ["All", "Running", "Needs you", "Saved"] as const
-function matches(row: AgentRow, filter: (typeof filters)[number]) {
-  if (filter === "All") return true
-  if (filter === "Saved") return row.kind === "saved"
-  return (
-    row.kind === "chat" &&
-    (filter === "Running"
-      ? row.data.signal === "working"
-      : ["approval", "error", "limited"].includes(row.data.signal))
-  )
+type Selection = { kind: "chat" | "saved"; id: string } | "new"
+const filters = [
+  "All",
+  "Running",
+  "Needs you",
+  "Done",
+  "Idle",
+  "Paused",
+  "Saved",
+] as const
+type Filter = (typeof filters)[number]
+const chatFilter: Record<LiveChat["signal"], Filter> = {
+  working: "Running",
+  approval: "Needs you",
+  error: "Needs you",
+  limited: "Needs you",
+  paused: "Paused",
+  idle: "Idle",
+  done: "Done",
+}
+const chatPageSize = 12
+
+function agentProvider(agent: SavedAgent) {
+  const source =
+    agent.source && agent.source !== "local"
+      ? agent.source
+      : agent.id.match(/^(codex|claude|gemini)-agent-/)?.[1]
+  return compactModel(agent.model || source, source).icon
 }
 
 async function listAgents(path: string | null, desktop: boolean) {
@@ -157,12 +183,18 @@ function SavedAgentDialog({
     >
       <DialogContent className="live-agent-dialog max-h-[86vh] overflow-y-auto">
         <DialogTitle className="pr-8 wrap-anywhere">
-          <Bot aria-hidden="true" />
+          {agent ? <AgentMark agent={agent} /> : <Bot aria-hidden="true" />}
           {agent ? agent.name : "New agent"}
         </DialogTitle>
         <DialogDescription className="wrap-anywhere">
           {agent
-            ? "@" + agent.id + " · " + (agent.project ? "Project" : "Desktop")
+            ? [
+                "@" + agent.id,
+                agent.project ? "Project" : "Desktop",
+                agent.model,
+              ]
+                .filter(Boolean)
+                .join(" · ")
             : "Save reusable instructions for an @mention in chat."}
         </DialogDescription>
         {editing ? (
@@ -314,53 +346,232 @@ function SavedAgentDialog({
   )
 }
 
-function AgentCard({ row, onClick }: { row: AgentRow; onClick: () => void }) {
-  const chat = row.kind === "chat" ? row.data : null
-  const saved = row.kind === "saved" ? row.data : null
-  const state = chat?.status ?? (saved?.enabled ? "Enabled" : "Disabled")
-  const cost = chat && reportedCost([chat])
+function AgentMark({ agent }: { agent: SavedAgent }) {
+  const icon = agentProvider(agent)
+  return icon.logo ? (
+    <ProviderIcon provider={icon} className="size-4" />
+  ) : (
+    <span className="roster-initials" aria-hidden="true">
+      {agent.name
+        .split(/[\s_-]+/)
+        .filter(Boolean)
+        .slice(0, 2)
+        .map((part) => part[0])
+        .join("")
+        .toUpperCase()}
+    </span>
+  )
+}
+
+function SavedCard({
+  agent,
+  inspect,
+}: {
+  agent: SavedAgent
+  inspect: (target: HTMLButtonElement) => void
+}) {
   return (
-    <button aria-haspopup="dialog" onClick={onClick}>
-      <span className="agent-identity">
-        <span className="roster-dot">
-          {chat ? (
-            <ProviderIcon provider={chat.icon} />
-          ) : (
-            <Bot className="size-4" />
-          )}
-        </span>
-        <span>
-          <strong>{row.data.name}</strong>
-          <small>
-            {chat?.role ?? (saved?.project ? "Project agent" : "Desktop agent")}
-          </small>
-        </span>
-        <span
-          className="agent-status"
-          data-status={state}
-          data-signal={chat?.signal}
-        >
-          {state}
+    <button
+      className="directory-agent"
+      type="button"
+      aria-haspopup="dialog"
+      onClick={(event) => inspect(event.currentTarget)}
+    >
+      <span className="directory-logo">
+        <AgentMark agent={agent} />
+      </span>
+      <span className="directory-text">
+        <strong className="truncate" title={agent.name}>
+          {agent.name}
+        </strong>
+        <span className="truncate" title={"@" + agent.id}>
+          @{agent.id}
         </span>
       </span>
-      {(chat ? chat.work !== chat.project : !!saved?.description) && (
-        <span className="agent-tools">
-          <span className="line-clamp-2 wrap-anywhere">
-            {chat?.work || saved?.description}
-          </span>
+      <span className="directory-source" title={agent.sourcePath}>
+        {agent.enabled ? (agent.project ? "Project" : "Desktop") : "Disabled"}
+      </span>
+      {agent.description && (
+        <span
+          className="directory-description line-clamp-2"
+          title={agent.description}
+        >
+          {agent.description}
         </span>
       )}
-      <span className="agent-footer">
-        <span className="agent-model">
-          <span className="truncate">
-            {chat?.model || saved?.model || "Chat model"}
-          </span>
-        </span>
-        {cost && <small>{cost}</small>}
-        <small className="truncate">{chat?.project ?? "@" + row.data.id}</small>
-      </span>
+      {agent.model && (
+        <span className="directory-model truncate">{agent.model}</span>
+      )}
+      <ChevronRight className="directory-chevron" aria-hidden="true" />
     </button>
   )
+}
+
+function ChatCard({
+  chat,
+  now,
+  inspect,
+  open,
+}: {
+  chat: LiveChat
+  now: number
+  inspect: (target: HTMLButtonElement) => void
+  open: () => void
+}) {
+  const cost = reportedCost([chat])
+  const path = chat.worktreePath || chat.path
+  const summary =
+    chat.work && ![chat.name, chat.project, chat.role, path].includes(chat.work)
+      ? chat.work
+      : null
+  return (
+    <article className="directory-chat">
+      <button
+        type="button"
+        className="directory-inspect"
+        aria-haspopup="dialog"
+        onClick={(event) => inspect(event.currentTarget)}
+      >
+        <span className="directory-logo">
+          <ProviderIcon provider={chat.icon} className="size-[18px]" />
+        </span>
+        <span className="directory-text">
+          <strong className="line-clamp-2" title={chat.name}>
+            {chat.name}
+          </strong>
+          <span className="directory-meta">
+            <span className="truncate" title={chat.model}>
+              {chat.model}
+            </span>
+            {chat.role !== "Chat" && <span>{chat.role}</span>}
+            {cost && <span>{cost}</span>}
+            <time
+              dateTime={chat.updatedAt}
+              title={new Date(chat.updatedAt).toLocaleString()}
+            >
+              {now - Date.parse(chat.updatedAt) < 60_000
+                ? "Just now"
+                : timeAgo(chat.updatedAt)}
+            </time>
+          </span>
+        </span>
+        <span className="directory-state" data-signal={chat.signal}>
+          <span data-chat-ping={chat.signal} aria-hidden="true" />
+          {chat.status}
+        </span>
+        {summary && (
+          <span className="directory-summary truncate" title={summary}>
+            {summary}
+          </span>
+        )}
+        <span className="directory-workspace">
+          {(chat.project || chat.branch || chat.worktreePath) && (
+            <span className="directory-context">
+              {chat.project && (
+                <span title={chat.path || chat.project}>
+                  <FileGlyph name={chat.path || chat.project} root size={15} />
+                  <span className="truncate">{chat.project}</span>
+                </span>
+              )}
+              {chat.branch && (
+                <span title={"Branch " + chat.branch}>
+                  <GitBranch aria-hidden="true" />
+                  <span className="truncate">{chat.branch}</span>
+                </span>
+              )}
+              {chat.worktreePath && (
+                <span
+                  className="directory-worktree"
+                  title={"Worktree " + chat.worktreePath}
+                >
+                  <GitFork aria-hidden="true" />
+                  Worktree
+                </span>
+              )}
+            </span>
+          )}
+          {path && (
+            <span className="directory-path truncate" title={path}>
+              <bdi>{path}</bdi>
+            </span>
+          )}
+        </span>
+      </button>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        className="directory-open"
+        aria-label={"Open chat " + chat.name}
+        title="Open chat"
+        onClick={open}
+      >
+        <ArrowUpRight />
+      </Button>
+    </article>
+  )
+}
+
+function filterRows(
+  chats: LiveChat[],
+  saved: SavedAgent[],
+  filter: Filter,
+  query: string
+) {
+  const term = query.trim().toLowerCase()
+  const matches = (...values: (string | null | undefined)[]) =>
+    values.some((value) => value?.toLowerCase().includes(term))
+  const found = term
+    ? chats.filter((chat) =>
+        matches(
+          chat.name,
+          chat.model,
+          chat.role,
+          chat.work,
+          chat.thread?.lastModelId,
+          chat.thread?.session?.providerKind,
+          chat.status,
+          chat.project,
+          chat.path,
+          chat.branch,
+          chat.worktreePath,
+          chat.icon.name,
+          chat.icon.id,
+          chat.worktreePath ? "worktree" : undefined
+        )
+      )
+    : chats
+  const agents = term
+    ? saved.filter((agent) =>
+        matches(
+          agent.name,
+          "@" + agent.id,
+          agent.model,
+          agent.description,
+          agent.source,
+          agent.enabled ? "enabled" : "disabled",
+          agent.sourcePath,
+          agent.project ? "project" : "desktop"
+        )
+      )
+    : saved
+  const counts: Record<Filter, number> = {
+    All: found.length + agents.length,
+    Running: 0,
+    "Needs you": 0,
+    Done: 0,
+    Idle: 0,
+    Paused: 0,
+    Saved: agents.length,
+  }
+  for (const chat of found) counts[chatFilter[chat.signal]]++
+  return {
+    matchingChats:
+      filter === "All"
+        ? found
+        : found.filter((chat) => chatFilter[chat.signal] === filter),
+    matchingAgents: filter === "All" || filter === "Saved" ? agents : [],
+    counts,
+  }
 }
 
 export function LiveRoster({
@@ -375,8 +586,10 @@ export function LiveRoster({
     ReturnType<typeof listAgents>
   > | null>(null)
   const [revision, reload] = useState(0)
-  const [selected, inspect] = useState<string | null>(null)
-  const [filter, select] = useState<(typeof filters)[number]>("All")
+  const [selected, setSelection] = useState<Selection | null>(null)
+  const origin = useRef<HTMLButtonElement | null>(null)
+  const [filter, select] = useState<Filter>("All")
+  const [limit, setLimit] = useState(chatPageSize)
   const [list, setList] = useState(false)
   const [query, search] = useState("")
   useEffect(() => {
@@ -390,168 +603,235 @@ export function LiveRoster({
     }
   }, [path, desktop, revision])
 
-  const chats = branches.flatMap((b) => [b, ...b.children])
-  const rows: AgentRow[] = [
-    ...chats
-      .filter(
-        (row) =>
-          row.role === "Sub-agent" ||
-          row.role === "Orchestrator" ||
-          ["working", "approval", "limited", "error"].includes(row.signal)
-      )
-      .map((data) => ({ kind: "chat" as const, data })),
-    ...(catalog?.agents ?? []).map((data) => ({
-      kind: "saved" as const,
-      data,
-    })),
-  ]
-  const visible = rows.filter(
-    (row) =>
-      matches(row, filter) &&
-      [
-        row.data.name,
-        row.kind === "chat"
-          ? row.data.project + " " + row.data.model
-          : row.data.id + " " + row.data.description,
-      ].some((value) =>
-        value.toLowerCase().includes(query.trim().toLowerCase())
-      )
+  const chats = useMemo(
+    () => branches.flatMap((b) => [b, ...b.children]),
+    [branches]
   )
-  const key = (row: AgentRow) => row.kind + ":" + row.data.id
-  const current = rows.find((row) => key(row) === selected)
+  const { matchingChats, matchingAgents, counts } = useMemo(
+    () => filterRows(chats, catalog?.agents ?? [], filter, query),
+    [catalog, chats, filter, query]
+  )
+  const now = useResumeClock(matchingChats.length > 0, 60_000)
+
+  const chat =
+    selected !== "new" && selected?.kind === "chat"
+      ? chats.find((item) => item.id === selected.id)
+      : undefined
+  const agent =
+    selected !== "new" && selected?.kind === "saved"
+      ? catalog?.agents.find((item) => item.id === selected.id)
+      : undefined
   const refresh = () => reload((n) => n + 1)
-  const close = () => inspect(null)
+  function inspect(target: HTMLButtonElement, next: Selection) {
+    origin.current = target
+    setSelection(next)
+  }
+  function close() {
+    setSelection(null)
+    // Let the modal release its focus trap before returning to the row.
+    const target = origin.current
+    requestAnimationFrame(() => target?.focus({ preventScroll: true }))
+  }
+  const hasRows = chats.length > 0 || !!catalog?.agents.length
+  function applyFilter(name: Filter) {
+    select(name)
+    setLimit(chatPageSize)
+  }
+
   return (
-    <section className="agent-roster" aria-label="Agents">
-      <div className="roster-main">
-        <header>
-          <div role="group" aria-label="Filter agents">
-            {filters.map((name) => (
-              <button
-                key={name}
-                aria-pressed={name === filter}
-                onClick={() => select(name)}
-              >
-                {name}{" "}
-                <small>{rows.filter((row) => matches(row, name)).length}</small>
-              </button>
-            ))}
+    <section className="live-roster" aria-label="Agents">
+      <div className="directory-body">
+        <header className="directory-controls">
+          <div
+            className="directory-filters"
+            role="group"
+            aria-label="Filter agents"
+          >
+            {filters.map((name) =>
+              name !== "Paused" || counts.Paused || filter === "Paused" ? (
+                <Button
+                  key={name}
+                  variant="ghost"
+                  size="sm"
+                  aria-pressed={name === filter}
+                  onClick={() => applyFilter(name)}
+                >
+                  {name} <small>{counts[name]}</small>
+                </Button>
+              ) : null
+            )}
           </div>
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label="Refresh agents"
-            onClick={refresh}
-            disabled={!catalog}
-          >
-            <RefreshCw />
-          </Button>
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label="Grid view"
-            aria-pressed={!list}
-            onClick={() => setList(false)}
-          >
-            <LayoutGrid />
-          </Button>
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label="List view"
-            aria-pressed={list}
-            onClick={() => setList(true)}
-          >
-            <List />
-          </Button>
-          {desktop && (
-            <Button
-              size="sm"
-              onClick={() => inspect("new")}
-              disabled={!catalog}
-            >
-              <Plus /> New agent
-            </Button>
-          )}
-        </header>
-        <div className="live-agent-search" data-list={list}>
-          <label>
+          <label className="directory-search">
             <Search aria-hidden="true" />
             <Input
               type="search"
               aria-label="Search agents"
-              placeholder="Find an agent, model or project"
+              placeholder="Search agents, paths or branches"
               value={query}
-              onChange={(e) => search(e.target.value)}
+              onChange={(e) => {
+                search(e.target.value)
+                setLimit(chatPageSize)
+              }}
             />
           </label>
-          {!desktop && rows.length > 0 && (
-            <p>Manage saved agents in the BetterC0de desktop app.</p>
-          )}
-          {!catalog && <p role="status">Loading agents…</p>}
-          {catalog?.error && (
-            <p role="alert">
-              {catalog.error}{" "}
-              <Button size="xs" variant="outline" onClick={refresh}>
-                Retry
+          <div className="directory-actions">
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label="Refresh agents"
+              title="Refresh agents"
+              onClick={refresh}
+              disabled={!catalog}
+            >
+              <RefreshCw />
+            </Button>
+            <div
+              className="directory-views"
+              role="group"
+              aria-label="Agent layout"
+            >
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label="Grid view"
+                title="Grid view"
+                aria-pressed={!list}
+                onClick={() => setList(false)}
+              >
+                <LayoutGrid />
               </Button>
-            </p>
-          )}
-          {catalog && !visible.length && !catalog.error && (
-            <div className="live-agent-empty">
-              <Bot aria-hidden="true" />
-              <h2>{rows.length ? "No matching agents" : "No agents yet"}</h2>
-              {rows.length ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    search("")
-                    select("All")
-                  }}
-                >
-                  Clear filters
-                </Button>
-              ) : (
-                <>
-                  <p>
-                    Start a chat to run an agent, or open a project with saved
-                    agents.
-                    {!desktop &&
-                      " Manage saved agents in the BetterC0de desktop app."}
-                  </p>
-                  <Button size="sm" onClick={onNewThread}>
-                    <Plus /> New chat
-                  </Button>
-                </>
-              )}
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label="List view"
+                title="List view"
+                aria-pressed={list}
+                onClick={() => setList(true)}
+              >
+                <List />
+              </Button>
             </div>
+            {desktop && (
+              <Button
+                size="sm"
+                onClick={(event) => inspect(event.currentTarget, "new")}
+                disabled={!catalog}
+              >
+                <Plus /> New agent
+              </Button>
+            )}
+          </div>
+        </header>
+        {!catalog && <p role="status">Loading agents…</p>}
+        {catalog?.error && (
+          <p role="alert">
+            {catalog.error}{" "}
+            <Button size="xs" variant="outline" onClick={refresh}>
+              Retry
+            </Button>
+          </p>
+        )}
+        {catalog && !counts[filter] && !catalog.error && (
+          <div className="live-agent-empty">
+            <Bot aria-hidden="true" />
+            <h2>{hasRows ? "No matching agents" : "No agents yet"}</h2>
+            {hasRows ? (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  search("")
+                  applyFilter("All")
+                }}
+              >
+                Clear filters
+              </Button>
+            ) : (
+              <>
+                <p>
+                  Start a chat to run an agent, or open a project with saved
+                  agents.
+                  {!desktop &&
+                    " Manage saved agents in the BetterC0de desktop app."}
+                </p>
+                <Button size="sm" onClick={onNewThread}>
+                  <Plus /> New chat
+                </Button>
+              </>
+            )}
+          </div>
+        )}
+        <div className="roster-list" data-list={list}>
+          {matchingChats.length > 0 && (
+            <section aria-label="Chat activity">
+              <h2>
+                <MessagesSquare aria-hidden="true" />
+                Chat activity <small>{matchingChats.length}</small>
+              </h2>
+              <div className="directory-results">
+                {matchingChats.slice(0, limit).map((item) => (
+                  <ChatCard
+                    key={item.id}
+                    chat={item}
+                    now={now}
+                    inspect={(target) =>
+                      inspect(target, { kind: "chat", id: item.id })
+                    }
+                    open={() => openFleetThread(item, providers, onClose)}
+                  />
+                ))}
+              </div>
+              {matchingChats.length > limit && (
+                <Button
+                  className="directory-more"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setLimit((n) => n + chatPageSize)}
+                >
+                  Show {Math.min(chatPageSize, matchingChats.length - limit)}{" "}
+                  more
+                </Button>
+              )}
+            </section>
+          )}
+          {matchingAgents.length > 0 && (
+            <section aria-label="Saved agents">
+              <h2>
+                <UsersRound aria-hidden="true" />
+                Saved agents <small>{matchingAgents.length}</small>
+              </h2>
+              <div className="directory-results">
+                {matchingAgents.map((item) => (
+                  <SavedCard
+                    key={item.id}
+                    agent={item}
+                    inspect={(target) =>
+                      inspect(target, { kind: "saved", id: item.id })
+                    }
+                  />
+                ))}
+              </div>
+            </section>
           )}
         </div>
-        <div className="roster-list" data-list={list}>
-          {visible.map((row) => (
-            <AgentCard
-              key={key(row)}
-              row={row}
-              onClick={() => inspect(key(row))}
-            />
-          ))}
-        </div>
+        {!desktop && hasRows && (
+          <p>Manage saved agents in the BetterC0de desktop app.</p>
+        )}
       </div>
-      {current?.kind === "chat" && (
+      {chat && (
         <LiveChatDetails
-          key={current.data.id}
-          chat={current.data}
-          parent={chats.find((row) => row.id === current.data.parentThreadId)}
+          key={chat.id}
+          chat={chat}
+          parent={chats.find((row) => row.id === chat.parentThreadId)}
           close={close}
           open={(chat, placement) =>
             openFleetThread(chat, providers, onClose, placement)
           }
         />
       )}
-      {(selected === "new" || current?.kind === "saved") && (
+      {(selected === "new" || agent) && (
         <SavedAgentDialog
-          agent={current?.kind === "saved" ? current.data : undefined}
+          agent={agent}
           close={close}
           agents={catalog?.agents ?? []}
           refresh={refresh}

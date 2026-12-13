@@ -89,6 +89,12 @@ describe("applyLru", () => {
       expect(result.threads.find((item) => item.id === id)?.messages).toEqual(
         []
       )
+      expect(
+        result.threads.find((item) => item.id === id)?.lastMessage
+      ).toEqual({
+        role: "assistant",
+        createdAt: "2026-01-01T00:00:00Z",
+      })
     }
     for (const id of result.lruOrder) {
       expect(result.activitiesByThread[id]).toHaveLength(1)
@@ -102,6 +108,18 @@ describe("applyLru", () => {
     expect(result.lruOrder[0]).toBe("t1")
     expect(result.activitiesByThread).toBe(state.activitiesByThread)
     expect(result.threads).toBe(state.threads)
+  })
+
+  it("retains a terminal event without holding its payload after eviction", () => {
+    const state = residentState(LRU_CAPACITY + 1)
+    const id = "t" + LRU_CAPACITY
+    const event = { ...activity(id), kind: "turn.aborted" }
+    state.activitiesByThread[id] = [event, activity(id)]
+    const result = applyLru(state, "t0")
+    expect(result.threads.find((t) => t.id === id)?.lastTurn).toEqual({
+      kind: event.kind,
+      createdAt: event.createdAt,
+    })
   })
 
   it("never evicts the active, streaming, pinned, running or vetoed threads", () => {

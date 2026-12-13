@@ -164,6 +164,8 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 
 ### Changed
 
+- **Agents** separates real chats from saved agents in a wider grid and list. Filter by status and search by branch or path. Cards show the project, model and Git worktree when available. Earlier provider errors no longer mark finished or idle chats as needing action.
+- Right-click a sidebar folder or press **Shift+F10** to keep its chats or delete them together. The confirmation includes hidden chats, and one **Undo** restores the folder and its chats. Deleting chats on desktop leaves project files, Git worktrees and uncommitted changes on disk.
 - Tool steps in chat and Activity stay collapsed until you open them. Live updates preserve your choice. The model picker now lists providers without connection headings.
 - Chat answers identify their provider and distinguish quoted speakers with names and logos. Claude CLI commands keep their own mark when grouped. The transcript and composer in ongoing chats share a wider layout, and the thinking selector spells out **Extra High**.
 - **Files and folders** use Material Icon Theme across the tree, editor tabs, breadcrumbs, search, attachments and reviews. Expanded folders and light themes get dedicated variants where available.

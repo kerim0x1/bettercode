@@ -948,8 +948,10 @@ export function registerThreadsRoutes(api: Hono, state: AppState): void {
     )
   )
 
-  api.delete("/threads/:id", async (c) => {
-    const threadId = c.req.param("id")
+  const deleteThreadData = async (
+    threadId: string,
+    worktree: "keep" | "remove"
+  ) => {
     await withThreadTeardown(state, threadId, () =>
       withCheckpointRecoveryExclusiveMutation(
         state,
@@ -963,7 +965,11 @@ export function registerThreadsRoutes(api: Hono, state: AppState): void {
           if (projectPath) {
             await deleteThreadCheckpointRefs(projectPath, threadId)
           }
-          await state.worktrees.removeForThread(threadId, { force: true })
+          // ThreadService deletes the registry link in the same transaction
+          // as the chat. The checkout can live on as a normal Git worktree.
+          if (worktree === "remove") {
+            await state.worktrees.removeForThread(threadId, { force: true })
+          }
           await Promise.all(
             state.providerEventLoggers.map((eventLogger) =>
               eventLogger.removeThread(threadId)
@@ -982,6 +988,17 @@ export function registerThreadsRoutes(api: Hono, state: AppState): void {
         }
       )
     )
+  }
+
+  // Keep the chat-only operation on a separate route. An older backend
+  // must reject it instead of silently ignoring a keep-worktree query flag.
+  api.delete("/threads/:id/chat", async (c) => {
+    await deleteThreadData(c.req.param("id"), "keep")
+    return contractJson(c, "deleteChat", { deleted: true })
+  })
+
+  api.delete("/threads/:id", async (c) => {
+    await deleteThreadData(c.req.param("id"), "remove")
     return c.body(null, 204)
   })
 }

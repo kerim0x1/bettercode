@@ -96,6 +96,7 @@ import {
 import {
   archiveChats,
   createChatFolderWithChats,
+  deleteChatFolderDialog,
   deleteChats,
   moveChatsToFolder,
   removeChatFolderWithUndo,
@@ -889,6 +890,12 @@ export const SidebarTaskList = memo(function SidebarTaskList({
             }
             onRenameFolder={(folderId) => void renameFolder(folderId)}
             onRemoveFolder={removeChatFolderWithUndo}
+            onDeleteFolder={
+              onConfirm
+                ? (folder, count) =>
+                    onConfirm(deleteChatFolderDialog(folder, count))
+                : undefined
+            }
             onVisibleOrderChange={setFolderOrder}
           >
             {feed}
@@ -1188,7 +1195,7 @@ const TaskCard = memo(function TaskCard({
   const isStreaming = useThreadIsRunning(threadId)
   const runningFor = useThreadRunningElapsed(threadId)
   const limited = useThreadLimitLabel(threadId)
-  const { selected, menuOpen, setMenuOpen, hoverCard, rowProps } =
+  const { selected, menuOpen, setMenuOpen, menuPosition, hoverCard, rowProps } =
     useChatRowBehavior({
       threadId,
       title,
@@ -1366,7 +1373,7 @@ const TaskCard = memo(function TaskCard({
                 <EllipsisIcon className="size-3" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
+            <DropdownMenuContent align="end" {...menuPosition}>
               <TaskActionsMenuItems
                 threadId={threadId}
                 title={title}
@@ -1509,7 +1516,7 @@ const TaskRow = memo(function TaskRow({
   const runningFor = useThreadRunningElapsed(threadId)
   const attention = useThreadAttention(threadId)
   const attentionEnabled = useSettingsStore((s) => s.attentionBadges)
-  const { selected, menuOpen, setMenuOpen, hoverCard, rowProps } =
+  const { selected, menuOpen, setMenuOpen, menuPosition, hoverCard, rowProps } =
     useChatRowBehavior({
       threadId,
       title,
@@ -1540,11 +1547,16 @@ const TaskRow = memo(function TaskRow({
           )}
           {...rowProps}
         >
-          <span className="flex h-4 items-center">
+          <span
+            className={cn(
+              "flex h-4 items-center",
+              model && guided && "relative bg-sidebar"
+            )}
+          >
             {model ? (
               <ProviderIcon
                 provider={model.icon}
-                className={cn("relative size-3.5", guided && "bg-sidebar")}
+                className="relative size-3.5"
               />
             ) : (
               <ThreadStatusGlyph
@@ -1619,7 +1631,7 @@ const TaskRow = memo(function TaskRow({
                 <EllipsisIcon className="size-3" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" side="right">
+            <DropdownMenuContent align="start" side="right" {...menuPosition}>
               <TaskActionsMenuItems
                 threadId={threadId}
                 title={title}
@@ -1744,7 +1756,7 @@ const SettledRow = memo(function SettledRow({
 }: TaskCardProps & { variant: "cards" | "compact" }) {
   const showPing = affectUI && variant === "compact"
   const active = useChatStore((s) => s.activeThreadId === threadId)
-  const { selected, menuOpen, setMenuOpen, hoverCard, rowProps } =
+  const { selected, menuOpen, setMenuOpen, menuPosition, hoverCard, rowProps } =
     useChatRowBehavior({
       threadId,
       title,
@@ -1843,7 +1855,7 @@ const SettledRow = memo(function SettledRow({
                 <EllipsisIcon className="size-3" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" side="right">
+            <DropdownMenuContent align="start" side="right" {...menuPosition}>
               <TaskActionsMenuItems
                 threadId={threadId}
                 title={title}

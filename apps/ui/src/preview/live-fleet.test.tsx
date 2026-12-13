@@ -14,11 +14,18 @@ import { openChatListSlot, useChatListNavStore } from "@/lib/chat-list-nav"
 import { usePreferencesStore } from "@/lib/preferences-store"
 import { useSettingsStore } from "@/lib/settings-store"
 import { usePendingDeletesStore } from "@/lib/pending-thread-deletes"
+import * as clipboard from "@/lib/clipboard"
+import * as workspaceGit from "@/lib/workspace-git-store"
 import { getOrchestratorStatus } from "@/services/backend/orchestratorApi"
+import { loadMessages } from "@/services/backend/coreApi"
 import { isRemoteRuntime } from "@/services/backend/runtime"
 import { ipcApi } from "@/services/ipc-facade"
 import { listProjectAgents } from "@/services/backend/workspaceApi"
-import { useFleetSelection } from "./live-fleet-data"
+import {
+  useFleetSelection,
+  useLiveFleet,
+  type LiveBranch,
+} from "./live-fleet-data"
 import { useLiveTeams } from "./live-orchestration"
 import LiveFleetSidebar from "./live-fleet-sidebar"
 import LiveAgents from "./live-agents"
@@ -272,6 +279,133 @@ describe("Live agent workspace", () => {
     expect(host.textContent).not.toContain("Check migration")
     expect(host.textContent).not.toContain("Hidden fork")
     expect(host.textContent).not.toContain("Pulse")
+  })
+
+  it("uses saved chat status and workspace metadata without fetching transcripts", async () => {
+    const empty = workspaceGit.getWorkspaceGitSnapshot(null)
+    vi.spyOn(workspaceGit, "getWorkspaceGitSnapshot").mockImplementation(
+      (cwd) =>
+        cwd === "/trees/check"
+          ? {
+              ...empty,
+              cwd,
+              isRepo: true,
+              updatedAt: 1,
+              status: {
+                branch: "review",
+                is_clean: true,
+                staged: [],
+                modified: [],
+                untracked: [],
+                ahead: 0,
+                behind: 0,
+                upstream: null,
+              },
+            }
+          : empty
+    )
+    const saved: ChatThread = {
+      ...lead,
+      session: { status: "stopped", lastError: "Provider session failed." },
+      lastMessage: { role: "assistant", createdAt },
+      projectPath: "C:\\Projects\\Portal",
+      projectName: "",
+      branch: "feature/analytics",
+      worktreePath: "D:\\worktrees\\portal-test",
+      lastModelId: "gpt-6-astra",
+    }
+    useChatStore.setState({
+      settingsByThread: {},
+      threads: [
+        saved,
+        { ...lead, id: "idle", session: saved.session },
+        { ...lead, id: "errored", session: { status: "error" } },
+        { ...lead, id: "working", session: { activeTurnId: "turn" } },
+        {
+          ...lead,
+          id: "paused",
+          worktreePath: "/trees/check",
+          lastTurn: { kind: "turn.aborted", createdAt },
+        },
+      ],
+    })
+    let rows: LiveBranch[] = []
+    function Probe() {
+      rows = useLiveFleet([]).branches
+      return null
+    }
+    await act(async () => root.render(<Probe />))
+    expect(rows.map((item) => item.signal)).toEqual([
+      "done",
+      "idle",
+      "error",
+      "working",
+      "paused",
+    ])
+    expect(rows[4]?.branch).toBe("review")
+    expect(rows[1]?.branch).toBeUndefined()
+    expect(rows[0]).toMatchObject({
+      path: saved.projectPath,
+      project: "Portal",
+      branch: saved.branch,
+      worktreePath: saved.worktreePath,
+      model: "GPT-6-Astra",
+    })
+    expect(rows.some((item) => item.work === "Provider session failed.")).toBe(
+      false
+    )
+    await act(async () => {
+      useChatStore.setState({
+        threads: [
+          {
+            ...lead,
+            projectPath: "",
+            session: { status: "ready", cwd: "/local/project" },
+          },
+        ],
+      })
+    })
+    expect(rows[0]).toMatchObject({ signal: "idle", path: "/local/project" })
+    expect(rows[0]?.branch).toBeUndefined()
+    expect(rows[0]?.worktreePath).toBeUndefined()
+    expect(loadMessages).not.toHaveBeenCalled()
+    expect(getOrchestratorStatus).not.toHaveBeenCalled()
+  })
+
+  it("shows repository, branch and independent worktree paths in chat details", async () => {
+    const copy = vi.spyOn(clipboard, "copyText").mockResolvedValue(true)
+    useChatStore.setState({
+      settingsByThread: {},
+      threads: [
+        {
+          ...lead,
+          branch: "fix/totals",
+          worktreePath: "/trees/commission",
+          usage: { usedTokens: 14000, maxTokens: 28000 },
+        },
+      ],
+    })
+    await act(async () => root.render(<Workspace page="fleet" />))
+    await click(".fleet-lead")
+    expect(document.activeElement).toBe(
+      document.querySelector('[data-slot="dialog-title"]')
+    )
+    const rows = document.querySelectorAll('[role="dialog"] dl dd')
+    expect(Array.from(rows, (row) => row.textContent)).toEqual([
+      lead.projectPath,
+      "fix/totals",
+      "/trees/commission",
+    ])
+    expect(
+      document.querySelector(".compact-detail-usage")?.textContent
+    ).toContain("14,000 of 28,000 context tokens")
+    for (const row of rows) {
+      await act(async () => row.querySelector("button")!.click())
+      expect(copy).toHaveBeenLastCalledWith(row.textContent)
+      expect(row.querySelector("button")?.getAttribute("aria-label")).toBe(
+        "Copied"
+      )
+    }
   })
 
   it("uses the same worker identity and permissions on a keyboard jump before adoption", async () => {

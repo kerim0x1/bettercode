@@ -5,7 +5,9 @@ import path from "node:path"
 import { checkpointRefForThreadTurn } from "@betterc0de/schema"
 import { openDatabase, type Db } from "../persistence/db"
 import { runMigrations } from "../persistence/migrations"
+import { ThreadActivityProjectionQuery } from "../persistence/projections"
 import { ProviderSessionBindingStore } from "../provider/runtime/ProviderSessionBindingStore"
+import { ChatDispatchStore } from "./chat-dispatch-store"
 import {
   ThreadService,
   parseThreadCheckpointRevertRequest,
@@ -287,18 +289,79 @@ describe("ThreadService round-trip", () => {
     )
     expect(svc.listThreads()[0]).toMatchObject({
       lastModelId: "gpt-6-astra",
+      lastMessage: { role: "user", createdAt: body.updatedAt },
       messages: [],
     })
     svc.save(parseThreadSaveRequest(body))
     expect(svc.listThreads()[0]).toMatchObject({
       lastModelId: "claude-opus-4-6",
+      lastMessage: { role: "assistant", createdAt: body.updatedAt },
       messages: [],
     })
     svc.save(parseThreadSaveRequest({ ...body, messages: [] }))
     expect(svc.listThreads()[0]).toMatchObject({
       lastModelId: null,
+      lastMessage: null,
       messages: [],
     })
+  })
+
+  it("reports a refused send before hydration without exposing message content or the provider error", () => {
+    const body = sampleThreadBody()
+    svc.save(
+      parseThreadSaveRequest({ ...body, messages: body.messages.slice(0, 1) })
+    )
+    const dispatches = new ChatDispatchStore(db)
+    dispatches.reserve(
+      {
+        dispatchId: "msg-user",
+        messageId: "msg-user",
+        threadId: body.id,
+        providerKind: "codex",
+        providerInstanceId: "codex-work",
+        requestFingerprint: "fixture",
+      },
+      () => undefined
+    )
+    dispatches.markFailed("msg-user", new Error("private diagnostic"))
+    const thread = svc.getThreadSummary(body.id)
+    expect(thread).toMatchObject({
+      lastMessage: {
+        role: "user",
+        createdAt: body.createdAt,
+        dispatchStatus: "failed",
+      },
+      messages: [],
+    })
+    expect(JSON.stringify(thread)).not.toMatch(/hello|private diagnostic/)
+  })
+
+  it("reports the most recent turn boundary without exposing activities", () => {
+    const body = sampleThreadBody()
+    svc.save(parseThreadSaveRequest(body))
+    const activities = new ThreadActivityProjectionQuery(db)
+    for (const [sequence, kind] of [
+      "turn.completed",
+      "turn.aborted",
+      "session.exited",
+    ].entries()) {
+      activities.upsert({
+        activity_id: String(sequence),
+        thread_id: body.id,
+        turn_id: null,
+        kind,
+        tone: "info",
+        summary: "private diagnostic",
+        payload: { reason: "private diagnostic" },
+        sequence,
+        created_at: body.updatedAt,
+      })
+    }
+    const thread = svc.listThreads()[0]
+    expect(thread).toMatchObject({
+      lastTurn: { kind: "turn.aborted", createdAt: body.updatedAt },
+    })
+    expect(JSON.stringify(thread)).not.toContain("private diagnostic")
   })
 
   it("listThreads surfaces the latest provider session binding", () => {

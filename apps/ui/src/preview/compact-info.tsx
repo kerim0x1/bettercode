@@ -1,9 +1,11 @@
-import { useMemo, type ReactNode } from "react"
-import { Folder, GitBranch, GitFork } from "lucide-react"
+import { useEffect, useMemo, useState, type ReactNode } from "react"
+import { Check, Copy, Folder, GitBranch, GitFork } from "lucide-react"
 import { FileGlyph } from "./patch-ui"
 import type { ChatThread } from "@betterc0de/schema"
 import { ProviderIcon } from "@/components/provider-icon"
+import { Button } from "@/components/ui/button"
 import { builtinProviders } from "@/lib/builtin-providers"
+import { copyText } from "@/lib/clipboard"
 import { useChatStore } from "@/lib/chat-store"
 import {
   formatContextTokens,
@@ -169,6 +171,111 @@ export function ThreadMeta({
   return <CompactMeta name={name} usage={usage} workspace={thread} pr={pr} />
 }
 
+function CopyWorkspaceValue({
+  label,
+  value,
+}: {
+  label: string
+  value: string
+}) {
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => setCopied(false), 1600)
+    return () => clearTimeout(timer)
+  }, [copied])
+  const title = copied ? "Copied" : "Copy " + label
+  return (
+    <Button
+      variant="ghost"
+      size="icon-xs"
+      title={title}
+      aria-label={title}
+      className="shrink-0 text-muted-foreground hover:text-foreground"
+      onClick={async () => setCopied(await copyText(value))}
+    >
+      {copied ? <Check /> : <Copy />}
+    </Button>
+  )
+}
+
+export function WorkspaceDetails({
+  projectName,
+  projectPath,
+  branch,
+  worktreePath,
+  copyable,
+}: Workspace & { copyable?: boolean }) {
+  return (
+    <dl>
+      {(projectPath || projectName) && (
+        <>
+          <dt>
+            <Folder aria-hidden="true" />
+            {branch || worktreePath ? "Repository" : "Folder"}
+          </dt>
+          <dd>
+            <bdi>{projectPath || projectName}</bdi>
+            {copyable && projectPath && (
+              <CopyWorkspaceValue label="project path" value={projectPath} />
+            )}
+          </dd>
+        </>
+      )}
+      {branch && (
+        <>
+          <dt>
+            <GitBranch aria-hidden="true" />
+            Branch
+          </dt>
+          <dd>
+            <bdi>{branch}</bdi>
+            {copyable && <CopyWorkspaceValue label="branch" value={branch} />}
+          </dd>
+        </>
+      )}
+      {worktreePath && (
+        <>
+          <dt>
+            <GitFork aria-hidden="true" />
+            Worktree
+          </dt>
+          <dd>
+            <bdi>{worktreePath}</bdi>
+            {copyable && (
+              <CopyWorkspaceValue label="worktree path" value={worktreePath} />
+            )}
+          </dd>
+        </>
+      )}
+    </dl>
+  )
+}
+
+function ContextUsageDetails({ usage }: { usage: Usage | null }) {
+  if (!usage) return null
+  return (
+    <div className="compact-detail-usage">
+      <span>{contextLabel(usage)}</span>
+      {usage.maxTokens ? (
+        <div>
+          <i
+            style={{
+              width:
+                Math.min(100, (100 * usage.usedTokens) / usage.maxTokens) + "%",
+            }}
+          />
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+export function ThreadContextDetails({ thread }: { thread: ChatThread }) {
+  const usage = useThreadContextUsage(thread)
+  return <ContextUsageDetails usage={usage} />
+}
+
 export function CompactDetails({
   title,
   model,
@@ -193,52 +300,9 @@ export function CompactDetails({
         {model.name}
         <span>{activity}</span>
       </div>
-      {usage && (
-        <div className="compact-detail-usage">
-          <span>{contextLabel(usage)}</span>
-          {usage.maxTokens ? (
-            <div>
-              <i
-                style={{
-                  width:
-                    Math.min(100, (100 * usage.usedTokens) / usage.maxTokens) +
-                    "%",
-                }}
-              />
-            </div>
-          ) : null}
-        </div>
-      )}
+      <ContextUsageDetails usage={usage} />
       {(projectPath || projectName || branch || worktreePath || children) && (
-        <dl>
-          {(projectPath || projectName) && (
-            <>
-              <dt>
-                <Folder />
-                {branch || worktreePath ? "Repository" : "Folder"}
-              </dt>
-              <dd>{projectPath || projectName}</dd>
-            </>
-          )}
-          {branch && (
-            <>
-              <dt>
-                <GitBranch />
-                Branch
-              </dt>
-              <dd>{branch}</dd>
-            </>
-          )}
-          {worktreePath && (
-            <>
-              <dt>
-                <GitFork />
-                Worktree
-              </dt>
-              <dd>{worktreePath}</dd>
-            </>
-          )}
-        </dl>
+        <WorkspaceDetails {...workspace} />
       )}
       {children}
     </div>

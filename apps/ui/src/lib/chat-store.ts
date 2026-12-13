@@ -23,6 +23,7 @@ import { prefetchWorkspaceGit } from "@/lib/workspace-git-store"
 import { invalidateProjectsCache } from "@/lib/projects-store"
 import { parseQuestionsFromText } from "@/lib/question-parser"
 import { createLogger } from "@/lib/logger"
+import { handleError } from "@/lib/errors"
 import type {
   ToolCall,
   TokenUsage,
@@ -2380,7 +2381,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   deleteThread: (threadId) => {
-    void deleteThreadDb(threadId)
+    return deleteThreadDb(threadId)
       .then(() => {
         // Only discard queued drafts after the backend confirms deletion.
         void import("@/lib/message-queue-store")
@@ -2441,13 +2442,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
         })
         // File snapshots of a deleted chat can never be restored.
         useCheckpointStore.getState().clearCheckpointsForThread(threadId)
+        return true
       })
       .catch((err) => {
-        log.error(
-          "[chat-store] Failed to delete thread from database",
-          threadId,
-          describeError(err)
-        )
+        handleError(err, { source: "chat-delete" })
+        return false
       })
   },
 

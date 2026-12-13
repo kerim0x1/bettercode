@@ -536,6 +536,9 @@ describe("ThreadService thread list query plan", () => {
       expect(plan, name).not.toContain("USE TEMP B-TREE")
       expect(plan, name).toContain("idx_provider_bindings_thread_updated")
       expect(plan, name).toContain("idx_threads_status_page")
+      expect(plan, name).toContain("idx_messages_thread_seq")
+      expect(plan, name).toContain("idx_thread_activities_page")
+      expect(plan, name).toContain("SEARCH dispatch USING INDEX")
     }
   })
 

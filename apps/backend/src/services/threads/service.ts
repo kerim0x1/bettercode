@@ -6,6 +6,7 @@ import {
   threadAutonomySchema,
   threadGoalSchema,
   threadSettingsSchema,
+  type ChatMessage,
   type ThreadAutonomy,
   type ThreadGoal,
   type ThreadSettings,
@@ -154,6 +155,11 @@ interface ThreadSummaryRow {
   import_source_json: string | null
   resume_json: string | null
   message_count: number | null
+  last_message_role: ChatMessage["role"] | null
+  last_message_at: string | null
+  last_dispatch_status: ChatDispatchStatus | null
+  last_turn_kind: string | null
+  last_turn_at: string | null
   last_model_id: string | null
   turn_count: number | null
   provider_kind: string | null
@@ -1541,6 +1547,20 @@ export class ThreadService {
       // listMessages), and by itself tells the renderer nothing.
       messageCount: row.message_count ?? 0,
       lastModelId: row.last_model_id ?? null,
+      lastMessage:
+        row.last_message_role && row.last_message_at
+          ? {
+              role: row.last_message_role,
+              createdAt: row.last_message_at,
+              ...(row.last_dispatch_status
+                ? { dispatchStatus: row.last_dispatch_status }
+                : {}),
+            }
+          : null,
+      lastTurn:
+        row.last_turn_kind && row.last_turn_at
+          ? { kind: row.last_turn_kind, createdAt: row.last_turn_at }
+          : null,
       turnCount: row.turn_count ?? 0,
       session: this.threadSessionFromRow(row),
       messages: [],

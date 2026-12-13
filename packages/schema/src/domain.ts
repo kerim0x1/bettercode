@@ -119,6 +119,7 @@ export interface ChatMessage {
 export interface ChatThreadSession {
   providerKind?: string | null
   providerInstanceId?: string | null
+  cwd?: string | null
   providerThreadId?: string | null
   resumeCursor?: unknown | null
   continuationKey?: string | null
@@ -167,6 +168,13 @@ export interface ChatThread {
   messageCount?: number
   /** Last recorded assistant model, available before transcript hydration. */
   lastModelId?: string | null
+  /** Latest message metadata for status indicators, without the transcript. */
+  lastMessage?: Pick<
+    ChatMessage,
+    "role" | "createdAt" | "dispatchStatus"
+  > | null
+  /** Latest known turn event before the activity log is opened. */
+  lastTurn?: Pick<ThreadActivity, "kind" | "createdAt"> | null
   session?: ChatThreadSession | null
   usage?: TokenUsage & { usedTokens?: number; maxTokens?: number }
   createdAt: string

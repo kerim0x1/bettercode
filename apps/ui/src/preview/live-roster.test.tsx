@@ -1,0 +1,187 @@
+// @vitest-environment jsdom
+import { act } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { ChatThread } from "@betterc0de/schema"
+import { useChatStore } from "@/lib/chat-store"
+import { usePendingDeletesStore } from "@/lib/pending-thread-deletes"
+import { useSettingsStore } from "@/lib/settings-store"
+import { ipcApi } from "@/services/ipc-facade"
+import { LiveRoster } from "./live-roster"
+import * as fleet from "./live-fleet-data"
+
+vi.mock("@/lib/runtime-config", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/runtime-config")>()),
+  canManageRuntimeConfig: () => true,
+}))
+vi.mock("@/services/backend/workspaceApi", () => ({
+  listProjectAgents: vi.fn(async () => []),
+}))
+
+const createdAt = "2026-01-01T10:00:00Z"
+const review: ChatThread = {
+  id: "review",
+  title: "Check rollout",
+  createdAt,
+  updatedAt: createdAt,
+  messages: [],
+  lastMessage: { role: "assistant", createdAt },
+  lastModelId: "gpt-6-astra",
+  projectName: "Dashboard",
+  projectPath: "C:\\Projects\\Dashboard",
+  worktreePath: "D:\\worktrees\\release",
+  branch: "fix/totals",
+}
+
+describe("Agents directory", () => {
+  let host: HTMLDivElement
+  let root: Root
+  beforeEach(() => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+    vi.spyOn(ipcApi.subagent, "list").mockResolvedValue([
+      {
+        id: "claude-agent-architect",
+        name: "Architect",
+        description: "Reviews system design",
+        prompt: "Review",
+        enabled: true,
+        source: "claude",
+        createdAt,
+        updatedAt: createdAt,
+      },
+      {
+        id: "local-agent",
+        name: "Release notes",
+        description: "Writes summaries",
+        prompt: "Summarize",
+        enabled: false,
+        source: "local",
+        createdAt,
+        updatedAt: createdAt,
+      },
+    ])
+    useChatStore.setState({
+      ...useChatStore.getInitialState(),
+      activeThreadId: review.id,
+      threads: [
+        review,
+        {
+          ...review,
+          id: "draft",
+          title: "Unstarted",
+          lastMessage: undefined,
+          worktreePath: undefined,
+          branch: "main",
+        },
+      ],
+    })
+    host = document.createElement("div")
+    document.body.append(host)
+    root = createRoot(host)
+  })
+  afterEach(async () => {
+    await act(async () => root.unmount())
+    host.remove()
+    useSettingsStore.setState({ archivedThreadIds: [] })
+    usePendingDeletesStore.setState({ hidden: {} })
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+  async function render() {
+    await act(async () =>
+      root.render(
+        <LiveRoster
+          providers={[]}
+          page="agents"
+          onClose={vi.fn()}
+          onNewThread={vi.fn()}
+          onPage={vi.fn()}
+        />
+      )
+    )
+  }
+  async function click(text: string) {
+    const button = [...host.querySelectorAll("button")].find(
+      (item) =>
+        item.textContent?.trim() === text ||
+        item.getAttribute("aria-label") === text
+    )
+    expect(button, text).toBeTruthy()
+    await act(async () => button!.click())
+  }
+  async function search(value: string) {
+    const input = host.querySelector<HTMLInputElement>('[type="search"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value"
+      )!.set!.call(input, value)
+      input.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+  }
+  it("keeps ordinary done and idle chats distinct from saved agent definitions", async () => {
+    await render()
+    const chats = host.querySelector('[aria-label="Chat activity"]')!
+    expect(chats.textContent).toContain("Done")
+    expect(chats.textContent).toContain("Idle")
+    expect(chats.textContent).toContain("GPT-6-Astra")
+    expect(chats.textContent).toContain("fix/totals")
+    expect(chats.textContent).toContain(review.worktreePath)
+    expect(chats.textContent).toContain(review.projectPath)
+    const agents = host.querySelector('[aria-label="Saved agents"]')!
+    expect(agents.querySelector('img[alt="Claude"]')).toBeTruthy()
+    expect(agents.textContent).toContain("RN")
+    expect(agents.textContent).toContain("Disabled")
+    expect(agents.textContent).not.toContain("Check rollout")
+    await click("Idle 1")
+    expect(host.textContent).not.toContain("Check rollout")
+    expect(host.textContent).toContain("Unstarted")
+    await click("Done 1")
+    expect(host.textContent).toContain("Check rollout")
+    expect(host.textContent).not.toContain("Unstarted")
+    await act(async () => {
+      useChatStore.setState({
+        threads: [{ ...review, session: { activeTurnId: "turn" } }],
+      })
+    })
+    expect(host.textContent).toContain("No matching agents")
+    await click("Running 1")
+    expect(host.textContent).toContain("In progress")
+  })
+  it("searches all visible history including older branches and opens the original chat from list view", async () => {
+    const open = vi.spyOn(fleet, "openFleetThread").mockReturnValue(true)
+    const other = Array.from({ length: 14 }, (_, n) => ({
+      ...review,
+      id: "demo" + n,
+      title: "Task " + n,
+      branch: "main",
+      worktreePath: undefined,
+      updatedAt: "2026-01-02T10:00:00Z",
+    }))
+    useChatStore.setState({ threads: [...other, review] })
+    useSettingsStore.setState({ archivedThreadIds: ["demo0"] })
+    usePendingDeletesStore.setState({ hidden: { demo1: true } })
+    await render()
+    expect(host.textContent).not.toContain("Check rollout")
+    await click("Show 1 more")
+    expect(host.textContent).toContain("Check rollout")
+    await click("List view")
+    for (const term of ["FIX/totals", "D:\\worktrees\\release", "worktree"]) {
+      await search(term)
+      expect(host.querySelectorAll("article")).toHaveLength(1)
+      expect(host.textContent).toContain("Check rollout")
+    }
+    await click("Open chat Check rollout")
+    expect(open).toHaveBeenCalledWith(
+      expect.objectContaining({ id: review.id }),
+      [],
+      expect.any(Function)
+    )
+    await search("C:\\Projects")
+    expect(host.textContent).not.toContain("Task 0")
+    expect(host.textContent).toContain("Task 2")
+    await search("@claude-agent")
+    expect(host.textContent).toContain("Architect")
+    expect(host.querySelector("article")).toBeNull()
+  })
+})

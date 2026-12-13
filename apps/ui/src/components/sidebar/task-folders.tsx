@@ -15,11 +15,13 @@ import {
   FolderMinusIcon,
   FolderOpenIcon,
   PencilIcon,
+  Trash2Icon,
 } from "lucide-react"
 import type { ChatThread } from "@betterc0de/schema"
 import {
   draggedThreadIds,
   useChatDragStore,
+  useSidebarRowMenu,
 } from "@/components/sidebar/chat-row-behavior"
 import { Button } from "@/components/ui/button"
 import {
@@ -120,6 +122,7 @@ export function TaskFolders({
   onShiftFolder,
   onRenameFolder,
   onRemoveFolder,
+  onDeleteFolder,
   onVisibleOrderChange,
   children,
 }: {
@@ -138,6 +141,7 @@ export function TaskFolders({
   onShiftFolder: (folderId: string, step: -1 | 1) => void
   onRenameFolder: (folderId: string) => void
   onRemoveFolder: (folderId: string) => void
+  onDeleteFolder?: (folder: ChatFolder, visibleCount: number) => void
   /** The chats of open folders, top to bottom (Ctrl/Cmd+number order). */
   onVisibleOrderChange?: (threadIds: string[]) => void
   /** The unfiled chats and Inactive; dropping a chat here unfiles it. */
@@ -334,6 +338,11 @@ export function TaskFolders({
                   onShift={(step) => onShiftFolder(folder.id, step)}
                   onRename={() => onRenameFolder(folder.id)}
                   onRemove={() => onRemoveFolder(folder.id)}
+                  onDelete={
+                    onDeleteFolder
+                      ? () => onDeleteFolder(folder, threads.length)
+                      : undefined
+                  }
                   {...intoHandlers}
                 />
                 {open ? (
@@ -461,6 +470,7 @@ function FolderHeader({
   onShift,
   onRename,
   onRemove,
+  onDelete,
 }: {
   folder: ChatFolder
   count: number
@@ -476,11 +486,17 @@ function FolderHeader({
   onShift: (step: -1 | 1) => void
   onRename: () => void
   onRemove: () => void
+  onDelete?: () => void
 }) {
   const Icon = open ? FolderOpenIcon : FolderIcon
+  const { menuOpen, setMenuOpen, menuPosition, onContextMenu, onMenuKeyDown } =
+    useSidebarRowMenu()
+  const hasChats = folder.thread_ids.length > 0
   return (
     <div
       draggable
+      onContextMenu={onContextMenu}
+      onKeyDown={onMenuKeyDown}
       onDragStart={onDragStart}
       onDragOver={onDragOver}
       onDrop={onDrop}
@@ -516,7 +532,7 @@ function FolderHeader({
           {count}
         </span>
       </button>
-      <DropdownMenu>
+      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger asChild>
           <Button
             variant="ghost"
@@ -527,7 +543,12 @@ function FolderHeader({
             <EllipsisIcon className="size-3" />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" side="right">
+        <DropdownMenuContent
+          align="start"
+          side="right"
+          {...menuPosition}
+          className="w-56"
+        >
           <DropdownMenuItem onClick={onRename}>
             <PencilIcon className="size-3.5" />
             Rename
@@ -541,10 +562,21 @@ function FolderHeader({
             Move down
           </DropdownMenuItem>
           <DropdownMenuSeparator />
-          <DropdownMenuItem onClick={onRemove}>
-            <FolderMinusIcon className="size-3.5" />
-            Remove folder
-          </DropdownMenuItem>
+          {hasChats && (
+            <DropdownMenuItem onSelect={onRemove}>
+              <FolderMinusIcon className="size-3.5" />
+              Remove folder only
+            </DropdownMenuItem>
+          )}
+          {(!hasChats || onDelete) && (
+            <DropdownMenuItem
+              variant="destructive"
+              onSelect={hasChats ? onDelete : onRemove}
+            >
+              <Trash2Icon className="size-3.5" />
+              {hasChats ? "Delete folder and chats…" : "Delete folder"}
+            </DropdownMenuItem>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
     </div>

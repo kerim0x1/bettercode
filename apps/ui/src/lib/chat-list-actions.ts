@@ -28,6 +28,7 @@ import {
   pendingThreadDeletes,
 } from "@/lib/pending-thread-deletes"
 import { useSettingsStore } from "@/lib/settings-store"
+import type { ThreadConfirmDialog } from "@/lib/thread-confirm"
 import { toast } from "@/lib/toast"
 
 /**
@@ -76,17 +77,30 @@ export function chatListLabel(threadIds: readonly string[]): string {
 function record(
   label: string,
   undo: () => void,
-  options: ChatListActionOptions & { ttlMs?: number; toastMs?: number } = {}
+  options: ChatListActionOptions & {
+    ttlMs?: number
+    toastMs?: number
+    saved?: Promise<void>
+  } = {}
 ): string {
   const id = useChatListUndoStore.getState().push({
     label,
     undo,
     ttlMs: options.ttlMs,
   })
-  if (options.toast !== false && useSettingsStore.getState().toastEnabled) {
+  const offerUndo = () => {
+    if (options.toast === false || !useSettingsStore.getState().toastEnabled)
+      return
+    const newest = useChatListUndoStore.getState().entries.at(-1)
+    if (newest?.id !== id) return
+    const duration = Math.min(
+      newest.expiresAt - Date.now(),
+      options.toastMs ?? UNDO_TOAST_MS
+    )
+    if (duration <= 0) return
     toast.action(label, {
       id: UNDO_TOAST_ID,
-      duration: options.toastMs ?? UNDO_TOAST_MS,
+      duration,
       action: {
         label: "Undo",
         onClick: () => {
@@ -94,6 +108,15 @@ function record(
         },
       },
     })
+  }
+  // Ctrl+Z works immediately. Only announce a persisted change after its
+  // save succeeds, and never replace the toast of a newer action.
+  if (options.saved) {
+    void options.saved.then(offerUndo, () =>
+      useChatListUndoStore.getState().discard(id)
+    )
+  } else {
+    offerUndo()
   }
   return id
 }
@@ -302,18 +325,99 @@ export function createChatFolderWithChats(
   }
 }
 
-/** Removes a folder; its chats go back to the list. Undo brings it back. */
+/** Remove the container, leaving its chats in the list. */
 export function removeChatFolderWithUndo(folderId: string): void {
-  const folders = useSettingsStore.getState().chatFolders
-  const index = folders.findIndex((folder) => folder.id === folderId)
+  removeFolder(folderId, [])
+}
+
+/** Snapshot all filed chats, including ones hidden by a filter or a snooze.
+ * A chat already awaiting deletion belongs to its own undo entry. */
+function folderChats(folder: ChatFolder) {
+  const { hidden } = pendingThreadDeletes.store.getState()
+  const threads = new Map(
+    useChatStore.getState().threads.map((thread) => [thread.id, thread])
+  )
+  return folder.thread_ids.flatMap((id) => {
+    const thread = threads.get(id)
+    return thread && !hidden[id] ? [thread] : []
+  })
+}
+
+export function deleteChatFolderDialog(
+  folder: ChatFolder,
+  visibleCount: number
+): ThreadConfirmDialog {
+  const chats = folderChats(folder)
+  const ids = chats.map((chat) => chat.id)
+  const count = ids.length
+  const hidden = count - visibleCount
+  const running = runningThreadIds(ids).size
+  const names = chats.slice(0, 4).map((chat) => {
+    const title = chat.title.trim().replace(/\s+/g, " ") || "New chat"
+    return "• " + (title.length > 58 ? title.slice(0, 57) + "…" : title)
+  })
+  return {
+    title: count
+      ? `Delete folder and ${count} ${count === 1 ? "chat" : "chats"}?`
+      : "Delete folder?",
+    description: [
+      `“${folder.name}” will be removed from the sidebar. Project files stay on disk.`,
+      names.length > 0 &&
+        names.join("\n") + (count > 4 ? `\n+ ${count - 4} more` : ""),
+      hidden > 0 &&
+        `Includes ${hidden} ${hidden === 1 ? "chat" : "chats"} hidden from this view.`,
+      running > 0 &&
+        `${running} running ${running === 1 ? "chat" : "chats"} will stop.`,
+      "Undo is available for a few seconds.",
+    ]
+      .filter(Boolean)
+      .join("\n\n"),
+    action: () => {
+      const current = useSettingsStore
+        .getState()
+        .chatFolders.find((f) => f.id === folder.id)
+      if (!current) return
+      const currentIds = new Set(
+        folderChats(current).map((thread) => thread.id)
+      )
+      if (
+        current.name !== folder.name ||
+        currentIds.size !== count ||
+        ids.some((id) => !currentIds.has(id))
+      ) {
+        toast.warning("Folder changed. Review its chats before deleting.")
+        return
+      }
+      removeFolder(folder.id, ids)
+    },
+  }
+}
+
+/** One undo restores both the folder's position and any scheduled chats. */
+function removeFolder(folderId: string, ids: string[]): void {
+  const settings = useSettingsStore.getState()
+  const folders = settings.chatFolders
+  const index = folders.findIndex((entry) => entry.id === folderId)
   const folder = folders[index]
   if (!folder) return
-  saveListSettings({ chat_folders: removeChatFolder(folders, folderId) })
-  record(`Removed folder “${folder.name}”`, () => {
-    const current = useSettingsStore.getState().chatFolders
-    const restored = restoreChatFolder(current, folder, index)
-    if (restored !== current) saveListSettings({ chat_folders: restored })
+  const saved = settings.update({
+    chat_folders: removeChatFolder(folders, folderId),
   })
+  const batch = ids.length ? pendingThreadDeletes.schedule(ids, saved) : null
+  record(
+    batch
+      ? `Deleted “${folder.name}” and ${ids.length} ${ids.length === 1 ? "chat" : "chats"}`
+      : `Removed folder “${folder.name}”`,
+    () => {
+      if (batch && !pendingThreadDeletes.cancel(batch)) return
+      const current = useSettingsStore.getState().chatFolders
+      const restored = restoreChatFolder(current, folder, index)
+      if (restored !== current) saveListSettings({ chat_folders: restored })
+    },
+    batch
+      ? { saved, ttlMs: DELETE_UNDO_MS - 250, toastMs: DELETE_UNDO_MS }
+      : { saved }
+  )
 }
 
 // ── Snooze ──────────────────────────────────────────────────────────────

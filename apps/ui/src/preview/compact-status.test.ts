@@ -79,6 +79,126 @@ describe("Compact chat signals", () => {
       })
     ).toBe("error")
   })
+
+  it.each(["ready", "stopped", "closed"])(
+    "ignores a retained diagnostic on a %s provider after restart",
+    (status) => {
+      const session = { status, lastError: "Provider session failed." }
+      const saved = { ...thread, session }
+      expect(compactStatus({ thread: saved })).toBe("idle")
+      expect(
+        compactStatus({
+          thread: {
+            ...saved,
+            lastMessage: { role: "assistant", createdAt: completion.createdAt },
+          },
+        })
+      ).toBe("done")
+      expect(
+        compactStatus({
+          thread: {
+            ...saved,
+            lastMessage: {
+              role: "user",
+              createdAt: completion.createdAt,
+              dispatchStatus: "failed",
+            },
+          },
+        })
+      ).toBe("error")
+    }
+  )
+
+  it("uses the latest chat evidence instead of stale runtime events or a previous reply", () => {
+    const later = new Date(now + 1000).toISOString()
+    const error = { kind: "runtime.error", createdAt: completion.createdAt }
+    const saved = {
+      ...thread,
+      session: { status: "error", updatedAt: completion.createdAt },
+    }
+    expect(compactStatus({ thread: saved })).toBe("error")
+    expect(compactStatus({ thread: saved, running: true })).toBe("working")
+    const active = {
+      ...thread,
+      session: {
+        status: "running",
+        activeTurnId: "t",
+        updatedAt: completion.createdAt,
+      },
+      lastMessage: { role: "user" as const, createdAt: later },
+    }
+    expect(compactStatus({ thread: active })).toBe("working")
+    expect(
+      compactStatus({
+        thread: active,
+        signal: { ...completion, createdAt: later },
+      })
+    ).toBe("done")
+    expect(
+      compactStatus({
+        thread: {
+          ...saved,
+          lastMessage: { role: "assistant", createdAt: later },
+        },
+        signal: error,
+      })
+    ).toBe("done")
+    expect(
+      compactStatus({
+        thread: { ...thread, lastMessage: { role: "user", createdAt: later } },
+        signal: completion,
+      })
+    ).toBe("idle")
+    expect(
+      compactStatus({
+        thread: {
+          ...thread,
+          session: { status: "interrupted", lastError: "Interrupted" },
+        },
+      })
+    ).toBe("paused")
+  })
+
+  it("distinguishes interrupted sends from failures before and after hydration", () => {
+    const user = { role: "user" as const, createdAt: completion.createdAt }
+    const stopped = { status: "stopped", lastError: "Provider session failed." }
+    for (const [dispatchStatus, status] of [
+      ["uncertain", "paused"],
+      ["reverted", "idle"],
+      ["failed", "error"],
+    ] as const) {
+      const lastMessage = { ...user, dispatchStatus }
+      const saved = { ...thread, session: stopped, lastMessage }
+      expect(compactStatus({ thread: saved })).toBe(status)
+      expect(
+        compactStatus({
+          thread: {
+            session: stopped,
+            messages: [
+              { ...lastMessage, id: "m", content: "", dispatchFailed: true },
+            ],
+          },
+        })
+      ).toBe(status)
+    }
+
+    const interrupted = {
+      ...thread,
+      session: stopped,
+      lastMessage: { ...user, dispatchStatus: "failed" as const },
+      lastTurn: { kind: "turn.aborted", createdAt: completion.createdAt },
+    }
+    expect(compactStatus({ thread: interrupted })).toBe("paused")
+    expect(
+      compactStatus({
+        thread: interrupted,
+        signal: {
+          ...completion,
+          createdAt: new Date(now + 1000).toISOString(),
+        },
+      })
+    ).toBe("done")
+  })
 })
 
 describe("Sample chat pings", () => {

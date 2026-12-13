@@ -363,7 +363,8 @@ export interface ChatState {
   dismissPendingQuestions: (threadId: string) => void
   finalizeStream: (threadId: string, options?: FinalizeStreamOptions) => void
   clearStreaming: (threadId?: string) => void
-  deleteThread: (threadId: string) => void
+  /** False means the backend kept the chat, so an optimistic hide must be reverted. */
+  deleteThread: (threadId: string) => Promise<boolean>
   updateThreadTitle: (threadId: string, title: string) => void
   updateThreadContext: (threadId: string, patch: ThreadContextPatch) => void
   updateThreadUsage: (

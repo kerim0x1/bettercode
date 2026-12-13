@@ -401,6 +401,15 @@ const questionSchema = z
   })
   .passthrough()
 
+const dispatchStatusSchema = z.enum([
+  "pending",
+  "accepted",
+  "completed",
+  "failed",
+  "uncertain",
+  "reverted",
+])
+
 /** Rich read model; write schemas intentionally retain legacy free-form fields. */
 export const chatMessageResponseSchema: z.ZodType<ChatMessage> = z
   .object({
@@ -440,16 +449,7 @@ export const chatMessageResponseSchema: z.ZodType<ChatMessage> = z
     automatic: automaticMessageKindSchema.optional(),
     compactionGeneration: count.optional(),
     transcriptTruncated: z.boolean().optional(),
-    dispatchStatus: z
-      .enum([
-        "pending",
-        "accepted",
-        "completed",
-        "failed",
-        "uncertain",
-        "reverted",
-      ])
-      .optional(),
+    dispatchStatus: dispatchStatusSchema.optional(),
     dispatchFailed: z.boolean().optional(),
     sequence: count.optional(),
   })
@@ -477,11 +477,20 @@ export const chatThreadResponseSchema: z.ZodType<ChatThread> = z
     codexThreadId: text.nullish(),
     messageCount: count.optional(),
     lastModelId: text.nullish(),
+    lastMessage: z
+      .object({
+        role: z.enum(["user", "assistant", "system", "tool"]),
+        createdAt: text,
+        dispatchStatus: dispatchStatusSchema.optional(),
+      })
+      .nullish(),
+    lastTurn: z.object({ kind: text, createdAt: text }).nullish(),
     usage: usageSchema.optional(),
     session: z
       .object({
         providerKind: text.nullish(),
         providerInstanceId: text.nullish(),
+        cwd: text.nullish(),
         providerThreadId: text.nullish(),
         resumeCursor: z.unknown().optional(),
         continuationKey: text.nullish(),
@@ -1118,6 +1127,13 @@ export const httpContracts = {
     threadMetadataUpdateSchema
   ),
   deleteThread: endpoint("DELETE", "/threads/:id", noBody, z.void()),
+  /** Delete the conversation and detach its checkout without removing Git files. */
+  deleteChat: endpoint(
+    "DELETE",
+    "/threads/:id/chat",
+    noBody,
+    z.object({ deleted: z.literal(true) })
+  ),
   createThreadWorktree: endpoint(
     "POST",
     "/threads/:id/worktree",

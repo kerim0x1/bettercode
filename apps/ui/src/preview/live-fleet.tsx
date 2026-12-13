@@ -35,6 +35,7 @@ import { usePreferencesStore } from "@/lib/preferences-store"
 import { resolveThreadRuntimePath } from "@/lib/thread-context"
 import { isRemoteRuntime } from "@/services/backend/runtime"
 import { Connections } from "./fleet-connections"
+import { ThreadContextDetails, WorkspaceDetails } from "./compact-info"
 import {
   openFleetThread,
   reportedCost,
@@ -91,7 +92,7 @@ function Card({ chat }: { chat: LiveChat | LiveBranch }) {
             {main && chat.children.length
               ? chat.summary
               : chat.work === chat.project
-                ? chat.thread?.branch || chat.role
+                ? chat.branch || chat.role
                 : chat.project || chat.status}
           </span>
         </span>
@@ -166,6 +167,7 @@ export function LiveChatDetails({
   open: (item: LiveChat, placement?: "right") => void
   parent?: LiveChat
 }) {
+  const title = useRef<HTMLHeadingElement>(null)
   const activities = useThreadActivities(chat.id)
   const loaded = useChatStore((s) => s.activitiesLoadedByThread[chat.id])
   useEffect(() => {
@@ -181,13 +183,32 @@ export function LiveChatDetails({
         if (!value) close()
       }}
     >
-      <DialogContent className="fleet-detail">
-        <DialogTitle>
+      <DialogContent
+        className="fleet-detail fleet-chat-detail"
+        onOpenAutoFocus={(event) => {
+          if (!title.current) return
+          event.preventDefault()
+          title.current.focus({ preventScroll: true })
+        }}
+      >
+        <DialogTitle ref={title} tabIndex={-1}>
           <Identity chat={chat} />
         </DialogTitle>
         <DialogDescription className="wrap-anywhere">
           {chat.work}
         </DialogDescription>
+        <div className="compact-details empty:hidden">
+          {chat.thread && <ThreadContextDetails thread={chat.thread} />}
+          {(chat.project || chat.path || chat.branch || chat.worktreePath) && (
+            <WorkspaceDetails
+              copyable
+              projectName={chat.project}
+              projectPath={chat.path || ""}
+              branch={chat.branch}
+              worktreePath={chat.worktreePath}
+            />
+          )}
+        </div>
         {chat.role !== "Sub-agent" && !isRemoteRuntime() && (
           <AgentControls chat={chat} />
         )}
@@ -258,9 +279,15 @@ export function LiveFleet({
   const origin = useRef<HTMLButtonElement | null>(null)
   const term = query.trim().toLowerCase()
   const matches = (chat: LiveChat) =>
-    [chat.name, chat.model, chat.work, chat.project].some((v) =>
-      v.toLowerCase().includes(term)
-    )
+    [
+      chat.name,
+      chat.model,
+      chat.work,
+      chat.project,
+      chat.path,
+      chat.branch,
+      chat.worktreePath,
+    ].some((v) => v?.toLowerCase().includes(term))
   const filtered = !term
     ? branches
     : branches.filter((b) => matches(b) || b.children.some(matches))

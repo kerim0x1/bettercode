@@ -17,6 +17,42 @@ export function lastRecordedModelId(
   return thread.lastModelId?.trim() || undefined
 }
 
+/** Retain the same status evidence as the lightweight thread list, never the body. */
+export function lastMessageSummary(
+  thread: Pick<ChatThread, "messages" | "lastMessage">
+): ChatThread["lastMessage"] {
+  const message = thread.messages.at(-1)
+  if (!message) return thread.lastMessage
+  const dispatchStatus =
+    message.dispatchStatus ?? (message.dispatchFailed ? "failed" : undefined)
+  return {
+    role: message.role,
+    createdAt: message.createdAt,
+    ...(dispatchStatus ? { dispatchStatus } : {}),
+  }
+}
+
+type TurnSignal = Pick<ThreadActivity, "kind" | "createdAt">
+
+export function lastTurnSignal(
+  activities: readonly TurnSignal[] | undefined,
+  fallback?: TurnSignal | null
+): TurnSignal | undefined {
+  const event = activities?.findLast(
+    (a) =>
+      a.kind === "turn.completed" ||
+      a.kind === "turn.aborted" ||
+      a.kind === "runtime.error" ||
+      a.kind === "turn.started"
+  )
+  if (
+    !event ||
+    (fallback && Date.parse(fallback.createdAt) > Date.parse(event.createdAt))
+  )
+    return fallback ?? undefined
+  return { kind: event.kind, createdAt: event.createdAt }
+}
+
 /**
  * Module-local dedupe map for in-flight hydrations. Lives outside zustand
  * state because storing a Promise in state would trigger needless renders
@@ -148,7 +184,16 @@ export function applyLru(
     olderMessagesCursorByThread: nextCursors,
     threads: state.threads.map((t) =>
       evictSet.has(t.id)
-        ? { ...t, lastModelId: lastRecordedModelId(t), messages: [] }
+        ? {
+            ...t,
+            lastModelId: lastRecordedModelId(t),
+            lastMessage: lastMessageSummary(t),
+            lastTurn: lastTurnSignal(
+              state.activitiesByThread[t.id],
+              t.lastTurn
+            ),
+            messages: [],
+          }
         : t
     ),
   }

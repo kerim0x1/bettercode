@@ -2291,6 +2291,67 @@
                 }
               ]
             },
+            "lastMessage": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "role": {
+                      "type": "string",
+                      "enum": [
+                        "user",
+                        "assistant",
+                        "system",
+                        "tool"
+                      ]
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "dispatchStatus": {
+                      "type": "string",
+                      "enum": [
+                        "pending",
+                        "accepted",
+                        "completed",
+                        "failed",
+                        "uncertain",
+                        "reverted"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "role",
+                    "createdAt"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "lastTurn": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string"
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "createdAt"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "usage": {
               "type": "object",
               "properties": {
@@ -2368,6 +2429,16 @@
                       ]
                     },
                     "providerInstanceId": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "cwd": {
                       "anyOf": [
                         {
                           "type": "string"
@@ -3481,6 +3552,67 @@
               }
             ]
           },
+          "lastMessage": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "user",
+                      "assistant",
+                      "system",
+                      "tool"
+                    ]
+                  },
+                  "createdAt": {
+                    "type": "string"
+                  },
+                  "dispatchStatus": {
+                    "type": "string",
+                    "enum": [
+                      "pending",
+                      "accepted",
+                      "completed",
+                      "failed",
+                      "uncertain",
+                      "reverted"
+                    ]
+                  }
+                },
+                "required": [
+                  "role",
+                  "createdAt"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lastTurn": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string"
+                  },
+                  "createdAt": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "createdAt"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "usage": {
             "type": "object",
             "properties": {
@@ -3558,6 +3690,16 @@
                     ]
                   },
                   "providerInstanceId": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "cwd": {
                     "anyOf": [
                       {
                         "type": "string"
@@ -4575,6 +4717,23 @@
       "path": "/threads/:id",
       "response": {
         "$schema": "https://json-schema.org/draft/2020-12/schema"
+      }
+    },
+    "deleteChat": {
+      "method": "DELETE",
+      "path": "/threads/:id/chat",
+      "response": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "deleted": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "deleted"
+        ]
       }
     },
     "createThreadWorktree": {
@@ -10650,6 +10809,67 @@
                         }
                       ]
                     },
+                    "lastMessage": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "role": {
+                              "type": "string",
+                              "enum": [
+                                "user",
+                                "assistant",
+                                "system",
+                                "tool"
+                              ]
+                            },
+                            "createdAt": {
+                              "type": "string"
+                            },
+                            "dispatchStatus": {
+                              "type": "string",
+                              "enum": [
+                                "pending",
+                                "accepted",
+                                "completed",
+                                "failed",
+                                "uncertain",
+                                "reverted"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "role",
+                            "createdAt"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "lastTurn": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string"
+                            },
+                            "createdAt": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "createdAt"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "usage": {
                       "type": "object",
                       "properties": {
@@ -10727,6 +10947,16 @@
                               ]
                             },
                             "providerInstanceId": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "cwd": {
                               "anyOf": [
                                 {
                                   "type": "string"

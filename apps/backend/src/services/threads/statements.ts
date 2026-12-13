@@ -31,6 +31,11 @@ const threadPageSql = (filter: "newest" | "before" | "id") => `
     thread.resume_json,
     thread.message_count,
     thread.turn_count,
+    latest.role AS last_message_role,
+    latest.created_at AS last_message_at,
+    dispatch.status AS last_dispatch_status,
+    turn.kind AS last_turn_kind,
+    turn.created_at AS last_turn_at,
     (SELECT usage.model_id FROM projection_messages AS message
      JOIN projection_message_usage AS usage ON usage.message_id = message.message_id
      WHERE message.thread_id = thread.thread_id AND message.role = 'assistant'
@@ -57,6 +62,27 @@ const threadPageSql = (filter: "newest" | "before" | "id") => `
     ORDER BY updated_at DESC, thread_id DESC
     LIMIT ?
   ) AS thread
+  LEFT JOIN projection_messages AS latest ON latest.rowid = (
+    SELECT rowid FROM projection_messages
+    WHERE thread_id = thread.thread_id
+    ORDER BY sequence DESC
+    LIMIT 1
+  )
+  LEFT JOIN chat_dispatches AS dispatch
+    ON dispatch.thread_id = latest.thread_id AND dispatch.message_id = latest.message_id
+  -- Bound the walk on idx_thread_activities_page even for old tool-only logs.
+  -- The summary never reads activity payloads or message bodies.
+  LEFT JOIN projection_thread_activities AS turn ON turn.rowid = (
+    SELECT activity_row FROM (
+      SELECT rowid AS activity_row, kind
+      FROM projection_thread_activities
+      WHERE thread_id = thread.thread_id
+      ORDER BY sequence DESC, created_at DESC, activity_id DESC
+      LIMIT 32
+    )
+    WHERE kind IN ('turn.started', 'turn.completed', 'turn.aborted', 'runtime.error')
+    LIMIT 1
+  )
   LEFT JOIN provider_session_bindings AS binding ON binding.rowid = (
     SELECT rowid FROM provider_session_bindings
     WHERE thread_id = thread.thread_id
