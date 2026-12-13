@@ -1,4 +1,5 @@
 import * as React from "react"
+import { FolderIcon, FolderPlusIcon, PencilLineIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -10,12 +11,15 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { ActionHeading } from "./action-heading"
 
 export interface PromptOptions {
   title: string
   description?: string
   defaultValue?: string
   placeholder?: string
+  inputLabel?: string
+  icon?: "folder" | "folder-plus"
   confirmLabel?: string
   cancelLabel?: string
 }
@@ -44,6 +48,8 @@ interface PendingPrompt {
 export function PromptProvider({ children }: { children: React.ReactNode }) {
   const [pending, setPending] = React.useState<PendingPrompt | null>(null)
   const [value, setValue] = React.useState("")
+  const inputId = React.useId()
+  const options = pending?.options
 
   const prompt = React.useCallback<PromptFn>((options) => {
     return new Promise<string | null>((resolve) => {
@@ -79,40 +85,56 @@ export function PromptProvider({ children }: { children: React.ReactNode }) {
           if (!open) settle(null)
         }}
       >
-        <DialogContent className="sm:max-w-[420px]">
+        <DialogContent data-action-dialog="neutral">
           <form
             onSubmit={(event) => {
               event.preventDefault()
               settle(value)
             }}
           >
-            <DialogHeader>
-              <DialogTitle>{pending?.options.title}</DialogTitle>
-              {pending?.options.description ? (
-                <DialogDescription className="whitespace-pre-line">
-                  {pending.options.description}
-                </DialogDescription>
-              ) : null}
-            </DialogHeader>
-            <Input
-              // Enter submits through the form; Escape closes via the Dialog.
-              autoFocus
-              value={value}
-              placeholder={pending?.options.placeholder}
-              onChange={(event) => setValue(event.target.value)}
-              className="my-4"
-            />
+            <div data-action-body="">
+              <DialogHeader>
+                <ActionHeading
+                  icon={
+                    options?.icon === "folder-plus"
+                      ? FolderPlusIcon
+                      : options?.icon === "folder"
+                        ? FolderIcon
+                        : PencilLineIcon
+                  }
+                >
+                  <DialogTitle>{options?.title}</DialogTitle>
+                  {options?.description && (
+                    <DialogDescription>{options.description}</DialogDescription>
+                  )}
+                </ActionHeading>
+              </DialogHeader>
+              <div className="grid gap-1.5">
+                {options?.inputLabel && (
+                  <label htmlFor={inputId} className="text-xs font-medium">
+                    {options.inputLabel}
+                  </label>
+                )}
+                <Input
+                  // Enter submits through the form; Escape closes via the Dialog.
+                  id={inputId}
+                  aria-label={options?.inputLabel ? undefined : options?.title}
+                  autoFocus
+                  value={value}
+                  placeholder={options?.placeholder}
+                  onChange={(event) => setValue(event.target.value)}
+                />
+              </div>
+            </div>
             <DialogFooter>
               <Button
                 type="button"
                 variant="ghost"
                 onClick={() => settle(null)}
               >
-                {pending?.options.cancelLabel ?? "Cancel"}
+                {options?.cancelLabel ?? "Cancel"}
               </Button>
-              <Button type="submit">
-                {pending?.options.confirmLabel ?? "Save"}
-              </Button>
+              <Button type="submit">{options?.confirmLabel ?? "Save"}</Button>
             </DialogFooter>
           </form>
         </DialogContent>

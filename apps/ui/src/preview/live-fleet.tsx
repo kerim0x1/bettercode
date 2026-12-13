@@ -1,6 +1,7 @@
 import {
   Fragment,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -11,6 +12,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Columns2,
+  FolderMinus,
   Info,
   MessageSquare,
   Plus,
@@ -35,7 +37,15 @@ import { usePreferencesStore } from "@/lib/preferences-store"
 import { resolveThreadRuntimePath } from "@/lib/thread-context"
 import { isRemoteRuntime } from "@/services/backend/runtime"
 import { Connections } from "./fleet-connections"
-import { ThreadContextDetails, WorkspaceDetails } from "./compact-info"
+import { groupChatFolders } from "./live-chat-folders"
+import { FileGlyph } from "./patch-ui"
+import { ContextUsageDetails, WorkspaceDetails } from "./compact-info"
+import {
+  FleetChatButton,
+  FleetTime,
+  fleetWorkspace,
+  useFleetRows,
+} from "./live-fleet-row"
 import {
   openFleetThread,
   reportedCost,
@@ -70,7 +80,8 @@ function Identity({ chat }: { chat: LiveChat }) {
         </small>
       </span>
       <span className="fleet-status" data-status={tones[chat.signal]}>
-        {chat.status}
+        <span data-chat-ping={chat.signal} aria-hidden="true" />
+        {chat.status} · <FleetTime chat={chat} />
       </span>
     </span>
   )
@@ -79,23 +90,29 @@ function Identity({ chat }: { chat: LiveChat }) {
 function Card({ chat }: { chat: LiveChat | LiveBranch }) {
   const main = "children" in chat
   const cost = reportedCost(main ? [chat, ...chat.children] : [chat])
+  const assignment =
+    chat.work !== chat.project && chat.work !== chat.role
+      ? chat.work
+      : chat.worktreePath || chat.path
+  const summary = main && chat.children.length ? chat.summary : null
   return (
     <>
-      <Identity chat={chat} />
-      <span className="fleet-assignment">
-        <span>{chat.work}</span>
-      </span>
-      <span className="fleet-meta">
-        <span className="min-w-0">
-          <Activity className="shrink-0" />
-          <span className="truncate">
-            {main && chat.children.length
-              ? chat.summary
-              : chat.work === chat.project
-                ? chat.branch || chat.role
-                : chat.project || chat.status}
-          </span>
+      {(summary || assignment) && (
+        <span className="fleet-assignment">
+          {summary && (
+            <span className="shrink-0">
+              {summary}
+              {assignment && " ·"}
+            </span>
+          )}
+          {assignment && <span>{assignment}</span>}
         </span>
+      )}
+      <span className="fleet-meta">
+        <span className="fleet-status" data-status={tones[chat.signal]}>
+          {chat.status}
+        </span>
+        <span className="truncate">{chat.role}</span>
         {cost && <b title="Latest reported costs">{cost}</b>}
       </span>
     </>
@@ -118,9 +135,7 @@ function AgentControls({ chat }: { chat: LiveChat }) {
   return (
     <>
       <div className="flex items-center justify-between gap-2 text-xs">
-        <span className="truncate">
-          Orchestration · {model?.name || selection.selectedModel || chat.model}
-        </span>
+        <span className="truncate">Orchestration</span>
         <ComposerOrchestrationMenu
           threadId={chat.id}
           currentProvider={provider}
@@ -174,7 +189,7 @@ export function LiveChatDetails({
     void useChatStore.getState().hydrateThreadActivities(chat.id)
   }, [chat.id])
   const recent = activities
-    .filter((activity) => activity.summary.trim())
+    .filter((activity) => activity.summary?.trim())
     .slice(-6)
   return (
     <Dialog
@@ -195,19 +210,13 @@ export function LiveChatDetails({
           <Identity chat={chat} />
         </DialogTitle>
         <DialogDescription className="wrap-anywhere">
+          {chat.project && chat.project !== chat.work && <>{chat.project} · </>}
           {chat.work}
         </DialogDescription>
         <div className="compact-details empty:hidden">
-          {chat.thread && <ThreadContextDetails thread={chat.thread} />}
+          <ContextUsageDetails usage={chat.usage ?? null} />
           {(chat.project || chat.path || chat.branch || chat.worktreePath) && (
-            <WorkspaceDetails
-              copyable
-              projectName={chat.project}
-              projectPath={chat.path || ""}
-              branch={chat.branch}
-              currentBranch={!chat.thread?.branch?.trim()}
-              worktreePath={chat.worktreePath}
-            />
+            <WorkspaceDetails copyable {...fleetWorkspace(chat)} />
           )}
         </div>
         {chat.role !== "Sub-agent" && !isRemoteRuntime() && (
@@ -278,27 +287,26 @@ export function LiveFleet({
   const [page, changePage] = useState(0)
   const leads = useRef<Array<HTMLButtonElement | null>>([])
   const origin = useRef<HTMLButtonElement | null>(null)
-  const term = query.trim().toLowerCase()
-  const matches = (chat: LiveChat) =>
-    [
-      chat.name,
-      chat.model,
-      chat.work,
-      chat.project,
-      chat.path,
-      chat.branch,
-      chat.worktreePath,
-    ].some((v) => v?.toLowerCase().includes(term))
-  const filtered = !term
-    ? branches
-    : branches.filter((b) => matches(b) || b.children.some(matches))
+  // Group only leads, before pagination. Workers follow their lead even
+  // when they have their own checkout or the folder spans multiple pages.
+  const ordered = useMemo(
+    () => groupChatFolders(branches).flatMap((folder) => folder.chats),
+    [branches]
+  )
+  const filtered = useFleetRows(
+    ordered,
+    expanded,
+    query,
+    page,
+    pageSize,
+    selected
+  )
   const rows = filtered.flatMap((b) => [b, ...b.children])
   const count = Math.max(1, Math.ceil(filtered.length / pageSize))
   const current = Math.min(page, count - 1)
   const shown = filtered.slice(current * pageSize, (current + 1) * pageSize)
   const branch = shown.find((b) => b.id === expanded && b.children.length)
-  const height = Math.max(shown.length, branch?.children.length ?? 0)
-  const offset = Math.floor((height - shown.length) / 2)
+  const folders = groupChatFolders(filtered)
   const cost = reportedCost(rows)
   const selectedChat = rows.find((row) => row.id === selected)
   const totalWorkers = rows.filter((item) => item.role === "Sub-agent").length
@@ -327,6 +335,82 @@ export function LiveFleet({
     if (!Object.hasOwn(target, event.key)) return
     event.preventDefault()
     leads.current[target[event.key as keyof typeof target]]?.focus()
+  }
+
+  function renderLead(lead: LiveBranch, row: number, height: number) {
+    // Arrow keys follow every lead on this page. Connector coordinates
+    // remain local to the folder containing this team.
+    const index = shown.indexOf(lead)
+    const active = branch === lead
+    return (
+      <Fragment key={lead.id}>
+        <div className="fleet-root" style={{ gridRow: row + 1 }}>
+          <FleetChatButton
+            chat={lead}
+            className="fleet-card fleet-lead"
+            ref={(el) => {
+              leads.current[index] = el
+            }}
+            aria-expanded={lead.children.length ? active : undefined}
+            aria-controls={active ? "fleet-children" : undefined}
+            aria-haspopup={!lead.children.length ? "dialog" : undefined}
+            onKeyDown={(e) => navigate(e, index)}
+            onClick={(e) =>
+              lead.children.length
+                ? toggleBranch(active ? null : lead.id)
+                : show(lead, e.currentTarget)
+            }
+          >
+            <Card chat={lead} />
+          </FleetChatButton>
+          {lead.children.length > 0 && (
+            <button
+              className="fleet-open-chat"
+              style={{ right: "2.3rem" }}
+              title="Inspect lead"
+              aria-label={"Inspect " + lead.name}
+              onClick={(e) => show(lead, e.currentTarget)}
+            >
+              <Info />
+            </button>
+          )}
+          <button
+            className="fleet-open-chat"
+            title="Open chat"
+            aria-label={"Open " + lead.name + " chat"}
+            onClick={() => open(lead)}
+          >
+            <MessageSquare />
+          </button>
+        </div>
+        {active && (
+          <>
+            <Connections
+              index={row}
+              count={height}
+              tasks={lead.children.map((c) => ({
+                id: c.id,
+                status: tones[c.signal],
+              }))}
+            />
+            <section id="fleet-children" aria-label={lead.name + " chats"}>
+              {lead.children.map((child) => (
+                <FleetChatButton
+                  key={child.id}
+                  chat={child}
+                  className="fleet-card fleet-child"
+                  data-status={tones[child.signal]}
+                  aria-haspopup="dialog"
+                  onClick={(e) => show(child, e.currentTarget)}
+                >
+                  <Card chat={child} />
+                </FleetChatButton>
+              ))}
+            </section>
+          </>
+        )}
+      </Fragment>
+    )
   }
 
   return (
@@ -370,7 +454,7 @@ export function LiveFleet({
           <Input
             type="search"
             className="h-8 min-w-0 flex-1 text-xs"
-            placeholder="Find a chat, model or project"
+            placeholder="Find a chat, model, project or branch"
             aria-label="Search fleet"
             value={query}
             onChange={(e) => {
@@ -397,89 +481,52 @@ export function LiveFleet({
               : "Start a chat. Choose Orchestration in the composer to let your main model delegate tasks."}
           </p>
         ) : (
-          <div
-            className="fleet-board"
-            data-folded={!branch}
-            style={{ "--fleet-count": height } as CSSProperties}
-          >
-            {shown.map((lead, index) => {
-              const active = branch === lead
+          <div className="fleet-groups" data-folded={!branch}>
+            {folders.map((folder) => {
+              const members = folder.chats.filter((chat) =>
+                shown.includes(chat)
+              )
+              if (!members.length) return null
+              const children =
+                branch && members.includes(branch) ? branch.children : []
+              const height = Math.max(members.length, children.length)
+              const offset = Math.floor((height - members.length) / 2)
               return (
-                <Fragment key={lead.id}>
-                  <div
-                    className="fleet-root"
-                    style={{ gridRow: index + offset + 1 }}
-                  >
-                    <button
-                      className="fleet-card fleet-lead"
-                      ref={(el) => {
-                        leads.current[index] = el
-                      }}
-                      aria-expanded={lead.children.length ? active : undefined}
-                      aria-controls={active ? "fleet-children" : undefined}
-                      aria-haspopup={
-                        !lead.children.length ? "dialog" : undefined
-                      }
-                      title={lead.work}
-                      onKeyDown={(e) => navigate(e, index)}
-                      onClick={(e) =>
-                        lead.children.length
-                          ? toggleBranch(active ? null : lead.id)
-                          : show(lead, e.currentTarget)
-                      }
-                    >
-                      <Card chat={lead} />
-                    </button>
-                    {lead.children.length > 0 && (
-                      <button
-                        className="fleet-open-chat"
-                        style={{ right: "2.3rem" }}
-                        title="Inspect lead"
-                        aria-label={"Inspect " + lead.name}
-                        onClick={(e) => show(lead, e.currentTarget)}
-                      >
-                        <Info />
-                      </button>
+                <section
+                  key={folder.key}
+                  className="fleet-folder"
+                  aria-label={folder.path || folder.name}
+                >
+                  <h2>
+                    {folder.path ? (
+                      <FileGlyph name={folder.path} folder expanded size={18} />
+                    ) : (
+                      <FolderMinus aria-hidden="true" size={16} />
                     )}
-                    <button
-                      className="fleet-open-chat"
-                      title="Open chat"
-                      aria-label={"Open " + lead.name + " chat"}
-                      onClick={() => open(lead)}
-                    >
-                      <MessageSquare />
-                    </button>
+                    <strong className="truncate" title={folder.name}>
+                      {folder.name}
+                    </strong>
+                    <small>
+                      {members.length < folder.count
+                        ? members.length + " of " + folder.count
+                        : folder.count}
+                    </small>
+                    {folder.path && (
+                      <bdi className="truncate" title={folder.path}>
+                        {folder.path}
+                      </bdi>
+                    )}
+                  </h2>
+                  <div
+                    className="fleet-board"
+                    data-folded={!branch}
+                    style={{ "--fleet-count": height } as CSSProperties}
+                  >
+                    {members.map((lead, row) =>
+                      renderLead(lead, row + offset, height)
+                    )}
                   </div>
-                  {active && (
-                    <>
-                      <Connections
-                        index={index + offset}
-                        count={height}
-                        tasks={lead.children.map((c) => ({
-                          id: c.id,
-                          status: tones[c.signal],
-                        }))}
-                      />
-                      <section
-                        id="fleet-children"
-                        aria-label={lead.name + " chats"}
-                      >
-                        {lead.children.map((child) => (
-                          <button
-                            key={child.id}
-                            className="fleet-card fleet-child"
-                            data-status={tones[child.signal]}
-                            aria-haspopup="dialog"
-                            title={child.work}
-                            onClick={(e) => show(child, e.currentTarget)}
-                          >
-                            <Card chat={child} />
-                          </button>
-                        ))}
-                      </section>
-                    </>
-                  )}
-                </Fragment>
+                </section>
               )
             })}
           </div>

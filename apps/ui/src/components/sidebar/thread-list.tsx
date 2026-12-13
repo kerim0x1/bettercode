@@ -11,15 +11,11 @@ import {
   type ReactNode,
 } from "react"
 import {
-  ArchiveIcon,
   ChevronDownIcon,
   ChevronRightIcon,
-  CopyIcon,
   EllipsisIcon,
   FolderIcon,
   FolderOpenIcon,
-  GitForkIcon,
-  PencilIcon,
   Trash2Icon,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -33,7 +29,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Spinner } from "@/components/kibo-ui/spinner"
@@ -42,12 +37,15 @@ import { CompareMarker } from "@/components/chat/compare-group"
 import { useChatStore, useSidebarThreads } from "@/lib/chat-store"
 import { usePrompt } from "@/components/dialogs/prompt-provider"
 import { useSettingsStore } from "@/lib/settings-store"
-import { archiveChatDialog, runThreadAction } from "@/lib/thread-confirm"
+import {
+  archiveChatDialog,
+  deleteProjectChatsDialog,
+  runThreadAction,
+} from "@/lib/thread-confirm"
 import { timeAgo } from "@/lib/format"
 import { shouldShowThreadInSidebar } from "@/lib/sidebar-thread-visibility"
 import { THREAD_DRAG_TYPE } from "@/components/layout/panes/pane-drop-zone"
 import { buildSessionTree, type SessionTreeNode } from "@/lib/session-tree"
-import { forkChatAndOpen } from "@/lib/fork-chat"
 import { isUserFork } from "@/lib/thread-branching"
 import type { ChatThread } from "@betterc0de/schema"
 import {
@@ -85,7 +83,9 @@ import {
   useSidebarRowMenu,
   useSnoozeWakeTick,
 } from "@/components/sidebar/chat-row-behavior"
-import { ChatOrganizeMenuItems } from "@/components/sidebar/chat-organize-menu"
+import { sidebarProjects } from "./sidebar-projects"
+import { ChatRowActions } from "./chat-row-actions"
+import { SidebarChatRow, SidebarCheckouts } from "./sidebar-chat-row"
 import { ChatBulkBar } from "@/components/sidebar/chat-bulk-bar"
 import { PinnedChats } from "@/components/sidebar/pinned-chats"
 import { SnoozedSection } from "@/components/sidebar/snoozed-section"
@@ -220,6 +220,12 @@ export const SidebarThreadList = memo(function SidebarThreadList({
   const [allShownProjects, setAllShownProjects] = useState<ReadonlySet<string>>(
     () => new Set()
   )
+  const [swarmOpen, setSwarmOpen] = useState(true)
+  const [, refreshTree] = useState(0)
+  const onForkToggle = useCallback((threadId: string) => {
+    writeSessionTreeExpanded(threadId, !readSessionTreeExpanded(threadId))
+    refreshTree((revision) => revision + 1)
+  }, [])
   const selecting = useChatSelectionStore((s) => s.ids.length > 0)
   useSnoozeWakeTick(snoozedThreads)
 
@@ -253,7 +259,8 @@ export const SidebarThreadList = memo(function SidebarThreadList({
   const handleRename = useCallback(
     async (threadId: string, currentTitle: string) => {
       const newTitle = await prompt({
-        title: "Rename thread",
+        title: "Rename chat",
+        inputLabel: "Chat title",
         defaultValue: currentTitle,
         confirmLabel: "Rename",
       })
@@ -392,26 +399,21 @@ export const SidebarThreadList = memo(function SidebarThreadList({
     (thread) => !sections.hidden.has(thread.id)
   )
 
-  // Group regular threads by projectName
-  const projectGroups = new Map<string, typeof threads>()
-  for (const thread of regularThreads) {
-    const key = thread.projectName || "BetterC0de"
-    if (!projectGroups.has(key)) projectGroups.set(key, [])
-    projectGroups.get(key)!.push(thread)
-  }
+  const projectGroups = sidebarProjects(regularThreads)
 
   // The visible order, for Ctrl/Cmd+1…9 and Shift+click ranges: pinned
   // chats, then the rows of open projects (with their open forks).
   const orderKey = [
     ...sections.pinned.map((thread) => thread.id),
+    ...(affectUI && swarmOpen ? swarmThreads.map((thread) => thread.id) : []),
     ...Array.from(projectGroups.entries()).flatMap(
-      ([projectName, projectThreads]) => {
-        if (!openProjects.has(projectName)) return []
+      ([key, { threads: projectThreads }]) => {
+        if (!openProjects.has(key)) return []
         const tree = buildSessionTree(projectThreads, (thread) =>
           isUserFork(thread, settingsByThread[thread.id])
         )
         return visibleTreeIds(
-          !minimal || allShownProjects.has(projectName)
+          !minimal || allShownProjects.has(key)
             ? tree
             : tree.slice(0, PROJECT_VISIBLE_THREADS)
         )
@@ -488,26 +490,36 @@ export const SidebarThreadList = memo(function SidebarThreadList({
     // of the sidebar (no dividers, clean foreground colors, compact
     // row heights, left-aligned at 12 px to match quick actions).
     return (
-      <>
+      <SidebarCheckouts threads={threads} orderKey={orderKey}>
         {bulkBar}
         <PinnedChats
           threads={sections.pinned}
           className="px-2"
-          renderRow={(thread) => (
-            <ThreadListRow
-              thread={thread}
-              threadId={thread.id}
-              title={thread.title}
-              back={sections.back.has(thread.id)}
-              {...rowCallbacks}
-            />
-          )}
+          renderRow={(thread) =>
+            affectUI ? (
+              <FolderChatRow
+                thread={thread}
+                threadId={thread.id}
+                title={thread.title}
+                back={sections.back.has(thread.id)}
+                {...rowCallbacks}
+              />
+            ) : (
+              <ThreadListRow
+                thread={thread}
+                threadId={thread.id}
+                title={thread.title}
+                back={sections.back.has(thread.id)}
+                {...rowCallbacks}
+              />
+            )
+          }
         />
         {/* Swarm threads — px-2 wrapper keeps the icon column at 16px now
             that the outer list wrapper carries no horizontal padding. */}
         {swarmThreads.length > 0 && (
           <div className="px-2">
-            <Collapsible defaultOpen>
+            <Collapsible open={swarmOpen} onOpenChange={setSwarmOpen}>
               <CollapsibleTrigger className="group flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-[10px] text-primary/80 transition-colors duration-75 hover:bg-foreground/10">
                 <ChevronDownIcon className="size-3 shrink-0 transition-transform group-data-[state=closed]:-rotate-90" />
                 <svg
@@ -525,15 +537,30 @@ export const SidebarThreadList = memo(function SidebarThreadList({
                 <span className="truncate font-medium">Swarm</span>
               </CollapsibleTrigger>
               <CollapsibleContent className="betterc0de-collapsible-content">
-                <div className="space-y-0.5 pr-1 pl-4">
-                  {swarmThreads.map((thread) => (
-                    <SwarmMinimalRow
-                      key={thread.id}
-                      threadId={thread.id}
-                      title={thread.title}
-                      openThread={openThread}
-                    />
-                  ))}
+                <div
+                  role="listbox"
+                  aria-label="Swarm chats"
+                  aria-multiselectable="true"
+                  className="space-y-0.5 pr-1 pl-4"
+                >
+                  {swarmThreads.map((thread) =>
+                    affectUI ? (
+                      <FolderChatRow
+                        key={thread.id}
+                        thread={thread}
+                        title={thread.title}
+                        threadId={thread.id}
+                        {...rowCallbacks}
+                      />
+                    ) : (
+                      <SwarmMinimalRow
+                        key={thread.id}
+                        threadId={thread.id}
+                        title={thread.title}
+                        openThread={openThread}
+                      />
+                    )
+                  )}
                 </div>
               </CollapsibleContent>
             </Collapsible>
@@ -546,15 +573,17 @@ export const SidebarThreadList = memo(function SidebarThreadList({
           Projects
         </div>
         {Array.from(projectGroups.entries()).map(
-          ([projectName, projectThreads]) => (
+          ([key, { label: projectName, path, threads: projectThreads }]) => (
             <ProjectSection
-              key={projectName}
+              key={key}
               projectName={projectName}
               threads={projectThreads}
-              expanded={openProjects.has(projectName)}
-              showAll={allShownProjects.has(projectName)}
-              onToggleExpanded={toggleProject}
-              onToggleShowAll={toggleShowAll}
+              expanded={openProjects.has(key)}
+              showAll={allShownProjects.has(key)}
+              onToggleExpanded={() => toggleProject(key)}
+              onToggleShowAll={() => toggleShowAll(key)}
+              onForkToggle={onForkToggle}
+              path={path}
               backIds={sections.back}
               openThread={openThread}
               handleRename={handleRename}
@@ -566,28 +595,38 @@ export const SidebarThreadList = memo(function SidebarThreadList({
           )
         )}
         {snoozedSection}
-      </>
+      </SidebarCheckouts>
     )
   }
 
   return (
-    <>
+    <SidebarCheckouts threads={threads} orderKey={orderKey}>
       {bulkBar}
       <PinnedChats
         threads={sections.pinned}
-        renderRow={(thread) => (
-          <ExtendedProjectRow
-            threadId={thread.id}
-            title={thread.title}
-            updatedAt={thread.updatedAt}
-            back={sections.back.has(thread.id)}
-            {...rowCallbacks}
-          />
-        )}
+        renderRow={(thread) =>
+          affectUI ? (
+            <FolderChatRow
+              thread={thread}
+              threadId={thread.id}
+              title={thread.title}
+              back={sections.back.has(thread.id)}
+              {...rowCallbacks}
+            />
+          ) : (
+            <ExtendedProjectRow
+              threadId={thread.id}
+              title={thread.title}
+              updatedAt={thread.updatedAt}
+              back={sections.back.has(thread.id)}
+              {...rowCallbacks}
+            />
+          )
+        }
       />
       {/* Swarm threads (extended view) */}
       {swarmThreads.length > 0 && (
-        <Collapsible defaultOpen>
+        <Collapsible open={swarmOpen} onOpenChange={setSwarmOpen}>
           <CollapsibleTrigger className="group flex w-full cursor-pointer items-center gap-1.5 rounded-md px-1 py-1 text-[10px] text-primary/80 transition-colors duration-75 hover:bg-foreground/10">
             <ChevronDownIcon className="size-3 shrink-0 transition-transform group-data-[state=closed]:-rotate-90" />
             <svg
@@ -605,26 +644,41 @@ export const SidebarThreadList = memo(function SidebarThreadList({
             <span className="truncate font-medium">Swarm</span>
           </CollapsibleTrigger>
           <CollapsibleContent className="betterc0de-collapsible-content">
-            <div className="ml-3 border-l border-primary/20 pl-1">
-              {swarmThreads.map((thread) => (
-                <SwarmExtendedRow
-                  key={thread.id}
-                  threadId={thread.id}
-                  title={thread.title}
-                  updatedAt={thread.updatedAt}
-                  openThread={openThread}
-                />
-              ))}
+            <div
+              role="listbox"
+              aria-label="Swarm chats"
+              aria-multiselectable="true"
+              className="ml-3 border-l border-primary/20 pl-1"
+            >
+              {swarmThreads.map((thread) =>
+                affectUI ? (
+                  <FolderChatRow
+                    key={thread.id}
+                    thread={thread}
+                    title={thread.title}
+                    threadId={thread.id}
+                    {...rowCallbacks}
+                  />
+                ) : (
+                  <SwarmExtendedRow
+                    key={thread.id}
+                    threadId={thread.id}
+                    title={thread.title}
+                    updatedAt={thread.updatedAt}
+                    openThread={openThread}
+                  />
+                )
+              )}
             </div>
           </CollapsibleContent>
         </Collapsible>
       )}
       {Array.from(projectGroups.entries()).map(
-        ([projectName, projectThreads]) => (
+        ([key, { label: projectName, path, threads: projectThreads }]) => (
           <Collapsible
-            key={projectName}
-            open={openProjects.has(projectName)}
-            onOpenChange={() => toggleProject(projectName)}
+            key={key}
+            open={openProjects.has(key)}
+            onOpenChange={() => toggleProject(key)}
           >
             <ProjectHeader
               projectName={projectName}
@@ -632,12 +686,15 @@ export const SidebarThreadList = memo(function SidebarThreadList({
               onConfirm={onConfirm}
               extended
             >
-              <CollapsibleTrigger className="group flex flex-1 cursor-pointer items-center gap-1.5 rounded-md px-1 py-1 text-[10px] text-muted-foreground transition-colors duration-75 hover:bg-foreground/10">
+              <CollapsibleTrigger
+                title={path}
+                className="group flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-1 py-1 text-[10px] text-muted-foreground transition-colors duration-75 hover:bg-foreground/10"
+              >
                 {affectUI ? (
                   <FileGlyph
-                    name={projectThreads[0]?.projectPath || projectName}
-                    root
-                    expanded={openProjects.has(projectName)}
+                    name={path || projectName}
+                    folder
+                    expanded={openProjects.has(key)}
                   />
                 ) : (
                   <>
@@ -670,6 +727,7 @@ export const SidebarThreadList = memo(function SidebarThreadList({
                       isUserFork(thread, settingsByThread[thread.id])
                     )}
                     variant="extended"
+                    onForkToggle={onForkToggle}
                     backIds={sections.back}
                     openThread={openThread}
                     handleRename={handleRename}
@@ -685,7 +743,7 @@ export const SidebarThreadList = memo(function SidebarThreadList({
         )
       )}
       {snoozedSection}
-    </>
+    </SidebarCheckouts>
   )
 })
 
@@ -698,8 +756,10 @@ interface ProjectSectionProps {
   /** Open, and showing every chat (both held by the list). */
   expanded: boolean
   showAll: boolean
-  onToggleExpanded: (projectName: string) => void
-  onToggleShowAll: (projectName: string) => void
+  path?: string
+  onToggleExpanded: () => void
+  onToggleShowAll: () => void
+  onForkToggle: (id: string) => void
   /** Chats back from a snooze, which carry a mark. */
   backIds: ReadonlySet<string>
   openThread: (id: string, title?: string) => void
@@ -762,13 +822,11 @@ function ProjectHeader({
             variant="destructive"
             disabled={!onConfirm || !threads.length}
             onSelect={() =>
-              onConfirm?.({
-                title: "Delete project chats?",
-                description: `Delete ${threads.length} ${threads.length === 1 ? "chat" : "chats"} from “${projectName}”? Project files stay on disk. Undo is available for a few seconds.`,
-                action: () => {
+              onConfirm?.(
+                deleteProjectChatsDialog(projectName, threads, () => {
                   deleteChats(threads.map((thread) => thread.id))
-                },
-              })
+                })
+              )
             }
           >
             <Trash2Icon className="size-3.5" />
@@ -792,6 +850,8 @@ const ProjectSection = memo(function ProjectSection({
   showAll,
   onToggleExpanded,
   onToggleShowAll,
+  onForkToggle,
+  path,
   backIds,
   openThread,
   handleRename,
@@ -830,13 +890,15 @@ const ProjectSection = memo(function ProjectSection({
         <button
           type="button"
           aria-expanded={expanded}
-          onClick={() => onToggleExpanded(projectName)}
+          title={path}
+          onClick={onToggleExpanded}
           className="flex h-7 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left focus-visible:outline-2 focus-visible:outline-ring"
         >
           {affectUI ? (
             <FileGlyph
-              name={threads[0]?.projectPath || projectName}
-              root
+              name={path || projectName}
+              size={14}
+              folder
               expanded={expanded}
             />
           ) : expanded ? (
@@ -880,6 +942,7 @@ const ProjectSection = memo(function ProjectSection({
               <SessionTreeRows
                 nodes={visible}
                 variant="minimal"
+                onForkToggle={onForkToggle}
                 backIds={backIds}
                 openThread={openThread}
                 handleRename={handleRename}
@@ -893,7 +956,7 @@ const ProjectSection = memo(function ProjectSection({
               <button
                 type="button"
                 aria-expanded={showAll}
-                onClick={() => onToggleShowAll(projectName)}
+                onClick={onToggleShowAll}
                 className="flex h-6 cursor-pointer items-center gap-1 pl-[30px] text-left text-[11px] text-sidebar-foreground/40 transition-colors duration-75 hover:text-sidebar-foreground"
               >
                 {showAll
@@ -916,6 +979,7 @@ const ProjectSection = memo(function ProjectSection({
 type SessionTreeRowsProps = {
   nodes: SessionTreeNode<ChatThread>[]
   variant: "minimal" | "extended"
+  onForkToggle: (id: string) => void
   /** Chats back from a snooze, which carry a mark. */
   backIds: ReadonlySet<string>
   openThread: (id: string, title?: string) => void
@@ -930,10 +994,10 @@ type SessionTreeRowsProps = {
   }) => void
 }
 
-function SessionTreeRows(props: SessionTreeRowsProps) {
+function SessionTreeRows({ nodes, ...props }: SessionTreeRowsProps) {
   return (
     <>
-      {props.nodes.map((node) => (
+      {nodes.map((node) => (
         <SessionTreeBranch key={node.id} {...props} node={node} />
       ))}
     </>
@@ -943,36 +1007,30 @@ function SessionTreeRows(props: SessionTreeRowsProps) {
 function SessionTreeBranch({
   node,
   variant,
+  onForkToggle,
   backIds,
   ...callbacks
 }: Omit<SessionTreeRowsProps, "nodes"> & {
   node: SessionTreeNode<ChatThread>
 }) {
   const hasChildren = node.children.length > 0
-  const [expanded, setExpanded] = useState(() =>
-    readSessionTreeExpanded(node.id)
-  )
-  const toggle = () => {
-    setExpanded((current) => {
-      const next = !current
-      writeSessionTreeExpanded(node.id, next)
-      return next
-    })
-  }
+  const expanded = readSessionTreeExpanded(node.id)
   const rowProps = {
     thread: node.value,
     threadId: node.value.id,
     title: node.value.title,
     childCount: node.children.length,
     expanded,
-    onToggle: hasChildren ? toggle : undefined,
+    onToggle: hasChildren ? () => onForkToggle(node.id) : undefined,
     back: backIds.has(node.value.id),
     ...callbacks,
   }
 
   return (
     <div>
-      {variant === "minimal" ? (
+      {affectUI ? (
+        <FolderChatRow {...rowProps} guided={variant === "minimal"} />
+      ) : variant === "minimal" ? (
         <ThreadListRow {...rowProps} />
       ) : (
         <ExtendedProjectRow {...rowProps} updatedAt={node.value.updatedAt} />
@@ -982,6 +1040,7 @@ function SessionTreeBranch({
           <SessionTreeRows
             nodes={node.children}
             variant={variant}
+            onForkToggle={onForkToggle}
             backIds={backIds}
             {...callbacks}
           />
@@ -1044,6 +1103,39 @@ interface ThreadListRowProps {
   }) => void
 }
 
+function FolderChatRow(props: ThreadListRowProps & { guided?: boolean }) {
+  const { onToggle, expanded, childCount } = props
+  return (
+    <SidebarChatRow
+      {...props}
+      variant="folders"
+      menu={<ChatRowActions {...props} />}
+      toggle={
+        onToggle ? (
+          <button
+            type="button"
+            aria-label={`${expanded ? "Collapse" : "Expand"} ${childCount} forks`}
+            aria-expanded={expanded}
+            className="flex h-4 shrink-0 items-center gap-0.5 rounded px-0.5 text-[9px] text-sidebar-foreground/45 tabular-nums hover:bg-foreground/[0.06] hover:text-sidebar-foreground"
+            onClick={(event) => {
+              event.stopPropagation()
+              onToggle()
+            }}
+          >
+            {childCount}
+            {expanded ? (
+              <ChevronDownIcon className="size-3" />
+            ) : (
+              <ChevronRightIcon className="size-3" />
+            )}
+          </button>
+        ) : null
+      }
+    />
+  )
+}
+
+// Development-only classic layout.
 const ThreadListRow = memo(function ThreadListRow({
   thread,
   threadId,
@@ -1158,63 +1250,15 @@ const ThreadListRow = memo(function ThreadListRow({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" side="right" {...menuPosition}>
-              <ChatOrganizeMenuItems threadId={threadId} />
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                onClick={(e) => {
-                  e.stopPropagation()
-                  void forkChatAndOpen(threadId)
-                }}
-              >
-                <GitForkIcon className="size-3.5" />
-                Fork
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={(e) => {
-                  e.stopPropagation()
-                  handleRename(threadId, title)
-                }}
-              >
-                <PencilIcon className="size-3.5" />
-                Rename
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={(e) => {
-                  e.stopPropagation()
-                  handleShare(threadId)
-                }}
-              >
-                <CopyIcon className="size-3.5" />
-                Copy to Clipboard
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={(e) => {
-                  e.stopPropagation()
-                  handleArchive(threadId)
-                }}
-              >
-                <ArchiveIcon className="size-3.5" />
-                Archive
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                variant="destructive"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  runThreadAction(
-                    "delete",
-                    {
-                      title: "Delete chat?",
-                      description: `"${title || "New Chat"}" will be deleted. Undo is available for a few seconds.`,
-                      action: () => deleteThread(threadId),
-                    },
-                    onConfirm
-                  )
-                }}
-              >
-                <Trash2Icon className="size-3.5" />
-                Delete
-              </DropdownMenuItem>
+              <ChatRowActions
+                threadId={threadId}
+                title={title}
+                handleRename={handleRename}
+                handleShare={handleShare}
+                handleArchive={handleArchive}
+                deleteThread={deleteThread}
+                onConfirm={onConfirm}
+              />
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -1450,63 +1494,15 @@ const ExtendedProjectRow = memo(function ExtendedProjectRow({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" side="right" {...menuPosition}>
-          <ChatOrganizeMenuItems threadId={threadId} />
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            onClick={(e) => {
-              e.stopPropagation()
-              void forkChatAndOpen(threadId)
-            }}
-          >
-            <GitForkIcon className="size-3.5" />
-            Fork
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            onClick={(e) => {
-              e.stopPropagation()
-              handleRename(threadId, title)
-            }}
-          >
-            <PencilIcon className="size-3.5" />
-            Rename
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            onClick={(e) => {
-              e.stopPropagation()
-              handleShare(threadId)
-            }}
-          >
-            <CopyIcon className="size-3.5" />
-            Copy to Clipboard
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            onClick={(e) => {
-              e.stopPropagation()
-              handleArchive(threadId)
-            }}
-          >
-            <ArchiveIcon className="size-3.5" />
-            Archive
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            variant="destructive"
-            onClick={(e) => {
-              e.stopPropagation()
-              runThreadAction(
-                "delete",
-                {
-                  title: "Delete chat?",
-                  description: `"${title || "New Chat"}" will be deleted. Undo is available for a few seconds.`,
-                  action: () => deleteThread(threadId),
-                },
-                onConfirm
-              )
-            }}
-          >
-            <Trash2Icon className="size-3.5" />
-            Delete
-          </DropdownMenuItem>
+          <ChatRowActions
+            threadId={threadId}
+            title={title}
+            handleRename={handleRename}
+            handleShare={handleShare}
+            handleArchive={handleArchive}
+            deleteThread={deleteThread}
+            onConfirm={onConfirm}
+          />
         </DropdownMenuContent>
       </DropdownMenu>
     </div>

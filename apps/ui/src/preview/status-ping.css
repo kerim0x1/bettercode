@@ -124,6 +124,51 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The menu replaces the time without moving the status signal. In a narrow
+   sidebar, give the usage meter its own line before clipping the model. */
+[data-ui="affect"] [data-sidebar-chat] {
+  container-type: inline-size;
+  &:is(:hover, :focus-visible, :has(:focus-visible, button[data-state="open"]))
+    time {
+    visibility: hidden;
+  }
+  &:has(kbd)
+    button[aria-haspopup="menu"]:not(:focus-visible, [data-state="open"]) {
+    opacity: 0;
+  }
+  &:has(button[aria-haspopup="menu"]:is(:focus-visible, [data-state="open"]))
+    kbd {
+    visibility: hidden;
+  }
+  .compact-meta,
+  .compact-repo,
+  .compact-max {
+    color: color-mix(in srgb, var(--sidebar-foreground) 70%, transparent);
+  }
+  .compact-context .compact-max {
+    display: inline;
+  }
+  .compact-meta {
+    flex-wrap: wrap;
+    row-gap: 0.1rem;
+  }
+  .compact-model {
+    max-width: 100%;
+  }
+  .compact-repo .patch-glyph {
+    flex: none;
+  }
+  @container (width < 13rem) {
+    .compact-context {
+      margin-left: 0;
+    }
+    [title="Unsent draft"],
+    [title="Back from snooze"] {
+      gap: 0;
+      font-size: 0;
+    }
+  }
+}
 [data-ui="affect"] .compact-context {
   display: inline-flex;
   align-items: center;
@@ -161,7 +206,13 @@
   }
 }
 [data-ui="affect"]
-  :is([data-sample-history="compact"], [role="option"])
+  :is(
+    [data-sample-history="compact"],
+    [role="option"],
+    [data-live-fleet],
+    [data-live-board],
+    .fleet-chat-detail
+  )
   [data-chat-ping="working"] {
   &::before {
     background: transparent;
@@ -265,7 +316,16 @@
     }
   }
 }
-[data-ui="affect"] :is(.history-row, [role="option"]) .compact-repo svg {
+[data-ui="affect"]
+  :is(
+    .history-row,
+    [role="option"],
+    [data-live-fleet],
+    [data-live-board],
+    .fleet-chat-detail
+  )
+  .compact-repo
+  svg {
   color: inherit;
   width: 0.71rem;
   height: 0.71rem;
@@ -324,7 +384,7 @@
       color: var(--muted-foreground);
       gap: 0.32rem;
     }
-    dt svg {
+    dt :is(svg, img) {
       width: 0.77rem;
       height: 0.77rem;
       align-self: start;

@@ -126,39 +126,30 @@
   }
 }
 
-[data-ui="affect"] [data-workspace-dialog="chat"] {
+[data-workspace-dialog="chat"] {
   container: chat-dialog / inline-size;
-  form {
+  max-width: min(30rem, 100vw - 2rem);
+  [data-chat-workspace] {
     display: grid;
-    grid-template-rows: auto minmax(0, 1fr) auto;
-    grid-template-columns: minmax(0, 1fr);
-    min-height: 0;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.375rem 0.75rem;
+    padding: 0.75rem;
+    border: 1px solid var(--action-line);
+    border-radius: var(--radius-lg);
+    color: var(--foreground);
+    background: var(--action-inset);
   }
-  [data-chat-folders] {
-    overflow: auto;
-    scrollbar-width: thin;
-    > :first-child {
-      border-radius: var(--radius-lg);
-      border-color: var(--ui-line);
-      background: var(--ui-inset);
-    }
-    .font-mono {
-      color: var(--muted-foreground);
-    }
+  .font-mono {
+    color: var(--action-label);
   }
 }
 @container chat-dialog (max-width: 23rem) {
-  [data-workspace-dialog="chat"] form > div {
-    padding-left: 1rem;
-    &:not(:first-child) {
-      padding-right: 1rem;
-    }
-  }
-  [data-chat-folders] > :first-child {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    > :last-child {
-      grid-column: 2;
+  [data-workspace-dialog="chat"] [data-chat-workspace] {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.625rem;
+    > button {
+      grid-row: 3;
       justify-self: start;
     }
   }

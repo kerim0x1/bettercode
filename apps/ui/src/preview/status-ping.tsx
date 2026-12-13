@@ -16,13 +16,7 @@ import {
   type CompactStatus,
 } from "./compact-status"
 
-export function ThreadPing({
-  thread,
-  running,
-}: {
-  thread: ChatThread
-  running?: boolean
-}) {
+export function useThreadStatus(thread: ChatThread) {
   const { id } = thread
   const attention = useThreadAttention(id)
   const badges = useSettingsStore((s) => s.attentionBadges)
@@ -30,22 +24,33 @@ export function ThreadPing({
     (s) => !!s.streamingByThread[id]?.pendingQuestions.length
   )
   const activities = useChatStore((s) => s.activitiesByThread[id])
-  const signal = useMemo(() => lastTurnSignal(activities), [activities])
+  const signal = useMemo(
+    () => lastTurnSignal(activities, thread.lastTurn),
+    [activities, thread.lastTurn]
+  )
+  const running = useChatStore((s) => !!s.streamingByThread[id]?.isStreaming)
+  const start = useChatStore((s) => s.streamingByThread[id]?.turnStartedAt)
+  const autonomy = useChatStore((s) => s.autonomyByThread[id])
   const limit = useThreadLimitLabel(id)
   const status = compactStatus({
-    thread,
+    thread: autonomy ? { ...thread, autonomy } : thread,
     signal,
     running,
     limited: !!limit,
     attention: badges ? attention : null,
     question: badges && question,
   })
-  return (
-    <StatusPing
-      status={status}
-      label={status === "limited" && limit ? limit : undefined}
-    />
-  )
+  return {
+    status,
+    label: status === "limited" && limit ? limit : statusLabels[status],
+    startedAt:
+      status === "working"
+        ? (start ??
+          (signal?.kind === "turn.started"
+            ? Date.parse(signal.createdAt)
+            : null))
+        : null,
+  }
 }
 
 export function StatusPing({

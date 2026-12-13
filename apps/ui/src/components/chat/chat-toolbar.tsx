@@ -45,7 +45,7 @@ import {
   openInEditor,
 } from "@/services/backend/gitApi"
 import { pickFolder } from "@/services/backend/runtime"
-import { runThreadAction } from "@/lib/thread-confirm"
+import { deleteChatDialog, runThreadAction } from "@/lib/thread-confirm"
 
 /**
  * The thin toolbar that sits above the chat messages (or in side-panel mode,
@@ -720,7 +720,8 @@ export function ChatToolbar({
             <DropdownMenuItem
               onClick={async () => {
                 const newTitle = await prompt({
-                  title: "Rename thread",
+                  title: "Rename chat",
+                  inputLabel: "Chat title",
                   defaultValue: thread.title,
                   confirmLabel: "Rename",
                 })
@@ -738,13 +739,11 @@ export function ChatToolbar({
               onClick={() =>
                 runThreadAction(
                   "delete",
-                  {
-                    title: "Delete chat?",
-                    description:
-                      "This chat and all its messages will be permanently deleted.",
-                    action: () =>
-                      useChatStore.getState().deleteThread(thread.id),
-                  },
+                  deleteChatDialog(
+                    thread.title,
+                    () => useChatStore.getState().deleteThread(thread.id),
+                    "immediate"
+                  ),
                   onConfirm
                 )
               }

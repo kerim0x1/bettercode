@@ -10,12 +10,14 @@ import {
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { usePanes, type PaneLayout } from "@/hooks/use-panes"
 import { useChatStore } from "@/lib/chat-store"
+import { emptyStreamState } from "@/lib/chat/types"
 import { openChatListSlot, useChatListNavStore } from "@/lib/chat-list-nav"
 import { usePreferencesStore } from "@/lib/preferences-store"
 import { useSettingsStore } from "@/lib/settings-store"
 import { usePendingDeletesStore } from "@/lib/pending-thread-deletes"
 import * as clipboard from "@/lib/clipboard"
 import * as workspaceGit from "@/lib/workspace-git-store"
+import * as git from "@/services/backend/gitApi"
 import { getOrchestratorStatus } from "@/services/backend/orchestratorApi"
 import { loadMessages } from "@/services/backend/coreApi"
 import { isRemoteRuntime } from "@/services/backend/runtime"
@@ -178,6 +180,11 @@ describe("Live agent workspace", () => {
       }
     )
     vi.mocked(getOrchestratorStatus).mockResolvedValue(team)
+    vi.spyOn(git, "isGitRepo").mockResolvedValue(false)
+    vi.spyOn(git, "gitListPullRequests").mockResolvedValue({
+      available: false,
+      pullRequests: [],
+    })
     vi.mocked(isRemoteRuntime).mockReturnValue(false)
     vi.mocked(listProjectAgents).mockResolvedValue([])
     vi.spyOn(ipcApi.subagent, "list").mockResolvedValue([])
@@ -279,6 +286,211 @@ describe("Live agent workspace", () => {
     expect(host.textContent).not.toContain("Check migration")
     expect(host.textContent).not.toContain("Hidden fork")
     expect(host.textContent).not.toContain("Pulse")
+  })
+
+  it("shares the actual model, timer, context and location across the lead and worker views", async () => {
+    const now = Date.parse(createdAt) + 62000
+    vi.spyOn(Date, "now").mockReturnValue(now)
+    useChatStore.setState({
+      threads: [
+        {
+          ...lead,
+          branch: "project/review",
+          lastModelId: "gpt-6-mini",
+          usage: { usedTokens: 123 },
+        },
+        {
+          ...lead,
+          id: "worker",
+          title: "[Agent] Review",
+          projectName: "Storefront",
+          projectPath: "/checkout/store",
+          branch: "fix/totals",
+          worktreePath: "/trees/commission",
+          lastModelId: "gpt-6-mini",
+          usage: { usedTokens: 14000 },
+        },
+      ],
+      streamingByThread: {
+        lead: {
+          ...emptyStreamState,
+          isStreaming: true,
+          streamingModelId: "anthropic/claude-sonnet-5",
+          turnStartedAt: Date.parse(createdAt),
+        },
+      },
+      activitiesByThread: {
+        lead: [
+          {
+            id: "usage",
+            threadId: lead.id,
+            createdAt,
+            kind: "context-window.updated",
+            tone: "info",
+            summary: "",
+            payload: { usedTokens: 24567, maxTokens: 100000 },
+          },
+        ],
+      },
+    })
+    await act(async () => root.render(<Workspace page="fleet" />))
+    for (const selector of [".fleet-main-row", ".fleet-lead"]) {
+      const row = select(selector)
+      expect(row.querySelector("img")?.alt).toBe("Claude")
+      expect(row.querySelector(".compact-model")?.textContent).toContain(
+        "Sonnet"
+      )
+      expect(row.querySelector("time")?.textContent).toBe("1m 2s")
+      expect(row.querySelector("[data-chat-ping=working]")).toBeTruthy()
+      expect(
+        row.querySelector(".compact-context")?.getAttribute("aria-label")
+      ).toContain("24,567 of 100,000")
+      expect(row.querySelector(".compact-repo")?.textContent).toContain(
+        "project/review"
+      )
+    }
+    for (const selector of [".fleet-sub-row", ".fleet-child"]) {
+      const row = select(selector)
+      expect(row.querySelector("img")?.alt).toBe("OpenAI")
+      expect(row.querySelector(".compact-model")?.textContent).toBe(
+        "GPT-6-Mini"
+      )
+      expect(row.querySelector("time")?.textContent).toBe("1m")
+      expect(row.querySelector("[data-chat-ping=approval]")).toBeTruthy()
+      expect(row.querySelector(".compact-context")?.textContent).toBe("14K")
+      expect(row.querySelector(".compact-context i")).toBeNull()
+      expect(
+        row.querySelector('[aria-label="/checkout/store"]')?.textContent
+      ).toBe("Storefront")
+      expect(row.querySelector('[aria-label="Branch fix/totals"]')).toBeTruthy()
+      expect(
+        row.querySelector('[aria-label="Worktree /trees/commission"]')
+      ).toBeTruthy()
+    }
+    expect(git.isGitRepo).not.toHaveBeenCalled()
+    await click(".fleet-child")
+    expect(select('[role="dialog"]').textContent).toContain(
+      "14,000 context tokens"
+    )
+    expect(select('[role="dialog"]').textContent).toContain("/trees/commission")
+    expect(loadMessages).not.toHaveBeenCalled()
+  })
+
+  it("looks up the visible worktree once, without probing inherited or provider paths", async () => {
+    vi.mocked(git.isGitRepo).mockResolvedValue(true)
+    const list = vi.spyOn(git, "gitListBranches").mockResolvedValue({
+      current: "fix/fees",
+      branches: ["fix/fees"],
+    })
+    useChatStore.setState({
+      threads: [
+        { ...lead, worktreePath: "/trees/warehouse" },
+        {
+          ...lead,
+          id: "other",
+          projectPath: "",
+          session: { cwd: "/provider" },
+        },
+      ],
+    })
+    await act(async () => root.render(<Workspace page="fleet" />))
+    expect(list).toHaveBeenCalledExactlyOnceWith("/trees/warehouse")
+    expect(
+      host.querySelectorAll('[aria-label="Current branch fix/fees"]')
+    ).toHaveLength(2)
+    expect(select(".fleet-child").querySelector(".compact-context")).toBeNull()
+    expect(select(".fleet-child").textContent).not.toContain("fix/fees")
+    await click('[title="Inspect lead"]')
+    expect(select('[role="dialog"]').textContent).toContain("Current branch")
+    expect(select('[role="dialog"]').textContent).toContain("fix/fees")
+  })
+
+  it("finds workers by their current branch after folding and only reads expanded checkouts", async () => {
+    vi.mocked(git.isGitRepo).mockResolvedValue(true)
+    const list = vi.spyOn(git, "gitListBranches").mockResolvedValue({
+      current: "fix/late",
+      branches: ["fix/late"],
+    })
+    useFleetSelection.setState({ expanded: null })
+    useChatStore.setState({
+      threads: [
+        { ...lead, branch: "main" },
+        {
+          ...lead,
+          id: "worker",
+          parentThreadId: lead.id,
+          worktreePath: "/trees/commission",
+        },
+      ],
+    })
+    await act(async () => root.render(<Workspace page="fleet" />))
+    expect(list).not.toHaveBeenCalled()
+    await click(".fleet-toggle")
+    expect(list).toHaveBeenCalledExactlyOnceWith("/trees/commission")
+    await click(".fleet-toggle")
+    expect(host.querySelector(".fleet-child")).toBeNull()
+    const input = host.querySelector("input[aria-label='Search fleet']")!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value"
+      )!.set!.call(input, "fix/late")
+      input.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+    expect(select(".fleet-child").textContent).toContain("fix/late")
+    expect(select(".fleet-lead").textContent).toContain("main")
+    expect(list).toHaveBeenCalledTimes(1)
+  })
+
+  it("groups leads by checkout before paging and keeps each worker attached to its own lead", async () => {
+    useChatStore.setState({
+      threads: [
+        lead,
+        { ...lead, id: "tree", title: "Worktree", worktreePath: "/trees/work" },
+        {
+          ...lead,
+          id: "elsewhere",
+          title: "Other",
+          projectPath: "/other/work",
+        },
+        {
+          ...lead,
+          id: "worker",
+          parentThreadId: lead.id,
+          projectPath: "/other/work",
+        },
+        ...Array.from({ length: 6 }, (_, index) => ({
+          ...lead,
+          id: "sibling-" + index,
+          title: "Chat sibling " + index,
+        })),
+      ],
+    })
+    await act(async () => root.render(<Workspace page="fleet" />))
+    expect(host.querySelectorAll(".fleet-folder")).toHaveLength(1)
+    const first = select('.fleet-folder[aria-label="/work"]')
+    expect(first.querySelector("small")?.textContent).toBe("6 of 7")
+    expect(first.querySelectorAll(".fleet-lead")).toHaveLength(6)
+    expect(first.querySelector(".fleet-child")?.textContent).toContain("Review")
+    expect(first.querySelectorAll(".fleet-wires path")).toHaveLength(1)
+    await click('[aria-label="Next chats"]')
+    const folders = Array.from(host.querySelectorAll(".fleet-folder"))
+    expect(folders.map((item) => item.getAttribute("aria-label"))).toEqual([
+      "/work",
+      "/trees/work",
+      "/other/work",
+    ])
+    expect(folders[0]?.querySelector("small")?.textContent).toBe("1 of 7")
+    expect(host.querySelector(".fleet-child")).toBeNull()
+    const buttons = host.querySelectorAll<HTMLButtonElement>(".fleet-lead")
+    await act(async () => {
+      buttons[0]!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "End", bubbles: true })
+      )
+    })
+    expect(document.activeElement).toBe(buttons[2])
+    await click('[aria-label="Previous chats"]')
+    expect(select(".fleet-child").textContent).toContain("Check migration")
   })
 
   it("uses saved chat status and workspace metadata without fetching transcripts", async () => {
@@ -470,52 +682,21 @@ describe("Live agent workspace", () => {
     expect(getOrchestratorStatus).not.toHaveBeenCalled()
   })
 
-  it("adds a saved agent to a fresh draft, preserving the existing chat", async () => {
-    vi.mocked(ipcApi.subagent.list).mockResolvedValue([
-      {
-        id: "reviewer",
-        name: "Reviewer",
-        description: "Checks changes",
-        enabled: true,
-        prompt: "Review with care",
-        createdAt,
-        updatedAt: createdAt,
-        source: "local",
-      },
-    ])
+  it("opens a blank chat from Agents and leaves the previous draft intact", async () => {
     await act(async () => root.render(<Workspace page="agents" />))
-    expect(listProjectAgents).toHaveBeenCalledWith("/work")
-    await clickText("Saved 1")
-    await click(".roster-list button")
-    const field = document.querySelector<HTMLTextAreaElement>('[name="task"]')!
-    field.value = "Check changes"
-    await clickText("Draft in new chat")
+    expect(host.querySelector(".live-roster")?.textContent).toContain(
+      "Check migration"
+    )
+    expect(listProjectAgents).not.toHaveBeenCalled()
+    expect(ipcApi.subagent.list).not.toHaveBeenCalled()
+    await clickText("New chat")
     const store = useChatStore.getState()
     expect(store.activeThreadId).not.toBe(lead.id)
-    expect(store.getDraft(store.activeThreadId!)).toBe(
-      "@reviewer Check changes"
-    )
+    expect(store.getDraft(store.activeThreadId!)).toBe("")
     expect(store.getDraft(lead.id)).toBe("Keep me")
     expect(layout.panes[0]!.tabs).toHaveLength(2)
     expect(store.threads[0]!.messages).toEqual([])
-  })
-
-  it("saves instructions to the desktop runtime after checking the ID", async () => {
-    await act(async () => root.render(<Workspace page="agents" />))
-    await clickText("New agent")
-    document.querySelector<HTMLInputElement>('[name="name"]')!.value =
-      "Reviewer"
-    document.querySelector<HTMLTextAreaElement>('[name="prompt"]')!.value =
-      "Check changes"
-    await clickText("Create agent")
-    expect(ipcApi.subagent.save).toHaveBeenCalledWith(
-      expect.objectContaining({
-        name: "Reviewer",
-        id: "reviewer",
-        prompt: "Check changes",
-        enabled: true,
-      })
-    )
+    expect(ipcApi.subagent.save).not.toHaveBeenCalled()
   })
 
   it("stacks a narrow workflow and keeps the selected agent when it widens", async () => {

@@ -1,6 +1,7 @@
 import {
   CompactDetails,
   useThreadContextUsage,
+  type CompactWorkspace,
   type compactModel,
 } from "@/preview/compact-info"
 import type { ReactNode } from "react"
@@ -19,6 +20,7 @@ import { Spinner } from "@/components/kibo-ui/spinner"
 import { MENU_SEPARATOR } from "@/components/ui/menu-chrome"
 import { useThreadAttention } from "@/lib/attention-store"
 import { builtinProviders } from "@/lib/builtin-providers"
+import { lastRecordedModelId } from "@/lib/chat/pure-helpers"
 import { useChatStore } from "@/lib/chat-store"
 import { useThreadLimitLabel } from "@/lib/chat-resume-store"
 import { useThreadRunningElapsed } from "@/lib/chat/running-selectors"
@@ -128,7 +130,6 @@ export function ThreadStatusGlyph({
 
 /** The hover card's body; it mounts only while the card is open. */
 export function ThreadDetailsCard({
-  compactModel: compact,
   thread,
   pullRequest,
   running,
@@ -136,14 +137,13 @@ export function ThreadDetailsCard({
   thread: ChatThread
   pullRequest: GitPullRequest | null
   running: boolean
-  compactModel?: ReturnType<typeof compactModel> | null
 }) {
   const runningFor = useThreadRunningElapsed(thread.id)
   const attention = useThreadAttention(thread.id)
   const selectedModel = useChatStore(
     (state) => state.settingsByThread[thread.id]?.selectedModel
   )
-  const modelId = lastAnsweredModel(thread) ?? selectedModel
+  const modelId = lastRecordedModelId(thread) ?? selectedModel
   const modelInfo = getModelInfo(modelId)
   const provider = builtinProviders.find(
     (entry) =>
@@ -152,28 +152,9 @@ export function ThreadDetailsCard({
   )
   const modelName = modelInfo?.name ?? modelId ?? provider?.name ?? null
   const modelLogo = modelInfo?.logo || provider?.logo || ""
-  const branch =
-    thread.branch ||
-    (thread.worktreePath
-      ? thread.worktreePath.split(/[/\\]/).pop() || null
-      : null)
+  const branch = thread.branch
   const waiting = (attention?.total ?? 0) > 0
   const limited = useThreadLimitLabel(thread.id)
-  if (compact)
-    return (
-      <CompactThreadDetails
-        thread={thread}
-        model={compact}
-        activity={
-          waiting
-            ? "Waiting for you"
-            : limited ||
-              (running ? (runningFor ?? "Working") : timeAgo(thread.updatedAt))
-        }
-        pullRequest={pullRequest}
-      />
-    )
-
   return (
     <>
       <div className="px-2 pt-1 pb-1.5">
@@ -273,22 +254,24 @@ export function PullRequestBadge({
   )
 }
 
-function CompactThreadDetails({
+export function CompactThreadDetails({
   thread,
+  workspace = thread,
   model,
   activity,
   pullRequest,
 }: {
   thread: ChatThread
+  workspace?: CompactWorkspace
   model: ReturnType<typeof compactModel>
-  activity: string
+  activity: ReactNode
   pullRequest: GitPullRequest | null
 }) {
   const usage = useThreadContextUsage(thread)
   return (
     <CompactDetails
       title={thread.title || "New Task"}
-      workspace={thread}
+      workspace={workspace}
       model={model}
       activity={activity}
       usage={usage}
@@ -329,15 +312,6 @@ function PullRequestRow({ pullRequest }: { pullRequest: GitPullRequest }) {
       </button>
     </>
   )
-}
-
-function lastAnsweredModel(thread: ChatThread): string | undefined {
-  const messages = thread.messages ?? []
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index]
-    if (message?.role === "assistant" && message.modelId) return message.modelId
-  }
-  return undefined
 }
 
 /** The last two path segments, so a worktree reads at a glance. */

@@ -28,7 +28,10 @@ import {
   pendingThreadDeletes,
 } from "@/lib/pending-thread-deletes"
 import { useSettingsStore } from "@/lib/settings-store"
-import type { ThreadConfirmDialog } from "@/lib/thread-confirm"
+import {
+  deleteChatsDialog,
+  type ThreadConfirmDialog,
+} from "@/lib/thread-confirm"
 import { toast } from "@/lib/toast"
 
 /**
@@ -352,27 +355,20 @@ export function deleteChatFolderDialog(
   const count = ids.length
   const hidden = count - visibleCount
   const running = runningThreadIds(ids).size
-  const names = chats.slice(0, 4).map((chat) => {
-    const title = chat.title.trim().replace(/\s+/g, " ") || "New chat"
-    return "• " + (title.length > 58 ? title.slice(0, 57) + "…" : title)
-  })
-  return {
-    title: count
-      ? `Delete folder and ${count} ${count === 1 ? "chat" : "chats"}?`
-      : "Delete folder?",
-    description: [
-      `“${folder.name}” will be removed from the sidebar. Project files stay on disk.`,
-      names.length > 0 &&
-        names.join("\n") + (count > 4 ? `\n+ ${count - 4} more` : ""),
-      hidden > 0 &&
-        `Includes ${hidden} ${hidden === 1 ? "chat" : "chats"} hidden from this view.`,
-      running > 0 &&
-        `${running} running ${running === 1 ? "chat" : "chats"} will stop.`,
-      "Undo is available for a few seconds.",
-    ]
-      .filter(Boolean)
-      .join("\n\n"),
-    action: () => {
+  const warnings: string[] = []
+  if (hidden > 0) {
+    warnings.push(
+      `Includes ${hidden} ${hidden === 1 ? "chat" : "chats"} hidden from this view.`
+    )
+  }
+  if (running > 0) {
+    warnings.push(
+      `${running} running ${running === 1 ? "chat" : "chats"} will stop.`
+    )
+  }
+  return deleteChatsDialog(
+    chats,
+    () => {
       const current = useSettingsStore
         .getState()
         .chatFolders.find((f) => f.id === folder.id)
@@ -390,7 +386,9 @@ export function deleteChatFolderDialog(
       }
       removeFolder(folder.id, ids)
     },
-  }
+    { kind: "folder", name: folder.name },
+    warnings
+  )
 }
 
 /** One undo restores both the folder's position and any scheduled chats. */

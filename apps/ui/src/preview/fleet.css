@@ -326,6 +326,114 @@
     font-weight: 570;
   }
 }
+/* The live board and the sidebar share Compact's three lines. The board
+   adds room for the assignment, role, team progress and reported cost. */
+[data-live-board] {
+  .fleet-content {
+    --pitch: 8.6rem;
+  }
+  .fleet-groups[data-folded="true"] {
+    max-width: 32rem;
+    margin-inline: auto;
+    .fleet-board {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .fleet-folder {
+    & + .fleet-folder {
+      margin-top: 0.72rem;
+    }
+    h2 {
+      display: flex;
+      align-items: center;
+      gap: 0.46rem;
+      padding: 0.36rem 0.22rem;
+      color: var(--muted-foreground);
+      strong {
+        max-width: 52%;
+        flex: none;
+        color: var(--foreground);
+        font-weight: 580;
+        font-size: 0.85rem;
+      }
+      small {
+        white-space: nowrap;
+        font-size: 0.74rem;
+      }
+      bdi {
+        font: 0.7rem/1.1rem var(--font-mono);
+      }
+      img,
+      svg {
+        flex: none;
+      }
+    }
+  }
+  .fleet-card {
+    display: grid;
+    grid-template-columns: 1.05rem minmax(0, 1fr) auto 0.9rem;
+    grid-template-rows: auto auto auto 1fr auto;
+    align-items: center;
+    column-gap: 0.42rem;
+    row-gap: 0.21rem;
+    padding-block: 0.65rem 0.53rem;
+    .compact-provider {
+      width: 1.02rem;
+      height: 1.02rem;
+    }
+    .compact-title {
+      font-weight: 590;
+      font-size: 0.845rem;
+    }
+    time {
+      font-size: 0.72rem;
+      color: var(--muted-foreground);
+      white-space: nowrap;
+      &.compact-elapsed {
+        color: var(--ping-running);
+      }
+    }
+    .compact-meta,
+    .compact-repo,
+    .fleet-assignment,
+    .fleet-meta {
+      grid-column: 1 / -1;
+      min-width: 0;
+    }
+    .compact-meta,
+    .compact-repo {
+      color: var(--ui-label);
+      font-size: 0.735rem;
+      line-height: 1.1rem;
+    }
+    .compact-context,
+    .compact-max {
+      color: var(--ui-label);
+    }
+    .fleet-assignment {
+      grid-row: 4;
+      font-size: 0.73rem;
+      color: var(--muted-foreground);
+    }
+    .fleet-meta {
+      grid-row: 5;
+      justify-content: flex-start;
+      gap: 0.48rem;
+      .fleet-status {
+        margin-left: 0;
+      }
+      .truncate {
+        display: block;
+      }
+      b {
+        margin-left: auto;
+      }
+    }
+    &[aria-expanded] .fleet-meta {
+      padding-right: 3.6rem;
+    }
+  }
+}
 .fleet-detail[data-slot="dialog-content"] {
   width: min(25rem, calc(100vw - 1.5rem));
   max-height: calc(100dvh - 2rem);
@@ -627,7 +735,6 @@
       box-shadow 160ms ease;
   }
   .fleet-wires path {
-    stroke-dasharray: 1;
     animation: fleet-connect 300ms ease-out;
   }
   #fleet-children {
@@ -638,10 +745,14 @@
   }
 }
 @keyframes fleet-connect {
+  /* Do not leave a dash on a non-scaling stroke once the grid has settled.
+     Its rendered length can exceed the nominal SVG path in taller layouts. */
   from {
+    stroke-dasharray: 1;
     stroke-dashoffset: 1;
   }
   to {
+    stroke-dasharray: 1;
     stroke-dashoffset: 0;
   }
 }

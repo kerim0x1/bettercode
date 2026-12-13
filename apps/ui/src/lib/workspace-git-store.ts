@@ -11,6 +11,9 @@ import {
   type FileDiffStats,
 } from "@/components/git-panel/git-panel-utils"
 import { countDiffTotals } from "@/lib/diff-totals"
+import { normalizeWorkspaceGitKey } from "@/lib/checkout-path"
+
+export { normalizeWorkspaceGitKey }
 
 export interface WorkspaceDiffStats {
   readonly additions: number
@@ -88,19 +91,6 @@ interface WorkspaceGitEntry {
 
 const entries = new Map<string, WorkspaceGitEntry>()
 let globalEventsAttached = false
-
-export function normalizeWorkspaceGitKey(
-  cwd: string | null | undefined
-): string | null {
-  const trimmed = cwd?.trim()
-  if (!trimmed) return null
-  const withoutTrailing = trimmed.replace(/[\\/]+$/, "")
-  const normalized = (withoutTrailing || trimmed).replace(/\\/g, "/")
-  if (/^[A-Za-z]:/.test(normalized)) {
-    return normalized.toLowerCase()
-  }
-  return normalized
-}
 
 /** True when `candidatePath` equals `workspaceKey` or sits inside it on a segment boundary. */
 export function isPathInWorkspace(

@@ -1,7 +1,6 @@
 import { useEffect, useRef } from "react"
 import { ChevronDown, Columns2, Network, Plus } from "lucide-react"
 import { THREAD_DRAG_TYPE } from "@/components/layout/panes/pane-drop-zone"
-import { ProviderIcon } from "@/components/provider-icon"
 import { publishChatListOrder, releaseChatListOrder } from "@/lib/chat-list-nav"
 import { useChatStore } from "@/lib/chat-store"
 import type { UiProvider } from "@/lib/provider-types"
@@ -14,7 +13,7 @@ import {
   type LiveBranch,
   type LiveChat,
 } from "./live-fleet-data"
-import { StatusPing } from "./status-ping"
+import { FleetChatButton, useFleetRows } from "./live-fleet-row"
 import "./fleet-sidebar.css"
 
 interface LiveFleetSidebarProps {
@@ -31,19 +30,7 @@ export default function LiveFleetSidebar(props: LiveFleetSidebarProps) {
   const { active, branches, expanded, status } = useLiveFleet(providers)
   const team = useRef<HTMLDivElement>(null)
   const query = search.trim().toLowerCase()
-  const matches = (chat: LiveChat) =>
-    [chat.name, chat.project, chat.model, chat.role].some((value) =>
-      value.toLowerCase().includes(query)
-    )
-  const shown = query
-    ? branches.filter(
-        (branch) => matches(branch) || branch.children.some(matches)
-      )
-    : branches
-  const firstMatch = query && shown.find((b) => b.children.some(matches))?.id
-  useEffect(() => {
-    if (firstMatch) toggleBranch(firstMatch)
-  }, [firstMatch, query])
+  const shown = useFleetRows(branches, expanded, query)
   const order = shown.flatMap((branch) => [
     branch,
     ...(branch.id === expanded ? branch.children : []),
@@ -69,21 +56,13 @@ export default function LiveFleetSidebar(props: LiveFleetSidebarProps) {
   function row(chat: LiveChat | LiveBranch) {
     const main = "children" in chat
     const current = !overview && active === chat.id
-    const subtitle = main
-      ? [chat.summary, chat.project].filter(Boolean).join(" · ")
-      : null
-    const issue = main
-      ? chat.children.find((item) => item.signal === "approval")
-      : undefined
     return (
       <div key={chat.id} className={main ? "fleet-main-row" : "fleet-sub-row"}>
-        <button
+        <FleetChatButton
+          chat={chat}
+          className="fleet-chat-row"
           draggable
-          title={[chat.role, chat.name, chat.model, chat.work].join(" · ")}
           aria-current={current ? "page" : undefined}
-          aria-label={[chat.name, chat.role, chat.status, subtitle]
-            .filter(Boolean)
-            .join(" · ")}
           onPointerDown={() => {
             if (chat.thread) useChatStore.getState().prefetchThread(chat.id)
           }}
@@ -100,16 +79,18 @@ export default function LiveFleetSidebar(props: LiveFleetSidebarProps) {
           }}
           onClick={() => openFleetThread(chat, providers, onClose)}
         >
-          <ProviderIcon provider={chat.icon} className="size-3.5 shrink-0" />
-          <span>
-            {chat.name}
-            {subtitle && <small className="truncate">{subtitle}</small>}
-          </span>
-          <StatusPing
-            status={issue?.signal ?? chat.signal}
-            label={issue ? issue.name + " needs you" : chat.status}
-          />
-        </button>
+          <span className="sr-only">{chat.role}</span>
+          {main && chat.children.length > 0 && (
+            <small
+              className="fleet-team-summary truncate"
+              data-attention={chat.children.some(
+                (item) => item.signal === "approval" || item.signal === "error"
+              )}
+            >
+              {chat.summary}
+            </small>
+          )}
+        </FleetChatButton>
         {active !== chat.id && (
           <button
             title="Open to the right"

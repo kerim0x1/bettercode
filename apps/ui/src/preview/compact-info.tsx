@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react"
-import { Check, Copy, Folder, GitBranch, GitFork } from "lucide-react"
+import { Check, Copy, GitBranch, GitFork } from "lucide-react"
 import { FileGlyph } from "./patch-ui"
 import type { ChatThread } from "@betterc0de/schema"
 import { ProviderIcon } from "@/components/provider-icon"
@@ -17,6 +17,19 @@ import { getModelInfo } from "@/lib/get-model-info"
 import { logoNeedsDarkInvert } from "@/lib/logo-invert"
 import { modelVendor } from "@/lib/model-vendor-logo"
 import type { UiProvider } from "@/lib/provider-types"
+
+/** Compact relative time without the trailing "ago". */
+export function shortAgo(dateStr: string, now = Date.now()): string {
+  const mins = Math.floor((now - Date.parse(dateStr)) / 60000)
+  if (!Number.isFinite(mins)) return ""
+  if (mins < 1) return "now"
+  if (mins < 60) return `${mins}m`
+  const hrs = Math.floor(mins / 60)
+  if (hrs < 24) return `${hrs}h`
+  const days = Math.floor(hrs / 24)
+  if (days < 7) return `${days}d`
+  return `${Math.floor(days / 7)}w`
+}
 
 // A router can serve several model families. Prefer the actual model's mark,
 // and fall back to the session provider for Auto and unhydrated threads.
@@ -58,10 +71,10 @@ export function CompactMarks() {
 
 const exact = new Intl.NumberFormat("en-US")
 type Usage = { usedTokens: number; maxTokens?: number | null }
-type Workspace = Pick<
+export type CompactWorkspace = Pick<
   ChatThread,
   "projectPath" | "worktreePath" | "projectName" | "branch"
->
+> & { currentBranch?: boolean }
 
 function contextLabel({ usedTokens, maxTokens }: Usage) {
   return maxTokens
@@ -69,7 +82,7 @@ function contextLabel({ usedTokens, maxTokens }: Usage) {
     : `${exact.format(usedTokens)} context tokens`
 }
 
-function CompactContext({ usage }: { usage: Usage }) {
+export function CompactContext({ usage }: { usage: Usage }) {
   const { usedTokens: used, maxTokens: max } = usage
   const percent = max ? Math.min(100, (used / max) * 100) : null
   return (
@@ -107,8 +120,8 @@ export function CompactMeta({
 }: {
   name: string
   usage: Usage | null
-  workspace: Workspace
-  pr?: number
+  workspace: CompactWorkspace
+  pr?: ReactNode
 }) {
   const { projectPath, projectName, branch, worktreePath } = workspace
   const repo = projectName || projectPath?.split(/[/\\]/).filter(Boolean).at(-1)
@@ -116,19 +129,21 @@ export function CompactMeta({
     <>
       <span className="compact-meta col-start-2">
         <span className="compact-model">{name}</span>
-        {pr ? <span>#{pr}</span> : null}
+        {typeof pr === "number" ? <span>#{pr}</span> : pr}
         {usage && <CompactContext usage={usage} />}
       </span>
       {(repo || branch || worktreePath) && (
         <span className="compact-repo col-start-2">
           {repo && (
             <span aria-label={projectPath || repo}>
-              <FileGlyph name={projectPath || repo} root size={14} />
+              <FileGlyph name={projectPath || repo} folder size={14} />
               <span>{repo}</span>
             </span>
           )}
           {branch && (
-            <span aria-label={`Branch ${branch}`}>
+            <span
+              aria-label={`${workspace.currentBranch ? "Current branch" : "Branch"} ${branch}`}
+            >
               <GitBranch aria-hidden="true" />
               <span>{branch}</span>
             </span>
@@ -160,15 +175,17 @@ export function useThreadContextUsage(thread: ChatThread) {
 
 export function ThreadMeta({
   thread,
+  workspace = thread,
   name,
   pr,
 }: {
   thread: ChatThread
+  workspace?: CompactWorkspace
   name: string
-  pr?: number
+  pr?: ReactNode
 }) {
   const usage = useThreadContextUsage(thread)
-  return <CompactMeta name={name} usage={usage} workspace={thread} pr={pr} />
+  return <CompactMeta name={name} usage={usage} workspace={workspace} pr={pr} />
 }
 
 function CopyWorkspaceValue({
@@ -206,13 +223,13 @@ export function WorkspaceDetails({
   currentBranch,
   worktreePath,
   copyable,
-}: Workspace & { copyable?: boolean; currentBranch?: boolean }) {
+}: CompactWorkspace & { copyable?: boolean }) {
   return (
     <dl>
       {(projectPath || projectName) && (
         <>
           <dt>
-            <Folder aria-hidden="true" />
+            <FileGlyph name={projectPath || projectName} folder size={14} />
             {branch || worktreePath ? "Repository" : "Folder"}
           </dt>
           <dd>
@@ -253,7 +270,7 @@ export function WorkspaceDetails({
   )
 }
 
-function ContextUsageDetails({ usage }: { usage: Usage | null }) {
+export function ContextUsageDetails({ usage }: { usage: Usage | null }) {
   if (!usage) return null
   return (
     <div className="compact-detail-usage">
@@ -287,7 +304,7 @@ export function CompactDetails({
 }: {
   title: string
   model: ReturnType<typeof compactModel>
-  workspace: Workspace
+  workspace: CompactWorkspace
   usage: Usage | null
   activity: ReactNode
   children?: ReactNode

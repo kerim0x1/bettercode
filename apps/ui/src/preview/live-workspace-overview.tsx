@@ -53,6 +53,7 @@ import {
   WorkspaceChanges,
   type WorkspaceFileActions,
 } from "./live-workspace-changes"
+import { WorkspaceFolder } from "./live-workspace-folder"
 import { workspaceTurn } from "./live-workspace-run"
 import { DotMark } from "./marks"
 
@@ -330,6 +331,8 @@ function AgentSummary({
   session,
   context,
   openActivity,
+  showFiles,
+  cwd,
   expanded,
 }: {
   thread: ChatThread
@@ -339,6 +342,8 @@ function AgentSummary({
   session: OrchestratorSession | null
   context?: number
   openActivity: () => void
+  showFiles: () => void
+  cwd: string | null
   expanded: boolean
 }) {
   const providers = useProviders(thread.worktreePath || thread.projectPath)
@@ -425,11 +430,7 @@ function AgentSummary({
           </span>
           <div>
             <strong title={thread.title}>{thread.title || "New chat"}</strong>
-            <small>
-              {[thread.projectName, thread.branch]
-                .filter(Boolean)
-                .join(" · ") || model}
-            </small>
+            <small>{model || thread.projectName}</small>
           </div>
           <span className="run-state" data-done={status === "Done"}>
             {status === "Done" && <Check />}
@@ -489,6 +490,16 @@ function AgentSummary({
         >
           Open main chat <ArrowUpRight />
         </Button>
+      )}
+      {cwd && (
+        <WorkspaceFolder
+          key={thread.id + ":" + cwd}
+          cwd={cwd}
+          thread={thread}
+          providers={providers}
+          session={session}
+          showFiles={showFiles}
+        />
       )}
       {expanded && session && (
         <section className="workspace-delegates">
@@ -649,6 +660,8 @@ export default function LiveWorkspaceOverview({
             session={team.session}
             context={context?.usedTokens}
             openActivity={openActivity}
+            cwd={projectPath}
+            showFiles={() => setWorkspaceTab("files")}
             expanded={!compact}
           />
           {team.error && (

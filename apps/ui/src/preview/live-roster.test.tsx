@@ -8,6 +8,7 @@ import { usePendingDeletesStore } from "@/lib/pending-thread-deletes"
 import { useSettingsStore } from "@/lib/settings-store"
 import * as git from "@/services/backend/gitApi"
 import * as runtime from "@/lib/runtime-config"
+import { listProjectAgents } from "@/services/backend/workspaceApi"
 import { ipcApi } from "@/services/ipc-facade"
 import { LiveRoster } from "./live-roster"
 import * as fleet from "./live-fleet-data"
@@ -121,7 +122,7 @@ describe("Agents directory", () => {
       input.dispatchEvent(new Event("input", { bubbles: true }))
     })
   }
-  it("keeps ordinary done and idle chats distinct from saved agent definitions", async () => {
+  it("shows only activity and never loads the definition or skill catalog", async () => {
     await render()
     const chats = host.querySelector('[aria-label="Chat activity"]')!
     expect(chats.textContent).toContain("Done")
@@ -130,11 +131,12 @@ describe("Agents directory", () => {
     expect(chats.textContent).toContain("fix/totals")
     expect(chats.textContent).toContain(review.worktreePath)
     expect(chats.textContent).toContain(review.projectPath)
-    const agents = host.querySelector('[aria-label="Saved agents"]')!
-    expect(agents.querySelector('img[alt="Claude"]')).toBeTruthy()
-    expect(agents.textContent).toContain("RN")
-    expect(agents.textContent).toContain("Disabled")
-    expect(agents.textContent).not.toContain("Check rollout")
+    expect(host.querySelector('[aria-label="Saved agents"]')).toBeNull()
+    expect(host.textContent).not.toContain("Architect")
+    expect(host.textContent).not.toContain("New agent")
+    expect(host.textContent).not.toContain("Saved")
+    expect(ipcApi.subagent.list).not.toHaveBeenCalled()
+    expect(listProjectAgents).not.toHaveBeenCalled()
     await click("Idle 1")
     expect(host.textContent).not.toContain("Check rollout")
     expect(host.textContent).toContain("Unstarted")
@@ -183,8 +185,67 @@ describe("Agents directory", () => {
     expect(host.textContent).not.toContain("Task 0")
     expect(host.textContent).toContain("Task 2")
     await search("@claude-agent")
-    expect(host.textContent).toContain("Architect")
+    expect(host.textContent).not.toContain("Architect")
     expect(host.querySelector("article")).toBeNull()
+  })
+
+  it("groups matching working folders, keeping unrelated namesakes, worktrees and missing paths distinct", async () => {
+    const chat = { ...review, worktreePath: null }
+    useChatStore.setState({
+      threads: [
+        chat,
+        {
+          ...chat,
+          id: "same",
+          title: "Other branch",
+          projectPath: "c:/projects/Dashboard/",
+          branch: "main",
+        },
+        {
+          ...chat,
+          id: "drive",
+          title: "Other drive",
+          projectPath: "D:\\Projects\\Dashboard",
+        },
+        {
+          ...chat,
+          id: "tree",
+          title: "Tree",
+          worktreePath: "C:\\trees\\Dashboard",
+        },
+        {
+          ...chat,
+          id: "scratch",
+          title: "Scratch",
+          projectPath: "",
+          projectName: "",
+        },
+      ],
+    })
+    await render()
+    const folders = host.querySelectorAll(".directory-folder")
+    expect(folders).toHaveLength(4)
+    expect(folders[0]?.querySelectorAll("article")).toHaveLength(2)
+    expect(folders[0]?.textContent).toContain("fix/totals")
+    expect(folders[0]?.textContent).toContain("main")
+    expect(folders[1]?.textContent).toContain("Other drive")
+    expect(folders[2]?.textContent).toContain("Worktree")
+    expect(folders[3]?.textContent).toContain("No folder")
+    const toggle = folders[0]!.querySelector("button")!
+    await act(async () => toggle.click())
+    expect(toggle.getAttribute("aria-expanded")).toBe("false")
+    expect(
+      folders[0]!.querySelector(".directory-results")!.hasAttribute("hidden")
+    ).toBe(true)
+    await click("List view")
+    expect(toggle.getAttribute("aria-expanded")).toBe("false")
+    await search("c:/PROJECTS/")
+    expect(toggle.getAttribute("aria-expanded")).toBe("true")
+    expect(host.querySelectorAll("article")).toHaveLength(3)
+    expect(host.textContent).not.toContain("Other drive")
+    expect(useChatStore.getState().threads[1]?.projectPath).toBe(
+      "c:/projects/Dashboard/"
+    )
   })
 
   it("looks up each visible checkout once and keeps saved branches separate from the current branch", async () => {
@@ -218,12 +279,15 @@ describe("Agents directory", () => {
     ).toHaveLength(2)
     await search("fix/new-head")
     expect(host.querySelectorAll("article")).toHaveLength(2)
-    await search("")
-    await click("List view")
-    expect(probe).toHaveBeenCalledTimes(1)
-    list.mockResolvedValue({ current: "fix/refreshed", branches: [] })
     await click("Refresh agents")
     expect(list).toHaveBeenCalledTimes(2)
+    expect(host.querySelectorAll("article")).toHaveLength(2)
+    await search("")
+    await click("List view")
+    expect(probe).toHaveBeenCalledTimes(2)
+    list.mockResolvedValue({ current: "fix/refreshed", branches: [] })
+    await click("Refresh agents")
+    expect(list).toHaveBeenCalledTimes(3)
     expect(host.textContent).toContain("fix/refreshed")
     expect(host.textContent).not.toContain("fix/new-head")
     expect(host.textContent).toContain("fix/totals")

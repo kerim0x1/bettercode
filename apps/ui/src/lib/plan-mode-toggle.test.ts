@@ -2,10 +2,19 @@ import { describe, expect, it } from "vitest"
 import {
   DEFAULT_CHAT_MODE,
   PLAN_CHAT_MODE,
+  togglePlanForThread,
   togglePlanMode,
 } from "@/lib/plan-mode-toggle"
 
 describe("togglePlanMode", () => {
+  it("keeps a one-time return mode per chat across menu and shortcut changes", () => {
+    expect(togglePlanForThread("review", "ask")).toBe("plan")
+    expect(togglePlanForThread("other", "agent")).toBe("plan")
+    expect(togglePlanForThread("other", "plan")).toBe("agent")
+    expect(togglePlanForThread("review", "plan")).toBe("ask")
+    expect(togglePlanForThread("review", "plan")).toBe("agent")
+  })
+
   it("switches into Plan from anywhere else", () => {
     for (const from of ["agent", "ask"]) {
       expect(togglePlanMode(from).next, from).toBe(PLAN_CHAT_MODE)

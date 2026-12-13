@@ -11,6 +11,7 @@ import type { EditorDiffTarget } from "@/lib/editor-diff"
 import { usePreferencesStore, type WorkspaceTab } from "@/lib/preferences-store"
 import * as workspaceApi from "@/services/backend/workspaceApi"
 import * as gitApi from "@/services/backend/gitApi"
+import { openFleetThread } from "./live-fleet-data"
 
 const data = vi.hoisted(() => {
   const thread = {
@@ -56,6 +57,7 @@ const data = vi.hoisted(() => {
   const state = {
     threads: [thread],
     settingsByThread: {},
+    streamingByThread: {},
     activitiesByThread: { chat: events },
     messageHydrationErrorsByThread: { chat: "" },
     hydrateThreadMessages: vi.fn(),
@@ -75,6 +77,12 @@ const data = vi.hoisted(() => {
     events,
     state,
     gitStatus,
+    folderChats: [] as {
+      id: string
+      name: string
+      path: string
+      worktreePath?: string
+    }[],
     gitError: "",
     refresh: vi.fn(),
     plans: [] as PlanEntry[],
@@ -117,6 +125,21 @@ vi.mock("@/hooks/use-open-targets", () => ({
 vi.mock("@/hooks/use-providers", () => ({ useProviders: () => [] }))
 vi.mock("./live-orchestration", () => ({
   useLiveOrchestration: () => ({ session: null }),
+}))
+vi.mock("./live-fleet-data", () => ({
+  useLiveChatBranches: () =>
+    data.folderChats.map((row) => ({
+      ...row,
+      thread: { branch: "fix/totals" },
+      children: [],
+      signal: "idle",
+      status: "Idle",
+      icon: { name: "Codex", id: "codex" },
+      model: "GPT-6.3-Astra",
+      usage: { usedTokens: 11000, maxTokens: 200000 },
+      updatedAt: "2026-03-20T01:00:05Z",
+    })),
+  openFleetThread: vi.fn(),
 }))
 vi.mock("./live-navigation", () => ({
   openLivePage: vi.fn(),
@@ -207,6 +230,7 @@ describe("live workspace", () => {
     host.remove()
     data.gitError = ""
     data.plans.length = 0
+    data.folderChats.length = 0
     data.thread.messages.splice(2)
     data.state.messageHydrationErrorsByThread.chat = ""
     usePreferencesStore.setState({ terminalOpen: false })
@@ -492,6 +516,59 @@ describe("live workspace", () => {
       source: "unstaged",
     })
   })
+  it("groups other chats from the focused checkout and opens them without mixing worktrees", async () => {
+    data.folderChats.push(
+      {
+        id: "chat",
+        name: data.thread.title,
+        path: "C:\\repo",
+        worktreePath: "C:\\worktree",
+      },
+      {
+        id: "same",
+        name: "Review totals",
+        path: "C:\\repo",
+        worktreePath: "c:/WorkTree/",
+      },
+      {
+        id: "other",
+        name: "Other checkout",
+        path: "C:\\repo",
+        worktreePath: "D:\\worktree",
+      },
+      { id: "root", name: "Root", path: "C:\\repo" }
+    )
+    await render("overview")
+    const section = host.querySelector(".workspace-folder")!
+    expect(section.textContent).toContain(data.thread.projectPath)
+    expect(section.textContent).toContain(data.thread.worktreePath)
+    expect(section.textContent).toContain(data.thread.branch)
+    expect(section.textContent).toContain("fix/totals")
+    expect(section.textContent).not.toContain("Other checkout")
+    expect(section.querySelectorAll(".folder-chat")).toHaveLength(1)
+    expect(section.querySelector(".folder-chat")?.textContent).toContain(
+      "Review totals"
+    )
+    expect(
+      section.querySelector(".compact-context")?.getAttribute("aria-label")
+    ).toContain("11,000")
+    await click(".folder-chats-toggle")
+    expect(
+      section
+        .querySelector(".folder-chats-toggle")
+        ?.getAttribute("aria-expanded")
+    ).toBe("false")
+    await click(".folder-chats-toggle")
+    await click(".folder-chat")
+    expect(openFleetThread).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "same" }),
+      [],
+      expect.any(Function)
+    )
+    await click(".workspace-folder .desk-heading button")
+    expect(setWorkspaceTab).toHaveBeenCalledWith("files")
+  })
+
   it("keeps the Git commit editor mounted during a staged review", async () => {
     await render("git")
     const editor = host.querySelector("textarea")

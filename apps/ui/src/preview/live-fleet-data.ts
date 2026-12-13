@@ -1,4 +1,4 @@
-import { useMemo } from "react"
+import { useMemo, useState } from "react"
 import { create } from "zustand"
 import { useShallow } from "zustand/react/shallow"
 import type {
@@ -6,18 +6,25 @@ import type {
   OrchestratorJob,
   OrchestratorSession,
 } from "@betterc0de/schema"
+import { useVisibilityInterval } from "@/hooks/use-visibility-interval"
 import { useAttentionStore } from "@/lib/attention-store"
 import { useChatStore, useSidebarThreads } from "@/lib/chat-store"
+import {
+  latestContextActivity,
+  readContextUsage,
+  type ContextUsage,
+} from "@/lib/context-usage"
 import { getWorkspaceGitSnapshot } from "@/lib/workspace-git-store"
 import { usePendingDeletesStore } from "@/lib/pending-thread-deletes"
 import { useSettingsStore } from "@/lib/settings-store"
-import { useChatResumeStore, useResumeClock } from "@/lib/chat-resume-store"
+import { useChatResumeStore } from "@/lib/chat-resume-store"
 import { isLimitedNow } from "@/lib/chat-resume"
 import { lastRecordedModelId } from "@/lib/chat/pure-helpers"
 import { shouldShowThreadInSidebar } from "@/lib/sidebar-thread-visibility"
 import { buildChatTree, chatTreeDescendants } from "@/lib/chat-tree"
 import { clearSnoozeOnOpen } from "@/lib/chat-list-actions"
 import { openChatFromList } from "@/lib/chat-list-nav"
+import { resolveThreadRuntimePath } from "@/lib/thread-context"
 import { adoptOrchestratorChat } from "@/lib/orchestrator"
 import { toast } from "@/lib/toast"
 import { isRemoteRuntime } from "@/services/backend/runtime"
@@ -61,6 +68,8 @@ export interface LiveChat {
   work: string
   createdAt: string
   updatedAt: string
+  startedAt?: number
+  usage?: ContextUsage | null
   parentThreadId?: string | null
   thread?: ChatThread
   session?: OrchestratorSession
@@ -164,10 +173,10 @@ export function openFleetThread(
   return true
 }
 
-export function useLiveFleet(providers: UiProvider[]) {
+/** Read the chat hierarchy without attaching any team status watchers. */
+export function useLiveChatBranches(providers: UiProvider[]) {
   const { threads, messagesLoadedByThread } = useSidebarThreads(true)
   const settings = useChatStore((s) => s.settingsByThread)
-  const active = useChatStore((s) => s.activeThreadId)
   const activities = useChatStore((s) => s.activitiesByThread)
   const autonomy = useChatStore((s) => s.autonomyByThread)
   const drafts = useChatStore(
@@ -203,11 +212,15 @@ export function useLiveFleet(providers: UiProvider[]) {
   const archived = useSettingsStore((s) => s.archivedThreadIds)
   const deleted = usePendingDeletesStore((s) => s.hidden)
   const resumes = useChatResumeStore((s) => s.byThread)
-  const now = useResumeClock(Object.keys(resumes).length > 0, 60_000)
+  // One tick per visible directory keeps ages and expired limits in sync.
+  const [now, setNow] = useState(Date.now)
+  useVisibilityInterval(() => setNow(Date.now()), 60_000, {
+    enabled: threads.length > 0,
+    runOnVisible: true,
+  })
   const teams = useLiveTeams((s) => (isRemoteRuntime() ? null : s.teams))
-  const selected = useFleetSelection((s) => s.expanded)
 
-  const branches = useMemo(() => {
+  return useMemo(() => {
     const hidden = new Set([...archived, ...Object.keys(deleted)])
     const visible = threads.filter(
       (t) =>
@@ -281,9 +294,14 @@ export function useLiveFleet(providers: UiProvider[]) {
         config?.selectedModel ||
         thread?.settings?.selectedModel
       const modelLabel = provider?.models.find((m) => m.id === modelId)?.name
-      const model = compactModel(modelId, provider?.id || kind, modelLabel)
+      const model = compactModel(
+        modelId,
+        provider?.id || kind || providerId,
+        modelLabel
+      )
       const latest = activities[id]
       const run = autonomy[id] ?? thread?.autonomy
+      const turn = lastTurnSignal(latest, thread?.lastTurn)
       const question = streams[id] === "waiting" || !!attention[id]?.questions
       const signal = compactStatus({
         thread: {
@@ -293,7 +311,7 @@ export function useLiveFleet(providers: UiProvider[]) {
           session: thread?.session,
           autonomy: run,
         },
-        signal: lastTurnSignal(latest),
+        signal: turn,
         attention: attention[id],
         question,
         running: streams[id] === "running",
@@ -316,28 +334,30 @@ export function useLiveFleet(providers: UiProvider[]) {
         !question
           ? jobSignals[job.status]
           : [signal, statusLabels[signal]]
+      const worktreePath = thread?.worktreePath?.trim() || undefined
       const path =
         thread?.projectPath?.trim() ||
-        session?.projectPath?.trim() ||
-        thread?.session?.cwd?.trim() ||
+        (!worktreePath &&
+          (thread?.session?.cwd?.trim() || session?.projectPath?.trim())) ||
         undefined
-      const worktreePath = thread?.worktreePath?.trim() || undefined
       // Reuse a known branch only for the exact checkout. No Git pollers
       // or filesystem probes for historical directories in the roster.
+      const checkout = resolveThreadRuntimePath(thread)
       const cached =
-        !thread?.branch?.trim() && (worktreePath || path)
-          ? getWorkspaceGitSnapshot(worktreePath || path)
+        !thread?.branch?.trim() && checkout
+          ? getWorkspaceGitSnapshot(checkout)
           : null
       const branch =
         thread?.branch?.trim() ||
         (cached?.isRepo &&
           !cached.error &&
           cached.updatedAt &&
+          cached.status?.branch?.trim() !== "HEAD" &&
           cached.status?.branch?.trim()) ||
         undefined
       const project =
         thread?.projectName?.trim() ||
-        (path || worktreePath)?.split(/[/\\]/).filter(Boolean).at(-1) ||
+        path?.split(/[/\\]/).filter(Boolean).at(-1) ||
         ""
       const activity = latest?.at(-1)
       rows.push({
@@ -375,12 +395,29 @@ export function useLiveFleet(providers: UiProvider[]) {
           config?.goal?.objective ||
           thread?.goal?.objective ||
           (activity?.tone !== "error" &&
-            !activity?.kind.startsWith("turn.") &&
+            !activity?.kind?.startsWith("turn.") &&
             activity?.summary) ||
           project ||
           role,
         createdAt: thread?.createdAt ?? job!.createdAt,
-        updatedAt: thread?.updatedAt ?? job!.finishedAt ?? job!.createdAt,
+        updatedAt:
+          job?.finishedAt &&
+          (!thread || Date.parse(job.finishedAt) > Date.parse(thread.updatedAt))
+            ? job.finishedAt
+            : (thread?.updatedAt ?? job!.createdAt),
+        startedAt:
+          ping !== "working"
+            ? undefined
+            : turn?.kind === "turn.started"
+              ? Date.parse(turn.createdAt)
+              : run?.status === "working"
+                ? run.startedAt
+                : job && !chatContinued
+                  ? Date.parse(job.createdAt)
+                  : undefined,
+        usage:
+          readContextUsage(latestContextActivity(latest)?.payload) ??
+          readContextUsage(thread?.usage),
         cost: thread?.usage?.totalCostUsd,
       })
     }
@@ -402,7 +439,12 @@ export function useLiveFleet(providers: UiProvider[]) {
     teams,
     providers,
   ])
+}
 
+export function useLiveFleet(providers: UiProvider[]) {
+  const branches = useLiveChatBranches(providers)
+  const active = useChatStore((s) => s.activeThreadId)
+  const selected = useFleetSelection((s) => s.expanded)
   const current = branches.find(
     (b) => b.id === active || b.children.some((c) => c.id === active)
   )

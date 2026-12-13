@@ -14,16 +14,11 @@ import {
   resolveNewThreadContext,
   resolveThreadRuntimePath,
 } from "@/lib/thread-context"
-import { toast } from "@/lib/toast"
+import { useProjectFolderPicker } from "@/hooks/use-project-folder-picker"
 import { affectUI } from "@/lib/ui-preview"
 import { cn } from "@/lib/utils"
 import { WorkspaceHeader, WorkspacePlaceholder } from "@/preview/live-workspace"
 import type { WorkspaceFileActions } from "@/preview/live-workspace-changes"
-import {
-  hasNativeFolderPicker,
-  openWorkspace,
-  pickFolder,
-} from "@/services/backend/runtime"
 
 const BrowserWorkspace = lazy(() =>
   import("@/components/browser-preview/browser-workspace").then((module) => ({
@@ -75,11 +70,6 @@ const LiveWorkspaceRepoMap = lazy(
   () => import("@/preview/live-workspace-repo-map")
 )
 const LiveWorkspaceFiles = lazy(() => import("@/preview/live-workspace-files"))
-const SystemBrowserDialog = lazy(() =>
-  import("@/components/dialogs/system-browser-dialog").then((module) => ({
-    default: module.SystemBrowserDialog,
-  }))
-)
 
 function EmptyWorkspace({
   threadId,
@@ -88,32 +78,17 @@ function EmptyWorkspace({
   threadId: string | null
   onBrowser: () => void
 }) {
-  const [picking, setPicking] = useState(false)
-  const [dialog, setDialog] = useState(false)
-  const attach = async (path?: string) => {
-    if (picking) return
-    setPicking(true)
-    try {
-      const folder = path ? await openWorkspace(path) : await pickFolder()
-      if (!folder) return
-      setDialog(false)
-      const { projectName, projectPath } = resolveNewThreadContext({
-        selectedPath: folder,
-      })
-      const store = useChatStore.getState()
-      if (threadId) {
-        store.updateThreadContext(threadId, { projectPath, projectName })
-      } else {
-        store.createThread("New Chat", projectName, projectPath)
-      }
-    } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "Could not attach the folder."
-      )
-    } finally {
-      setPicking(false)
+  const { browse, picking, browser } = useProjectFolderPicker((folder) => {
+    const { projectName, projectPath } = resolveNewThreadContext({
+      selectedPath: folder,
+    })
+    const store = useChatStore.getState()
+    if (threadId) {
+      store.updateThreadContext(threadId, { projectPath, projectName })
+    } else {
+      store.createThread("New Chat", projectName, projectPath)
     }
-  }
+  }, threadId)
   return (
     <div
       data-empty-workspace=""
@@ -143,22 +118,12 @@ function EmptyWorkspace({
           className="w-full gap-1.5"
           variant="outline"
           disabled={picking}
-          onClick={() =>
-            hasNativeFolderPicker() ? void attach() : setDialog(true)
-          }
+          onClick={browse}
         >
           <FolderOpenIcon className="size-3.5" strokeWidth={1.5} />
           {picking ? "Choosing…" : "Attach folder"}
         </Button>
-        {dialog && (
-          <Suspense fallback={<LoadingView label="folders" />}>
-            <SystemBrowserDialog
-              open={dialog}
-              onOpenChange={setDialog}
-              onPathPicked={(path) => void attach(path)}
-            />
-          </Suspense>
-        )}
+        {browser}
         <Button
           size="xs"
           variant="ghost"

@@ -1,4 +1,5 @@
 import * as React from "react"
+import { CircleAlertIcon, CircleHelpIcon } from "lucide-react"
 
 import {
   AlertDialog,
@@ -10,6 +11,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
+import { ActionHeading, focusScrollableDetails } from "./action-heading"
 
 export interface ConfirmOptions {
   title: string
@@ -62,20 +64,33 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
           if (!open) settle(false)
         }}
       >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{pending?.options.title}</AlertDialogTitle>
-            {pending?.options.description ? (
-              <AlertDialogDescription className="whitespace-pre-line">
-                {pending.options.description}
+        <AlertDialogContent
+          data-action-dialog={
+            pending?.options.destructive ? "danger" : "neutral"
+          }
+        >
+          <AlertDialogHeader ref={focusScrollableDetails} data-action-body="">
+            <ActionHeading
+              icon={
+                pending?.options.destructive ? CircleAlertIcon : CircleHelpIcon
+              }
+            >
+              <AlertDialogTitle>{pending?.options.title}</AlertDialogTitle>
+              <AlertDialogDescription
+                className={pending?.options.description ? undefined : "sr-only"}
+              >
+                {pending?.options.description}
               </AlertDialogDescription>
-            ) : null}
+            </ActionHeading>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel onClick={() => settle(false)}>
               {pending?.options.cancelLabel ?? "Cancel"}
             </AlertDialogCancel>
             <AlertDialogAction
+              data-variant={
+                pending?.options.destructive ? "destructive" : "default"
+              }
               variant={pending?.options.destructive ? "destructive" : "default"}
               onClick={() => settle(true)}
             >
