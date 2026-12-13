@@ -1,0 +1,393 @@
+.agent-roster {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  background: var(--demo-face);
+}
+.roster-main {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 0.75rem;
+  container: agents/inline-size;
+  header,
+  header > div,
+  header > div button {
+    display: flex;
+    align-items: center;
+    gap: 0.31rem;
+  }
+  header {
+    flex-wrap: wrap;
+    > div {
+      margin-right: auto;
+      button {
+        font-weight: 480;
+        color: var(--muted-foreground);
+        gap: 0.44rem;
+        padding: 0.43rem 0.62rem;
+      }
+    }
+    button[aria-pressed="true"],
+    button[aria-pressed]:hover {
+      background: var(--demo-raised);
+      color: var(--foreground);
+    }
+  }
+}
+.roster-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.66rem;
+  width: min(100%, 45rem);
+  margin: 1.55rem auto;
+  > button {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.8rem;
+    text-align: left;
+    border: 1px solid var(--sample-edge);
+    padding: 0.81rem 0.9rem;
+    background: var(--demo-tile);
+    border-radius: 0.77rem !important;
+    &:hover {
+      background: var(--demo-raised);
+    }
+    &[aria-pressed="true"] {
+      border-color: color-mix(in srgb, var(--sample-amber) 41%, transparent);
+    }
+  }
+  &[data-list="true"] {
+    grid-template-columns: 1fr;
+    width: min(100%, 58rem);
+    > button {
+      display: grid;
+      grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+      align-items: center;
+      gap: 0.6rem 1.7rem;
+      .agent-tools {
+        display: none;
+      }
+    }
+  }
+}
+.agent-identity,
+.agent-tools,
+.agent-footer,
+.agent-model,
+.agent-status,
+.agent-detail
+  :is(
+    header,
+    dd,
+    h3,
+    .agent-task,
+    h3 button,
+    .agent-tags,
+    .agent-tags > *,
+    form
+  ) {
+  display: flex;
+  align-items: center;
+  gap: 0.47rem;
+  min-width: 0;
+}
+.agent-identity {
+  > .roster-dot {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 1.8rem;
+    height: 1.8rem;
+    border: 1px solid var(--sample-edge);
+    background: var(--demo-face);
+    border-radius: 0.5rem;
+  }
+  > span:nth-child(2) {
+    min-width: 0;
+    margin-right: auto;
+  }
+  strong,
+  small {
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  strong {
+    font-weight: 555;
+    font-size: 0.84rem;
+    letter-spacing: -0.02em;
+  }
+}
+.agent-status {
+  color: var(--sample-green);
+  font-size: 0.675rem;
+  font-weight: 470;
+  align-self: start;
+  padding: 0.13rem 0.38rem;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  border-radius: 0.38rem;
+  &[data-status="Idle"] {
+    color: var(--muted-foreground);
+  }
+  &[data-status="Paused"] {
+    color: var(--sample-amber);
+  }
+}
+.agent-tools {
+  gap: 0;
+  color: var(--muted-foreground);
+  font-size: 0.738rem;
+  .app-badge {
+    width: 1.21rem;
+    height: 1.21rem;
+    margin-right: -0.16rem;
+    background: var(--demo-face);
+    border-radius: 0.42rem;
+  }
+  > span:last-child {
+    margin-left: 0.5rem;
+  }
+}
+.agent-model {
+  gap: 0.32rem;
+  font-size: 0.715rem;
+  .source-mark {
+    background: none;
+    width: 0.94rem;
+    height: 0.94rem;
+  }
+}
+.dark .agent-model .source-mark[data-mark="OpenAI"] img {
+  filter: invert(1);
+}
+.agent-footer {
+  color: var(--ui-label);
+  font-size: 0.72rem;
+  .agent-model {
+    margin-right: auto;
+    padding: 0.12rem 0.32rem;
+    background: var(--demo-raised);
+    border-radius: 0.29rem;
+  }
+  small + small {
+    border-left: 1px solid var(--ui-line);
+    padding-left: 0.54rem;
+  }
+}
+.agent-detail {
+  width: clamp(20rem, 28vw, 34rem);
+  overflow: auto;
+  background: var(--background);
+  border-left: 1px solid var(--sample-edge);
+  > header {
+    border-bottom: 1px solid var(--sample-edge);
+    height: 3rem;
+    padding: 0 1.07rem;
+    font-size: 0.79rem;
+    button {
+      margin-left: auto;
+    }
+  }
+  > div {
+    padding: 1.32rem;
+  }
+  form {
+    padding: 0.49rem 0.68rem;
+    background: var(--demo-tile);
+    margin-top: 1rem;
+    border-radius: 0.64rem;
+    input {
+      flex: 1;
+      min-width: 0;
+    }
+  }
+  dl {
+    display: grid;
+    align-items: center;
+    grid-template-columns: 5.7rem 1fr;
+    gap: 0.56rem;
+    margin-top: 1.91rem;
+  }
+  dt,
+  h3 {
+    color: var(--muted-foreground);
+    font-size: 0.768rem;
+  }
+  dd {
+    overflow-wrap: anywhere;
+  }
+  dd i,
+  .agent-task i {
+    width: 0.43rem;
+    height: 0.43rem;
+    border-radius: 100%;
+    background: var(--sample-green);
+    flex: none;
+    &[data-status="Idle"] {
+      background: var(--muted-foreground);
+    }
+    &[data-status="Paused"] {
+      background: var(--sample-amber);
+    }
+  }
+  .mini-owner {
+    font-size: 0.58rem;
+    background: var(--demo-raised);
+    width: 1.25rem;
+    height: 1.25rem;
+    display: grid;
+    place-items: center;
+    border-radius: 1rem;
+  }
+  h3 {
+    justify-content: space-between;
+    font-weight: 510;
+    margin: 1.97rem 0 0.76rem;
+    button {
+      font-size: 0.71rem;
+      font-weight: 420;
+      gap: 0.21rem;
+      &:hover {
+        color: var(--foreground);
+      }
+    }
+  }
+  .agent-history {
+    height: 5.2rem;
+    display: flex;
+    gap: 0.36rem;
+    align-items: end;
+    background: repeating-linear-gradient(
+      0deg,
+      var(--sample-edge) 0 1px,
+      transparent 1px 33%
+    );
+    i {
+      flex: 1;
+      max-width: 1.45rem;
+      border-radius: 0.2rem 0.2rem 0.03rem 0.03rem;
+      background: color-mix(
+        in srgb,
+        var(--sample-amber) 55%,
+        var(--demo-raised)
+      );
+      &:hover,
+      &:last-child {
+        background: var(--sample-amber);
+      }
+    }
+  }
+  .agent-instructions {
+    padding: 0.78rem 0.93rem;
+    color: var(--ui-label);
+    background: var(--demo-tile);
+    line-height: 1.55;
+    border-radius: 0.66rem;
+    font-size: 0.79rem;
+    button {
+      display: block;
+      font-size: 0.731rem;
+      margin-top: 0.54rem;
+      color: var(--muted-foreground);
+      &:hover {
+        color: var(--foreground);
+      }
+    }
+  }
+  .agent-tags {
+    flex-wrap: wrap;
+    > span,
+    > button {
+      padding: 0.26rem 0.46rem;
+      border: 1px solid var(--sample-edge);
+      border-radius: 0.49rem;
+      font-size: 0.744rem;
+      gap: 0.28rem;
+    }
+    button:hover {
+      background: var(--accent);
+    }
+    .app-badge {
+      width: 1.13rem;
+      height: 1.13rem;
+      svg {
+        width: 0.79rem;
+      }
+    }
+  }
+  .agent-task {
+    width: 100%;
+    text-align: left;
+    padding: 0.4rem 0.23rem;
+    font-size: 0.77rem;
+    span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      margin-right: auto;
+    }
+    small {
+      white-space: nowrap;
+    }
+    &:hover {
+      background: var(--accent);
+    }
+  }
+}
+.agent-add {
+  display: grid;
+  gap: 0.87rem;
+  font-size: 0.804rem;
+  label {
+    display: grid;
+    gap: 0.37rem;
+  }
+  input,
+  select {
+    border: 1px solid var(--sample-edge);
+    background: var(--demo-tile);
+    border-radius: 0.55rem;
+    padding: 0.55rem;
+  }
+}
+@container agents (width < 620px) {
+  .roster-list {
+    grid-template-columns: 1fr;
+  }
+  .roster-list[data-list="true"] > button {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 980px) {
+  .roster-main header {
+    padding-left: 2.33rem;
+  }
+  .agent-detail {
+    position: absolute;
+    inset: 0 0 0 auto;
+    z-index: 11;
+    width: min(100%, 27rem);
+    box-shadow: var(--ui-overlay);
+  }
+}
+@media (max-width: 610px) {
+  .roster-main header > div {
+    order: 1;
+    margin-left: -2.3rem;
+    margin-top: 0.54rem;
+    width: calc(100% + 2.3rem);
+    justify-content: space-between;
+    gap: 0.1rem;
+    button {
+      padding: 0.42rem 0.28rem;
+      font-size: 0.735rem;
+      gap: 0.23rem;
+    }
+  }
+  .roster-main header > button:last-of-type {
+    margin-left: auto;
+  }
+}

@@ -280,6 +280,7 @@ export function MarketplaceModal({
       }}
     >
       <DialogContent
+        data-marketplace=""
         showCloseButton={false}
         className={cn(
           "flex w-[96vw] max-w-[96vw] gap-0 overflow-hidden rounded-2xl p-0",

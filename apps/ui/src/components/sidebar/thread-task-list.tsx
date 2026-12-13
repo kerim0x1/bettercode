@@ -1,3 +1,7 @@
+import { ProviderIcon } from "@/components/provider-icon"
+import { compactModel, ThreadMeta } from "@/preview/compact-info"
+import { ThreadPing } from "@/preview/status-ping"
+import { affectUI } from "@/lib/ui-preview"
 import { copyText } from "@/lib/clipboard"
 import {
   Fragment,
@@ -700,7 +704,7 @@ export const SidebarTaskList = memo(function SidebarTaskList({
   }
 
   const taskRow = (guided: boolean) => (props: TaskCardProps) => (
-    <TaskRow {...props} guided={guided} />
+    <TaskRow {...props} guided={guided} showPing={affectUI && compact} />
   )
   const renderItem = (thread: ChatThread, guided = false) =>
     compact
@@ -851,7 +855,10 @@ export const SidebarTaskList = memo(function SidebarTaskList({
         className="min-h-0 flex-1 overflow-y-auto px-2 pb-2"
       >
         {empty ? (
-          <div className="px-2 py-6 text-center text-[11px] text-muted-foreground/40">
+          <div
+            data-empty-threads=""
+            className="px-2 py-6 text-center text-[11px] text-muted-foreground/40"
+          >
             {search.trim()
               ? `No chats matching "${search.trim()}"`
               : "No conversations yet"}
@@ -1397,6 +1404,7 @@ const TaskCard = memo(function TaskCard({
  * is narrow. `dim` is the settled tone, which brightens with its row.
  */
 function TaskMetaLine({
+  compact,
   projectName,
   branch,
   pullRequest,
@@ -1404,6 +1412,7 @@ function TaskMetaLine({
   providerKind,
   dim = false,
 }: {
+  compact?: { thread: ChatThread; name: string }
   projectName: string
   branch: string | null
   pullRequest: GitPullRequest | null
@@ -1411,6 +1420,7 @@ function TaskMetaLine({
   providerKind?: string | null
   dim?: boolean
 }) {
+  if (compact) return <ThreadMeta {...compact} pr={pullRequest?.number} />
   const model = modelPresentation(modelId, providerKind)
   return (
     <div
@@ -1480,10 +1490,11 @@ const TaskRow = memo(function TaskRow({
   onMoveToFolder,
   onNewFolder,
   guided = false,
+  showPing,
   childCount = 0,
   expanded = true,
   onToggle,
-}: TaskCardProps) {
+}: TaskCardProps & { showPing: boolean }) {
   const active = useChatStore((s) => s.activeThreadId === threadId)
   const isRunning = useThreadIsRunning(threadId)
   const runningFor = useThreadRunningElapsed(threadId)
@@ -1503,6 +1514,7 @@ const TaskRow = memo(function TaskRow({
     thread.branch
   )
   const displayTitle = title || "New Task"
+  const model = showPing ? compactModel(modelId, providerKind) : null
 
   return (
     <HoverCard openDelay={450} closeDelay={80} {...hoverCard}>
@@ -1520,14 +1532,21 @@ const TaskRow = memo(function TaskRow({
           {...rowProps}
         >
           <span className="flex h-4 items-center">
-            <ThreadStatusGlyph
-              running={isRunning}
-              waiting={attentionEnabled && (attention?.total ?? 0) > 0}
-              pullRequest={pullRequest}
-              active={active}
-              threadId={threadId}
-              className={guided ? undefined : "bg-transparent"}
-            />
+            {model ? (
+              <ProviderIcon
+                provider={model.icon}
+                className={cn("relative size-3.5", guided && "bg-sidebar")}
+              />
+            ) : (
+              <ThreadStatusGlyph
+                running={isRunning}
+                waiting={attentionEnabled && (attention?.total ?? 0) > 0}
+                pullRequest={pullRequest}
+                active={active}
+                threadId={threadId}
+                className={guided ? undefined : "bg-transparent"}
+              />
+            )}
           </span>
           <div className="flex min-w-0 items-center gap-2">
             <span
@@ -1565,8 +1584,10 @@ const TaskRow = memo(function TaskRow({
                 {isRunning ? (runningFor ?? "Working") : shortAgo(updatedAt)}
               </span>
             )}
+            {showPing && <ThreadPing thread={thread} running={isRunning} />}
           </div>
           <TaskMetaLine
+            compact={model ? { thread, name: model.name } : undefined}
             projectName={projectName}
             branch={branch}
             pullRequest={pullRequest}
@@ -1580,7 +1601,10 @@ const TaskRow = memo(function TaskRow({
                 variant="ghost"
                 size="icon-xs"
                 aria-label={`${displayTitle} actions`}
-                className="absolute top-0.5 right-1 size-5 text-muted-foreground/60 opacity-0 transition-[color,opacity] group-hover:opacity-100 group-focus-visible:opacity-100 hover:text-foreground focus-visible:opacity-100 data-[state=open]:opacity-100"
+                className={cn(
+                  "absolute top-0.5 size-5 text-muted-foreground/60 opacity-0 transition-[color,opacity] group-hover:opacity-100 group-focus-visible:opacity-100 hover:text-foreground focus-visible:opacity-100 data-[state=open]:opacity-100",
+                  showPing ? "right-6" : "right-1"
+                )}
                 onClick={(e) => e.stopPropagation()}
               >
                 <EllipsisIcon className="size-3" />
@@ -1612,6 +1636,7 @@ const TaskRow = memo(function TaskRow({
         onClick={(event) => event.stopPropagation()}
       >
         <ThreadDetailsCard
+          compactModel={model}
           thread={thread}
           pullRequest={pullRequest}
           running={isRunning}
@@ -1708,6 +1733,7 @@ const SettledRow = memo(function SettledRow({
   expanded = true,
   onToggle,
 }: TaskCardProps & { variant: "cards" | "compact" }) {
+  const showPing = affectUI && variant === "compact"
   const active = useChatStore((s) => s.activeThreadId === threadId)
   const { selected, menuOpen, setMenuOpen, hoverCard, rowProps } =
     useChatRowBehavior({
@@ -1722,6 +1748,7 @@ const SettledRow = memo(function SettledRow({
     thread.branch
   )
   const displayTitle = title || "New Task"
+  const model = showPing ? compactModel(modelId, providerKind) : null
 
   return (
     <HoverCard openDelay={450} closeDelay={80} {...hoverCard}>
@@ -1742,13 +1769,17 @@ const SettledRow = memo(function SettledRow({
           {...rowProps}
         >
           <span className="flex h-4 items-center">
-            <span
-              aria-hidden="true"
-              title={projectName}
-              className="grid size-4 shrink-0 place-items-center rounded-[4px] bg-foreground/[0.06] text-[7px] leading-none font-semibold text-sidebar-foreground/45"
-            >
-              {projectInitials(projectName)}
-            </span>
+            {model ? (
+              <ProviderIcon provider={model.icon} className="size-3.5" />
+            ) : (
+              <span
+                aria-hidden="true"
+                title={projectName}
+                className="grid size-4 shrink-0 place-items-center rounded-[4px] bg-foreground/[0.06] text-[7px] leading-none font-semibold text-sidebar-foreground/45"
+              >
+                {projectInitials(projectName)}
+              </span>
+            )}
           </span>
           <div className="flex min-w-0 items-center gap-2">
             <span
@@ -1776,8 +1807,10 @@ const SettledRow = memo(function SettledRow({
                 {shortAgo(updatedAt)}
               </span>
             )}
+            {showPing && <ThreadPing thread={thread} />}
           </div>
           <TaskMetaLine
+            compact={model ? { thread, name: model.name } : undefined}
             projectName={projectName}
             branch={branch}
             pullRequest={pullRequest}
@@ -1792,7 +1825,10 @@ const SettledRow = memo(function SettledRow({
                 variant="ghost"
                 size="icon-xs"
                 aria-label={`${displayTitle} actions`}
-                className="absolute top-0.5 right-1 size-5 text-muted-foreground/60 opacity-0 transition-[color,opacity] group-hover:opacity-100 group-focus-visible:opacity-100 hover:text-foreground focus-visible:opacity-100 data-[state=open]:opacity-100"
+                className={cn(
+                  "absolute top-0.5 size-5 text-muted-foreground/60 opacity-0 transition-[color,opacity] group-hover:opacity-100 group-focus-visible:opacity-100 hover:text-foreground focus-visible:opacity-100 data-[state=open]:opacity-100",
+                  showPing ? "right-6" : "right-1"
+                )}
                 onClick={(e) => e.stopPropagation()}
               >
                 <EllipsisIcon className="size-3" />
@@ -1824,6 +1860,7 @@ const SettledRow = memo(function SettledRow({
         onClick={(event) => event.stopPropagation()}
       >
         <ThreadDetailsCard
+          compactModel={model}
           thread={thread}
           pullRequest={pullRequest}
           running={false}

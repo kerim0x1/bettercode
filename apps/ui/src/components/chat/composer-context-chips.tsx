@@ -5,9 +5,11 @@ import {
   useRef,
   useState,
   type ComponentProps,
+  type ReactElement,
 } from "react"
 import {
   CheckIcon,
+  ChevronDownIcon,
   CloudOffIcon,
   FolderIcon,
   GitBranchIcon,
@@ -18,6 +20,9 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
+import { useDemoChat } from "@/preview/demo"
+import { affectUI } from "@/lib/ui-preview"
+import { Button } from "@/components/ui/button"
 import {
   Command,
   CommandEmpty,
@@ -114,14 +119,79 @@ function ChipButton({
   )
 }
 
+/** Simple uses the same project list without starting the strip's Git probe. */
+export function ComposerProjectPicker({
+  threadId,
+  activatePane,
+  children,
+}: {
+  children?: ReactElement
+  threadId?: string | null
+  activatePane?: () => void
+}) {
+  const thread = useThreadMetaById(threadId)
+  const demo = useDemoChat(threadId)
+  const projectName = thread?.projectName || (demo ? "Pulse" : "Project")
+  const projectPath = thread?.projectPath?.trim() || null
+  return (
+    <div data-project-picker="" className="flex items-center gap-1">
+      <span aria-hidden className="h-4 w-px bg-border" />
+      <ProjectChip
+        activatePane={activatePane}
+        projectName={projectName}
+        projectPath={projectPath}
+      >
+        {children ?? (
+          <Button
+            variant="ghost"
+            size="sm"
+            type="button"
+            title={projectPath ?? "Choose project"}
+            aria-label={
+              projectPath ? `Project: ${projectName}` : "Choose project"
+            }
+            className="gap-1.5 rounded-lg px-2 text-[13px] text-muted-foreground @max-[640px]:px-1.5"
+          >
+            {projectPath || affectUI ? (
+              <svg
+                aria-hidden
+                className="size-5 rounded-[4px]"
+                viewBox="0 0 16 16"
+              >
+                {/* Small landscape illustration for a project with a folder. */}
+                <path fill="#66c9ff" d="M0 0h16v16H0z" />
+                <path
+                  fill="#d4f5ff"
+                  d="M0 4h2V3h3v1h2v1H0zm10-1h2V2h2v1h2v1h-6z"
+                />
+                <path fill="#69bf57" d="m0 7 3-1 6 3 7-4v11H0z" />
+                <path fill="#b9ee71" d="m0 8 7 2 9-2v8H0z" />
+                <path fill="#9ae2f7" d="m6 9 6 2-4 2 5 3H6l-2-3 5-2z" />
+              </svg>
+            ) : (
+              <FolderIcon className="size-4" />
+            )}
+            <span className="max-w-28 truncate @max-[640px]:hidden">
+              {projectName}
+            </span>
+            <ChevronDownIcon className="size-3.5 opacity-60 @max-[640px]:hidden" />
+          </Button>
+        )}
+      </ProjectChip>
+    </div>
+  )
+}
+
 function ProjectChip({
   activatePane,
   projectName,
   projectPath,
+  children,
 }: {
   activatePane?: () => void
   projectName: string
   projectPath: string | null
+  children?: ReactElement
 }) {
   const [open, setOpen] = useState(false)
   const mounted = useRef(false)
@@ -240,13 +310,19 @@ function ProjectChip({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <ChipButton
-          icon={FolderIcon}
-          label={projectName}
-          title={projectPath ?? projectName}
-        />
+        {children ?? (
+          <ChipButton
+            icon={FolderIcon}
+            label={projectName}
+            title={projectPath ?? projectName}
+          />
+        )}
       </PopoverTrigger>
-      <PopoverContent align="start" className={cn(MENU_WIDTH_MD, MENU_PANEL)}>
+      <PopoverContent
+        align={children ? "end" : "start"}
+        side={children ? "top" : "bottom"}
+        className={cn(MENU_WIDTH_MD, MENU_PANEL)}
+      >
         <Command>
           <CommandInput className={MENU_INPUT} placeholder="Search projects" />
           <CommandList className={MENU_LIST}>

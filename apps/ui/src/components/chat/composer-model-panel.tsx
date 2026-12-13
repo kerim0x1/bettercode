@@ -31,10 +31,14 @@ import {
   type ReactNode,
 } from "react"
 import {
+  BoxesIcon,
+  BracesIcon,
   CheckIcon,
   ChevronDownIcon,
+  HardDriveIcon,
   LockIcon,
   SearchIcon,
+  SquareTerminalIcon,
   XIcon,
 } from "lucide-react"
 import { HugeiconsIcon } from "@hugeicons/react"
@@ -43,6 +47,9 @@ import {
   Rocket01Icon,
 } from "@hugeicons/core-free-icons"
 import { cn } from "@/lib/utils"
+import { affectUI } from "@/lib/ui-preview"
+import { isDemoProvider } from "@/preview/demo-providers"
+import { groupProviders, providerGroup } from "./model-provider-groups"
 import { ProviderIcon } from "@/components/provider-icon"
 import { Switch } from "@/components/ui/switch"
 import { mapSortedModelsByProvider } from "@/lib/model-ordering"
@@ -71,22 +78,27 @@ import {
 } from "./composer-compare"
 
 /** The panel's frame on `SimpleDropdown`; the rail takes a fixed share. */
-export const MODEL_PANEL_CLASS =
-  "flex w-[448px] max-h-[calc(100vh-96px)] flex-col overflow-hidden p-0 rounded-[calc(var(--radius)+4px)]!"
+export const MODEL_PANEL_CLASS = cn(
+  "flex max-h-[calc(100vh-96px)] w-[448px] flex-col overflow-hidden rounded-[calc(var(--radius)+4px)]! p-0",
+  affectUI && "preview-model-picker"
+)
 
-const ROW_HEIGHT = 32
-const HEADING_HEIGHT = 26
+const ROW_HEIGHT = affectUI ? 36 : 32
+const HEADING_HEIGHT = affectUI ? 28 : 26
 const BODY_MIN = 5 * ROW_HEIGHT + 8
-const BODY_MAX = 352
+const BODY_MAX = affectUI ? 420 : 352
 
-/** Fast mode's blue, shared with the chip's Fast bolt. */
-export const FAST_COLOR = "text-blue-600 dark:text-blue-400"
+/** Shared with the chip's Fast bolt. */
+export const FAST_COLOR = affectUI
+  ? "text-[var(--sample-amber)]"
+  : "text-blue-600 dark:text-blue-400"
 
 const THIN_SCROLLBAR =
   "[scrollbar-width:thin] [scrollbar-color:var(--border)_transparent]"
 
-const HEADING =
-  "px-2.5 pt-1.5 pb-1 text-[10px] leading-3 font-medium tracking-wider text-muted-foreground/70 uppercase"
+const HEADING = affectUI
+  ? "model-group-title"
+  : "px-2.5 pt-1.5 pb-1 text-[10px] leading-3 font-medium tracking-wider text-muted-foreground/70 uppercase"
 
 /** Tiers that only say where a model came from, not what it is for. */
 const SOURCE_TIERS = new Set(["", "runtime", "project", "custom", "local"])
@@ -141,13 +153,15 @@ function rowKey(providerId: string, modelId: string): string {
   return `${providerId}::${modelId}`
 }
 
-/** Every search word must appear in the provider name, model name or id. */
+/** In the preview a query such as "api sonnet" also filters by connection. */
 function matches(
   terms: ReadonlyArray<string>,
   provider: UiProvider,
   model: UiProviderModel
 ): boolean {
-  const haystack = `${provider.name} ${model.name} ${model.id}`.toLowerCase()
+  const channel = affectUI ? providerGroup(provider) : ""
+  const haystack =
+    `${channel} ${provider.name} ${model.name} ${model.id}`.toLowerCase()
   return terms.every((term) => haystack.includes(term))
 }
 
@@ -172,7 +186,8 @@ export interface ComposerModelPanelProps {
   selectedModel: string
   currentModelName: string
   thinkingMode: string | null
-  setThinkingMode: (mode: string | null, providerId?: string) => void
+  /** Omit when effort is already a separate picker in the composer. */
+  setThinkingMode?: (mode: string | null, providerId?: string) => void
   fastMode: boolean
   setFastMode: (value: boolean) => void
   showFastMode: boolean
@@ -184,6 +199,69 @@ export interface ComposerModelPanelProps {
     modelId: string,
     thinkingMode: string | null
   ) => void
+}
+
+// The provider rail already handles up/down. Cross between the two
+// columns without tabbing through every model in a long catalog.
+function navigateModelColumns(
+  event: KeyboardEvent<HTMLDivElement>,
+  list: HTMLDivElement | null,
+  search: HTMLInputElement | null
+) {
+  if (!(event.target instanceof HTMLElement)) return
+  if (!list) return
+  const inModels = list.contains(event.target)
+  if (!inModels && event.key === "ArrowRight") {
+    const current = list.querySelector<HTMLElement>(
+      "[data-model-key][aria-current]"
+    )
+    const row = current ?? list.querySelector<HTMLElement>("[data-model-key]")
+    if (!row) return
+    event.preventDefault()
+    row.focus()
+  } else if (inModels && event.key === "ArrowLeft") {
+    event.preventDefault()
+    const provider = event.currentTarget.querySelector<HTMLElement>(
+      '[data-provider-id][aria-pressed="true"]'
+    )
+    const target = provider ?? search
+    target?.focus()
+  } else if (
+    inModels &&
+    (event.key === "ArrowDown" || event.key === "ArrowUp")
+  ) {
+    const rows = [...list.querySelectorAll<HTMLElement>("[data-model-key]")]
+    const index = rows.indexOf(event.target)
+    if (index < 0) return
+    event.preventDefault()
+    const step = event.key === "ArrowDown" ? 1 : -1
+    rows[(index + step + rows.length) % rows.length]?.focus()
+  }
+}
+
+/** Keep the height stable as the user switches accounts. In the preview,
+ * allow 32px per provider, 30px per group and a row for locked accounts. */
+function modelPanelHeight(
+  ready: UiProvider[],
+  hasLocked: boolean,
+  modelsOf: (provider: UiProvider) => ReadonlyArray<UiProviderModel>
+) {
+  const railHeight = affectUI
+    ? ready.length * 32 +
+      groupProviders(ready).length * 30 +
+      (hasLocked ? 36 : 0)
+    : (ready.length + 1) * ROW_HEIGHT
+  const tallest = Math.max(
+    railHeight,
+    ...ready.map(
+      (provider) =>
+        Math.max(1, provider.models.length) * ROW_HEIGHT +
+        groupModels(modelsOf(provider)).filter((group) => group.heading)
+          .length *
+          HEADING_HEIGHT
+    )
+  )
+  return Math.min(BODY_MAX, Math.max(BODY_MIN, tallest + 8))
 }
 
 export function ComposerModelPanel({
@@ -273,18 +351,11 @@ export function ComposerModelPanel({
       ? (flat[0]?.key ?? null)
       : null
 
-  // One height for every provider, so switching never makes the panel jump.
-  const tallest = Math.max(
-    (ready.length + 1) * ROW_HEIGHT,
-    ...ready.map(
-      (provider) =>
-        Math.max(1, provider.models.length) * ROW_HEIGHT +
-        groupModels(modelsOf(provider)).filter((group) => group.heading)
-          .length *
-          HEADING_HEIGHT
-    )
+  const bodyHeight = modelPanelHeight(
+    ready,
+    providers.length > ready.length,
+    modelsOf
   )
-  const bodyHeight = Math.min(BODY_MAX, Math.max(BODY_MIN, tallest + 8))
 
   // Scrolls the list only: `scrollIntoView` would also move the page behind
   // this fixed panel.
@@ -363,7 +434,12 @@ export function ComposerModelPanel({
 
   return (
     <>
-      <div className="flex h-11 shrink-0 items-center gap-2.5 border-b border-border/40 px-3.5">
+      <div
+        className={cn(
+          "flex h-11 shrink-0 items-center gap-2.5 border-b border-border/40 px-3.5",
+          affectUI && "model-search"
+        )}
+      >
         <SearchIcon
           aria-hidden="true"
           className="size-4 shrink-0 text-muted-foreground/70"
@@ -380,12 +456,15 @@ export function ComposerModelPanel({
             listRef.current?.scrollTo({ top: 0 })
           }}
           onKeyDown={onSearchKeyDown}
-          placeholder="Search models"
+          placeholder={
+            affectUI ? "Search models and providers" : "Search models"
+          }
           aria-label="Search models"
           spellCheck={false}
           autoComplete="off"
           className="h-full min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground/55"
         />
+        {affectUI && !query && <kbd aria-hidden="true">Esc</kbd>}
         {query && (
           <button
             type="button"
@@ -401,8 +480,32 @@ export function ComposerModelPanel({
         )}
       </div>
 
+      {affectUI && (
+        <div className="model-columns">
+          <span>
+            Providers <small>{providers.length}</small>
+          </span>
+          <span aria-live="polite" aria-atomic="true">
+            {searching ? "Results" : "Models"} <small>{flat.length}</small>
+            {sections.some(({ provider }) => isDemoProvider(provider)) && (
+              <span title="Sample models and context windows in the browser preview">
+                Demo
+              </span>
+            )}
+          </span>
+        </div>
+      )}
       <div
-        className="grid min-h-[120px] shrink grid-cols-[168px_minmax(0,1fr)]"
+        className={cn(
+          "grid min-h-[120px] shrink grid-cols-[168px_minmax(0,1fr)]",
+          affectUI && "model-browser"
+        )}
+        onKeyDown={
+          affectUI
+            ? (event) =>
+                navigateModelColumns(event, listRef.current, searchRef.current)
+            : undefined
+        }
         style={{ height: bodyHeight }}
       >
         <ProviderRail
@@ -427,7 +530,22 @@ export function ComposerModelPanel({
             THIN_SCROLLBAR
           )}
         >
-          {sections.length === 0 ? (
+          {affectUI &&
+          !searching &&
+          flat.length === 0 &&
+          activeProvider &&
+          activeProvider.id === currentProvider?.id &&
+          currentModelName ? (
+            <div className="flex items-center gap-2 rounded-md bg-accent px-2.5 py-2 text-xs">
+              <span className="flex-1 truncate" title={currentModelName}>
+                {currentModelName}
+              </span>
+              <CheckIcon
+                className="size-3.5 shrink-0"
+                aria-label="Current model"
+              />
+            </div>
+          ) : sections.length === 0 || (affectUI && flat.length === 0) ? (
             <EmptyList
               provider={searching ? undefined : activeProvider}
               query={query.trim()}
@@ -493,7 +611,18 @@ function SectionRows({
                 provider={section.provider}
                 className="!size-3 shrink-0"
               />
-              {section.provider.name}
+              {affectUI ? (
+                <>
+                  <span className="truncate">
+                    {providerShortName(section.provider)}
+                  </span>
+                  <span className="result-channel">
+                    {providerGroup(section.provider)}
+                  </span>
+                </>
+              ) : (
+                section.provider.name
+              )}
             </div>
           )}
           {section.groups.map((group) => (
@@ -532,6 +661,23 @@ function SectionRows({
   )
 }
 
+const channelIcons = {
+  CLI: SquareTerminalIcon,
+  API: BracesIcon,
+  Local: HardDriveIcon,
+  Other: BoxesIcon,
+}
+
+/** Drop a repeated transport suffix only when the section supplies it. */
+function providerShortName(provider: UiProvider) {
+  const channel = providerGroup(provider)
+  return channel === "CLI"
+    ? provider.name.replace(/\s+(?:CLI|\(CLI\))$/i, "")
+    : channel === "API"
+      ? provider.name.replace(/\s+(?:API|\(API\))$/i, "")
+      : provider.name
+}
+
 /**
  * Providers that are set up, then the others folded under "Not set up";
  * a dot marks the provider in use, a count the matches while searching.
@@ -554,10 +700,24 @@ function ProviderRail({
     (provider) => !isProviderUnconfigured(provider)
   )
   const locked = providers.filter(isProviderUnconfigured)
+  const railRef = useRef<HTMLDivElement>(null)
   const [showLocked, setShowLocked] = useState(
     () =>
       ready.length === 0 || locked.some((provider) => provider.id === activeId)
   )
+  // Keep the selected account in view when reopening a short menu.
+  useEffect(() => {
+    if (!affectUI) return
+    const rail = railRef.current
+    const active = rail?.querySelector<HTMLElement>(
+      '[data-provider-id][aria-pressed="true"]'
+    )
+    if (!rail || !active) return
+    const row = active.getBoundingClientRect()
+    const bounds = rail.getBoundingClientRect()
+    if (row.bottom > bounds.bottom)
+      rail.scrollTop += row.bottom - bounds.bottom + 6
+  }, [])
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return
@@ -584,8 +744,19 @@ function ProviderRail({
         key={provider.id}
         type="button"
         data-provider-id={provider.id}
+        aria-label={
+          affectUI
+            ? provider.name + (isLocked ? ", not set up" : "")
+            : undefined
+        }
+        aria-current={
+          (affectUI && provider.id === currentProviderId) || undefined
+        }
         aria-pressed={provider.id === activeId}
-        title={resolveProviderSetupHint(provider)}
+        title={
+          resolveProviderSetupHint(provider) ??
+          (affectUI ? provider.name : undefined)
+        }
         onClick={() => onShow(provider.id)}
         className={cn(
           "flex h-8 w-full shrink-0 items-center gap-2 rounded-[var(--radius)] px-2 text-left text-[12px] transition-colors select-none motion-reduce:transition-none",
@@ -600,7 +771,9 @@ function ProviderRail({
           provider={provider}
           className={cn("!size-4 shrink-0", isLocked && "opacity-60 grayscale")}
         />
-        <span className="min-w-0 flex-1 truncate">{provider.name}</span>
+        <span className="min-w-0 flex-1 truncate">
+          {affectUI ? providerShortName(provider) : provider.name}
+        </span>
         {count !== null && count > 0 && (
           <span className="shrink-0 text-[10.5px] font-normal text-muted-foreground/70 tabular-nums">
             {count}
@@ -620,14 +793,36 @@ function ProviderRail({
     )
   }
 
+  const renderProviders = (entries: UiProvider[], isLocked: boolean) => {
+    if (!affectUI) return entries.map((provider) => tab(provider, isLocked))
+    return groupProviders(entries).map(({ label, providers: members }) => {
+      const Icon = channelIcons[label]
+      return (
+        <div
+          className="provider-section"
+          key={label}
+          role="group"
+          aria-label={label}
+        >
+          <div className="provider-heading" aria-hidden="true">
+            <Icon size={13} strokeWidth={1.75} />
+            {label}
+          </div>
+          {members.map((provider) => tab(provider, isLocked))}
+        </div>
+      )
+    })
+  }
+
   return (
     <div
+      ref={railRef}
       role="group"
       aria-label="Providers"
       onKeyDown={onKeyDown}
       className="flex min-h-0 flex-col gap-px overflow-y-auto overscroll-contain border-r border-border/40 p-1 [scrollbar-width:none]"
     >
-      {ready.map((provider) => tab(provider, false))}
+      {renderProviders(ready, false)}
       {locked.length > 0 && (
         <>
           <button
@@ -647,7 +842,7 @@ function ProviderRail({
               )}
             />
           </button>
-          {showLocked && locked.map((provider) => tab(provider, true))}
+          {showLocked && renderProviders(locked, true)}
         </>
       )}
     </div>
@@ -685,7 +880,8 @@ function PanelSettings({
     currentProvider,
     selectedModel
   )
-  const showReasoning = !isLmStudio && thinkingOptions.length > 0
+  const showReasoning =
+    !!setThinkingMode && !isLmStudio && thinkingOptions.length > 0
   // Codex models with OpenAI's Ultrafast tier pick a speed instead of
   // switching Fast mode on and off.
   const ultrafast = modelUltrafastOption(currentProvider, selectedModel)
@@ -825,6 +1021,8 @@ function ModelRow({
     <button
       type="button"
       data-model-key={key}
+      data-selected={(affectUI && selected) || undefined}
+      data-highlighted={(affectUI && highlighted) || undefined}
       onMouseEnter={onHover}
       onClick={(event) => onPick(event)}
       aria-current={inUse ? "true" : undefined}
@@ -866,11 +1064,22 @@ function ModelRow({
           </span>
         )}
       </span>
+      {affectUI && model.context && (
+        <span
+          className="model-context"
+          title={`${model.context} context window`}
+        >
+          {model.context}
+        </span>
+      )}
       {selected && (
         <>
           <span
             aria-hidden="true"
-            className="flex size-4 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground"
+            className={cn(
+              "flex size-4 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground",
+              affectUI && "model-check"
+            )}
           >
             <CheckIcon className="size-2.5" strokeWidth={3.25} />
           </span>

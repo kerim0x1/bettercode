@@ -26,7 +26,7 @@ export function SettingsSection({
   children: React.ReactNode
 }) {
   return (
-    <section aria-label={title}>
+    <section data-settings-section="" aria-label={title}>
       <h4 className="flex items-center gap-2 text-[13px] font-semibold text-foreground">
         {icon}
         {title}
@@ -59,6 +59,7 @@ export function SettingsRow({
 }) {
   return (
     <div
+      data-settings-row=""
       className={cn(
         "flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-4 py-3.5",
         className

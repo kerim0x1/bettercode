@@ -80,6 +80,8 @@ export interface ComposerFooterProps {
  * pane wiring around them.
  */
 export interface ChatComposerProps extends ComposerFooterProps {
+  /** Centered new-chat layout in the browser preview. */
+  newChat?: boolean
   isActive?: boolean
   /** Focuses the owning pane before one of its menus opens. */
   activatePane?: () => void

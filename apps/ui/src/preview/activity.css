@@ -1,0 +1,213 @@
+.activity-stack {
+  display: grid;
+  gap: 0.88rem;
+  .work-slab > header {
+    flex-wrap: wrap;
+  }
+  .activity > section {
+    padding: 1.04rem 1rem 0.95rem 3.94rem;
+  }
+  .activity-part {
+    position: relative;
+    h4 {
+      position: relative;
+      font-size: 0.77rem;
+      line-height: 1.8;
+      font-weight: 500;
+      color: var(--muted-foreground);
+    }
+    h4 .activity-fork {
+      position: absolute;
+      bottom: 0;
+      left: -2.95rem;
+      height: calc(100% + 0.7rem);
+      width: 2rem;
+      color: var(--sample-amber);
+    }
+    button {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.7rem;
+      width: 100%;
+      min-height: 2.24rem;
+      padding: 0.27rem 0;
+      text-align: left;
+      letter-spacing: -0.012em;
+      font-size: 0.84rem;
+      color: var(--muted-foreground);
+      line-height: 1.6;
+      b {
+        color: var(--foreground);
+      }
+      .agent-glyph {
+        display: inline-block;
+        vertical-align: 0.28rem;
+        margin-right: 0.59rem;
+      }
+      time {
+        white-space: nowrap;
+        flex: none;
+      }
+      strong {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.31rem;
+        border: 1px solid var(--sample-edge);
+        font-size: 0.778rem;
+        font-weight: 480;
+        padding: 0.16rem 0.4rem;
+        border-radius: 0.47rem;
+        vertical-align: middle;
+        background: var(--demo-face);
+      }
+      .source-mark {
+        width: 0.81rem;
+        height: 0.81rem;
+        font-size: 0.63rem;
+      }
+      &:is(:hover, [aria-expanded="true"]) {
+        color: var(--foreground);
+        strong {
+          background: var(--demo-raised);
+        }
+      }
+      &::before {
+        content: "";
+        position: absolute;
+        left: -3.06rem;
+        top: 50%;
+        translate: 0 -50%;
+        width: 0.42rem;
+        height: 0.42rem;
+        border-radius: 50%;
+        background: var(--sample-amber);
+        box-shadow: 0 0 0 2px var(--demo-tile);
+        z-index: 1;
+      }
+      &::after {
+        content: "";
+        position: absolute;
+        left: -2.89rem;
+        top: 0;
+        width: 1.5px;
+        height: 100%;
+        background: var(--sample-amber);
+      }
+      &[data-point="0"]::after {
+        top: 50%;
+        height: 50%;
+      }
+      &[data-point="3"]::after {
+        left: -2.06rem;
+        width: 1.035rem;
+        background: linear-gradient(
+            to bottom,
+            var(--sample-amber) 50%,
+            transparent 50%
+          )
+          left top/1.5px 100% no-repeat;
+        border-right: 1.5px solid var(--sample-amber);
+      }
+      &[data-point="3"]::before {
+        left: -2.2rem;
+      }
+      &[data-point="4"]::before {
+        left: -1.17rem;
+        background: var(--demo-tile);
+        border: 1.5px solid var(--sample-amber);
+      }
+      &[data-point="4"]::after {
+        left: -1.115rem;
+        height: 50%;
+      }
+    }
+  }
+  .activity-part + .activity-part {
+    margin-top: 0.7rem;
+  }
+  .event-detail,
+  section > p,
+  details p {
+    padding: 0.75rem 1rem;
+    border-top: 1px solid var(--border);
+    font-size: 0.79rem;
+    line-height: 1.5;
+    color: var(--ui-label);
+  }
+  .event-detail {
+    padding-inline: 0;
+    margin-top: 0.6rem;
+  }
+  .checkpoints button,
+  .ledger summary {
+    display: flex;
+    gap: 0.75rem;
+    align-items: center;
+    width: 100%;
+    padding: 0.69rem 1rem;
+    text-align: left;
+    font-size: 0.849rem;
+    font-weight: 490;
+    &:hover {
+      background: var(--demo-raised);
+    }
+    time {
+      margin-left: auto;
+      font-weight: 400;
+    }
+    i {
+      width: 0.46rem;
+      height: 0.46rem;
+      background: var(--sample-amber);
+      border-radius: 50%;
+    }
+  }
+  .ledger summary {
+    padding: 1rem;
+    color: var(--muted-foreground);
+    font-weight: 420;
+    > span {
+      display: grid;
+      place-items: center;
+      flex: none;
+      width: 2.1rem;
+      height: 2.1rem;
+      background: var(--demo-raised);
+      border-radius: 0.7rem;
+    }
+    small {
+      display: flex;
+      align-items: center;
+      gap: 0.34rem;
+    }
+    small svg {
+      width: 0.75rem;
+    }
+  }
+  .ledger details[open] summary > svg {
+    rotate: 180deg;
+  }
+}
+@container desk (width < 32rem) {
+  .activity-stack .activity > section {
+    padding: 0.78rem 0.75rem 0.78rem 3.4rem;
+  }
+  .activity-stack .activity-part button {
+    font-size: 0.785rem;
+    gap: 0.16rem;
+    time {
+      font-size: 0.66rem;
+    }
+  }
+  .activity-stack .ledger time {
+    display: none;
+  }
+  .activity-stack .work-slab header {
+    font-size: 0.765rem;
+    small {
+      font-size: 0.68rem;
+    }
+  }
+}

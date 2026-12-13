@@ -1,0 +1,65 @@
+/* Adapt the public registry controls to the active BetterC0de theme. */
+html[data-ui="affect"] body {
+  --aui-font: "Inter Variable", sans-serif;
+  --aui-font-mono: var(--font-mono);
+  --aui-surface: var(--card);
+  --aui-overlay: var(--popover);
+  --aui-ink: var(--foreground);
+  --aui-muted: var(--muted-foreground);
+  --aui-placeholder: var(--muted-foreground);
+  --aui-primary: var(--primary);
+  --aui-on-primary: var(--primary-foreground);
+  --aui-focus: var(--ui-focus);
+  --aui-border: var(--sample-edge);
+  --aui-border-strong: var(--ui-line);
+  --aui-danger: var(--sample-red);
+  --aui-red: var(--sample-red);
+  --aui-radius: var(--radius-md);
+  --aui-radius-sm: var(--radius-sm);
+  --aui-radius-lg: var(--radius-lg);
+  --aui-shadow-card: var(--ui-lift);
+  --aui-shadow-popover: var(--ui-overlay);
+  .ui-codec {
+    --ui-codec-bg: var(--demo-well);
+    --ui-codec-str: var(--sample-green);
+    --ui-codec-kw: var(--demo-grape);
+    --ui-codec-fn: var(--sample-amber);
+    --ui-codec-var: var(--ui-label);
+    --ui-codec-lit: var(--demo-pink);
+    --ui-codec-num: var(--sample-amber);
+    --ui-codec-com: var(--muted-foreground);
+  }
+  .file-preview .ui-codec {
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .ui-tl {
+    --ui-tl-ray: var(--sample-amber);
+    --ui-tl-done: var(--sample-green);
+  }
+  .ui-ctx {
+    --ui-ctx-glow: var(--accent);
+  }
+  .ui-button {
+    --ui-btn-on-ink: var(--primary-foreground);
+    --ui-btn-dark-top: var(--primary);
+    --ui-btn-dark-bottom: var(--primary);
+    --ui-btn-dark-hover-top: color-mix(
+      in srgb,
+      var(--primary) 88%,
+      var(--background)
+    );
+    --ui-btn-dark-hover-bottom: var(--ui-btn-dark-hover-top);
+    --ui-btn-surface-hover: var(--accent);
+    --ui-btn-edge-top: var(--border);
+    --ui-btn-edge-mid: var(--border);
+    --ui-btn-edge-bottom: var(--ui-line);
+    --ui-btn-ring: var(--border);
+  }
+  .review-surface .ui-chk {
+    --ui-chk-fill: var(--sample-green);
+    --ui-chk-on-fill: var(--background);
+    --ui-chk-edge-hover: var(--muted-foreground);
+  }
+}

@@ -1,3 +1,8 @@
+import {
+  CompactDetails,
+  useThreadContextUsage,
+  type compactModel,
+} from "@/preview/compact-info"
 import type { ReactNode } from "react"
 import {
   Clock3Icon,
@@ -123,6 +128,7 @@ export function ThreadStatusGlyph({
 
 /** The hover card's body; it mounts only while the card is open. */
 export function ThreadDetailsCard({
+  compactModel: compact,
   thread,
   pullRequest,
   running,
@@ -130,6 +136,7 @@ export function ThreadDetailsCard({
   thread: ChatThread
   pullRequest: GitPullRequest | null
   running: boolean
+  compactModel?: ReturnType<typeof compactModel> | null
 }) {
   const runningFor = useThreadRunningElapsed(thread.id)
   const attention = useThreadAttention(thread.id)
@@ -152,6 +159,20 @@ export function ThreadDetailsCard({
       : null)
   const waiting = (attention?.total ?? 0) > 0
   const limited = useThreadLimitLabel(thread.id)
+  if (compact)
+    return (
+      <CompactThreadDetails
+        thread={thread}
+        model={compact}
+        activity={
+          waiting
+            ? "Waiting for you"
+            : limited ||
+              (running ? (runningFor ?? "Working") : timeAgo(thread.updatedAt))
+        }
+        pullRequest={pullRequest}
+      />
+    )
 
   return (
     <>
@@ -249,6 +270,35 @@ export function PullRequestBadge({
       <Icon aria-hidden="true" className="size-3" strokeWidth={2} />
       {`#${pullRequest.number}`}
     </span>
+  )
+}
+
+function CompactThreadDetails({
+  thread,
+  model,
+  activity,
+  pullRequest,
+}: {
+  thread: ChatThread
+  model: ReturnType<typeof compactModel>
+  activity: string
+  pullRequest: GitPullRequest | null
+}) {
+  const usage = useThreadContextUsage(thread)
+  return (
+    <CompactDetails
+      title={thread.title || "New Task"}
+      workspace={thread}
+      model={model}
+      activity={activity}
+      usage={usage}
+    >
+      {pullRequest && (
+        <div className="flex items-center gap-2">
+          <PullRequestRow pullRequest={pullRequest} />
+        </div>
+      )}
+    </CompactDetails>
   )
 }
 

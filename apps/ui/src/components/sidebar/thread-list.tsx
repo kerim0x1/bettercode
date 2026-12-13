@@ -452,7 +452,10 @@ export const SidebarThreadList = memo(function SidebarThreadList({
 
   if (filtered.length === 0) {
     return (
-      <div className="px-2 py-6 text-center text-[11px] text-muted-foreground/40">
+      <div
+        data-empty-threads=""
+        className="px-2 py-6 text-center text-[11px] text-muted-foreground/40"
+      >
         {search.trim()
           ? `No chats matching "${search.trim()}"`
           : "No conversations yet"}

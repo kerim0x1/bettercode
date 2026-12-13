@@ -55,7 +55,10 @@ export function Onboarding() {
   if (!checked || done) return null
 
   return (
-    <div className="fixed inset-0 z-[200] flex flex-col bg-sidebar text-sidebar-foreground">
+    <div
+      data-setup-step={step}
+      className="fixed inset-0 z-[200] flex flex-col bg-sidebar text-sidebar-foreground"
+    >
       {/* Header */}
       <div className="flex shrink-0 items-center gap-3 border-b border-sidebar-border px-5 py-3">
         <img src={assetUrl("favicon.svg")} alt="" className="size-5" />

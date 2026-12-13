@@ -1,4 +1,5 @@
 import { create } from "zustand"
+import { affectUI } from "./ui-preview"
 import type { ImportedTheme } from "@betterc0de/schema"
 import {
   getCustomTheme,
@@ -469,7 +470,9 @@ function applyTemplate(templateId: string) {
   }
 }
 
-const DEFAULT_UI_FONT_STACK = '"Figtree Variable", sans-serif'
+const DEFAULT_UI_FONT_STACK = affectUI
+  ? '"Inter Variable", sans-serif'
+  : '"Figtree Variable", sans-serif'
 const DEFAULT_CODE_FONT_STACK =
   '"Fira Code", "Cascadia Code", Consolas, monospace'
 const DEFAULT_TERMINAL_FONT_STACK =
@@ -491,6 +494,13 @@ function applyToDOM(state: AppearanceSnapshot) {
 
   // Apply template first
   applyTemplate(state.template)
+  if (affectUI) {
+    root.toggleAttribute(
+      "data-neutral",
+      (state.template === "default-dark" || state.template === "white") &&
+        state.intensity === 0
+    )
+  }
 
   // Border radius
   root.style.setProperty("--radius", `${state.radius}rem`)

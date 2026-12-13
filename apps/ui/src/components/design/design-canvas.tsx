@@ -1986,6 +1986,7 @@ export function DesignCanvas({
                 <div
                   className="pointer-events-auto max-w-xs space-y-3 text-center"
                   data-canvas-controls
+                  data-empty-canvas=""
                 >
                   <p className="text-sm font-medium">Your project canvas</p>
                   <p className="text-xs leading-relaxed text-muted-foreground">

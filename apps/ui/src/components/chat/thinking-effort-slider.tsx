@@ -1,7 +1,8 @@
-import { useId, useState } from "react"
+import { useId, useRef, useState, type CSSProperties } from "react"
 import { Slider as SliderPrimitive } from "radix-ui"
-import { RotateCcwIcon } from "lucide-react"
+import { BrainIcon, RotateCcwIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { affectUI } from "@/lib/ui-preview"
 import { Button } from "@/components/ui/button"
 import { ReasoningLevelIcon } from "@/components/chat/reasoning-level-icon"
 import { reasoningColorClass } from "@/lib/reasoning-appearance"
@@ -45,8 +46,7 @@ export function thinkingOptionIndex(
 }
 
 /**
- * Compact reasoning picker with the level and model centred above a stepped
- * pill slider. The menu's level icon and reset flank the header.
+ * The preview keeps the model and reset above the slider, with a description below.
  *
  * The level applies on release (or on an arrow key), not on every pixel of a
  * drag, so a drag across five stops is one preference write, not five.
@@ -99,12 +99,15 @@ export function ThinkingEffortSlider({
     setPreview({ sourceMode: thinkingMode, contextKey, mode: thinkingMode })
   }
   const descriptionId = useId()
+  const thumb = useRef<HTMLSpanElement>(null)
   const shownIndex = previewIsCurrent
     ? Math.max(0, thinkingOptionIndex(options, preview.mode))
     : selectedIndex
   const shown = options[shownIndex] ?? options[0]
   if (!shown) return null
   const max = Math.max(0, options.length - 1)
+  const expanded = affectUI && !compact
+  const alignStops = affectUI && options.length >= 5
   const levelColor = reasoningColorClass(shown.mode)
   const resetTarget = defaultIndex >= 0 ? options[defaultIndex] : undefined
   const canReset = resetTarget !== undefined && defaultIndex !== shownIndex
@@ -123,12 +126,16 @@ export function ThinkingEffortSlider({
   const resetButton = resetTarget && (
     <Button
       variant="ghost"
-      size="icon-xs"
+      size={expanded ? "xs" : "icon-xs"}
       type="button"
       aria-label={`Reset to ${resetTarget.label}`}
       title={`Reset to ${resetTarget.label}`}
       disabled={!canReset}
-      onClick={() => commitMode(resetTarget.mode)}
+      onClick={() => {
+        // Reset disables itself. Keep arrow keys working after it does.
+        if (expanded) thumb.current?.focus({ preventScroll: true })
+        commitMode(resetTarget.mode)
+      }}
       className={cn(
         "rounded-md text-muted-foreground motion-reduce:transition-none",
         compact ? "size-6 shrink-0" : "justify-self-center"
@@ -139,6 +146,7 @@ export function ThinkingEffortSlider({
         className={compact ? "size-3" : "size-3.5"}
         strokeWidth={1.5}
       />
+      {expanded && "Reset"}
     </Button>
   )
 
@@ -146,8 +154,16 @@ export function ThinkingEffortSlider({
     <div
       role="group"
       aria-label="Reasoning effort"
+      style={
+        alignStops || expanded
+          ? ({ "--thinking-steps": options.length } as CSSProperties)
+          : undefined
+      }
       className={cn(
         !compact && "w-[252px] max-w-[calc(100vw-2rem)] p-2.5",
+        affectUI && compact && "thinking-scale",
+        expanded && "thinking-expanded",
+        alignStops && "thinking-columns",
         className
       )}
       // The menus around this control move focus with the arrow keys; the
@@ -168,7 +184,23 @@ export function ThinkingEffortSlider({
           event.stopPropagation()
       }}
     >
-      {compact ? (
+      {expanded ? (
+        <div className="thinking-heading">
+          <BrainIcon
+            aria-hidden="true"
+            className={levelColor}
+            size={17}
+            strokeWidth={1.65}
+          />
+          <strong>Thinking</strong>
+          {modelName && (
+            <span title={modelName} className="truncate">
+              {modelName}
+            </span>
+          )}
+          {resetButton}
+        </div>
+      ) : compact ? (
         <div className="flex items-center gap-2">
           <ReasoningLevelIcon
             options={options}
@@ -223,7 +255,10 @@ export function ThinkingEffortSlider({
           {resetButton}
         </div>
       )}
-      <p id={descriptionId} className="sr-only">
+      <p
+        id={descriptionId}
+        className={expanded ? "thinking-description" : "sr-only"}
+      >
         {description}
       </p>
 
@@ -255,17 +290,19 @@ export function ThinkingEffortSlider({
             <SliderPrimitive.Track
               className={cn(
                 "relative grow overflow-hidden rounded-full bg-foreground/10",
-                compact ? "h-4" : "h-6"
+                affectUI && "thinking-track",
+                compact || expanded ? "h-4" : "h-6"
               )}
             >
               <SliderPrimitive.Range className="absolute h-full rounded-full bg-current" />
-              {/* Match the stop centres to Radix's in-bounds thumb (28px,
-                20px when compact). */}
+              {/* Match the stop centres to Radix's in-bounds thumb. */}
               <div
                 aria-hidden="true"
                 className={cn(
                   "pointer-events-none absolute inset-y-0",
-                  compact ? "right-2.5 left-2.5" : "right-3.5 left-3.5"
+                  compact || expanded
+                    ? "right-2.5 left-2.5"
+                    : "right-3.5 left-3.5"
                 )}
               >
                 {options.map((option, index) => (
@@ -284,60 +321,104 @@ export function ThinkingEffortSlider({
               </div>
             </SliderPrimitive.Track>
             <SliderPrimitive.Thumb
+              ref={thumb}
               aria-label="Reasoning effort"
               aria-valuetext={shown.label}
               aria-describedby={descriptionId}
               className={cn(
                 "block cursor-grab rounded-full bg-foreground shadow-sm outline-none hover:ring-4 hover:ring-ring/15 focus-visible:ring-4 focus-visible:ring-ring/40 active:cursor-grabbing motion-safe:transition-shadow motion-safe:duration-150",
-                compact
+                compact || expanded
                   ? "size-5 border-2 border-popover"
                   : "size-7 border border-popover/10"
               )}
             />
           </SliderPrimitive.Root>
-          {compact && (
-            // Each level named under its stop; the ends align to the edges so
-            // Off and the top level never overflow. The slider itself carries
-            // the accessible value, so the names are pointer shortcuts only.
-            <div aria-hidden="true" className="relative mt-1.5 h-3">
-              {options.map((option, index) => {
-                const edge =
-                  index === 0 ? "start" : index === max ? "end" : null
-                return (
-                  <button
-                    key={`${option.mode ?? "off"}:${index}`}
-                    type="button"
-                    tabIndex={-1}
-                    onClick={() => commitMode(option.mode)}
-                    className={cn(
-                      "absolute top-0 cursor-pointer text-[10px] leading-3 whitespace-nowrap transition-colors motion-reduce:transition-none",
-                      index === shownIndex
-                        ? cn("font-medium", levelColor)
-                        : "text-muted-foreground/70 hover:text-foreground"
-                    )}
-                    style={
-                      edge === "start"
-                        ? { left: 0 }
-                        : edge === "end"
-                          ? { right: 0 }
-                          : {
-                              left: `calc(10px + (100% - 20px) * ${index / max})`,
-                              transform: "translateX(-50%)",
-                            }
-                    }
-                  >
-                    {option.label}
-                  </button>
-                )
-              })}
-            </div>
+          {(compact || expanded) && (
+            <ThinkingLabels
+              options={options}
+              shownIndex={shownIndex}
+              levelColor={levelColor}
+              alignStops={alignStops}
+              commitMode={commitMode}
+            />
           )}
         </>
       ) : (
         <p className="mt-2 text-center text-[10px] text-muted-foreground">
+          {expanded && <strong>{shown.label} · </strong>}
           One level available
         </p>
       )}
+    </div>
+  )
+}
+
+function ThinkingLabels({
+  options,
+  shownIndex,
+  levelColor,
+  alignStops,
+  commitMode,
+}: {
+  options: ReadonlyArray<ModelThinkingOption>
+  shownIndex: number
+  levelColor: string
+  alignStops: boolean
+  commitMode: (mode: string | null) => void
+}) {
+  const max = options.length - 1
+  // Each level named under its stop; the ends align to the edges so
+  // Off and the top level never overflow. The slider itself carries
+  // the accessible value, so the names are pointer shortcuts only.
+  return (
+    <div
+      aria-hidden="true"
+      className={cn("relative mt-1.5 h-3", affectUI && "thinking-labels")}
+    >
+      {options.map((option, index) => {
+        const label =
+          affectUI && modeKey(option.mode) === "xhigh" ? "XHigh" : option.label
+        const shortAt =
+          alignStops && label === "Ultracode"
+            ? 5
+            : alignStops && label === "Medium"
+              ? 3
+              : undefined
+        const edge = index === 0 ? "start" : index === max ? "end" : null
+        return (
+          <button
+            key={`${option.mode ?? "off"}:${index}`}
+            type="button"
+            tabIndex={-1}
+            title={affectUI ? option.label : undefined}
+            data-current={(affectUI && index === shownIndex) || undefined}
+            onClick={() => commitMode(option.mode)}
+            className={cn(
+              "absolute top-0 cursor-pointer text-[10px] leading-3 whitespace-nowrap transition-colors motion-reduce:transition-none",
+              index === shownIndex
+                ? cn("font-medium", levelColor)
+                : "text-muted-foreground/70 hover:text-foreground"
+            )}
+            style={
+              alignStops
+                ? undefined
+                : edge === "start"
+                  ? { left: 0 }
+                  : edge === "end"
+                    ? { right: 0 }
+                    : {
+                        left: `calc(10px + (100% - 20px) * ${index / max})`,
+                        transform: "translateX(-50%)",
+                      }
+            }
+          >
+            {label.slice(0, shortAt)}
+            {shortAt && (
+              <span className="thinking-suffix">{label.slice(shortAt)}</span>
+            )}
+          </button>
+        )
+      })}
     </div>
   )
 }

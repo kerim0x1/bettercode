@@ -13,8 +13,16 @@
  */
 
 import { cn } from "@/lib/utils"
-import { useCallback, useEffect, useRef } from "react"
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useContext,
+} from "react"
+import { SampleTabContext, sampleDrafts } from "@/preview/sample-context"
 import { MentionChips } from "@/components/chat/mention-chips"
+import { affectUI } from "@/lib/ui-preview"
 import { ComposerContextChips } from "@/components/chat/composer-context-chips"
 import { ComposerDraftSync } from "@/components/chat/composer-draft-sync"
 import { ComposerVoiceTextarea } from "@/components/chat/composer-voice-textarea"
@@ -70,7 +78,19 @@ function ComposerInsertPromptSync({ threadId }: { threadId: string | null }) {
   return null
 }
 
+function SampleDraftSync({ tab }: { tab: string }) {
+  const {
+    textInput: { value },
+  } = usePromptInputController()
+  useLayoutEffect(() => {
+    if (value) sampleDrafts.set(tab, value)
+    else sampleDrafts.delete(tab)
+  }, [tab, value])
+  return null
+}
+
 export function ChatComposer(props: ChatComposerProps) {
+  const sampleTab = useContext(SampleTabContext)
   const {
     threadId = null,
     isActive = true,
@@ -187,6 +207,68 @@ export function ChatComposer(props: ChatComposerProps) {
     appMode,
   }
 
+  const textarea = (
+    <ComposerVoiceTextarea
+      threadId={threadId}
+      placeholder={
+        props.newChat
+          ? "Help me brainstorm ideas for…"
+          : simpleInput
+            ? "What should we build?"
+            : affectUI
+              ? fileContextEnabled
+                ? "Ask anything, @ for files, / for commands"
+                : "Ask anything, / for commands"
+              : minimalChat
+                ? "Just get started"
+                : fileContextEnabled
+                  ? "Message BetterC0de — / for commands and skills, @ for files"
+                  : "Message BetterC0de — / for commands and skills"
+      }
+      className={cn(
+        simpleInput
+          ? "min-h-9 px-2 py-2 text-[0.9375rem] leading-5 font-normal select-text md:text-[0.9375rem]"
+          : minimalChat
+            ? "min-h-28 py-3.5 pl-3 text-[13px] leading-5"
+            : "min-h-44 pt-5 pl-4 text-base"
+      )}
+      onChange={(e) => {
+        checkSlash(e.target.value, e.target.selectionStart)
+        checkMention(e.target.value)
+      }}
+      onClick={(e) => {
+        checkSlash(e.currentTarget.value, e.currentTarget.selectionStart)
+      }}
+      onKeyUp={(e) => {
+        checkSlash(e.currentTarget.value, e.currentTarget.selectionStart)
+      }}
+      onKeyDown={(e) => {
+        // Idle, Ctrl+Enter keeps inserting a line and Cmd+Enter sends.
+        if (
+          !isStreaming ||
+          e.key !== "Enter" ||
+          !(e.ctrlKey || e.metaKey) ||
+          e.shiftKey ||
+          e.altKey ||
+          e.nativeEvent.isComposing ||
+          !e.currentTarget.value.trim()
+        )
+          return
+        e.preventDefault()
+        const form = e.currentTarget.form
+        if (!form) return
+        armedDelivery.current = alternateDelivery(
+          useSettingsStore.getState().whileWorkingEnter
+        )
+        try {
+          form.requestSubmit()
+        } finally {
+          armedDelivery.current = undefined
+        }
+      }}
+    />
+  )
+
   return (
     // `PromptInputProvider` lifts the textarea state into a controller
     // context so `ComposerDraftSync` can read/write per-thread drafts.
@@ -194,19 +276,18 @@ export function ChatComposer(props: ChatComposerProps) {
     // keying the provider (which used to unmount and rebuild the entire
     // composer, Radix menus, and ComposerContextChips git probe every switch).
     <PromptInputProvider
-      resetKey={threadId ?? "new-chat"}
-      initialInput={threadId ? useChatStore.getState().getDraft(threadId) : ""}
+      resetKey={sampleTab ?? threadId ?? "new-chat"}
+      initialInput={
+        sampleTab
+          ? (sampleDrafts.get(sampleTab) ?? "")
+          : threadId
+            ? useChatStore.getState().getDraft(threadId)
+            : ""
+      }
     >
-      {/* Minimal layout: ONE lighter card (bg-sidebar, #141414) holds the
-          context strip, and the input sits recessed inside it in the darker
-          body tone (#0F0F0F). That two-tone step is what makes the strip read
-          as its own bar rather than as the input's first line — with both on
-          the same fill it just looked like a caption.
-          The Simple input style drops the strip and the step: the input is
-          that card itself.
-          `display: contents` in the full layout keeps this wrapper out of the
-          box model entirely, so that path is unchanged. */}
+      {/* Only Detailed wraps the input in a separate project strip. */}
       <div
+        data-composer-layout={minimalChat ? composerStyle : "full"}
         className={cn(
           detailedCard
             ? "w-full rounded-2xl border border-border/50 bg-sidebar p-1.5"
@@ -240,7 +321,7 @@ export function ChatComposer(props: ChatComposerProps) {
           }}
           className={cn(
             simpleInput
-              ? "w-full [&_[data-slot=input-group]]:rounded-2xl [&_[data-slot=input-group]]:border-border/50 [&_[data-slot=input-group]]:bg-sidebar [&_[data-slot=input-group]]:shadow-none [&_[data-slot=input-group]]:transition-colors [&_[data-slot=input-group]:focus-within]:border-border"
+              ? "w-full [&>[data-slot=input-group]]:rounded-[28px] [&>[data-slot=input-group]]:border-border/50 [&>[data-slot=input-group]]:bg-card [&>[data-slot=input-group]]:shadow-sm [&>[data-slot=input-group]:focus-within]:border-ring/60"
               : minimalChat
                 ? "w-full [&_[data-slot=input-group]]:rounded-xl [&_[data-slot=input-group]]:border-transparent [&_[data-slot=input-group]]:bg-background [&_[data-slot=input-group]]:shadow-none [&_[data-slot=input-group]]:transition-colors [&_[data-slot=input-group]:focus-within]:border-border/60"
                 : "[&_[data-slot=input-group]]:border-ring/30 [&_[data-slot=input-group]]:ring-4 [&_[data-slot=input-group]]:ring-ring/8 [&_[data-slot=input-group]]:transition-[border-color] [&_[data-slot=input-group]]:duration-100 [&_[data-slot=input-group]:focus-within]:border-ring/50",
@@ -249,9 +330,14 @@ export function ChatComposer(props: ChatComposerProps) {
               "ring-primary/20"
           )}
         >
+          {sampleTab && <SampleDraftSync tab={sampleTab} />}
           <ComposerDraftSync threadId={threadId} isActive={isActive} />
-          <ComposerPromptHistorySync threadId={threadId} />
-          <ComposerInsertPromptSync threadId={threadId} />
+          {(!sampleTab || isActive) && (
+            <>
+              <ComposerPromptHistorySync threadId={threadId} />
+              <ComposerInsertPromptSync threadId={threadId} />
+            </>
+          )}
           <ComposerAttachments simple={minimalChat} />
           <MentionChips
             threadId={threadId}
@@ -264,57 +350,7 @@ export function ChatComposer(props: ChatComposerProps) {
               </div>
             </div>
           )}
-          <ComposerVoiceTextarea
-            threadId={threadId}
-            placeholder={
-              minimalChat
-                ? "Just get started"
-                : fileContextEnabled
-                  ? "Message BetterC0de — / for commands and skills, @ for files"
-                  : "Message BetterC0de — / for commands and skills"
-            }
-            className={cn(
-              simpleInput
-                ? "min-h-20 py-3.5 pl-3.5 text-[13px] leading-5"
-                : minimalChat
-                  ? "min-h-28 py-3.5 pl-3 text-[13px] leading-5"
-                  : "min-h-44 pt-5 pl-4 text-base"
-            )}
-            onChange={(e) => {
-              checkSlash(e.target.value, e.target.selectionStart)
-              checkMention(e.target.value)
-            }}
-            onClick={(e) => {
-              checkSlash(e.currentTarget.value, e.currentTarget.selectionStart)
-            }}
-            onKeyUp={(e) => {
-              checkSlash(e.currentTarget.value, e.currentTarget.selectionStart)
-            }}
-            onKeyDown={(e) => {
-              // Idle, Ctrl+Enter keeps inserting a line and Cmd+Enter sends.
-              if (
-                !isStreaming ||
-                e.key !== "Enter" ||
-                !(e.ctrlKey || e.metaKey) ||
-                e.shiftKey ||
-                e.altKey ||
-                e.nativeEvent.isComposing ||
-                !e.currentTarget.value.trim()
-              )
-                return
-              e.preventDefault()
-              const form = e.currentTarget.form
-              if (!form) return
-              armedDelivery.current = alternateDelivery(
-                useSettingsStore.getState().whileWorkingEnter
-              )
-              try {
-                form.requestSubmit()
-              } finally {
-                armedDelivery.current = undefined
-              }
-            }}
-          />
+          {!simpleInput && textarea}
           {/* The footer is its own container so the chips can react to the
             column they live in (design side panel vs. wide agent chat). */}
           <ComposerCompareBar {...footerProps} />
@@ -327,11 +363,17 @@ export function ChatComposer(props: ChatComposerProps) {
           <PromptInputFooter
             className={cn(
               "@container",
-              minimalChat && "gap-0.5 px-2 pt-0 pb-2"
+              simpleInput && "p-[9px]",
+              detailedCard && "gap-0.5 px-2 pt-0 pb-2"
             )}
           >
             {minimalChat ? (
-              <ComposerMinimalFooter {...footerProps} simple={simpleInput} />
+              <ComposerMinimalFooter
+                {...footerProps}
+                newChat={props.newChat}
+                inlineInput={simpleInput && textarea}
+                activatePane={activatePane}
+              />
             ) : (
               <ComposerFullFooter {...footerProps} />
             )}

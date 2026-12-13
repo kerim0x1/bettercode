@@ -1,3 +1,4 @@
+import { useDemo, showDirectory } from "@/preview/demo"
 import { useCallback, useEffect } from "react"
 import { displayModelName } from "@/lib/model-display-name"
 import { AppModals } from "@/components/layout/app-modals"
@@ -348,6 +349,7 @@ export function useAppShellBundles() {
     },
     onNewProject: openNewProjectWizard,
     onOpenMarketplace: () => {
+      if (useDemo.getState().enabled) return showDirectory("skills")
       setMarketplaceOpen(true)
     },
     onOpenAutomations: openAutomationsPage,

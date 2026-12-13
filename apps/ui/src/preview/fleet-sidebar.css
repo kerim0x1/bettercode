@@ -1,0 +1,203 @@
+[data-workbench] [data-sample-history="fleet"] {
+  padding-block: 0 0.3rem;
+  scroll-padding-top: 2.45rem;
+  overflow-anchor: none;
+  font-variant-numeric: tabular-nums;
+  button {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    text-align: left;
+    border-radius: var(--radius-md);
+    gap: 0.48rem;
+    padding: 0.35rem 0.5rem;
+    font-size: 0.78rem;
+    color: var(--ui-label);
+    &:hover,
+    &[aria-current] {
+      background: var(--sidebar-accent);
+      color: var(--foreground);
+    }
+    &:focus-visible {
+      outline: 2px solid var(--ui-focus);
+      outline-offset: -2px;
+    }
+  }
+  .source-mark {
+    border-radius: 0.27rem;
+    background: transparent;
+    img {
+      width: 95%;
+      height: 95%;
+    }
+  }
+  .fleet-overview-row {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding-block: 0.1rem 0.2rem;
+    background: var(--sidebar);
+  }
+  .fleet-overview {
+    padding-block: 0.45rem;
+    font-weight: 540;
+    svg {
+      color: var(--sample-amber);
+    }
+    > span {
+      font-weight: 480;
+      color: var(--muted-foreground);
+      margin-left: auto;
+      font-size: 0.71rem;
+    }
+  }
+  .fleet-team-heading {
+    display: flex;
+    align-items: center;
+    border-radius: var(--radius-md);
+    &:has([aria-current]) {
+      background: var(--sidebar-accent);
+    }
+  }
+  .fleet-toggle {
+    flex: none;
+    width: 1.5rem;
+    height: 1.95rem;
+    justify-content: center;
+    padding: 0;
+    color: var(--muted-foreground);
+    > svg {
+      width: 0.81rem;
+    }
+    &[aria-expanded="false"] > svg {
+      rotate: -90deg;
+    }
+  }
+  .fleet-main-row {
+    min-width: 0;
+    flex: 1;
+    button:first-child {
+      padding: 0.38rem 0.5rem 0.38rem 0.08rem;
+      gap: 0.36rem;
+      line-height: 1.16rem;
+      font-weight: 540;
+      > span:nth-child(2) {
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+      small {
+        display: block;
+        font-size: 0.68rem;
+        color: var(--muted-foreground);
+        font-weight: 430;
+        line-height: 0.95rem;
+      }
+    }
+  }
+  [data-chat-ping] {
+    margin-left: auto;
+  }
+  .fleet-sub-row {
+    margin-left: 1.95rem;
+    &::before {
+      content: "";
+      position: absolute;
+      inset: -50% auto 50% -0.85rem;
+      width: 0.78rem;
+      pointer-events: none;
+      border: solid var(--ui-line);
+      border-width: 0 0 1px 1px;
+      border-bottom-left-radius: 0.38rem;
+    }
+    &:first-child::before {
+      top: 0;
+    }
+    button:first-child {
+      min-height: 1.95rem;
+      font-size: 0.762rem;
+      span:nth-child(2) {
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+    }
+    .source-mark {
+      width: 0.85rem;
+      height: 0.85rem;
+    }
+  }
+  .fleet-main-row,
+  .fleet-sub-row {
+    position: relative;
+    button + button {
+      position: absolute;
+      right: 0.18rem;
+      top: 50%;
+      translate: 0 -50%;
+      width: 1.52rem;
+      height: 1.52rem;
+      padding: 0.32rem;
+      opacity: 0;
+      pointer-events: none;
+      &:hover {
+        background: var(--accent);
+      }
+    }
+    &:is(:hover, :focus-within):has(button + button) {
+      [data-chat-ping] {
+        visibility: hidden;
+      }
+      button + button {
+        opacity: 1;
+        pointer-events: auto;
+      }
+    }
+  }
+}
+/* Let the shortcuts scroll away on short screens so an expanded team
+   has room above the account and usage controls. */
+@media (max-height: 880px) {
+  [data-workbench]
+    .betterc0de-left-sidebar-scale:has([data-sample-history="fleet"]) {
+    overflow-y: auto;
+    overflow-anchor: none;
+    scrollbar-width: thin;
+    scroll-padding-top: 6rem;
+    > * {
+      flex-shrink: 0;
+    }
+    > [data-mode-header] {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      background: var(--sidebar);
+    }
+    > .relative.flex-1,
+    [data-sample-history="fleet"] {
+      flex: none;
+      overflow: visible;
+    }
+    .fleet-overview-row {
+      position: static;
+    }
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fleet-toggle > svg {
+    transition: rotate 140ms ease-out;
+  }
+  .fleet-team > [role="group"] {
+    animation: fleet-team-open 150ms ease-out;
+  }
+}
+@keyframes fleet-team-open {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

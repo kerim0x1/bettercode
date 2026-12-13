@@ -14,6 +14,7 @@ import {
 import { HugeiconsIcon } from "@hugeicons/react"
 import { ClipboardIcon, LayoutAlignRightIcon } from "@hugeicons/core-free-icons"
 import { cn } from "@/lib/utils"
+import { affectUI } from "@/lib/ui-preview"
 import { Button } from "@/components/ui/button"
 import {
   Tooltip,
@@ -198,18 +199,26 @@ export const WorkspaceRightPanel = React.memo(function WorkspaceRightPanel({
   // tabs avoids the prior per-tab copy drift and makes the panel feel like
   // a persistent shell rather than five separate disabled features.
   const noFolderEmptyState = (
-    <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center opacity-60">
-      <FolderOpenIcon
-        className="size-8 text-muted-foreground/50"
-        strokeWidth={1.25}
-      />
+    <div
+      data-empty-workspace=""
+      className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center opacity-60"
+    >
+      {affectUI ? (
+        <span data-art="folder" aria-hidden="true" />
+      ) : (
+        <FolderOpenIcon
+          className="size-8 text-muted-foreground/50"
+          strokeWidth={1.25}
+        />
+      )}
       <div className="space-y-1">
         <p className="text-sm font-medium text-muted-foreground">
-          No folder / repo open
+          {affectUI ? "Connect a folder" : "No folder / repo open"}
         </p>
         <p className="text-xs text-muted-foreground/70">
-          Attach a folder to enable Plans, Files, Git and Diff. The browser
-          works without one.
+          {affectUI
+            ? "Browse files, follow your plan and review Git changes here."
+            : "Attach a folder to enable Plans, Files, Git and Diff. The browser works without one."}
         </p>
       </div>
       <div className="flex w-full max-w-[200px] flex-col gap-1.5">
@@ -271,6 +280,7 @@ export const WorkspaceRightPanel = React.memo(function WorkspaceRightPanel({
 
   return (
     <aside
+      data-workspace-panel=""
       style={{
         width: rightSidebarOpen ? rightSidebarWidth : 0,
         marginLeft: rightSidebarOpen ? 0 : -8,
@@ -305,13 +315,18 @@ export const WorkspaceRightPanel = React.memo(function WorkspaceRightPanel({
           card). The close control lives here, beside the picker, because the
           pane-bar toggle that opened the panel disappears as soon as the
           panel takes focus. */}
-      <div className="flex h-9 shrink-0 items-center justify-between gap-2 bg-sidebar px-2">
+      <div
+        data-workspace-header=""
+        className="flex h-9 shrink-0 items-center justify-between gap-2 bg-sidebar px-2"
+      >
         {/* The browser's tabs take the header's left side, where "Open in"
             sits for the project views. */}
         {browserView ? (
           <Suspense fallback={null}>
             <BrowserTabStrip />
           </Suspense>
+        ) : affectUI && !hasFolder ? (
+          <span className="truncate text-[13px] font-medium">Workspace</span>
         ) : (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>

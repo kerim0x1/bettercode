@@ -1,6 +1,7 @@
 import * as React from "react"
 import { createPortal } from "react-dom"
 import { cn } from "@/lib/utils"
+import { affectUI } from "@/lib/ui-preview"
 import {
   shouldCloseOnOtherSubOpen,
   shouldCloseOnPointerDown,
@@ -95,13 +96,26 @@ function SimpleDropdown({
     )
     const desiredLeft = align === "start" ? rect.left : rect.right - panelWidth
     const left = Math.min(Math.max(desiredLeft, VIEWPORT_PADDING), maxLeft)
+    // A tall menu can overlap its trigger on short screens. Keep the
+    // search field and the last row inside the preview viewport.
+    const offset =
+      side === "top"
+        ? window.innerHeight - rect.top + ROOT_GAP
+        : rect.bottom + ROOT_GAP
+    const anchor = affectUI
+      ? Math.max(
+          VIEWPORT_PADDING,
+          Math.min(
+            offset,
+            window.innerHeight - panelRect.height - VIEWPORT_PADDING
+          )
+        )
+      : offset
 
     setPanelStyle({
       position: "fixed",
       left,
-      ...(side === "top"
-        ? { bottom: window.innerHeight - rect.top + ROOT_GAP }
-        : { top: rect.bottom + ROOT_GAP }),
+      ...(side === "top" ? { bottom: anchor } : { top: anchor }),
       borderRadius: "var(--radius)",
       maxWidth: `calc(100vw - ${VIEWPORT_PADDING * 2}px)`,
     })
@@ -134,6 +148,13 @@ function SimpleDropdown({
     if (!mounted) return
     updatePanelStyle()
   }, [mounted, children, className, updatePanelStyle])
+
+  React.useLayoutEffect(() => {
+    if (!affectUI || !mounted || !panelRef.current) return
+    const observer = new ResizeObserver(updatePanelStyle)
+    observer.observe(panelRef.current)
+    return () => observer.disconnect()
+  }, [mounted, updatePanelStyle])
 
   React.useEffect(() => {
     if (!open) return

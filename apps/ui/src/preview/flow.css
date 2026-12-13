@@ -1,0 +1,1059 @@
+[data-flow] {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  isolation: isolate;
+  background: var(--demo-face);
+  font-size: 0.805rem;
+  letter-spacing: -0.012em;
+  --flow-edge: color-mix(in srgb, var(--foreground) 19%, transparent);
+  --flow-paper: color-mix(in srgb, var(--sidebar) 81%, var(--background));
+  --flow-panel: color-mix(in srgb, var(--background) 94%, var(--foreground));
+  --flow-node: color-mix(in srgb, var(--flow-paper) 94%, var(--foreground));
+  --flow-active: var(--sample-amber);
+  --flow-grid: color-mix(in srgb, var(--foreground) 13%, transparent);
+  --log-height: clamp(10.5rem, 21vh, 17rem);
+  :where(
+    .flow-bar,
+    .flow-name,
+    .flow-zoom,
+    .flow-zoom > button,
+    .flow-state,
+    .flow-palette h3,
+    .flow-palette button,
+    .node-title,
+    .node-meta,
+    .node-checks > span,
+    .blocker-card strong,
+    .resolve-hub,
+    .flow-assistant header,
+    .flow-assistant form > div,
+    .flow-notice > button,
+    .flow-inspector header,
+    .flow-inspector button
+  ) {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+  }
+  button[aria-pressed="true"]:not(.flow-node) {
+    background: var(--demo-raised);
+    color: var(--foreground);
+  }
+  button[data-slot="button"][data-size="xs"] {
+    font-size: 0.748rem;
+    height: 1.75rem;
+    padding-inline: 0.63rem;
+    svg {
+      height: 0.78rem;
+      width: 0.78rem;
+    }
+  }
+  .flow-viewport {
+    min-width: 0;
+    flex: 1;
+    isolation: isolate;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    background:
+      radial-gradient(var(--flow-grid) 0.85px, transparent 1.15px) center top /
+        20px 20px,
+      var(--flow-paper);
+  }
+  .flow-bar {
+    z-index: 3;
+    gap: 0.46rem;
+    margin: 0.75rem 0.82rem 0;
+    min-width: 0;
+    > span:empty {
+      margin-left: auto;
+    }
+    > small {
+      color: var(--ui-label);
+      font-size: 0.738rem;
+      white-space: nowrap;
+    }
+    .flow-state {
+      font-size: 0.73rem;
+      padding: 0.27rem 0.54rem;
+    }
+    > button:not(.flow-name) {
+      flex: none;
+    }
+  }
+  &:is([data-flow="ai-chat-agents"], [data-flow="ai-chat-workflow"]):has(
+      .flow-assistant[hidden]
+    )
+    .flow-bar {
+    margin-left: 3.04rem;
+  }
+  .flow-name {
+    padding: 0.32rem 0.62rem;
+    background: var(--demo-tile);
+    color: var(--ui-label);
+    gap: 0.57rem;
+    min-width: 0;
+    text-align: left;
+    border: 1px solid var(--sample-edge);
+    > svg {
+      color: var(--muted-foreground);
+      height: 0.86rem;
+      width: 0.86rem;
+    }
+    strong {
+      min-width: 0;
+      color: var(--foreground);
+      font-size: 0.805rem;
+      font-weight: 545;
+      letter-spacing: -0.02em;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    small {
+      padding: 0.08rem 0.29rem;
+      font-size: 0.615rem;
+      border-radius: 0.22rem;
+      background: var(--sample-edge);
+    }
+    &:hover {
+      background: var(--demo-raised);
+    }
+  }
+  .flow-team {
+    font-weight: 550;
+    color: var(--foreground);
+  }
+  .flow-state {
+    border-radius: 0.31rem;
+    background: color-mix(in srgb, currentColor 10%, var(--flow-node));
+    font-size: 0.683rem;
+    color: var(--muted-foreground);
+    line-height: 1.26;
+    gap: 0.2rem;
+    padding: 0.18rem 0.34rem;
+    white-space: nowrap;
+    flex: none;
+    > svg {
+      width: 0.74rem;
+      height: 0.74rem;
+    }
+  }
+  [data-state="Needs you"],
+  [data-state="Paused"],
+  [data-state="Running"] {
+    --state-color: var(--flow-active);
+  }
+  [data-state="Done"] {
+    --state-color: var(--sample-green);
+  }
+  [data-state="Failed"],
+  [data-state="Set up"] {
+    --state-color: var(--sample-red);
+  }
+  .flow-state[data-state],
+  .flow-wires g[data-state],
+  .log-list button small[data-state],
+  .node-run {
+    color: var(--state-color, var(--muted-foreground));
+  }
+  .flow-stage {
+    display: flex;
+    min-height: 0;
+    flex: 1;
+    position: relative;
+  }
+  .flow-canvas {
+    position: relative;
+    overflow: hidden;
+    flex: 1;
+    touch-action: none;
+    user-select: none;
+    cursor: grab;
+    &:active {
+      cursor: grabbing;
+    }
+  }
+  .flow-plane {
+    position: absolute;
+    inset: 0 auto auto 0;
+    transform-origin: top left;
+  }
+  svg.flow-wires {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    pointer-events: none;
+    fill: none;
+    stroke-width: 1.5;
+    stroke: var(--flow-edge);
+    circle {
+      fill: var(--flow-paper);
+    }
+    g:is(
+      [data-state="Needs you"],
+      [data-state="Running"],
+      [data-state="Done"]
+    ) {
+      stroke: color-mix(in srgb, currentColor 70%, transparent);
+    }
+    g[data-state="Needs you"] path {
+      stroke-dasharray: 5 5;
+    }
+  }
+  .flow-position {
+    position: absolute;
+  }
+  button.flow-node,
+  .blocker-card {
+    position: relative;
+    display: flex;
+    align-items: stretch;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    height: 100%;
+    width: 100%;
+    text-align: left;
+    color: var(--foreground);
+    font-size: 13px;
+    font-weight: 450;
+    line-height: 1.36;
+    letter-spacing: -0.018em;
+    padding: 10px 11px;
+    background: var(--flow-node);
+    border: 1px solid var(--sample-edge);
+    border-radius: 11px;
+    box-shadow: var(--ui-lift);
+    &:is(:hover, [aria-pressed="true"]) {
+      border-color: var(--flow-edge);
+      background: var(--flow-panel);
+    }
+    &[aria-pressed="true"] {
+      box-shadow: 0 0 0 2px
+        color-mix(in srgb, var(--flow-active) 24%, transparent);
+    }
+    &[data-state="Needs you"] {
+      border-color: color-mix(in srgb, var(--flow-active) 62%, transparent);
+    }
+    &[data-state="Queued"] {
+      color: var(--ui-label);
+      background: color-mix(in srgb, var(--flow-node) 75%, var(--flow-paper));
+    }
+  }
+  .node-title {
+    gap: 7px;
+    min-height: 24px;
+    strong {
+      font-size: 13px;
+      font-weight: 555;
+      min-width: 0;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      overflow: hidden;
+      margin-right: auto;
+    }
+    .app-badge {
+      width: 24px;
+      height: 24px;
+      flex: none;
+      border-radius: 7px;
+    }
+    .flow-state {
+      font-size: 10.8px;
+    }
+  }
+  .node-glyph {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 24px;
+    height: 24px;
+    border: 1px solid var(--sample-edge);
+    border-radius: 7px;
+    background: var(--demo-tile);
+    color: var(--ui-label);
+  }
+  .node-desc,
+  .node-source,
+  .node-run {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--ui-label);
+    font-size: 12.25px;
+  }
+  .node-checks {
+    display: grid;
+    gap: 5px;
+    margin-top: 8px;
+    line-height: 1.4;
+    font-size: 12px;
+    color: var(--ui-label);
+    svg {
+      width: 13px;
+      height: 13px;
+      color: var(--sample-green);
+    }
+    span:last-child {
+      color: var(--foreground);
+    }
+  }
+  .flow-node[data-state="Needs you"] .node-checks span:last-child svg {
+    color: var(--sample-amber);
+  }
+  .node-tag {
+    position: absolute;
+    top: -25px;
+    left: -1px;
+    width: max-content;
+    font-size: 10px;
+    line-height: 1.48;
+    padding: 2px 6px;
+    font-weight: 600;
+    letter-spacing: 0.015em;
+    text-transform: uppercase;
+    border-radius: 4px;
+    color: var(--muted-foreground);
+    background: color-mix(in srgb, currentColor 12%, var(--flow-paper));
+  }
+  .node-meta {
+    min-width: 0;
+    padding: 5px 7px;
+    margin: auto -5px -5px;
+    background: var(--sample-edge);
+    border-radius: 5px;
+    color: var(--ui-label);
+    font-size: 11.5px;
+    line-height: 1.25;
+    white-space: nowrap;
+    overflow: hidden;
+    b {
+      font-weight: 520;
+      margin-left: auto;
+      color: var(--foreground);
+    }
+    svg {
+      width: 12px;
+      height: 12px;
+      color: var(--muted-foreground);
+    }
+  }
+  .flow-via {
+    position: absolute;
+    top: -24px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 10px;
+    line-height: 16px;
+    background: var(--demo-face);
+    color: var(--ui-label);
+    padding: 0 4px;
+    white-space: nowrap;
+  }
+  .node-append {
+    position: absolute;
+    top: calc(100% + 15px);
+    left: 50%;
+    translate: -50% 0;
+    display: grid;
+    place-items: center;
+    background: var(--sample-amber);
+    width: 18px;
+    height: 18px;
+    border-radius: 100%;
+    color: var(--flow-paper);
+    &::before {
+      content: "";
+      position: absolute;
+      bottom: 100%;
+      height: 15px;
+      left: 50%;
+      width: 1px;
+      background: var(--flow-edge);
+    }
+    svg {
+      width: 13px;
+      height: 13px;
+      stroke-width: 2.35;
+    }
+    &:hover {
+      background: var(--foreground);
+    }
+  }
+  .blocker-card {
+    margin-top: 10px;
+    height: auto;
+    border-color: color-mix(in srgb, var(--flow-active) 62%, transparent);
+    strong {
+      font-size: 13px;
+      font-weight: 560;
+    }
+    > span {
+      font-size: 12px;
+      color: var(--ui-label);
+    }
+    strong svg {
+      color: var(--sample-amber);
+      width: 13px;
+      height: 13px;
+    }
+  }
+  .resolve-hub {
+    margin-top: 0.11rem;
+    gap: 0.34rem;
+    button {
+      font-weight: 500;
+      line-height: 1;
+    }
+  }
+  .flow-zoom {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: 0.84rem;
+    gap: 0.14rem;
+    padding: 0.24rem;
+    border-radius: 0.82rem;
+    background: var(--flow-node);
+    border: 1px solid var(--sample-edge);
+    box-shadow:
+      var(--ui-lift),
+      0 4px 14px var(--ui-shade);
+    cursor: default;
+    > button {
+      font-size: 0.72rem;
+      height: 1.72rem;
+      gap: 0.29rem;
+      justify-content: center;
+      white-space: nowrap;
+    }
+    > button:not([data-slot]) {
+      padding: 0.38rem 0.48rem;
+      color: var(--ui-label);
+      &:hover {
+        background: var(--accent);
+        color: var(--foreground);
+      }
+      svg {
+        width: 0.81rem;
+        height: 0.81rem;
+      }
+    }
+  }
+  .workflow-status {
+    display: flex;
+    align-items: center;
+    position: absolute;
+    left: 50%;
+    bottom: 0.88rem;
+    translate: -50% 0;
+    background: var(--demo-tile);
+    border: 1px solid var(--sample-edge);
+    border-radius: 0.67rem;
+    padding: 0.39rem 0.69rem;
+    font-size: 0.75rem;
+  }
+  .workflow-status:has(+ .flow-inspector) {
+    bottom: calc(var(--log-height) + 0.89rem);
+  }
+}
+[data-flow="ai-chat-agents"],
+[data-flow="ai-chat-workflow"] {
+  .flow-zoom {
+    left: 0.76rem;
+    transform: none;
+  }
+  button.flow-node {
+    padding: 12px 12px;
+  }
+  .node-title strong {
+    font-size: 13.6px;
+  }
+  .node-desc {
+    color: var(--muted-foreground);
+    font-size: 12.72px;
+  }
+}
+[data-flow="ai-chat-workflow"] {
+  button.flow-node {
+    padding: 9px 10px;
+    gap: 4px;
+  }
+  .node-title {
+    align-items: flex-start;
+    height: 17px;
+    min-height: 17px;
+  }
+  .node-source {
+    margin-left: 31px;
+    font-size: 11px;
+    margin-top: -4px;
+  }
+  .node-run {
+    margin-top: auto;
+    color: var(--muted-foreground);
+    font-size: 11px;
+  }
+  .flow-via {
+    top: calc(50% - 22px);
+    left: -37px;
+    font-size: 11px;
+    font-style: italic;
+    background: var(--flow-paper);
+  }
+  .node-tag {
+    font-size: 11px;
+    font-weight: 530;
+    letter-spacing: 0.005em;
+    text-transform: none;
+  }
+}
+[data-flow="workflow-builder"],
+[data-flow="ai-chat-workflow"] {
+  [data-group="Ingest"],
+  [data-group="Trigger"],
+  [data-group="Review"] {
+    color: var(--sample-amber);
+  }
+  [data-group="Generate"],
+  [data-group="Agent"] {
+    color: var(--demo-grape);
+  }
+  [data-group="Follow-up"],
+  [data-group="Logic"] {
+    color: var(--demo-pink);
+  }
+  [data-group="Schedule"],
+  [data-group="Action"] {
+    color: var(--sample-green);
+  }
+}
+[data-flow="workflow-builder"] .node-meta {
+  font-family: var(--font-mono);
+  padding-block: 7px;
+}
+[data-flow] {
+  .flow-assistant {
+    display: flex;
+    flex-direction: column;
+    flex: none;
+    width: clamp(20rem, 24vw, 23.75rem);
+    background: var(--demo-face);
+    border-right: 1px solid var(--sample-edge);
+    > header {
+      border-bottom: 1px solid var(--sample-edge);
+      height: 3.37rem;
+      padding: 0.36rem 0.82rem 0.36rem 3.08rem;
+      font-weight: 555;
+      button {
+        color: var(--muted-foreground);
+      }
+      button:first-of-type {
+        margin-left: auto;
+      }
+    }
+    form {
+      padding: 0.8rem;
+      margin: 0.75rem;
+      background: var(--demo-tile);
+      border: 1px solid var(--sample-edge);
+      border-radius: 1.04rem;
+      box-shadow: var(--ui-lift);
+      textarea {
+        width: 100%;
+        height: 3.5rem;
+        resize: none;
+        line-height: 1.54;
+        padding: 0.14rem;
+        font-size: 0.81rem;
+      }
+      &:focus-within {
+        border-color: var(--ui-focus);
+      }
+      textarea:focus-visible {
+        outline: none;
+      }
+      button {
+        color: var(--ui-label);
+      }
+      button[type="submit"] {
+        color: var(--background);
+      }
+      button[aria-label="Workflow assistant model"] {
+        margin-left: auto;
+      }
+    }
+  }
+  .flow-assistant[hidden],
+  .flow-assistant .assistant-dismiss {
+    display: none;
+  }
+  .flow-messages {
+    padding: 1.1rem;
+    flex: 1;
+    overflow: auto;
+    scrollbar-width: thin;
+    p {
+      margin-bottom: 1rem;
+      line-height: 1.54;
+      font-size: 0.834rem;
+      text-wrap: pretty;
+      overflow-wrap: anywhere;
+    }
+    strong {
+      font-weight: 550;
+    }
+    .flow-prompt {
+      margin-left: auto;
+      background: var(--demo-raised);
+      color: var(--foreground);
+      width: fit-content;
+      max-width: 89%;
+      padding: 0.55rem 0.79rem;
+      border-radius: 0.85rem 0.85rem 0.21rem 0.85rem;
+    }
+  }
+  .flow-notice {
+    display: grid;
+    gap: 0.54rem;
+    padding: 0.85rem 0.77rem;
+    background: var(--demo-tile);
+    border-radius: 0.7rem;
+    border: 1px solid var(--border);
+    margin-bottom: 1rem;
+    > button {
+      font-size: 0.77rem;
+      line-height: 1.2rem;
+      color: var(--muted-foreground);
+      gap: 0.52rem;
+      svg {
+        width: 0.74rem;
+        height: 0.74rem;
+      }
+      &:hover {
+        color: var(--foreground);
+      }
+    }
+    strong {
+      font-size: 0.812rem;
+    }
+  }
+  .flow-palette {
+    width: clamp(11.25rem, 15vw, 13.69rem);
+    overflow: auto;
+    scrollbar-width: thin;
+    padding: 0.56rem 0.52rem;
+    background: var(--demo-face);
+    border: 1px solid var(--sample-edge);
+    border-radius: 0.95rem;
+    margin: 0.71rem 0 0.76rem 0.76rem;
+    box-shadow: 0 3px 12px var(--ui-shade);
+    flex: none;
+    h3 {
+      justify-content: space-between;
+      font-weight: 555;
+      font-size: 0.855rem;
+      padding: 0 0.19rem 0 0.35rem;
+    }
+    > small {
+      margin-left: 0.35rem;
+      font-size: 0.668rem;
+    }
+    > div {
+      padding: 0.64rem 0;
+    }
+    > div + div {
+      border-top: 1px solid var(--sample-edge);
+    }
+    h4 {
+      font-size: 0.624rem;
+      letter-spacing: 0.025em;
+      font-weight: 580;
+      text-transform: uppercase;
+      color: var(--muted-foreground);
+      margin: 0 0.34rem 0.45rem;
+      span {
+        margin-left: 0.21rem;
+      }
+    }
+    > div > button {
+      width: 100%;
+      padding: 0.34rem;
+      color: var(--ui-label);
+      font-size: 0.79rem;
+      letter-spacing: -0.01em;
+      line-height: 1.18rem;
+      gap: 0.56rem;
+      svg {
+        width: 0.86rem;
+        height: 0.86rem;
+        color: var(--muted-foreground);
+      }
+      svg:last-child {
+        opacity: 0;
+        margin-left: auto;
+      }
+      &:hover,
+      &:focus-visible {
+        background: var(--accent);
+        color: var(--foreground);
+        svg:last-child {
+          opacity: 1;
+        }
+      }
+    }
+  }
+  .flow-inspector {
+    display: flex;
+    flex-direction: column;
+    height: var(--log-height);
+    flex: none;
+    background: var(--demo-face);
+    border-top: 1px solid var(--sample-edge);
+    min-width: 0;
+    > header {
+      padding: 0.37rem 0.65rem;
+      font-size: 0.764rem;
+      gap: 0.33rem;
+      border-bottom: 1px solid var(--sample-edge);
+      flex: none;
+      > span {
+        flex: 1;
+      }
+      strong {
+        font-size: 0.768rem;
+        font-weight: 510;
+        margin-right: auto;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      > small {
+        display: flex;
+        align-items: center;
+        gap: 0.25rem;
+        font-size: 0.71rem;
+        letter-spacing: -0.017em;
+        padding-inline: 0.35rem;
+        white-space: nowrap;
+      }
+      b {
+        font-weight: 535;
+        font-variant-numeric: tabular-nums;
+      }
+      button:not([data-slot]) {
+        white-space: nowrap;
+        padding: 0.28rem 0.56rem;
+        font-size: 0.744rem;
+        color: var(--muted-foreground);
+        &:hover,
+        &[aria-pressed="true"] {
+          color: var(--foreground);
+          background: var(--demo-raised);
+        }
+        small {
+          padding: 1px 0.24rem;
+          font-size: 0.61rem;
+          border-radius: 0.21rem;
+          background: color-mix(in srgb, var(--sample-red) 12%, transparent);
+          color: var(--sample-red);
+        }
+      }
+      svg {
+        width: 0.82rem;
+        height: 0.82rem;
+      }
+    }
+    &[data-expanded="true"] {
+      height: min(53vh, 32rem);
+    }
+    .node-glyph,
+    .app-badge {
+      width: 1.14rem;
+      height: 1.14rem;
+      border-radius: 0.34rem;
+    }
+    .agent-glyph {
+      scale: 0.68;
+    }
+  }
+  .flow-logs > div {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    .log-list,
+    .log-content {
+      overflow: auto;
+      scrollbar-width: thin;
+      padding: 0.5rem;
+    }
+    .log-list {
+      width: clamp(12.5rem, 23vw, 17rem);
+      flex: none;
+      border-right: 1px solid var(--sample-edge);
+      button {
+        width: 100%;
+        font-size: 0.74rem;
+        color: var(--ui-label);
+        padding: 0.39rem;
+        gap: 0.39rem;
+        &:hover {
+          background: var(--demo-tile);
+        }
+        > span:nth-child(2) {
+          min-width: 0;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        small {
+          margin-left: auto;
+          font-size: 0.66rem;
+          white-space: nowrap;
+        }
+      }
+    }
+    .log-content {
+      flex: 1;
+      min-width: 0;
+      padding: 0.6rem 1rem;
+    }
+  }
+  .trace-table {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    scrollbar-width: thin;
+    .trace-scale,
+    > button {
+      display: grid;
+      align-items: center;
+      grid-template-columns: clamp(12rem, 16vw, 17rem) 1fr 4rem;
+      gap: 0.61rem;
+      width: 100%;
+      padding: 0 1rem;
+      > span {
+        display: flex;
+        align-items: center;
+        gap: 0.45rem;
+        min-width: 0;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+      > :last-child {
+        text-align: right;
+        justify-content: flex-end;
+      }
+    }
+    .trace-scale {
+      position: sticky;
+      top: 0;
+      z-index: 1;
+      background: var(--demo-face);
+      font-size: 0.605rem;
+      text-transform: uppercase;
+      letter-spacing: 0.023em;
+      color: var(--muted-foreground);
+      height: 1.75rem;
+      border-bottom: 1px solid var(--sample-edge);
+      > div {
+        display: flex;
+        small {
+          flex: 1;
+          font-size: 0.64rem;
+          text-transform: none;
+        }
+      }
+    }
+    > button {
+      font-size: 0.75rem;
+      height: 1.9rem;
+      color: var(--ui-label);
+      text-align: left;
+      &:hover,
+      &[aria-pressed="true"] {
+        background: var(--demo-tile);
+      }
+      > span:first-child {
+        color: var(--foreground);
+      }
+      > small {
+        font-variant-numeric: tabular-nums;
+        font-size: 0.685rem;
+      }
+    }
+    .trace-line {
+      height: 100%;
+      background: repeating-linear-gradient(
+        90deg,
+        var(--sample-edge) 0 1px,
+        transparent 1px 12.5%
+      );
+      i {
+        display: block;
+        position: relative;
+        height: 0.51rem;
+        border-radius: 0.23rem;
+        border: 1px solid var(--flow-edge);
+        background: repeating-linear-gradient(
+          90deg,
+          color-mix(in srgb, var(--demo-grape) 51%, transparent) 0 38%,
+          color-mix(in srgb, var(--sample-green) 44%, transparent) 38% 44%,
+          color-mix(in srgb, var(--demo-grape) 51%, transparent) 44% 100%
+        );
+        box-shadow: 0 0 0 2px var(--sample-edge);
+      }
+    }
+    .trace-cost {
+      background: var(--demo-grape);
+      height: 0.43rem;
+      border-radius: 0.4rem;
+      opacity: 0.72;
+    }
+  }
+}
+.flow-settings {
+  display: grid;
+  gap: 0.9rem;
+  font-size: 0.8rem;
+  label {
+    display: grid;
+    gap: 0.32rem;
+    color: var(--ui-label);
+  }
+  input {
+    border: 1px solid var(--sample-edge);
+    background: var(--demo-face);
+    padding: 0.49rem 0.65rem;
+    border-radius: 0.5rem;
+    color: var(--foreground);
+  }
+  > div {
+    display: flex;
+    gap: 0.45rem;
+    justify-content: flex-end;
+  }
+}
+@media (max-width: 1180px) {
+  [data-flow="ai-chat-workflow"] .workflow-status {
+    right: 0.93rem;
+    left: auto;
+    translate: 0;
+  }
+}
+@media (max-width: 980px) {
+  [data-flow] .flow-bar {
+    margin-left: 3.04rem;
+  }
+  [data-flow] .flow-bar > .flow-name small {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  [data-flow] {
+    --log-height: clamp(9.8rem, 28svh, 15rem);
+    .flow-assistant .assistant-dismiss {
+      display: flex;
+    }
+    .flow-assistant {
+      position: absolute;
+      inset: 0 auto 0 0;
+      z-index: 4;
+      width: min(87vw, 22rem);
+      box-shadow: var(--ui-overlay);
+    }
+    .flow-palette {
+      position: absolute;
+      z-index: 3;
+      inset: 0 auto 0 0;
+      max-width: 84vw;
+      width: 13rem;
+    }
+    .flow-bar {
+      margin-top: 0.74rem;
+      gap: 0.26rem;
+      > button[data-slot] {
+        padding-inline: 0.38rem;
+        font-size: 0.71rem;
+      }
+      > small {
+        display: none;
+      }
+      > button > span:not(.flow-state) {
+        display: none;
+      }
+      .flow-name {
+        padding: 0.28rem 0.44rem;
+        gap: 0.32rem;
+      }
+    }
+    .workflow-status {
+      display: none;
+    }
+    .flow-trace > header > small,
+    .flow-trace > header > b,
+    .flow-trace > header > button svg,
+    .flow-logs > header small {
+      display: none;
+    }
+    .flow-trace > header > button[data-slot] svg {
+      display: flex;
+    }
+    .trace-table .trace-scale,
+    .trace-table > button {
+      grid-template-columns: 7.8rem 1fr 2.44rem;
+      gap: 0.28rem;
+      padding: 0 0.42rem;
+    }
+    .trace-table .trace-scale > div small:nth-child(even) {
+      display: none;
+    }
+    .flow-logs > div .log-list {
+      width: 38%;
+      button {
+        overflow: hidden;
+        small {
+          display: none;
+        }
+      }
+    }
+    .flow-logs > div .log-content {
+      padding: 0.46rem;
+    }
+  }
+}
+@media (max-width: 480px) {
+  [data-flow] .flow-inspector > header {
+    gap: 0.17rem;
+    padding-inline: 0.45rem;
+    button:not([data-slot]) {
+      font-size: 0.697rem;
+      padding-inline: 0.3rem;
+    }
+  }
+  [data-flow="agent-orchestration"] .flow-name strong {
+    display: none;
+  }
+  [data-flow="agent-orchestration"] .flow-bar .flow-name {
+    display: none;
+  }
+  [data-flow] .flow-bar button[data-slot] svg {
+    width: 0.75rem;
+    height: 0.75rem;
+  }
+  [data-flow] .flow-bar .flow-name svg:first-child {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-flow] * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

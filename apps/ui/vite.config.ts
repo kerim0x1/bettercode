@@ -131,6 +131,7 @@ function pickVendorChunk(id: string): string | undefined {
 function writePortFile(): Plugin {
   return {
     name: "write-port-file",
+    apply: (_, { mode }) => mode !== "affect",
     configureServer(server) {
       server.httpServer?.once("listening", () => {
         const addr = server.httpServer?.address()

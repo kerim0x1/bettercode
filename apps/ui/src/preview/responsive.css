@@ -1,0 +1,102 @@
+[data-preview-nav] {
+  display: none;
+}
+
+@media (min-width: 1001px) and (max-width: 1250px) {
+  [data-workspace-panel] {
+    max-width: 29vw;
+  }
+}
+
+@media (max-width: 1000px) {
+  [data-preview-nav] {
+    display: grid;
+    grid-template-columns: 2rem auto 2rem;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0.3rem 0.6rem 0;
+    background: var(--sidebar);
+    button[aria-pressed="true"] {
+      background: var(--sidebar-accent);
+    }
+  }
+  [data-panels] {
+    & > div {
+      padding-left: 0.5rem;
+    }
+    .betterc0de-left-sidebar-width,
+    [data-workspace-panel] {
+      display: none;
+    }
+  }
+  [data-preview-nav="left"] + [data-panels] {
+    .betterc0de-left-sidebar-width {
+      display: flex;
+      flex: 1;
+    }
+    &
+      > :not(.betterc0de-left-sidebar-width):not(
+        :has(.betterc0de-left-sidebar-width)
+      ) {
+      display: none;
+    }
+  }
+  [data-preview-nav="right"] + [data-panels] {
+    [data-workspace-panel] {
+      display: flex;
+      flex: 1;
+      min-width: 0;
+    }
+    [data-workspace-frame] {
+      display: none;
+    }
+  }
+}
+@media (max-width: 720px) {
+  [data-design-workbench] {
+    flex-direction: column;
+    gap: 0.5rem;
+    & > [role="separator"] {
+      display: none;
+    }
+    [data-chat-workbench-panel] {
+      width: 100% !important;
+      height: 48%;
+    }
+    .editor-code-panel {
+      min-height: 16rem;
+    }
+    overflow-y: auto;
+    [data-empty-canvas] {
+      padding-top: 4rem;
+    }
+    [data-empty-canvas]::before {
+      display: none;
+    }
+  }
+  [data-workbench]:not([data-page="workspace"]) main > .overflow-y-auto {
+    padding: 1rem;
+  }
+  [data-marketplace] {
+    flex-direction: column;
+    & > nav {
+      width: 100%;
+      flex-direction: row;
+      align-items: center;
+      overflow-x: auto;
+      padding: 0.5rem;
+    }
+    & > nav > div {
+      display: contents;
+    }
+    & > nav p {
+      display: none;
+    }
+    header {
+      height: auto;
+      min-height: 3rem;
+      padding: 0.5rem;
+      flex-wrap: wrap;
+    }
+  }
+}

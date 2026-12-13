@@ -1,0 +1,181 @@
+[data-ui="affect"] .skill-library {
+  min-height: 0;
+  .int-tools {
+    margin-top: 2rem;
+    label:focus-within {
+      outline: 1px solid var(--ui-focus);
+    }
+    label input:focus-visible {
+      outline: none;
+    }
+  }
+  .int-category h2 small {
+    margin-left: 0.45rem;
+    color: var(--muted-foreground);
+    font-size: 0.72rem;
+    font-weight: 460;
+  }
+  .int-item > span[aria-label="Paused"] {
+    color: var(--sample-amber);
+  }
+  @container (max-width:760px) {
+    .int-tools > div {
+      flex-wrap: wrap;
+    }
+    .int-tools > div > button {
+      padding-inline: 0.43rem;
+      font-size: 0.74rem;
+      min-height: 2rem;
+    }
+    .int-tools label {
+      min-height: 2rem;
+    }
+    .int-item > span:nth-child(2) > span {
+      display: -webkit-box;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+    }
+    .int-item > span:last-child {
+      width: 2rem;
+      height: 2rem;
+    }
+  }
+  @container (max-width:19rem) {
+    .int-tools > div > button {
+      padding-inline: 0.34rem;
+    }
+  }
+}
+
+[data-ui="affect"] :is(.skill-library, .skill-sheet) .skill-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2.05rem;
+  height: 2.05rem;
+  color: var(--sample-amber);
+  background: color-mix(in srgb, currentColor 9%, var(--demo-tile));
+  border: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  border-radius: 0.6rem;
+  &[data-skill-group="Design & media"] {
+    color: var(--demo-grape);
+  }
+  &[data-skill-group="Research & writing"] {
+    color: var(--demo-pink);
+  }
+  &[data-skill-group="Documents & data"] {
+    color: var(--sample-green);
+  }
+  &[data-skill-group="Automation"] {
+    color: var(--ui-label);
+  }
+  svg {
+    width: 1.1rem;
+    height: 1.1rem;
+    stroke-width: 1.8;
+  }
+}
+
+[data-ui="affect"] .preview-dialog.skill-sheet[data-slot] {
+  border-radius: var(--radius-xl);
+  overflow-wrap: anywhere;
+  [data-slot="dialog-title"] {
+    display: flex;
+    align-items: center;
+    padding-right: 2.15rem;
+    gap: 0.64rem;
+    min-height: 2.05rem;
+    font-size: 1rem;
+    font-weight: 590;
+    letter-spacing: -0.02em;
+  }
+  [data-slot="dialog-description"] {
+    white-space: pre-wrap;
+    font-size: 0.82rem;
+    margin-top: -0.23rem;
+    line-height: 1.55;
+    color: var(--ui-label);
+  }
+  dl {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0.6rem 1rem;
+    padding: 0.85rem 1rem;
+    background: var(--demo-tile);
+    border-radius: 0.81rem;
+    font-size: 0.8rem;
+  }
+  dt,
+  p {
+    color: var(--muted-foreground);
+  }
+  dd {
+    display: flex;
+    align-items: center;
+    justify-content: end;
+    text-align: right;
+  }
+  fieldset {
+    min-width: 0;
+  }
+  legend,
+  form > label {
+    font-size: 0.82rem;
+    font-weight: 540;
+  }
+  fieldset > div {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.15rem 0.72rem;
+    margin-top: 0.38rem;
+  }
+  .ui-chk__row {
+    padding-block: 0.42rem;
+    font-size: 0.81rem;
+  }
+  form,
+  form > label {
+    display: grid;
+    gap: 0.48rem;
+  }
+  form {
+    gap: 1rem;
+  }
+  form :is(input, textarea) {
+    font-weight: 420;
+  }
+  form textarea {
+    min-height: 7rem;
+    max-height: 34vh;
+    overflow-y: auto;
+  }
+  p {
+    font-size: 0.75rem;
+    line-height: 1.45;
+  }
+  footer {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 0.42rem;
+    flex-wrap: wrap;
+  }
+  .skill-remove {
+    margin-right: auto;
+  }
+  [role="alert"],
+  .skill-remove {
+    color: var(--sample-red);
+  }
+  @media (max-width: 25rem) {
+    padding: 1rem;
+    footer {
+      gap: 0.22rem;
+    }
+    footer button {
+      padding-inline: 0.45rem;
+    }
+  }
+}

@@ -1,5 +1,5 @@
 import type React from "react"
-import { ChevronDownIcon, SquareIcon } from "lucide-react"
+import { ChevronDownIcon, MicIcon, SquareIcon } from "lucide-react"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { AiMicIcon } from "@hugeicons/core-free-icons"
 import { cn } from "@/lib/utils"
@@ -8,6 +8,7 @@ import { PromptInputButton } from "@/components/ai-elements/prompt-input"
 type VoiceInputControlProps = {
   isRecording: boolean
   voiceSetupComplete: boolean
+  plain?: boolean
   size?: "icon-xs" | "icon-sm"
   onClick?: React.ComponentProps<typeof PromptInputButton>["onClick"]
   onContextMenu?: React.ComponentProps<
@@ -36,6 +37,7 @@ type VoiceInputControlProps = {
 export function VoiceInputControl({
   isRecording,
   voiceSetupComplete,
+  plain = false,
   size = "icon-sm",
   onClick,
   onContextMenu,
@@ -68,7 +70,7 @@ export function VoiceInputControl({
             <div
               key={i}
               className={cn(
-                "absolute inset-0 animate-ping border border-red-500/30",
+                "absolute inset-0 border border-red-500/30 motion-safe:animate-ping",
                 radius
               )}
               style={{
@@ -88,6 +90,9 @@ export function VoiceInputControl({
             "relative z-10 shrink-0 border shadow-sm transition-[color,background-color,border-color,box-shadow]",
             radius,
             surface,
+            plain &&
+              !isRecording &&
+              "border-transparent bg-transparent shadow-none",
             hasSettings && "rounded-r-none border-r-0"
           )}
         >
@@ -99,6 +104,8 @@ export function VoiceInputControl({
                 isCompact ? "size-2.5" : "size-3"
               )}
             />
+          ) : plain ? (
+            <MicIcon className="size-4" />
           ) : (
             <HugeiconsIcon
               icon={AiMicIcon}

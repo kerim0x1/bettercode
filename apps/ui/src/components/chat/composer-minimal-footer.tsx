@@ -14,11 +14,8 @@
  *   providers beside their models, and Reasoning / Fast mode in place
  *   (Fast mode only for models that support it).
  *
- * The Simple input style (`simple`) keeps only "+", the model chip (logo,
- * name, the Fast/Ultrafast light), mic and send. Permissions, orchestration,
- * the reasoning level and the context meter step aside; states that need a
- * way back stay: a Plan/Ask mode chip, and the permission chip while Bypass
- * is on.
+ * Simple places the textarea between "+" and the model, with direct access
+ * to reasoning and project selection. Plan/Ask and Bypass stay visible.
  *
  * Extracted from `chat-composer.tsx` to keep the main file under 500 LOC.
  */
@@ -28,6 +25,17 @@ import { cn } from "@/lib/utils"
 import { chatModeLabel } from "@/lib/chat-mode-labels"
 import type { ComposerFooterProps } from "./chat-composer-types"
 import { ComposerOrchestrationMenu } from "./composer-orchestration"
+import { ComposerProjectPicker } from "./composer-context-chips"
+import {
+  ThinkingEffortSlider,
+  thinkingOptionIndex,
+} from "./thinking-effort-slider"
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover"
+import { MENU_PANEL } from "@/components/ui/menu-chrome"
 import { CompareChipModels, useComposerCompare } from "./composer-compare"
 import {
   ComposerModelPanel,
@@ -89,14 +97,96 @@ import {
 } from "lucide-react"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { BotIcon, ClipboardIcon, ChatBotIcon } from "@hugeicons/core-free-icons"
+import { resolveStartSurface } from "./empty-state-hero"
+import { affectUI } from "@/lib/ui-preview"
+
+function ReasoningPicker({
+  currentProvider,
+  selectedModel,
+  currentModelName,
+  thinkingMode,
+  setThinkingMode,
+  threadId,
+}: ComposerFooterProps) {
+  const options = getModelThinkingOptions(currentProvider, selectedModel)
+  if (!selectedModel || options.length < 2) return null
+  const active =
+    options[thinkingOptionIndex(options, thinkingMode)] ?? options[0]
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <PromptInputButton
+          size="xs"
+          aria-label={`Reasoning effort: ${active.label}`}
+          data-effort-picker=""
+          className="h-8 gap-4 rounded-lg px-2 text-[13.5px] text-muted-foreground @max-[640px]:gap-1"
+        >
+          {affectUI && (
+            <ReasoningLevelIcon
+              options={options}
+              mode={active.mode}
+              className="effort-level hidden size-4"
+            />
+          )}
+          <span
+            className={cn(
+              "max-w-20 truncate",
+              affectUI && reasoningColorClass(active.mode)
+            )}
+          >
+            {active.mode === "xHigh" ? "XHigh" : active.label}
+          </span>
+          <ChevronDownIcon className="size-3.5 opacity-60" />
+        </PromptInputButton>
+      </PopoverTrigger>
+      <PopoverContent
+        side="top"
+        align="end"
+        collisionPadding={affectUI ? 8 : undefined}
+        sideOffset={affectUI ? 8 : undefined}
+        className={cn(
+          MENU_PANEL,
+          "w-auto",
+          affectUI && "preview-thinking-picker"
+        )}
+        aria-label="Reasoning effort"
+        onOpenAutoFocus={(event) => {
+          if (!affectUI || !(event.target instanceof HTMLElement)) return
+          const slider =
+            event.target.querySelector<HTMLElement>('[role="slider"]')
+          if (slider) {
+            event.preventDefault()
+            slider.focus({ preventScroll: true })
+          }
+        }}
+      >
+        <ThinkingEffortSlider
+          options={options}
+          thinkingMode={thinkingMode}
+          modelName={currentModelName}
+          selectionKey={JSON.stringify([
+            threadId,
+            currentProvider?.id,
+            selectedModel,
+          ])}
+          onSelect={(mode) => setThinkingMode(mode, currentProvider?.id)}
+        />
+      </PopoverContent>
+    </Popover>
+  )
+}
 
 export function ComposerMinimalFooter({
-  simple = false,
+  inlineInput,
+  newChat,
+  activatePane,
   ...props
 }: ComposerFooterProps & {
-  /** The Simple input style: only the controls a message needs. */
-  simple?: boolean
+  newChat?: boolean
+  inlineInput?: React.ReactNode
+  activatePane?: () => void
 }) {
+  const simple = Boolean(inlineInput)
   const confirm = useConfirm()
   const {
     handleStop,
@@ -225,6 +315,12 @@ export function ComposerMinimalFooter({
       : null
   const thinkingLabel =
     getThinkingModeLabel(currentProvider, selectedModel, thinkingMode) ?? "Off"
+  const cli =
+    currentProvider?.authType === "cli" ||
+    currentProvider?.openaiTransport === "cli" ||
+    ["codex", "claude", "cursor", "antigravity", "grok_cli"].includes(
+      currentProvider?.providerKind ?? currentProvider?.id ?? ""
+    )
 
   // Same table the menu renders, so the chip and the checked row always agree.
   const permissionLabel = permissionLevelLabel(permissionLevel)
@@ -273,49 +369,77 @@ export function ComposerMinimalFooter({
       .resumeSession(resolve, (mode) => buildSystemInstruction(mode))
   }
 
-  return (
-    <div className="contents">
-      {/* Clipped, never overlapping: in a narrow column the right group keeps
-          its size and the left group hides labels (see the @max-[400px]
-          variants) instead of drawing under the model chip. */}
-      <PromptInputTools className="min-w-0 gap-1 overflow-hidden">
-        {/* ── "+" menu — Files and folders ── */}
-        <div className="order-1">
-          <SimpleDropdown
-            align="start"
-            trigger={
-              <PromptInputButton
-                tooltip="Add"
-                aria-label="Add"
-                size="icon-xs"
-                className="relative rounded-md text-muted-foreground"
-              >
-                <PlusIcon className="size-4" strokeWidth={2} />
-                {promptInput.attachments.files.length > 0 && (
-                  <span className="absolute -top-1 -right-1 flex size-3.5 items-center justify-center rounded-full bg-primary text-[8px] font-semibold text-primary-foreground tabular-nums">
-                    {Math.min(promptInput.attachments.files.length, 9)}
-                  </span>
-                )}
-              </PromptInputButton>
-            }
-            className="min-w-[210px]"
-          >
-            <SimpleDropdownLabel>Add</SimpleDropdownLabel>
-            <SimpleDropdownSubItem
-              onClick={() => promptInput.attachments.openFileDialog()}
+  const tools = (
+    <PromptInputTools
+      className={simple ? "h-9 shrink-0" : "min-w-0 gap-1 overflow-hidden"}
+    >
+      {/* ── "+" menu — Files and folders ── */}
+      <div className="order-1">
+        <SimpleDropdown
+          align="start"
+          trigger={
+            <PromptInputButton
+              tooltip="Add"
+              aria-label="Add"
+              size={simple ? "icon-sm" : "icon-xs"}
+              className={cn(
+                "relative text-muted-foreground",
+                simple ? "rounded-full" : "rounded-md"
+              )}
             >
-              <PaperclipIcon className="size-3.5" strokeWidth={2} />
-              <span className="flex-1">Files and folders</span>
+              <PlusIcon
+                className={simple ? "size-[18px]" : "size-4"}
+                strokeWidth={2}
+              />
               {promptInput.attachments.files.length > 0 && (
-                <span className="mr-1 text-xs text-muted-foreground tabular-nums">
-                  {promptInput.attachments.files.length}
+                <span className="absolute -top-1 -right-1 flex size-3.5 items-center justify-center rounded-full bg-primary text-[8px] font-semibold text-primary-foreground tabular-nums">
+                  {Math.min(promptInput.attachments.files.length, 9)}
                 </span>
               )}
-            </SimpleDropdownSubItem>
-          </SimpleDropdown>
-        </div>
+            </PromptInputButton>
+          }
+          className={affectUI && simple ? "w-[320px] p-1" : "min-w-[210px]"}
+        >
+          <SimpleDropdownLabel>Add</SimpleDropdownLabel>
+          <SimpleDropdownSubItem
+            onClick={() => promptInput.attachments.openFileDialog()}
+          >
+            <PaperclipIcon className="size-3.5" strokeWidth={2} />
+            <span className="flex-1">Files and folders</span>
+            {promptInput.attachments.files.length > 0 && (
+              <span className="mr-1 text-xs text-muted-foreground tabular-nums">
+                {promptInput.attachments.files.length}
+              </span>
+            )}
+          </SimpleDropdownSubItem>
+          {newChat && (
+            <>
+              <SimpleDropdownSeparator />
+              <SimpleDropdownLabel>Suggested prompts</SimpleDropdownLabel>
+              {resolveStartSurface("agent", null).suggestions.map(
+                ({ label, shortLabel, prompt, icon: Icon }) => (
+                  <SimpleDropdownSubItem
+                    key={label}
+                    onClick={() => promptInput.textInput.setInput(prompt)}
+                  >
+                    <Icon className="size-3.5" />
+                    {shortLabel ?? label}
+                  </SimpleDropdownSubItem>
+                )
+              )}
+            </>
+          )}
+          {affectUI && simple && !newChat && (
+            <>
+              <SimpleDropdownSeparator />
+              <SimpleDropdownLabel>Permissions</SimpleDropdownLabel>
+              {renderPermissionItems()}
+            </>
+          )}
+        </SimpleDropdown>
+      </div>
 
-        {/* The Mode picker is gone: Agent is the default, and Plan is reached
+      {/* The Mode picker is gone: Agent is the default, and Plan is reached
             with Shift+Tab instead of a dropdown. The "/ask" slash command
             still switches a thread to read-only ask mode.
 
@@ -323,167 +447,206 @@ export function ComposerMinimalFooter({
             Without it, Shift+Tab would put the thread into a state with no
             sign it happened and no way back except the same hidden shortcut —
             and "/ask" would be a one-way door. Clicking returns to Agent. */}
-        {chatMode !== "agent" && (
-          <div className="order-3">
-            <PromptInputButton
-              tooltip={{
-                content: `${chatModeLabel(chatMode)} mode`,
-                shortcut: "⇧ Tab",
-              }}
-              size="xs"
-              onClick={() => setChatMode("agent")}
-              className={cn(
-                "gap-1 rounded-md px-1.5 text-[12.5px]",
-                chatMode === "plan" ? "text-sky-400" : "text-red-400"
-              )}
-            >
-              <HugeiconsIcon
-                icon={chatMode === "plan" ? ClipboardIcon : ChatBotIcon}
-                strokeWidth={2}
-                className="size-4"
-              />
-              <span className="text-[12.5px] @max-[340px]:hidden">
-                {chatModeLabel(chatMode)}
-              </span>
-            </PromptInputButton>
-          </div>
-        )}
+      {chatMode !== "agent" && (
+        <div className="order-3">
+          <PromptInputButton
+            tooltip={{
+              content: `${chatModeLabel(chatMode)} mode`,
+              shortcut: "⇧ Tab",
+            }}
+            size="xs"
+            onClick={() => setChatMode("agent")}
+            className={cn(
+              "gap-1 rounded-md px-1.5 text-[12.5px]",
+              chatMode === "plan" ? "text-sky-400" : "text-red-400"
+            )}
+          >
+            <HugeiconsIcon
+              icon={chatMode === "plan" ? ClipboardIcon : ChatBotIcon}
+              strokeWidth={2}
+              className="size-4"
+            />
+            <span className="text-[12.5px] @max-[340px]:hidden">
+              {chatModeLabel(chatMode)}
+            </span>
+          </PromptInputButton>
+        </div>
+      )}
 
-        {/* ── Inline Permissions chip — the one thing left to choose in the
+      {/* ── Inline Permissions chip — the one thing left to choose in the
             input row, so it stays visible rather than living in a menu.
             It carries the icon of the ACTIVE preset, not a generic shield:
             the chip and the checked row in its own menu must show the same
             thing. Bypass Permission announces itself in red. ── */}
-        {(!simple || permissionLevel === "bypass") && (
-          <div className="order-2 flex shrink-0 items-center gap-1">
-            {!simple && <ComposerOrchestrationMenu {...props} />}
-            <SimpleDropdown
-              align="start"
-              trigger={
-                <PromptInputButton
-                  tooltip="Permissions"
-                  size="xs"
-                  className={cn(
-                    "gap-1 rounded-md px-1.5 text-[12.5px] text-muted-foreground",
-                    permissionLevel === "bypass" && "text-destructive"
-                  )}
-                >
-                  <PermissionChipIcon className="size-3.5" strokeWidth={1.75} />
-                  <span
-                    className={cn(
-                      "text-[12.5px] @max-[400px]:hidden",
-                      simple && "sr-only"
-                    )}
-                  >
-                    {permissionLabel}
-                  </span>
-                </PromptInputButton>
-              }
-              className="min-w-[310px] p-1"
-            >
-              {renderPermissionItems()}
-            </SimpleDropdown>
-          </div>
-        )}
-
-        {/* ── Multiagent dropdown — lives with the turn controls, not the
-            editor ActivityBar. Starting a run allocates one git worktree per
-            agent thread before any provider turn is sent.
-            Temporarily hidden from the composer per request — remove `hidden`
-            below to restore it. */}
-        <div className="order-4 hidden">
+      {(!simple || newChat || permissionLevel === "bypass") && (
+        <div className="order-2 flex shrink-0 items-center gap-1">
+          {!simple && <ComposerOrchestrationMenu {...props} />}
           <SimpleDropdown
             align="start"
             trigger={
               <PromptInputButton
-                tooltip="Multiagent"
+                tooltip="Permissions"
+                aria-label={permissionLabel}
                 size="xs"
                 className={cn(
                   "gap-1 rounded-md px-1.5 text-[12.5px] text-muted-foreground",
-                  multiAgentRunning && "text-emerald-400",
-                  multiAgentPaused && "text-amber-400"
+                  permissionLevel === "bypass" && "text-destructive"
                 )}
               >
-                <HugeiconsIcon
-                  icon={BotIcon}
-                  strokeWidth={2}
-                  className="size-3.5"
-                />
-                <span className="text-[12.5px]">{multiAgentLabel}</span>
+                <PermissionChipIcon className="size-3.5" strokeWidth={1.75} />
+                <span
+                  className={cn(
+                    "text-[12.5px] @max-[400px]:hidden",
+                    simple && !newChat && "sr-only"
+                  )}
+                >
+                  {permissionLabel}
+                </span>
               </PromptInputButton>
             }
-            className="min-w-[236px]"
+            className="min-w-[310px] p-1"
           >
-            <SimpleDropdownSubItem
-              onClick={() => openMultiAgentConfig(true)}
-              disabled={providers.length === 0}
+            {renderPermissionItems()}
+          </SimpleDropdown>
+        </div>
+      )}
+
+      {/* ── Multiagent dropdown — lives with the turn controls, not the
+            editor ActivityBar. Starting a run allocates one git worktree per
+            agent thread before any provider turn is sent.
+            Temporarily hidden from the composer per request — remove `hidden`
+            below to restore it. */}
+      <div className="order-4 hidden">
+        <SimpleDropdown
+          align="start"
+          trigger={
+            <PromptInputButton
+              tooltip="Multiagent"
+              size="xs"
+              className={cn(
+                "gap-1 rounded-md px-1.5 text-[12.5px] text-muted-foreground",
+                multiAgentRunning && "text-emerald-400",
+                multiAgentPaused && "text-amber-400"
+              )}
             >
               <HugeiconsIcon
                 icon={BotIcon}
                 strokeWidth={2}
                 className="size-3.5"
               />
-              <div className="flex flex-1 flex-col">
-                <span className="text-xs">
-                  {multiAgentConfiguring ? "Continue setup" : "Configure swarm"}
-                </span>
-                <span className="text-[10px] text-muted-foreground">
-                  Uses the current prompt as the shared task.
-                </span>
-              </div>
-            </SimpleDropdownSubItem>
+              <span className="text-[12.5px]">{multiAgentLabel}</span>
+            </PromptInputButton>
+          }
+          className="min-w-[236px]"
+        >
+          <SimpleDropdownSubItem
+            onClick={() => openMultiAgentConfig(true)}
+            disabled={providers.length === 0}
+          >
+            <HugeiconsIcon
+              icon={BotIcon}
+              strokeWidth={2}
+              className="size-3.5"
+            />
+            <div className="flex flex-1 flex-col">
+              <span className="text-xs">
+                {multiAgentConfiguring ? "Continue setup" : "Configure swarm"}
+              </span>
+              <span className="text-[10px] text-muted-foreground">
+                Uses the current prompt as the shared task.
+              </span>
+            </div>
+          </SimpleDropdownSubItem>
 
-            <SimpleDropdownSubItem disabled>
-              <GitBranchIcon className="size-3.5" />
-              <div className="flex flex-1 flex-col">
-                <span className="text-xs">Isolated worktrees</span>
-                <span className="text-[10px] text-muted-foreground">
-                  One git worktree and branch per agent.
-                </span>
-              </div>
-            </SimpleDropdownSubItem>
+          <SimpleDropdownSubItem disabled>
+            <GitBranchIcon className="size-3.5" />
+            <div className="flex flex-1 flex-col">
+              <span className="text-xs">Isolated worktrees</span>
+              <span className="text-[10px] text-muted-foreground">
+                One git worktree and branch per agent.
+              </span>
+            </div>
+          </SimpleDropdownSubItem>
 
-            {multiAgentActive && (
-              <>
-                <SimpleDropdownSeparator />
-                <SimpleDropdownSubItem disabled>
-                  <span className="size-2 rounded-full bg-emerald-400" />
-                  <div className="flex flex-1 flex-col">
-                    <span className="text-xs capitalize">
-                      {multiAgentSession?.status}
-                    </span>
-                    <span className="text-[10px] text-muted-foreground">
-                      {multiAgentWorkingCount} active · {multiAgentCount} agents
-                    </span>
-                  </div>
-                </SimpleDropdownSubItem>
-                {multiAgentRunning && (
-                  <SimpleDropdownSubItem
-                    onClick={() => useMultiAgentStore.getState().pauseSession()}
-                  >
-                    <PauseIcon className="size-3.5" />
-                    <span className="flex-1">Pause swarm</span>
-                  </SimpleDropdownSubItem>
-                )}
-                {multiAgentPaused && (
-                  <SimpleDropdownSubItem onClick={resumeMultiAgent}>
-                    <PlayIcon className="size-3.5" />
-                    <span className="flex-1">Resume swarm</span>
-                  </SimpleDropdownSubItem>
-                )}
+          {multiAgentActive && (
+            <>
+              <SimpleDropdownSeparator />
+              <SimpleDropdownSubItem disabled>
+                <span className="size-2 rounded-full bg-emerald-400" />
+                <div className="flex flex-1 flex-col">
+                  <span className="text-xs capitalize">
+                    {multiAgentSession?.status}
+                  </span>
+                  <span className="text-[10px] text-muted-foreground">
+                    {multiAgentWorkingCount} active · {multiAgentCount} agents
+                  </span>
+                </div>
+              </SimpleDropdownSubItem>
+              {multiAgentRunning && (
                 <SimpleDropdownSubItem
-                  onClick={() => useMultiAgentStore.getState().cancelSession()}
+                  onClick={() => useMultiAgentStore.getState().pauseSession()}
                 >
-                  <SquareIcon className="size-3.5 text-destructive" />
-                  <span className="flex-1 text-destructive">Stop swarm</span>
+                  <PauseIcon className="size-3.5" />
+                  <span className="flex-1">Pause swarm</span>
                 </SimpleDropdownSubItem>
-              </>
-            )}
-          </SimpleDropdown>
-        </div>
-      </PromptInputTools>
+              )}
+              {multiAgentPaused && (
+                <SimpleDropdownSubItem onClick={resumeMultiAgent}>
+                  <PlayIcon className="size-3.5" />
+                  <span className="flex-1">Resume swarm</span>
+                </SimpleDropdownSubItem>
+              )}
+              <SimpleDropdownSubItem
+                onClick={() => useMultiAgentStore.getState().cancelSession()}
+              >
+                <SquareIcon className="size-3.5 text-destructive" />
+                <span className="flex-1 text-destructive">Stop swarm</span>
+              </SimpleDropdownSubItem>
+            </>
+          )}
+        </SimpleDropdown>
+      </div>
+    </PromptInputTools>
+  )
 
-      <div className="flex shrink-0 items-center gap-1.5">
+  return (
+    <div
+      data-inline-composer={simple || undefined}
+      className={
+        simple ? "flex w-full min-w-0 flex-wrap items-center gap-1" : "contents"
+      }
+    >
+      {simple ? (
+        /* Let the field's intrinsic width push the actions to the next line.
+           In narrow panes the field gets its own row above all the tools. */
+        <div
+          data-prompt-group=""
+          className="flex min-w-0 flex-auto items-start gap-1 @max-[640px]:contents"
+        >
+          {tools}
+          <div className="min-w-44 flex-auto @max-[640px]:order-first @max-[640px]:min-w-0 @max-[640px]:basis-full">
+            {inlineInput}
+          </div>
+        </div>
+      ) : (
+        tools
+      )}
+
+      <div
+        data-prompt-actions=""
+        onKeyDown={(event) => {
+          if (affectUI && modelPickerOpen && event.key === "Escape") {
+            event.currentTarget
+              .querySelector<HTMLElement>("[data-model-picker]")
+              ?.focus({ preventScroll: true })
+          }
+        }}
+        className={
+          simple
+            ? "ml-auto flex min-h-9 max-w-full flex-wrap items-center justify-end gap-1"
+            : "flex shrink-0 items-center gap-1.5"
+        }
+      >
         {/* ── Model chip — Codex-style: ⚡ model + reasoning value, one
             dropdown with Model / Reasoning / Speed rows. `modelPickerOpen`
             keeps external open-model-picker triggers working. ── */}
@@ -493,9 +656,22 @@ export function ComposerMinimalFooter({
           align="end"
           trigger={
             <PromptInputButton
-              tooltip="Model"
+              data-model-picker={
+                currentProvider && !compare.active ? "icon" : "text"
+              }
+              aria-expanded={affectUI ? modelPickerOpen : undefined}
+              aria-label={
+                affectUI && !compare.active
+                  ? `Model: ${currentModelName}`
+                  : undefined
+              }
+              tooltip={affectUI && !compare.active ? currentModelName : "Model"}
               size="xs"
-              className="gap-1 rounded-md px-1.5 text-[12.5px] text-muted-foreground"
+              className={
+                simple
+                  ? "h-8 gap-1.5 rounded-lg px-1.5 text-[13.5px] text-muted-foreground"
+                  : "gap-1 rounded-md px-1.5 text-[12.5px] text-muted-foreground"
+              }
             >
               {/* The bolt is a Fast-Mode STATUS light, not a decoration —
                   it only mounts while Fast Mode is actually on (#60), filled
@@ -528,12 +704,31 @@ export function ComposerMinimalFooter({
               {!compare.active && currentProvider && (
                 <ProviderIcon
                   provider={currentModelIconProvider ?? currentProvider}
-                  className="!size-3.5 shrink-0"
+                  className={
+                    simple
+                      ? "size-[18px] shrink-0 opacity-60"
+                      : "!size-3.5 shrink-0"
+                  }
                 />
               )}
               {!compare.active && (
-                <span className="max-w-[120px] truncate text-[12.5px] text-foreground/90 @max-[400px]:max-w-[96px]">
+                <span
+                  data-model-name=""
+                  className={
+                    simple
+                      ? "max-w-28 truncate @max-[400px]:max-w-20"
+                      : "max-w-[120px] truncate text-[12.5px] text-foreground/90 @max-[400px]:max-w-[96px]"
+                  }
+                >
                   {currentModelName}
+                </span>
+              )}
+              {simple && cli && !compare.active && (
+                <span
+                  data-model-source=""
+                  className="rounded bg-foreground/5 px-1 text-[11px] leading-4 font-semibold @max-[480px]:hidden"
+                >
+                  CLI
                 </span>
               )}
               {!isLmStudio && !compare.active && !simple && (
@@ -560,8 +755,6 @@ export function ComposerMinimalFooter({
           }
           className={MODEL_PANEL_CLASS}
         >
-          {/* One panel, no flyouts: search, providers beside their models,
-              then Reasoning and Speed in place. */}
           <ComposerModelPanel
             threadId={threadId}
             providers={providers}
@@ -570,7 +763,7 @@ export function ComposerMinimalFooter({
             selectedModel={selectedModel}
             currentModelName={currentModelName}
             thinkingMode={thinkingMode}
-            setThinkingMode={setThinkingMode}
+            setThinkingMode={affectUI && simple ? undefined : setThinkingMode}
             fastMode={fastMode}
             setFastMode={setFastMode}
             showFastMode={showFastMode}
@@ -581,6 +774,18 @@ export function ComposerMinimalFooter({
             }
           />
         </SimpleDropdown>
+
+        {simple && !isLmStudio && !compare.active && (
+          <div className={affectUI ? undefined : "@max-[400px]:hidden"}>
+            <ReasoningPicker {...props} />
+          </div>
+        )}
+        {simple && !newChat && (
+          <ComposerProjectPicker
+            threadId={threadId}
+            activatePane={activatePane}
+          />
+        )}
 
         {!simple && (
           <div className="contents @max-[300px]:hidden">
@@ -599,6 +804,7 @@ export function ComposerMinimalFooter({
               isRecording={deepgram.isRecording}
               voiceSetupComplete={voiceSetupComplete}
               size="icon-sm"
+              plain={simple}
               onClick={() => handleVoiceClick(threadId)}
               onContextMenu={handleVoiceContextMenu}
             />
@@ -606,18 +812,30 @@ export function ComposerMinimalFooter({
               status={isStreaming ? "streaming" : undefined}
               onStop={handleStop}
               provider={selectedProvider}
+              disabled={
+                simple &&
+                !isStreaming &&
+                !planFollowUpActive &&
+                !promptInput.textInput.value.trim() &&
+                !promptInput.attachments.files.length
+              }
               size={planFollowUpActive && !isStreaming ? "sm" : "icon-xs"}
               className={cn(
                 "rounded-full",
                 planFollowUpActive && !isStreaming
                   ? "h-8 px-3.5 text-[13px] font-medium"
-                  : "size-8"
+                  : simple
+                    ? "size-9 border-0 disabled:opacity-55"
+                    : "size-8"
               )}
             >
               {isStreaming ? undefined : planFollowUpActive ? (
                 planFollowUpLabel
               ) : (
-                <ArrowUpIcon className="size-4" strokeWidth={2} />
+                <ArrowUpIcon
+                  className={simple ? "size-[18px]" : "size-4"}
+                  strokeWidth={2}
+                />
               )}
             </ComposerSubmit>
           </>

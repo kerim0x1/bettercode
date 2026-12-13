@@ -1,0 +1,107 @@
+@import "@fontsource-variable/inter";
+@import "./controls.css";
+@import "./shell.css";
+@import "./chat.css";
+@import "./pages.css";
+@import "./illustrations.css";
+@import "./responsive.css";
+@import "./settings.css";
+@import "./demo.css";
+@import "./status-ping.css";
+@import "./conversation.css";
+@import "./panel.css";
+@import "./answer.css";
+@import "./agents.css";
+@import "./usage.css";
+@import "./changes.css";
+@import "./agent-summary.css";
+@import "./desk.css";
+@import "./new-chat.css";
+@import "./affect-theme.css";
+@import "./orchestrator.css";
+@import "./model-picker.css";
+
+/* Custom themes and tinted palettes keep every color supplied by the store.
+   Derive the surface roles here so portalled controls inherit them too. */
+html[data-ui="affect"] {
+  font-family: "Inter Variable", sans-serif;
+  --ui-logo: #222226;
+  &[data-neutral] body {
+    --background: #fff;
+    --foreground: #202024;
+    --sidebar: #f8f8f9;
+    --sidebar-foreground: #28282d;
+    --sidebar-accent: #eaeaec;
+    --muted: #f4f4f5;
+    --muted-foreground: #69696f;
+    --card: #fff;
+    --popover: #fff;
+    --accent: #eeeef0;
+    --primary: #1b1b1f;
+    --primary-foreground: #fff;
+    --ring: #9c4920;
+  }
+  &.dark[data-neutral] body {
+    --background: #1b1b1b;
+    --foreground: #ecebe9;
+    --sidebar: #131313;
+    --sidebar-foreground: #e5e5e7;
+    --sidebar-accent: #292928;
+    --muted: #282827;
+    --muted-foreground: #a7a5a2;
+    --card: #242424;
+    --popover: #242424;
+    --accent: #313130;
+    --primary: #ededee;
+    --primary-foreground: #161618;
+    --ring: #edb78f;
+  }
+  &[data-neutral] body {
+    --secondary: var(--muted);
+    --accent-foreground: var(--foreground);
+    --secondary-foreground: var(--foreground);
+    --card-foreground: var(--foreground);
+    --popover-foreground: var(--foreground);
+    --sidebar-accent-foreground: var(--foreground);
+    --border: color-mix(in srgb, var(--foreground) 7.5%, transparent);
+    --input: color-mix(in srgb, var(--foreground) 14%, transparent);
+    --sidebar-border: var(--border);
+  }
+  body {
+    --sample-amber: #a85526;
+    --sample-green: #40714a;
+    --sample-red: #b84939;
+    --demo-well: color-mix(in srgb, var(--sidebar) 93%, black);
+    --demo-face: color-mix(in srgb, var(--background) 86%, var(--sidebar));
+    --demo-tile: color-mix(in srgb, var(--foreground) 4.5%, var(--demo-face));
+    --demo-raised: color-mix(in srgb, var(--foreground) 7.5%, var(--demo-face));
+    --demo-grape: #8951a4;
+    --demo-pink: #b94368;
+    --sample-edge: color-mix(in srgb, var(--foreground) 9%, transparent);
+    --ui-header-height: 2.875rem;
+    --ui-sheen: color-mix(in srgb, white 4%, transparent);
+    --ui-label: color-mix(
+      in srgb,
+      var(--foreground) 40%,
+      var(--muted-foreground)
+    );
+    --ui-inset: color-mix(in srgb, var(--background) 55%, var(--muted));
+    --ui-line: color-mix(in srgb, var(--foreground) 14%, transparent);
+    --ui-focus: var(--ring);
+    --plate-highlight: color-mix(in srgb, var(--ui-focus) 74%, var(--ui-logo));
+    --plate-deep: color-mix(in srgb, var(--ui-focus) 40%, var(--ui-logo));
+    --ui-shade: rgb(0 0 0 / 5%);
+    --ui-lift: 0 1px 2px var(--ui-shade), 0 0 1px var(--ui-shade);
+    --ui-overlay: 0 12px 40px rgb(0 0 0 / 16%), 0 2px 6px var(--ui-shade);
+    font-weight: 400;
+    font-optical-sizing: auto;
+  }
+  &.dark body {
+    --demo-grape: #c6a1e7;
+    --demo-pink: #ed91aa;
+    --sample-amber: #eab18a;
+    --sample-green: #9eca96;
+    --sample-red: #ee9987;
+    --ui-shade: rgb(0 0 0 / 22%);
+  }
+}

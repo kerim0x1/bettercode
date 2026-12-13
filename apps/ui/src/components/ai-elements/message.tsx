@@ -104,6 +104,7 @@ export const MessageContent = ({
   ...props
 }: MessageContentProps) => (
   <div
+    data-message-content=""
     className={cn(
       // Settings → Chat → Message Text Size (15px by default).
       "is-user:dark flex w-fit max-w-full min-w-0 flex-col gap-2 overflow-hidden text-[length:var(--message-font-size)]",
@@ -609,7 +610,10 @@ const KiboCodeBlockComponent = ({
   return (
     <>
       {/* Collapsed card */}
-      <div className="my-3 overflow-hidden rounded-xl border border-border/60 bg-muted/20">
+      <div
+        data-code-preview=""
+        className="my-3 overflow-hidden rounded-xl border border-border/60 bg-muted/20"
+      >
         <div className="flex items-center gap-2 px-3 py-2">
           <img
             src={getFileIconUrl(fakeFile)}

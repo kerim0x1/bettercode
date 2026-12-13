@@ -89,6 +89,12 @@ export function useGlobalShortcuts(callbacks: ShortcutCallbacks) {
       // global prefs while the read kept falling back to global's unchanged
       // value — read and write were out of sync.)
       if (shift && e.key === "Tab") {
+        // The preview pickers use both Tab directions to move between controls.
+        if (
+          e.target instanceof Element &&
+          e.target.closest(".preview-thinking-picker, .preview-model-picker")
+        )
+          return
         e.preventDefault()
         const chatState = useChatStore.getState()
         const activeId = chatState.activeThreadId

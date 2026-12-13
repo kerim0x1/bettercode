@@ -1,0 +1,386 @@
+.sample-agents {
+  container: run / inline-size;
+  background: var(--demo-well);
+  padding: 0.19rem;
+  border-radius: 1.04rem;
+  box-shadow: 0 2px 6px var(--ui-shade);
+  letter-spacing: -0.013em;
+  font-size: 0.81rem;
+  .run-top,
+  .run-role,
+  .run-chart-title,
+  .run-state,
+  .run-metrics span {
+    display: flex;
+    align-items: center;
+  }
+  .run-top {
+    gap: 0.55rem;
+    padding: 0.76rem 0.59rem 0.81rem 0.8rem;
+    .run-symbol {
+      color: var(--sample-amber);
+      display: grid;
+      place-items: center;
+      svg {
+        width: 1.18rem;
+        height: 1.18rem;
+      }
+    }
+    > div {
+      min-width: 0;
+      margin-right: auto;
+    }
+    strong,
+    small {
+      display: block;
+      text-overflow: ellipsis;
+      overflow: hidden;
+      white-space: nowrap;
+    }
+    strong {
+      font-weight: 550;
+      letter-spacing: -0.021em;
+      font-size: 0.85rem;
+    }
+    small {
+      color: var(--muted-foreground);
+      font-size: 0.714rem;
+      margin-top: 0.11rem;
+      span {
+        margin: 0 0.13rem;
+      }
+    }
+    button {
+      color: var(--ui-label);
+      background: var(--demo-tile);
+      border: 1px solid var(--sample-edge);
+      height: 1.64rem;
+      width: 1.64rem;
+      &:hover {
+        background: var(--demo-raised);
+      }
+      svg {
+        width: 0.82rem;
+      }
+    }
+  }
+  .run-state {
+    color: var(--sample-amber);
+    font-size: 0.68rem;
+    gap: 0.22rem;
+    flex: none;
+    padding: 0.19rem 0.43rem;
+    border-radius: 1rem;
+    background: color-mix(in srgb, currentColor 10%, transparent);
+    &[data-done="true"] {
+      color: var(--sample-green);
+    }
+    svg {
+      width: 0.75rem;
+      height: 0.75rem;
+    }
+  }
+  .run-core {
+    background: var(--demo-tile);
+    border: 1px solid var(--sample-edge);
+    border-radius: 0.87rem;
+    box-shadow: var(--ui-lift);
+  }
+  .run-metrics {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding: 0.94rem 0;
+    border-bottom: 1px solid var(--sample-edge);
+    > div {
+      padding-inline: clamp(0.65rem, 4cqi, 1.22rem);
+    }
+    > div + div {
+      border-left: 1px solid var(--sample-edge);
+    }
+    span {
+      font-size: 0.72rem;
+      color: var(--muted-foreground);
+      gap: 0.33rem;
+      white-space: nowrap;
+      line-height: 1.05rem;
+    }
+    span svg {
+      width: 0.82rem;
+      height: 0.82rem;
+    }
+    strong {
+      display: block;
+      margin-top: 0.24rem;
+      line-height: 1.3rem;
+      font-weight: 555;
+      letter-spacing: -0.045em;
+      font-size: 1.23rem;
+    }
+  }
+  .run-chart {
+    padding: 0.69rem 0.56rem 0.83rem;
+  }
+  .run-chart-title {
+    padding: 0 0.31rem 0.51rem;
+    justify-content: space-between;
+    font-size: 0.743rem;
+    font-weight: 530;
+    gap: 0.25rem;
+    > div {
+      background: var(--demo-face);
+      border-radius: 0.5rem;
+      padding: 0.15rem;
+      display: flex;
+      gap: 0.12rem;
+    }
+    button {
+      font-size: 0.683rem;
+      padding: 0.22rem 0.45rem;
+      border-radius: 0.37rem;
+      font-weight: 450;
+      color: var(--muted-foreground);
+    }
+    button:hover {
+      color: var(--foreground);
+    }
+    button[aria-pressed="true"] {
+      color: var(--foreground);
+      background: var(--demo-raised);
+      box-shadow: var(--ui-lift);
+    }
+  }
+  .run-lanes {
+    --left: clamp(6.6rem, 36cqi, 10.6rem);
+    --right: 3.85rem;
+    > button,
+    .run-ticks {
+      display: grid;
+      align-items: center;
+      grid-template-columns:
+        var(--left) 1fr calc(var(--right) - 0.98rem)
+        0.98rem;
+      padding-inline: 0.32rem;
+    }
+    > button {
+      width: 100%;
+      text-align: left;
+      border-radius: 0.48rem;
+      min-height: 2.98rem;
+      --track: var(--sample-amber);
+      &[data-worker="1"] {
+        --track: var(--demo-grape);
+      }
+      &[data-worker="2"] {
+        --track: var(--sample-green);
+      }
+      &:hover {
+        background: var(--demo-raised);
+      }
+      > svg {
+        color: var(--muted-foreground);
+        width: 0.79rem;
+        justify-self: end;
+      }
+    }
+  }
+  .run-role {
+    font-size: 0.77rem;
+    gap: 0.49rem;
+    font-weight: 505;
+    > span:first-child {
+      width: 1.54rem;
+      height: 1.54rem;
+      display: grid;
+      place-items: center;
+      border-radius: 0.48rem;
+      background: color-mix(in srgb, var(--track) 10%, var(--demo-face));
+      flex: none;
+    }
+    > span + span {
+      min-width: 0;
+    }
+    small {
+      display: block;
+      margin-top: 0.08rem;
+      color: var(--muted-foreground);
+      font-weight: 400;
+      font-size: 0.69rem;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-right: 0.56rem;
+    }
+  }
+  .run-track {
+    display: flex;
+    position: relative;
+    align-items: center;
+    height: 100%;
+    background: repeating-linear-gradient(
+      90deg,
+      var(--sample-edge) 0 1px,
+      transparent 1px 25%
+    );
+    border-right: 1px solid var(--sample-edge);
+    > span {
+      position: absolute;
+      height: 0.91rem;
+      border-radius: 0.24rem;
+      overflow: hidden;
+      background: color-mix(in srgb, var(--track) 13%, transparent);
+    }
+    i {
+      display: block;
+      border-radius: inherit;
+      height: 100%;
+      background: color-mix(in srgb, var(--track) 66%, var(--demo-tile));
+      box-shadow: inset 0 1px var(--ui-sheen);
+      span {
+        display: none;
+      }
+      border: 1px solid color-mix(in srgb, var(--track) 78%, transparent);
+    }
+    b {
+      width: 1px;
+      height: 100%;
+      position: absolute;
+      background: var(--sample-amber);
+    }
+  }
+  .run-value {
+    font-size: 0.717rem;
+    text-align: right;
+    color: var(--ui-label);
+  }
+  .run-ticks > div {
+    grid-column: 2;
+    display: flex;
+    justify-content: space-between;
+    color: var(--muted-foreground);
+    font-size: 0.625rem;
+    position: relative;
+    height: 0.88rem;
+    margin-top: 0.38rem;
+    span {
+      position: absolute;
+      translate: -50% 0;
+    }
+    span:nth-child(2) {
+      left: 25%;
+    }
+    span:nth-child(3) {
+      left: 50%;
+    }
+    span:nth-child(4) {
+      left: 75%;
+    }
+    span:last-child {
+      left: 100%;
+    }
+  }
+}
+.run-changes {
+  border-radius: 0.9rem;
+  overflow: hidden;
+  border: 1px solid var(--sample-edge);
+  background: var(--demo-tile);
+  .patch-list button {
+    padding: 0.77rem 0.83rem;
+  }
+  .run-check {
+    padding: 0.66rem 0.84rem;
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    color: var(--ui-label);
+    background: var(--demo-face);
+    border-top: 1px solid var(--sample-edge);
+    font-size: 0.743rem;
+    &:hover {
+      background: var(--demo-raised);
+    }
+    span {
+      margin-left: auto;
+      color: var(--muted-foreground);
+    }
+    > svg {
+      width: 0.85rem;
+      color: var(--muted-foreground);
+    }
+    > svg:first-child {
+      color: var(--sample-green);
+    }
+  }
+}
+@container run (width >= 33rem) {
+  .sample-agents .run-track > span {
+    height: 1.28rem;
+    border-radius: 0.32rem;
+  }
+  .sample-agents .run-track i {
+    display: grid;
+    place-items: center;
+    background: color-mix(in srgb, var(--track) 21%, var(--demo-tile));
+    border-color: color-mix(in srgb, var(--track) 43%, transparent);
+  }
+  .sample-agents .run-track i span {
+    display: block;
+    color: var(--foreground);
+    font-size: 0.645rem;
+    font-style: normal;
+    font-weight: 510;
+    white-space: nowrap;
+  }
+}
+@container run (width < 23rem) {
+  .sample-agents .run-role small {
+    display: none;
+  }
+  .sample-agents .run-lanes {
+    --left: 6.62rem;
+    --right: 3.47rem;
+  }
+  .sample-agents .run-lanes > button {
+    min-height: 2.47rem;
+  }
+  .sample-agents .run-ticks span:nth-child(even) {
+    display: none;
+  }
+}
+@container run (width < 19rem) {
+  .sample-agents .run-metrics span svg,
+  .sample-agents .run-top .run-symbol,
+  .sample-agents .run-state svg {
+    display: none;
+  }
+  .sample-agents .run-lanes {
+    --left: 5.7rem;
+    --right: 2.7rem;
+  }
+  .sample-agents .run-lanes > button > svg {
+    display: none;
+  }
+  .sample-agents .run-value {
+    grid-column: 3/5;
+  }
+  .sample-agents .run-role {
+    gap: 0.29rem;
+    font-size: 0.708rem;
+    > span:first-child {
+      height: 1.08rem;
+      width: 1.08rem;
+    }
+  }
+  .sample-agents .run-chart-title {
+    font-size: 0.68rem;
+    padding-inline: 0.04rem;
+  }
+  .sample-agents .run-metrics > div {
+    padding-inline: 0.5rem;
+  }
+  .sample-agents .run-chart-title button {
+    font-size: 0.657rem;
+    padding-inline: 0.32rem;
+  }
+}

@@ -22,7 +22,10 @@ export function BrowserStartPage({
   const recents = recentPages(history)
 
   return (
-    <div className="size-full overflow-y-auto bg-background">
+    <div
+      data-browser-start=""
+      className="size-full overflow-y-auto bg-background"
+    >
       <div className="mx-auto flex w-full max-w-[480px] flex-col px-6 pt-[12%] pb-8">
         <form
           role="search"
