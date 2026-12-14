@@ -168,6 +168,28 @@
   }
 }
 
+[data-confirm-preview] {
+  [data-slot="alert-dialog-header"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  button {
+    transition-property: background-color, color, scale, box-shadow;
+    &:active {
+      scale: 0.96;
+    }
+  }
+  [data-preview-close]::before {
+    content: "";
+    position: absolute;
+    width: 2.5rem;
+    height: 2.5rem;
+  }
+  [data-slot="alert-dialog-footer"] button {
+    min-height: 2.5rem;
+    border-radius: var(--radius-lg);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   [data-action-dialog],
   [data-action-dialog] *,

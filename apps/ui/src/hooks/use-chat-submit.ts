@@ -722,6 +722,9 @@ export function useChatSubmit({
                   modelId,
                   threadId,
                   currentProviderId: selectedProvider?.id ?? selectedProviderId,
+                  currentProvider:
+                    selectedProvider ??
+                    providers?.find((item) => item.id === selectedProviderId),
                   currentModelId: selectedModel,
                   currentFastMode: fastMode,
                 })

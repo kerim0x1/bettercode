@@ -1,7 +1,13 @@
-import { useCallback, useContext } from "react"
-import { ArrowRightLeftIcon, GitCompareArrowsIcon, ZapIcon } from "lucide-react"
+import { createElement, useCallback, useContext } from "react"
+import {
+  ArrowRightLeftIcon,
+  GitCompareArrowsIcon,
+  MessageSquarePlusIcon,
+  ZapIcon,
+} from "lucide-react"
 import { canonicalProviderKindAlias } from "@betterc0de/schema/provider-kind"
 import { useConfirm } from "@/components/dialogs/confirm-provider"
+import { ModelChangePreview } from "@/components/dialogs/model-change-preview"
 import { useChatStore } from "@/lib/chat-store"
 import {
   getProviderModel,
@@ -28,6 +34,7 @@ export type ModelChange = {
   modelId: string
   threadId?: string | null
   currentProviderId?: string | null
+  currentProvider?: UiProvider
   currentModelId?: string | null
   currentFastMode?: boolean
   action?: "switch" | "enable" | "compare" | "new"
@@ -44,6 +51,7 @@ export function useConfirmModelChange() {
       modelId,
       threadId,
       currentProviderId,
+      currentProvider,
       currentModelId,
       currentFastMode,
       action = "switch",
@@ -58,13 +66,18 @@ export function useConfirmModelChange() {
         modelVendor({ id: modelId, name: model?.name })?.name !== "Claude"
       )
         return true
-      const name = model?.name || modelId
-      const label = /\bclaude\b/i.test(name) ? name : `Claude ${name}`
+      const target = { provider, modelId }
       if (action === "enable") {
         return confirm({
           icon: ZapIcon,
-          title: `Enable Fast mode for ${label}?`,
-          description: CLAUDE_FAST_BILLING,
+          title: "Enable Fast mode?",
+          preview: createElement(ModelChangePreview, {
+            target,
+            enable: true,
+            fast: true,
+            description: "Additional charges",
+            billing: CLAUDE_FAST_BILLING,
+          }),
           confirmLabel: "Enable Fast mode",
         })
       }
@@ -89,17 +102,31 @@ export function useConfirmModelChange() {
           ? ZapIcon
           : compare
             ? GitCompareArrowsIcon
-            : ArrowRightLeftIcon,
+            : newChat
+              ? MessageSquarePlusIcon
+              : ArrowRightLeftIcon,
         title: compare
-          ? `Add ${label} to the comparison?`
+          ? "Add model to comparison?"
           : newChat
-            ? `Start a chat with ${label}?`
-            : `Switch to ${label}?`,
-        description: !claude
-          ? `This model runs through ${provider.name}. Your provider’s usage rates apply.`
-          : fast
-            ? `Fast mode will be on. ${CLAUDE_FAST_BILLING}`
-            : "This model will run at standard speed. Fast mode will be off.",
+            ? "Start a new chat?"
+            : "Switch model?",
+        preview: createElement(ModelChangePreview, {
+          target,
+          current:
+            action === "switch" && currentModelId
+              ? {
+                  provider: sameProvider ? provider : currentProvider,
+                  modelId: currentModelId,
+                }
+              : undefined,
+          fast,
+          description: !claude
+            ? `This model runs through ${provider.name}. Your provider’s usage rates apply.`
+            : fast
+              ? "Fast mode will be on."
+              : "Fast mode will be off.",
+          billing: claude && fast ? CLAUDE_FAST_BILLING : undefined,
+        }),
         confirmLabel: compare
           ? "Add model"
           : newChat

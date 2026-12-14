@@ -211,6 +211,9 @@ export function useComposerCompare(props: CompareProps): ComposerCompare {
       action,
       threadId,
       currentProviderId: props.selectedProviderId,
+      currentProvider: props.providers.find(
+        (item) => item.id === props.selectedProviderId
+      ),
       currentModelId: props.selectedModel,
       currentFastMode: props.fastMode,
     })

@@ -103,6 +103,16 @@ describe("Claude model changes", () => {
     vi.unstubAllGlobals()
   })
 
+  it("shows the speed change and dismisses the preview without enabling Fast", async () => {
+    await click("Fast mode")
+    const preview = dialog()?.querySelector("[data-model-route]")
+    expect(preview?.textContent).toContain("Opus 5.5")
+    expect(preview?.textContent).toMatch(/Standard.*Fast/)
+    await click("Close")
+    expect(dialog()).toBeNull()
+    expect(speed).not.toHaveBeenCalled()
+  })
+
   it("only enables Fast after explicit confirmation and disables it immediately", async () => {
     await click("Fast mode")
     expect(dialog()?.textContent).toContain("API or usage credits")
@@ -130,13 +140,15 @@ describe("Claude model changes", () => {
       modelSelectionByProvider: { work: { fastMode: true } },
     })
     await click("Opus 5.5")
-    expect(dialog()?.textContent).toContain("Switch to Claude Opus 5.5?")
+    expect(dialog()?.textContent).toContain("Switch model?")
+    expect(dialog()?.textContent).toMatch(/Codex.*Astra.*Work.*Opus 5.5/)
     expect(dialog()?.textContent).toContain("Fast mode will be on")
     expect(change).not.toHaveBeenCalled()
     await click("Cancel")
     expect(change).not.toHaveBeenCalled()
     await click("Sonnet 5")
     expect(dialog()?.textContent).toContain("Fast mode will be off")
+    expect(dialog()?.textContent).not.toContain("API or usage credits")
     await click("Switch model")
     expect(change).toHaveBeenCalledWith(sonnet.id, claude.id)
     expect(change).toHaveBeenCalledTimes(4)

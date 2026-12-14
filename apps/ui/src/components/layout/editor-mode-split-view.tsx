@@ -78,6 +78,9 @@ export function EditorModeSplitView({
                   provider,
                   modelId,
                   currentProviderId: selectedProviderId,
+                  currentProvider: providers.find(
+                    (item) => item.id === selectedProviderId
+                  ),
                   currentModelId: selectedModel,
                   threadId: useChatStore.getState().activeThreadId,
                 }))
