@@ -128,6 +128,257 @@ describe("provider-events: handleProviderEvent", () => {
     vi.useRealTimers()
   })
 
+  describe("backend-owned CLI turns", () => {
+    const send = (type: string, fields: Record<string, unknown> = {}) =>
+      handleProviderEvent(
+        threadId,
+        type,
+        { turnId: "turn", ...fields },
+        { projectActivities: false }
+      )
+    const messages = () =>
+      useChatStore.getState().threads.find((thread) => thread.id === threadId)
+        ?.messages
+    const tools = () =>
+      useChatStore.getState().streamingByThread[threadId]?.streamingTools
+
+    it("keeps one reply across assistant items and separates concurrent calls and terminal output", () => {
+      send("turn.started")
+      send("message.delta", { itemId: "intro", delta: "Checking." })
+      send("item.completed", {
+        itemId: "intro",
+        payload: { itemType: "assistant_message", text: "Checking." },
+      })
+      send("tool.started", {
+        toolId: "a",
+        toolName: "Read",
+        input: { path: "same.ts" },
+        agentId: "first",
+      })
+      send("tool.started", {
+        toolId: "b",
+        toolName: "Read",
+        input: { path: "same.ts" },
+        agentId: "second",
+      })
+      send("content.delta", {
+        streamKind: "command_output",
+        itemId: "a",
+        delta: "first\n",
+      })
+      send("tool.progress", {
+        payload: { toolUseId: "a", toolName: "Read", summary: "Indexing" },
+      })
+      expect(tools()?.[0]).toMatchObject({
+        progress: "Indexing",
+        output: "first\n",
+      })
+      send("tool.delta", { toolId: "a", delta: "last" })
+      send("content.replace", {
+        streamKind: "file_change_output",
+        itemId: "b",
+        text: "snapshot",
+      })
+      send("tool.completed", { toolId: "b", toolName: "Read" })
+      send("tool.completed", { toolId: "a", toolName: "Read" })
+      send("tool.delta", { toolId: "a", delta: "late" })
+      send("content.delta", { streamKind: "command_output", delta: "no ID" })
+      send("content.delta", { streamKind: "unknown", delta: "unknown" })
+      send("item.completed", {
+        itemId: "final",
+        payload: { itemType: "assistant_message", text: "Ready." },
+      })
+      send("item.completed", {
+        itemId: "final",
+        payload: { itemType: "assistant_message", text: "Ready." },
+      })
+      send("turn.completed")
+
+      expect(messages()).toMatchObject([
+        {
+          role: "assistant",
+          content: "Checking.\n\nReady.",
+          toolCalls: [
+            {
+              id: "a",
+              output: "first\nlast",
+              name: "Read",
+              agentId: "first",
+              state: "output-available",
+            },
+            {
+              id: "b",
+              output: "snapshot",
+              name: "Read",
+              agentId: "second",
+              state: "output-available",
+            },
+          ],
+        },
+      ])
+    })
+
+    it("keeps late tool events on their original activity without reopening a finished reply", () => {
+      send("turn.started")
+      send("content_delta", { delta: "First answer." })
+      send("tool_call", {
+        tool_id: "0",
+        tool_name: "shell",
+        input: { command: "check" },
+      })
+      send("turn_completed")
+      // A detached worker can settle after its caller has already returned.
+      handleProviderEvent(threadId, "tool_result", {
+        turnId: "turn",
+        tool_id: "0",
+        tool_name: "shell",
+        output: "done",
+      })
+      send("item.completed", {
+        itemType: "assistant_message",
+        text: "First answer.",
+      })
+      expect(tools()).toBeUndefined()
+      expect(
+        useChatStore.getState().activitiesByThread[threadId]
+      ).toContainEqual(
+        expect.objectContaining({ kind: "tool.completed", turnId: "turn" })
+      )
+
+      const next = { turnId: "next" }
+      send("turn.started", next)
+      send("content_delta", { ...next, delta: "Second" })
+      send("turn.started")
+      send("message.delta", { delta: "old text" })
+      send("tool_call_delta", { tool_id: "0", output_delta: "old result" })
+      send("turn.completed")
+      send("turn.error", { error: "old provider error" })
+      expect(
+        useChatStore.getState().streamingByThread[threadId]?.activeTurnId
+      ).toBe("next")
+      send("content_delta", { ...next, delta: " answer." })
+      send("turn_completed", next)
+      expect(messages()).toMatchObject([
+        { content: "First answer.", turnId: "turn", toolCalls: [{ id: "0" }] },
+        { content: "Second answer.", turnId: "next" },
+      ])
+      expect(messages()?.[1]?.toolCalls).toBeUndefined()
+    })
+
+    it("ignores an unknown turn's terminal frame while a newer reply streams", () => {
+      send("turn.started")
+      send("message.delta", { delta: "Current answer." })
+      send("message.delta", { turnId: "pre-reconnect", delta: "old text" })
+      send("turn.completed", { turnId: "pre-reconnect" })
+      send("turn.aborted", { turnId: "pre-reconnect" })
+      expect(messages()).toHaveLength(0)
+      send("turn.completed")
+      expect(messages()).toMatchObject([
+        { turnId: "turn", content: "Current answer." },
+      ])
+    })
+
+    it("adopts a native turn ID first seen after the start notification", () => {
+      handleProviderEvent(
+        threadId,
+        "turn_started",
+        {},
+        { projectActivities: false }
+      )
+      send("tool_call", { tool_id: "id", tool_name: "Read" })
+      send("content_delta", { delta: "Found." })
+      send("turn_completed")
+      expect(messages()).toMatchObject([
+        { turnId: "turn", content: "Found.", toolCalls: [{ id: "id" }] },
+      ])
+    })
+
+    it("preserves partial output on provider exit without completing another turn", () => {
+      send("turn.started")
+      send("content.delta", { itemId: "intro", delta: "Testing." })
+      send("tool_call", {
+        tool_id: "call",
+        tool_name: "shell",
+        input: { command: "test" },
+      })
+      send("tool_call_delta", { tool_id: "call", output_delta: "line one" })
+      send("session.exited", { turnId: "previous" })
+      expect(tools()?.[0]?.state).toBe("input-available")
+      send("session.exited")
+      expect(messages()).toMatchObject([
+        {
+          role: "assistant",
+          content: "Testing.",
+          toolCalls: [
+            {
+              id: "call",
+              output: "line one",
+              state: "output-error",
+              error: expect.stringContaining("session ended"),
+            },
+          ],
+        },
+      ])
+    })
+
+    it("keeps a native read and its narration in one reply across a permission prompt", () => {
+      send("turn.started")
+      send("content_delta", { delta: "Before." })
+      send("tool_call", {
+        tool_id: "read",
+        tool_name: "Read",
+        input: { file_path: "approval.txt" },
+      })
+      send("tool_approval_requested", { requestId: "approval", tool: "Read" })
+      expect(messages()).toHaveLength(0)
+      expect(tools()).toMatchObject([{ id: "read", state: "input-available" }])
+      send("tool_approval_resolved", {
+        requestId: "approval",
+        decision: "approve",
+      })
+      send("tool_result", { tool_id: "read", output: "file" })
+      send("content_delta", { delta: "After." })
+      send("turn_completed")
+      expect(messages()).toMatchObject([
+        {
+          content: "Before.\n\nAfter.",
+          toolCalls: [
+            {
+              id: "read",
+              name: "Read",
+              input: { file_path: "approval.txt" },
+              assistantTextOffset: "Before.".length,
+              output: "file",
+              state: "output-available",
+            },
+          ],
+        },
+      ])
+    })
+
+    it("allows whole-turn corrections and final-only calls with arguments", () => {
+      send("turn.started")
+      send("content.delta", { itemId: "intro", delta: "Discard this." })
+      send("content.replace", { itemId: "intro", text: "" })
+      send("tool.completed", {
+        toolId: "tool",
+        toolName: "lookup",
+        input: { key: "abc" },
+        output: "42",
+      })
+      send("content.replace", { itemId: "reply", text: "Verified." })
+      send("turn.completed")
+      expect(messages()).toMatchObject([
+        {
+          content: "Verified.",
+          toolCalls: [
+            { id: "tool", name: "lookup", input: { key: "abc" }, output: "42" },
+          ],
+        },
+      ])
+    })
+  })
+
   it.each([undefined, { message: "Tool not available" }])(
     "keeps canonical failed tools failed when the error is %j",
     (error) => {
@@ -569,6 +820,74 @@ describe("provider-events: handleProviderEvent", () => {
   // 5. turn_completed
   // -----------------------------------------------------------------------
   describe("turn_completed", () => {
+    it("keeps the original provider and model on text-only replies after switching", () => {
+      const sources = [
+        { providerKind: "codex", modelId: "gpt-5.5" },
+        { providerKind: "claude", modelId: "claude-sonnet-4-6" },
+      ]
+      for (const { providerKind, modelId } of sources) {
+        const turnId = "reply-" + providerKind
+        handleProviderEvent(threadId, "turn.started", {
+          turnId,
+          providerKind,
+          payload: { model: modelId },
+        })
+        handleProviderEvent(threadId, "content_delta", {
+          turnId,
+          delta: "Done.",
+        })
+        expect(
+          useChatStore.getState().streamingByThread[threadId]
+        ).toMatchObject({
+          streamingModelId: modelId,
+          streamingProviderKind: providerKind,
+        })
+        handleProviderEvent(threadId, "turn.completed", {
+          turnId,
+          status: "completed",
+        })
+      }
+      const thread = useChatStore
+        .getState()
+        .threads.find((t) => t.id === threadId)
+      expect(
+        thread?.messages.filter((m) => m.role === "assistant")
+      ).toMatchObject(sources)
+    })
+
+    it("uses the CLI's actual reply duration and token counts while keeping context usage on the thread", () => {
+      handleProviderEvent(threadId, "turn.started", { turnId: "reply" })
+      handleProviderEvent(threadId, "content_delta", { delta: "Done." })
+      handleProviderEvent(threadId, "thread.token-usage.updated", {
+        turnId: "reply",
+        payload: { usage: { usedTokens: 70, totalProcessedTokens: 20400 } },
+      })
+      vi.advanceTimersByTime(35)
+      const usage = {
+        durationMs: 1357,
+        inputTokens: 120,
+        outputTokens: 50,
+        cachedInputTokens: 20,
+        reasoningOutputTokens: 10,
+        totalTokens: 200,
+        totalCostUsd: 0.023,
+      }
+      handleProviderEvent(threadId, "turn.completed", {
+        turnId: "reply",
+        payload: { state: "completed", usage },
+      })
+      const thread = useChatStore
+        .getState()
+        .threads.find((t) => t.id === threadId)
+      expect(thread?.messages.find((m) => m.turnId === "reply")?.usage).toEqual(
+        usage
+      )
+      expect(thread?.usage).toMatchObject({
+        usedTokens: 70,
+        totalProcessedTokens: 20400,
+      })
+    })
+
     it("does not confuse a completed Claude turn with an achieved goal", () => {
       const goal = {
         objective: "Finish all migration steps",
@@ -635,8 +954,11 @@ describe("provider-events: handleProviderEvent", () => {
       const thread = useChatStore
         .getState()
         .threads.find((t) => t.id === threadId)
-      const assistantMsg = thread!.messages.find((m) => m.role === "assistant")
-      expect(assistantMsg!.content).toContain("Error: model failed")
+      expect(
+        thread!.messages
+          .filter((message) => message.role === "assistant")
+          .map((message) => message.content)
+      ).toEqual(["partial", "Error: model failed"])
       expect(
         useChatStore.getState().streamingByThread[threadId]
       ).toBeUndefined()
@@ -2061,7 +2383,7 @@ describe("provider-events: handleProviderEvent", () => {
       })
       expect(state.activitiesByThread[threadId]).toEqual([
         expect.objectContaining({
-          id: `${threadId}::tool.denied::event-denied-1`,
+          id: `${threadId}::tool.denied::event-denied-1::turn:turn-1`,
           turnId: "turn-1",
           providerInstanceId: "claude-main",
           kind: "tool.denied",

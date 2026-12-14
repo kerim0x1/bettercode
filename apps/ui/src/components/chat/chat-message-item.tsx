@@ -68,10 +68,12 @@ import { AnswerHeading, turnProvider } from "./answer-heading"
 import { AssistantResponse } from "./assistant-response"
 import { TurnThinking } from "./turn-thinking"
 import { affectUI } from "@/lib/ui-preview"
+import type { ToolCallGroupWorkEntry } from "./tool-call-group"
 import {
-  ToolCallGroup,
-  type ToolCallGroupWorkEntry,
-} from "@/components/chat/tool-call-group"
+  layoutTurnTools,
+  recordedTurnTools,
+  TurnToolSequence,
+} from "./turn-tool-sequence"
 import { InlineEditMessageCard } from "@/components/chat/inline-edit-message-card"
 import {
   InlineMessageEditor,
@@ -259,12 +261,21 @@ function ChatMessageItemInner({
   // Prefer the activity-derived tool timeline (durations, provider badges,
   // work entries) over the persisted msg.toolCalls snapshot when both exist.
   const allTurnTools = React.useMemo(
-    () => (activityTools.length > 0 ? activityTools : (msg.toolCalls ?? [])),
+    () => recordedTurnTools(activityTools, msg.toolCalls),
     [activityTools, msg.toolCalls]
   )
   const renderedTools = hideToolCalls ? [] : allTurnTools
-  const providerKind = turnProvider(allTurnTools, activityWork)
+  const providerKind =
+    msg.providerKind ?? turnProvider(allTurnTools, activityWork)
   const renderedWork = hideToolCalls ? [] : activityWork
+  const structuredPlan =
+    msg.role === "assistant" && isStructuredPlanMarkdown(msg.content)
+  const { sections, remaining } = layoutTurnTools(
+    msg.content,
+    renderedTools,
+    renderedWork,
+    !structuredPlan && !msg.questions?.length
+  )
   const workedMs =
     turnDuration !== undefined
       ? turnDuration
@@ -467,9 +478,14 @@ function ChatMessageItemInner({
 
           {msg.role === "assistant" &&
           (renderedTools.length > 0 || renderedWork.length > 0) ? (
-            <ToolCallGroup
-              tools={renderedTools}
-              work={renderedWork}
+            <TurnToolSequence
+              sections={sections}
+              response={{
+                modelId: msg.modelId,
+                providerKind,
+                concealCodeBlocks,
+                workspaceRoot,
+              }}
               showToolDetails={showToolDetails}
               shellToolPartsExpanded={shellToolPartsExpanded}
               editToolPartsExpanded={editToolPartsExpanded}
@@ -496,8 +512,8 @@ function ChatMessageItemInner({
             />
           )}
 
-          {msg.role === "assistant" &&
-          isStructuredPlanMarkdown(msg.content) ? null : msg.role ===
+          {structuredPlan ||
+          (msg.role === "assistant" && !remaining) ? null : msg.role ===
             "assistant" ? (
             // `contents`: no box of its own; find in chat reads its text.
             <div className="contents" data-chat-find-text="true">
@@ -508,8 +524,8 @@ function ChatMessageItemInner({
                 workspaceRoot={workspaceRoot}
               >
                 {msg.questions?.length
-                  ? stripQuestionLines(msg.content, msg.questions)
-                  : msg.content}
+                  ? stripQuestionLines(remaining, msg.questions)
+                  : remaining}
               </AssistantResponse>
             </div>
           ) : msg.answeredQuestions?.length ? (
@@ -732,6 +748,8 @@ function sameActivityTools(
       x.name !== y.name ||
       x.title !== y.title ||
       x.kind !== y.kind ||
+      x.assistantTextOffset !== y.assistantTextOffset ||
+      x.progress !== y.progress ||
       x.state !== y.state ||
       x.startedAt !== y.startedAt ||
       x.completedAt !== y.completedAt ||

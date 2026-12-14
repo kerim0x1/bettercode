@@ -12,6 +12,12 @@ import type { ChatMessageAttachment } from "./chat"
 export interface ToolCall {
   id: string
   name: string
+  /** UTF-16 position in the assistant reply when this tool first appeared. */
+  assistantTextOffset?: number
+  /** The session ended without a result. An edit may already have taken effect. */
+  outcomeUnknown?: true
+  /** Transient status reported separately from a tool's actual output. */
+  progress?: string
   /** Latest provider title; ACP providers change it per event. */
   title?: string
   /** The provider's own classification of the call (ACP `kind`). */
@@ -92,6 +98,8 @@ export interface ChatMessage {
   attachments?: ChatMessageAttachment[]
   usage?: TokenUsage
   modelId?: string
+  /** Provider that produced this reply, even after the composer switches. */
+  providerKind?: string
   /** Character count captured from the actual dispatched system instruction. */
   systemInstructionCharacters?: number
   compactedContext?: boolean

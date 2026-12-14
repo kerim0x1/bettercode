@@ -20,6 +20,9 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 
 ### Fixed
 
+- **CLI chats keep text and tool results together.** Tool calls appear where they started in a reply. Parallel calls, approvals, interrupted commands and repeated tool IDs keep their own arguments, output and status across reloads. A subagent finishing its work leaves the main turn active.
+- Saved Codex replies count the model requests in the current turn. Claude's reported USD amounts appear in usage statistics. Replies keep the original provider, model and elapsed time after a reload.
+- On Windows, closing an idle Codex chat or refreshing its model list gives short-lived helpers time to exit cleanly.
 - **Agents and providers.**
   - The next message after Stop tells the provider that the previous turn was interrupted and includes available partial context. This also works when the next message changes the task or switches provider.
   - Claude API, OpenAI, OpenRouter, Grok API and LM Studio accept an approval or Stop as soon as a tool prompt appears. The legacy Claude SDK path releases pending approvals before waiting for the SDK to stop. Direct API dispatches report timeouts at the deadline and hold the workspace lease until the adapter has stopped.

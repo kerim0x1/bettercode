@@ -1,4 +1,7 @@
 import {
+  assistantMessageItemText,
+  isAssistantMessageItem,
+  isAssistantTextStream,
   permissionUpdateSchema,
   type PermissionUpdate,
 } from "@betterc0de/schema"
@@ -7,7 +10,8 @@ import {
   threadMetadataUpdateSchema,
   type ThreadMetadataUpdate,
 } from "@betterc0de/schema/http-contracts"
-import { isRecord } from "@betterc0de/schema/json-read"
+import { providerToolId } from "@betterc0de/schema/activity-tools"
+import { asRecord, isRecord } from "@betterc0de/schema/json-read"
 import { stripProposedPlanWrapper } from "@betterc0de/schema/pending-requests"
 import type {
   PendingRequest,
@@ -73,7 +77,7 @@ export function decodeRuntimeFrame(frame: unknown): DecodedRuntimeEvent | null {
       stringValue(payload.provider_instance_id) ??
       stringValue(data.providerInstanceId) ??
       null,
-    turnId: stringValue(payload.turn_id) ?? stringValue(data.turnId) ?? null,
+    turnId: stringValue(payload.turn_id) ?? stringValue(payload.turnId),
     requestId:
       stringValue(payload.requestId) ??
       stringValue(payload.request_id) ??
@@ -82,48 +86,106 @@ export function decodeRuntimeFrame(frame: unknown): DecodedRuntimeEvent | null {
   }
 }
 
-export function eventDelta(event: DecodedRuntimeEvent): string | null {
+function streamKind(event: DecodedRuntimeEvent): unknown {
+  const { streamKind, stream_kind, kind } = event.payload
+  return streamKind ?? stream_kind ?? kind
+}
+
+function textChannel(
+  event: DecodedRuntimeEvent
+): "content" | "reasoning" | null {
+  const kind = streamKind(event)
+  const role = stringValue(event.payload.role)
+  if (role && role !== "assistant") return null
   if (
-    !["content_delta", "content.delta", "message.delta"].includes(event.type)
+    kind === "reasoning_text" ||
+    kind === "reasoning_summary_text" ||
+    kind === "reasoning"
   ) {
-    return null
+    return "reasoning"
   }
-  const streamKind = stringValue(event.payload.streamKind)
-  if (streamKind?.startsWith("reasoning")) return null
+  if (!isAssistantTextStream(kind)) return null
+  return event.type.startsWith("reasoning") ? "reasoning" : "content"
+}
+
+const deltaTypes = new Set([
+  "content_delta",
+  "content.delta",
+  "message.delta",
+  "reasoning_delta",
+  "reasoning.delta",
+])
+
+function readDelta(
+  event: DecodedRuntimeEvent,
+  channel: "content" | "reasoning"
+): string | null {
+  if (!deltaTypes.has(event.type) || textChannel(event) !== channel) return null
   return typeof event.payload.delta === "string" ? event.payload.delta : null
+}
+
+export function eventDelta(event: DecodedRuntimeEvent): string | null {
+  return readDelta(event, "content")
 }
 
 export function reasoningDelta(event: DecodedRuntimeEvent): string | null {
-  const streamKind = stringValue(event.payload.streamKind)
-  if (
-    event.type !== "reasoning_delta" &&
-    event.type !== "reasoning.delta" &&
-    !streamKind?.startsWith("reasoning")
-  ) {
-    return null
-  }
-  return typeof event.payload.delta === "string" ? event.payload.delta : null
+  return readDelta(event, "reasoning")
 }
 
-/** Tools may first arrive as an ACP snapshot rather than a start event. */
-export function runtimeToolId(event: DecodedRuntimeEvent): string | null {
+export function runtimeItemId(event: DecodedRuntimeEvent): string | null {
+  const payload = event.payload
+  return (
+    stringValue(payload.itemId) ??
+    stringValue(payload.item_id) ??
+    stringValue(asRecord(payload.providerRefs).providerItemId) ??
+    stringValue(asRecord(payload.item).id)
+  )
+}
+
+function isToolItem(event: DecodedRuntimeEvent): boolean {
+  if (!/^item[._](?:started|updated|completed)$/.test(event.type)) return false
   const itemType =
     stringValue(event.payload.itemType) ??
     stringValue(event.payload.item_type) ??
+    stringValue(event.payload.kind) ??
     ""
-  const isTool =
-    /^(?:tool[._](?:started|delta|completed|failed)|tool_call(?:_delta)?|tool_result)$/.test(
-      event.type
-    ) ||
-    (/^item[._](?:started|updated|completed)$/.test(event.type) &&
-      /command|tool|file|search|read|write|patch/i.test(itemType))
-  if (!isTool) return null
   return (
-    stringValue(event.payload.toolId) ??
-    stringValue(event.payload.tool_id) ??
-    stringValue(event.payload.itemId) ??
-    stringValue(event.payload.item_id)
+    !itemType.startsWith("raw:") &&
+    /command|tool|file|search|read|write|patch/i.test(itemType)
   )
+}
+
+/** A completion can carry the only copy of an assistant item. */
+export function completedAssistantItem(
+  event: DecodedRuntimeEvent
+): { itemId: string | null; text: string | undefined } | null {
+  const { type, payload } = event
+  if (type !== "item.completed" && type !== "item_completed") return null
+  const role = stringValue(payload.role)
+  if ((role && role !== "assistant") || !isAssistantMessageItem(payload))
+    return null
+  return {
+    itemId: runtimeItemId(event),
+    text: assistantMessageItemText(payload),
+  }
+}
+
+/** Tools may first arrive as an ACP snapshot or an identified CLI output chunk. */
+export function runtimeToolId(event: DecodedRuntimeEvent): string | null {
+  const kind = streamKind(event)
+  const output =
+    (kind === "command_output" || kind === "file_change_output") &&
+    (deltaTypes.has(event.type) ||
+      event.type === "content.replace" ||
+      event.type === "content_replace")
+  const isTool =
+    output ||
+    isToolItem(event) ||
+    /^(?:tool[._](?:started|delta|completed|failed|progress|denied)|tool_call(?:_delta)?|tool_result)$/.test(
+      event.type
+    )
+  if (!isTool) return null
+  return stringValue(providerToolId(event.payload)) ?? runtimeItemId(event)
 }
 
 export function replacementText(event: DecodedRuntimeEvent): {
@@ -141,11 +203,8 @@ export function replacementText(event: DecodedRuntimeEvent): {
     return null
   }
   const text = event.payload.text
-  if (typeof text !== "string") return null
-  return {
-    kind: event.type.startsWith("reasoning") ? "reasoning" : "content",
-    text,
-  }
+  const kind = textChannel(event)
+  return kind && typeof text === "string" ? { kind, text } : null
 }
 
 export function isTurnStarted(type: string): boolean {
@@ -164,9 +223,15 @@ export function isTurnTerminal(type: string): boolean {
 }
 
 export function terminalError(event: DecodedRuntimeEvent): string | null {
-  if (!["turn_error", "runtime.error"].includes(event.type)) return null
+  const status = event.payload.status ?? event.payload.state
+  const failed =
+    (event.type === "turn.completed" || event.type === "turn_completed") &&
+    status === "failed"
+  if (!failed && !["turn_error", "runtime.error"].includes(event.type))
+    return null
   return (
     stringValue(event.payload.error) ??
+    stringValue(asRecord(event.payload.error).message) ??
     stringValue(event.payload.errorMessage) ??
     stringValue(event.payload.message) ??
     "Provider error"

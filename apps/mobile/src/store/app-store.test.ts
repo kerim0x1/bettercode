@@ -191,6 +191,147 @@ describe("mobile app runtime state", () => {
     }
   )
 
+  it("joins assistant items once and gives whole-turn replacements precedence", () => {
+    const threadId = "mobile-items"
+    const send = (type: string, payload: Record<string, unknown> = {}) =>
+      useAppStore.getState().applyFrame({
+        channel: "provider.runtimeEvent",
+        data: { type, threadId, turnId: "turn", payload },
+      })
+    const stream = () => useAppStore.getState().streamsByThread[threadId]
+    send("turn.started")
+    send("content.delta", { itemId: "a", delta: "Look" })
+    send("content_delta", { item_id: "a", delta: "ing.\n" })
+    send("item.completed", {
+      itemType: "agent_message",
+      itemId: "a",
+      text: "Looking.\n",
+    })
+    send("item_completed", {
+      item_type: "assistant_message",
+      item_id: "b",
+      data: { text: "Found." },
+    })
+    send("item.completed", {
+      itemType: "agent_message",
+      itemId: "a",
+      text: "Looking.\n",
+    })
+    send("content.delta", { itemId: "c", delta: "\nA" })
+    send("content.delta", { itemId: "d", delta: "B" })
+    expect(stream()).toMatchObject({
+      running: true,
+      turnId: "turn",
+      content: "Looking.\n\nFound.\n\nA\n\nB",
+    })
+    send("content.replace", { itemId: "d", text: "Corrected" })
+    send("content.delta", { itemId: "d", delta: " reply" })
+    expect(stream()?.content).toBe("Corrected reply")
+    send("turn.completed", { status: "completed" })
+    expect(stream()?.running).toBe(false)
+  })
+
+  it("keeps CLI output hidden and uses the first tool observation as a boundary", () => {
+    const threadId = "mobile-cli"
+    const send = (type: string, payload: Record<string, unknown>) =>
+      useAppStore.getState().applyFrame({
+        channel: "provider.runtimeEvent",
+        data: { type, threadId, turnId: "turn", payload },
+      })
+    const stream = () => useAppStore.getState().streamsByThread[threadId]
+    send("content.delta", { streamKind: "command_output", delta: "private" })
+    send("item.completed", {
+      kind: "raw:assistant_message",
+      role: "assistant",
+      text: "private",
+    })
+    expect(stream()).toBeUndefined()
+    send("content.delta", { delta: "Checking." })
+    send("reasoning.delta", { delta: "Think" })
+    send("content.replace", {
+      stream_kind: "file_change_output",
+      text: "private",
+    })
+    expect(stream()?.isReasoning).toBe(true)
+    send("tool_call_delta", { tool_id: "shell", output_delta: "private" })
+    expect(stream()?.isReasoning).toBe(false)
+    send("content.delta", { delta: "Result" })
+    send("tool_result", { tool_id: "shell", output: "private" })
+    send("content.delta", { delta: "." })
+    expect(stream()).toMatchObject({
+      content: "Checking.\n\nResult.",
+      reasoning: "Think",
+      observedToolIds: ["shell"],
+    })
+  })
+
+  it("keeps a failed partial reply through reload and ignores its late terminal after the next turn starts", async () => {
+    const threadId = "mobile-recovery"
+    const send = (
+      type: string,
+      turnId: string,
+      payload: Record<string, unknown> = {}
+    ) =>
+      useAppStore.getState().applyFrame({
+        channel: "provider.runtimeEvent",
+        data: { type, threadId, turnId, payload },
+      })
+    const stream = () => useAppStore.getState().streamsByThread[threadId]
+    send("content.delta", "first", { delta: "Partial response" })
+    send("runtime.error", "first", { message: "Failed" })
+    send("turn.completed", "first", { status: "failed" })
+    expect(stream()).toMatchObject({
+      content: "Partial response",
+      running: false,
+      error: "Failed",
+    })
+    const partial = {
+      id: "m",
+      turnId: "first",
+      role: "assistant" as const,
+      content: "Partial",
+      createdAt: new Date().toISOString(),
+    }
+    expect(shouldClearCompletedStream(stream(), [partial])).toBe(false)
+    expect(
+      shouldClearCompletedStream(stream(), [{ ...partial, content: "" }])
+    ).toBe(false)
+    const api = {
+      listMessages: async () => [partial],
+    } as unknown as RemoteApi
+    await useAppStore.getState().loadMessages(api, threadId, true)
+    expect(useAppStore.getState().messagesByThread[threadId]).toMatchObject([
+      { id: "m", content: "Partial response" },
+    ])
+    expect(partial.content).toBe("Partial")
+    expect(stream()).toMatchObject({
+      content: "",
+      running: false,
+      error: "Failed",
+    })
+    expect(shouldClearCompletedStream(stream(), [])).toBe(false)
+    send("content.delta", "first", { delta: "late suffix" })
+    expect(stream()).toMatchObject({ running: false, content: "" })
+    send("turn.started", "second")
+    send("item.completed", "second", {
+      role: "assistant",
+      itemId: "only",
+      text: "New reply",
+    })
+    send("turn.started", "second")
+    send("content.delta", "first", { delta: "stale body" })
+    send("reasoning.delta", "first", { delta: "old reasoning" })
+    send("tool_call", "first", { tool_id: "stale tool" })
+    send("turn_error", "first", { error: "Failed" })
+    expect(stream()?.observedToolIds).toBeUndefined()
+    expect(stream()).toMatchObject({
+      content: "New reply",
+      turnId: "second",
+      running: true,
+      error: null,
+    })
+  })
+
   it("starts the next turn from a clean stream", () => {
     const send = (eventType: string, payload: Record<string, unknown> = {}) =>
       useAppStore.getState().applyFrame({

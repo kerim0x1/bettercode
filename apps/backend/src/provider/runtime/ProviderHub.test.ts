@@ -274,7 +274,10 @@ describe("ProviderHub", () => {
       expect.objectContaining({
         type: "turn.started",
         turnId: "provider-turn-1",
-        payload: expect.objectContaining({ dispatchTurnId: handle.turnId }),
+        payload: expect.objectContaining({
+          dispatchTurnId: handle.turnId,
+          model: "gpt-5.5",
+        }),
       })
     )
   })

@@ -5,6 +5,8 @@ import type { CodexNotificationContext } from "./context"
 import {
   readOptionalString,
   readOptionalNumber,
+  readStringField,
+  readItemKind,
   readDelta,
   readBase64Text,
   isReasoningDeltaNotification,
@@ -115,13 +117,22 @@ export function translateStreamEvents(
     }
     return out
   }
-  if (method === "agentMessage/delta" || method === "item/agentMessage/delta") {
+  if (
+    method === "agentMessage/delta" ||
+    method === "item/agentMessage/delta" ||
+    (method === "item/output/textDelta" &&
+      ["", "agentmessage", "assistantmessage", "outputtext"].includes(
+        readItemKind(params).replace(/_/g, "").toLowerCase()
+      ))
+  ) {
     const delta = readDelta(params)
     if (delta)
       out.push({
         ...base(threadId),
         type: "content.delta",
         streamKind: "assistant_text",
+        turnId: readTurnId(params),
+        itemId: readItemId(params),
         delta,
       })
     return out
@@ -137,6 +148,8 @@ export function translateStreamEvents(
         ...base(threadId),
         type: "reasoning.delta",
         streamKind: "reasoning_text",
+        turnId: readTurnId(params),
+        itemId: readItemId(params),
         delta,
       })
     return out
@@ -151,6 +164,8 @@ export function translateStreamEvents(
         ...base(threadId),
         type: "reasoning.delta",
         streamKind: "reasoning_summary_text",
+        turnId: readTurnId(params),
+        itemId: readItemId(params),
         delta,
       })
     return out
@@ -162,6 +177,8 @@ export function translateStreamEvents(
         ...base(threadId),
         type: "reasoning.delta",
         streamKind: reasoningStreamKind(method, params),
+        turnId: readTurnId(params),
+        itemId: readItemId(params),
         delta,
       })
     return out
@@ -176,18 +193,17 @@ export function translateStreamEvents(
         : {}
     const delta =
       readBase64Text(record.deltaBase64) ||
-      readOptionalString(record, ["delta", "text"]) ||
-      ""
+      readStringField(record, ["delta", "text"])
     if (delta) {
       out.push({
         ...base(threadId),
         type: "tool.delta",
         toolId:
           readOptionalString(record, [
-            "processId",
             "processHandle",
-            "id",
+            "processId",
             "itemId",
+            "id",
           ]) ?? randomUUID(),
         toolName: "shell",
         turnId: readTurnId(record),
@@ -203,12 +219,19 @@ export function translateStreamEvents(
         ? (params as Record<string, unknown>)
         : {}
     const toolId =
-      readOptionalString(record, ["processHandle", "processId", "id"]) ??
-      randomUUID()
+      readOptionalString(record, [
+        "processHandle",
+        "processId",
+        "itemId",
+        "id",
+      ]) ?? randomUUID()
     const exitCode = readOptionalNumber(record, ["exitCode", "exit_code"]) ?? 0
+    const stdout = readStringField(record, ["stdout", "output"])
+    const stderr = readStringField(record, ["stderr"])
     const output =
-      readOptionalString(record, ["stdout", "output"]) ??
-      readOptionalString(record, ["stderr"])
+      stdout && stderr
+        ? { stdout, stderr, exitCode }
+        : stdout || stderr || undefined
     if (exitCode === 0) {
       out.push({
         ...base(threadId),
@@ -216,7 +239,7 @@ export function translateStreamEvents(
         toolId,
         toolName: "shell",
         turnId: readTurnId(record),
-        output: output ?? { exitCode },
+        output,
       })
     } else {
       out.push({
@@ -228,7 +251,7 @@ export function translateStreamEvents(
         error:
           readOptionalString(record, ["stderr", "error"]) ??
           `Process exited with code ${exitCode}`,
-        output: output ?? { exitCode },
+        output,
       })
     }
     return out
@@ -329,21 +352,21 @@ export function translateStreamEvents(
   ) {
     const summary = readOptionalString(params, ["message", "summary", "delta"])
     if (summary) {
+      const toolUseId = readOptionalString(params, [
+        "toolUseId",
+        "tool_use_id",
+        "itemId",
+        "item_id",
+        "id",
+      ])
       out.push({
         ...base(threadId),
         type: "tool.progress",
         turnId: readTurnId(params),
+        itemId: toolUseId,
         payload: {
           summary,
-          ...(readOptionalString(params, ["toolUseId", "tool_use_id", "id"])
-            ? {
-                toolUseId: readOptionalString(params, [
-                  "toolUseId",
-                  "tool_use_id",
-                  "id",
-                ]),
-              }
-            : {}),
+          ...(toolUseId ? { toolUseId } : {}),
           ...(readOptionalString(params, ["toolName", "tool_name", "name"])
             ? {
                 toolName: readOptionalString(params, [

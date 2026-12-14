@@ -2,7 +2,12 @@ import type {
   ThreadActivityProjection,
   ThreadActivityTone,
 } from "../../persistence/projections"
-import { deriveProviderToolActivityPresentation, asRecord, readString } from "@betterc0de/schema"
+import {
+  deriveProviderToolActivityPresentation,
+  asRecord,
+  readString,
+} from "@betterc0de/schema"
+import { scopedToolActivityId } from "@betterc0de/schema/activity-tools"
 import { providerKindFromDriver } from "../runtime/providerKindAliases"
 
 export function flattenProviderPayload(
@@ -29,9 +34,7 @@ export function publicRuntimeDiagnosticPayload(
 ): Record<string, unknown> {
   const rawClass = readString(payload, "class")
   const diagnosticClass =
-    rawClass &&
-    rawClass.length <= 64 &&
-    /^[A-Za-z0-9_.-]+$/.test(rawClass)
+    rawClass && rawClass.length <= 64 && /^[A-Za-z0-9_.-]+$/.test(rawClass)
       ? rawClass
       : undefined
   const eventId = readString(payload, "eventId", "event_id")
@@ -62,48 +65,10 @@ export function toolIdFromPayload(
   return readString(payload, "tool_id", "toolId", "id")
 }
 
-/**
- * True when a `tool_call_delta` payload carries the tool's whole output so
- * far rather than one more chunk: either the bridge marked it (`cumulative`,
- * set for item snapshots such as Codex `patchUpdated`) or, for older rows,
- * the ACP shape where `detail` is mirrored verbatim into `output_delta`.
- * Mirrored in the renderer's `provider-events/payload.ts`.
- */
-export function isCumulativeToolOutputPayload(
-  payload: Record<string, unknown>
-): boolean {
-  if (payload.cumulative === true) return true
-  const delta = payload.output_delta ?? payload.delta
-  return (
-    typeof delta === "string" &&
-    delta.length > 0 &&
-    typeof payload.detail === "string" &&
-    payload.detail === delta
-  )
-}
-
-/**
- * Row key for a `tool.updated` activity.
- *
- * Keyed by the tool call only when the payload is cumulative — an ACP
- * `item.updated` mirrors the whole `detail` so far into `output_delta`, and
- * replacing one row in place is right. A Codex `tool.delta` carries only the
- * new chunk, and the transcript reconstructs the output by concatenating
- * `output_delta` across rows; keying those by tool id collapsed a streamed
- * command output to its last chunk. A chunk therefore keeps its own
- * per-sequence row so nothing is lost. Mirrored in the renderer's
- * `provider-events/payload.ts`.
- */
-export function toolUpdateActivityKey(
-  payload: Record<string, unknown>,
-  toolId: string | undefined,
-  sequence: number
-): string | number {
-  if (!toolId) return sequence
-  const delta = payload.output_delta ?? payload.delta
-  if (typeof delta !== "string" || delta.length === 0) return toolId
-  return isCumulativeToolOutputPayload(payload) ? toolId : sequence
-}
+export {
+  isCumulativeToolOutputPayload,
+  toolUpdateActivityKey,
+} from "@betterc0de/schema/activity-tools"
 
 export function normalizeProviderKind(
   payload: Record<string, unknown>
@@ -129,7 +94,9 @@ export function truncateDetail(
   return value.length > limit ? `${value.slice(0, limit - 3)}...` : value
 }
 
-export function outputDetail(payload: Record<string, unknown>): string | undefined {
+export function outputDetail(
+  payload: Record<string, unknown>
+): string | undefined {
   return truncateDetail(
     readString(
       payload,
@@ -285,7 +252,9 @@ export function approvalRequestedSummary(
     case "file-change":
       return "File-change approval requested"
     default:
-      return toolName ? `Approval required for ${toolName}` : "Approval required"
+      return toolName
+        ? `Approval required for ${toolName}`
+        : "Approval required"
   }
 }
 
@@ -348,8 +317,7 @@ export function providerToolKind(
   itemType: string | undefined
 ): string | undefined {
   const kind =
-    readString(payload, "kind") ??
-    readString(asRecord(payload.data), "kind")
+    readString(payload, "kind") ?? readString(asRecord(payload.data), "kind")
   return kind && kind !== itemType ? kind : undefined
 }
 
@@ -386,10 +354,15 @@ export function makeActivity(input: {
     ...input.payload,
     eventType: input.eventType,
   }
+  const turnId = input.turnId ?? payloadTurnId(input.payload)
   return {
-    activity_id: activityId(input.idParts),
+    activity_id: scopedToolActivityId(
+      activityId(input.idParts),
+      input.kind,
+      turnId
+    ),
     thread_id: input.threadId,
-    turn_id: input.turnId ?? payloadTurnId(input.payload),
+    turn_id: turnId,
     provider_instance_id: providerInstanceIdFromPayload(payload) ?? null,
     kind: input.kind,
     tone: input.tone,

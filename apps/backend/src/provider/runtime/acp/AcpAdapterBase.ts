@@ -1,4 +1,4 @@
-import { asRecord, readTrimmed } from "@betterc0de/schema"
+import { asRecord, isRecord, readString, readTrimmed } from "@betterc0de/schema"
 import { randomUUID } from "node:crypto"
 import { EventEmitter } from "node:events"
 import {
@@ -28,6 +28,8 @@ import {
 import {
   acpPromptCapabilities,
   createAcpRuntime,
+  extractTextContentFromToolCallContent,
+  isTerminalTool,
   type AcpEvent,
   type AcpExit,
   type AcpMode,
@@ -39,6 +41,7 @@ import {
   type AcpRuntimeProfile,
   type AcpRuntimeSettings,
   type AcpStarted,
+  type AcpToolCallState,
 } from "./AcpRuntimeBase"
 import {
   redactAcpMcpSecrets,
@@ -991,16 +994,22 @@ export class AcpAdapterBase<
         !Array.isArray(result.usage)
           ? result.usage
           : undefined
+      const stopReason = readTrimmed(result, "stopReason") ?? null
       this.emitEvent({
         ...this.eventBase(key),
         turnId,
         type: "turn.completed",
         payload: {
           state:
-            readTrimmed(result, "stopReason") === "cancelled"
+            stopReason === "cancelled"
               ? "cancelled"
-              : "completed",
-          stopReason: readTrimmed(result, "stopReason") ?? null,
+              : stopReason === "error"
+                ? "failed"
+                : "completed",
+          ...(stopReason === "error"
+            ? { errorMessage: acpTurnFailureMessage(null, this.profile.label) }
+            : {}),
+          stopReason,
           ...(turnUsage ? { usage: turnUsage } : {}),
           ...(input.dispatchTurnId
             ? { dispatchTurnId: input.dispatchTurnId }
@@ -1232,35 +1241,88 @@ export class AcpAdapterBase<
           "session/update"
         )
         return
-      case "tool.updated":
+      case "tool.started":
+      case "tool.updated": {
+        const tool = event.toolCall
+        const status = runtimeItemStatusFromAcpToolStatus(tool.status)
+        const type = isTerminalTool(tool)
+          ? "item.completed"
+          : event.type === "tool.started"
+            ? "item.started"
+            : "item.updated"
+        const content = extractTextContentFromToolCallContent(tool.data.content)
+        const output = tool.data.rawOutput
+        const streams = asRecord(output)
+        const outputText =
+          typeof output === "string"
+            ? output
+            : [streams.stdout, streams.stderr]
+                .filter((value) => typeof value === "string")
+                .join("") || readString(streams, "text", "output", "content")
+        const progress = outputText || content
+        // A terminal result can contain just exit metadata. Carry the text
+        // sent as ACP content alongside it, including on failure.
+        const data =
+          type === "item.completed" &&
+          !outputText &&
+          content &&
+          (isRecord(output) || output === undefined)
+            ? {
+                ...tool.data,
+                rawOutput:
+                  output === undefined ? content : { ...output, text: content },
+              }
+            : tool.data
+        if (event.raw !== undefined)
+          this.logNative(threadId, "session/update", event.raw, "acp.jsonrpc")
+        this.emitEvent({
+          ...this.eventBase(threadId),
+          turnId: context.activeTurnId ?? undefined,
+          itemId: tool.toolCallId,
+          ...(event.raw !== undefined
+            ? {
+                raw: {
+                  source: "acp.jsonrpc" as const,
+                  method: "session/update",
+                  payload: event.raw,
+                },
+              }
+            : {}),
+          type,
+          payload: {
+            itemType: canonicalItemTypeFromAcpToolKind(tool.kind),
+            ...(status ? { status } : {}),
+            ...(tool.title ? { title: tool.title } : {}),
+            ...(tool.detail ? { detail: tool.detail } : {}),
+            ...(type === "item.updated" && progress !== undefined
+              ? { output: progress }
+              : {}),
+            data,
+          },
+        })
+        return
+      }
+      case "content.replace":
+      case "reasoning.replace":
         this.logNative(threadId, "session/update", event.raw, "acp.jsonrpc")
         this.emitEvent({
           ...this.eventBase(threadId),
           turnId: context.activeTurnId ?? undefined,
-          itemId: event.toolCall.toolCallId,
+          itemId: event.itemId,
           raw: {
             source: "acp.jsonrpc",
             method: "session/update",
             payload: event.raw,
           },
-          type:
-            event.toolCall.status === "completed" ||
-            event.toolCall.status === "failed"
-              ? "item.completed"
-              : "item.updated",
-          payload: {
-            itemType: canonicalItemTypeFromAcpToolKind(event.toolCall.kind),
-            ...(runtimeItemStatusFromAcpToolStatus(event.toolCall.status)
-              ? {
-                  status: runtimeItemStatusFromAcpToolStatus(
-                    event.toolCall.status
-                  ),
-                }
-              : {}),
-            ...(event.toolCall.title ? { title: event.toolCall.title } : {}),
-            ...(event.toolCall.detail ? { detail: event.toolCall.detail } : {}),
-            data: event.toolCall.data,
-          },
+          ...(event.type === "content.replace"
+            ? {
+                type: event.type,
+                payload: { streamKind: "assistant_text", text: event.text },
+              }
+            : {
+                type: event.type,
+                payload: { streamKind: "reasoning_text", text: event.text },
+              }),
         })
         return
       case "content.delta":
@@ -1286,6 +1348,7 @@ export class AcpAdapterBase<
         this.emitEvent({
           ...this.eventBase(threadId),
           turnId: context.activeTurnId ?? undefined,
+          ...(event.itemId ? { itemId: event.itemId } : {}),
           raw: {
             source: "acp.jsonrpc",
             method: "session/update",
@@ -1813,7 +1876,7 @@ function canonicalItemTypeFromAcpToolKind(kind: string | undefined): string {
 }
 
 function runtimeItemStatusFromAcpToolStatus(
-  status: "pending" | "inProgress" | "completed" | "failed" | undefined
+  status: AcpToolCallState["status"]
 ): string | undefined {
   switch (status) {
     case "pending":
@@ -1823,6 +1886,8 @@ function runtimeItemStatusFromAcpToolStatus(
       return "completed"
     case "failed":
       return "failed"
+    case "cancelled":
+      return "cancelled"
     default:
       return undefined
   }

@@ -80,6 +80,43 @@ describe("readThreadActivityFullOutput", () => {
     })
   })
 
+  it("reads each retained output when a CLI reuses an id, including pre-upgrade rows", () => {
+    const { activities, events, ingest } = setup()
+    const first = ingest(toolResult("first"), 1)
+    const next = toolResult("second")
+    const second = ingest(
+      {
+        ...next,
+        payload: { ...next.payload, turn_id: "turn-2" },
+      },
+      2
+    )
+    expect(first.activity_id).not.toEqual(second.activity_id)
+    const oldId = first.activity_id.replace(/::turn:turn-1$/, "")
+    expect(oldId).not.toBe(first.activity_id)
+    activities.upsert({ ...first, activity_id: oldId })
+
+    const read = (id: string) =>
+      readThreadActivityFullOutput({ activities, events }, "thread-1", id)
+    expect(read(first.activity_id)).toMatchObject({
+      status: "found",
+      output: "first",
+    })
+    expect(read(second.activity_id)).toMatchObject({
+      status: "found",
+      output: "second",
+    })
+    expect(read(oldId)).toMatchObject({ status: "found", output: "first" })
+
+    // A matching old id alone cannot authorize a different turn's output.
+    activities.upsert({
+      ...first,
+      activity_id: oldId,
+      sequence: second.sequence,
+    })
+    expect(read(oldId)).toMatchObject({ status: "not_retained" })
+  })
+
   it("says when the journal copy itself was bounded", () => {
     const { activities, events, ingest } = setup()
     // Over the journal's 1 MiB row limit: the journal keeps a cut copy.

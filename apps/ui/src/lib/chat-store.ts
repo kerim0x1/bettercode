@@ -1,5 +1,12 @@
 import { create } from "zustand"
 import {
+  applyToolObservation,
+  interruptOpenTools,
+  providerToolId,
+  type ToolPhase,
+} from "@betterc0de/schema/activity-tools"
+import { readString, assistantParagraphSeparator } from "@betterc0de/schema"
+import {
   mergeHandoffSnapshot,
   retainNewerHandoff,
 } from "@/lib/provider-handoff"
@@ -353,15 +360,39 @@ function summarizeToolOutput(output: unknown) {
   }
 }
 
-function toolDurationMs(
-  startedAt: string | undefined,
-  completedAt: string
-): number | undefined {
-  if (!startedAt) return undefined
-  const start = Date.parse(startedAt)
-  const end = Date.parse(completedAt)
-  if (!Number.isFinite(start) || !Number.isFinite(end)) return undefined
-  return Math.max(0, end - start)
+/** Every native call has its own identity, even when two reads share a path. */
+export function observeStreamingTool(
+  threadId: string,
+  phase: ToolPhase,
+  payload: Record<string, unknown>
+): ToolCall | undefined {
+  const store = useChatStore.getState()
+  const stream = store.streamingByThread[threadId]
+  const turnId =
+    readString(payload, "turn_id", "turnId") ??
+    stream?.activeTurnId ??
+    undefined
+  if (stream?.activeTurnId && turnId !== stream.activeTurnId) return
+  const id =
+    providerToolId(payload) ??
+    (phase === "started" ? crypto.randomUUID() : undefined)
+  if (!id) return
+  const current = stream?.streamingTools.find((tool) => tool.id === id)
+  if (!current && phase === "denied") return
+  const next = applyToolObservation(current, phase, payload, {
+    id,
+    turnId,
+    now: new Date().toISOString(),
+  })
+  if (next === current) return
+  if (next.output !== undefined) {
+    const summary = summarizeToolOutput(next.output)
+    Object.assign(next, summary)
+    if (phase === "updated" && typeof next.output === "string")
+      next.output = summary.outputPreview
+  }
+  store.addToolCall(threadId, next)
+  return next
 }
 
 function compareThreadActivities(a: ThreadActivity, b: ThreadActivity): number {
@@ -767,6 +798,10 @@ function hydrateThreadAtomic(
           loadThreadActivities(threadId),
         ])
 
+        // A replay can outrun the thread list, or the chat can be deleted
+        // while we read it. An unattached page must never look hydrated.
+        if (!get().threads.some((thread) => thread.id === threadId)) return
+
         const page =
           messagesResult.status === "fulfilled" &&
           Array.isArray(messagesResult.value)
@@ -996,6 +1031,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
           limit: INITIAL_MESSAGE_PAGE_SIZE,
           light: true,
         })) as ChatMessage[] | null
+        if (!get().threads.some((thread) => thread.id === threadId)) return
         const page = Array.isArray(raw) ? raw : []
         noteServerMessages(threadId, page)
         const pageHasOlder =
@@ -1036,6 +1072,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
           }
         })
       } catch (err) {
+        if (!get().threads.some((thread) => thread.id === threadId)) return
         // Previously the catch was empty and `messagesLoadedByThread`
         // stayed `false`. Downstream, `addMessage` reads that flag and
         // recursively calls itself after `hydrateThreadMessages` resolves
@@ -1648,7 +1685,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
     if (!snap.messagesLoadedByThread[threadId]) {
       void snap.hydrateThreadMessages(threadId).then(() => {
-        get().addMessage(threadId, message, options)
+        const current = get()
+        if (current.threads.some((thread) => thread.id === threadId))
+          current.addMessage(threadId, message, options)
       })
       return
     }
@@ -1716,7 +1755,13 @@ export const useChatStore = create<ChatState>((set, get) => ({
             isReasoning: false,
             turnStartedAt: cur.turnStartedAt ?? Date.now(),
             lastBoundaryAt: Date.now(),
-            streamingText: cur.streamingText + delta,
+            streamingText:
+              cur.streamingText +
+              (cur.assistantTextBoundaryPending && cur.streamingText && delta
+                ? assistantParagraphSeparator(cur.streamingText, delta)
+                : "") +
+              delta,
+            ...(delta ? { assistantTextBoundaryPending: false } : {}),
           },
         },
       }
@@ -1842,7 +1887,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     })
   },
 
-  setActiveTurnId: (threadId, turnId) => {
+  setActiveTurnId: (threadId, turnId, source) => {
     set((state) => {
       const existing = state.streamingByThread[threadId]
       if (!existing && turnId === null) return state
@@ -1851,6 +1896,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       // would defeat rAF delta coalescing and trigger per-token re-renders.
       if (
         existing &&
+        !source &&
         existing.activeTurnId === turnId &&
         (turnId === null || existing.isStreaming)
       ) {
@@ -1865,6 +1911,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
             ...cur,
             isStreaming: turnId !== null || cur.isStreaming,
             activeTurnId: turnId,
+            ...(source?.modelId ? { streamingModelId: source.modelId } : {}),
+            ...(source?.providerKind
+              ? { streamingProviderKind: source.providerKind }
+              : {}),
             ...(turnId !== null
               ? {
                   turnStartedAt: cur.turnStartedAt ?? now,
@@ -1903,80 +1953,39 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   addToolCall: (threadId, toolCall) => {
-    // Acting on a decision ends the thinking that led to it. Sealing here is
-    // what produces the think → act → think again rhythm instead of one
-    // block that keeps rewriting itself.
-    get().closeReasoningSegment(threadId)
-    const normalizedToolCall: ToolCall = {
+    const stream = get().streamingByThread[threadId]
+    const existing = stream?.streamingTools.find(
+      (tool) => tool.id === toolCall.id
+    )
+    // Only the first observation ends the preceding reasoning segment.
+    // Later progress and results may run alongside the next segment.
+    if (!existing) get().closeReasoningSegment(threadId)
+    const normalized: ToolCall = {
+      ...existing,
       ...toolCall,
-      startedAt: toolCall.startedAt ?? new Date().toISOString(),
-      state: toolCall.state ?? "input-available",
+      assistantTextOffset:
+        existing?.assistantTextOffset ??
+        toolCall.assistantTextOffset ??
+        stream?.streamingText.length ??
+        0,
+      startedAt:
+        existing?.startedAt ?? toolCall.startedAt ?? new Date().toISOString(),
+      state: toolCall.state ?? existing?.state ?? "input-available",
     }
-    const toolName = (toolCall.name || "").toLowerCase()
-    const isFileOp =
-      toolName.includes("edit") ||
-      toolName.includes("write") ||
-      toolName.includes("read") ||
-      toolName.includes("grep")
-    const filePath = toolInputPathLocal(normalizedToolCall.input)
-
     set((state) => {
-      const cur = state.streamingByThread[threadId] ?? { ...emptyStreamState }
-      const tools = cur.streamingTools
-
-      const existingById = tools.find((t) => t.id === toolCall.id)
-      if (existingById) {
-        return {
-          streamingByThread: {
-            ...state.streamingByThread,
-            [threadId]: {
-              ...cur,
-              lastBoundaryAt: Date.now(),
-              streamingTools: tools.map((t) =>
-                t.id === toolCall.id ? { ...t, ...normalizedToolCall } : t
-              ),
-            },
-          },
-        }
-      }
-
-      // Merge consecutive same-file operations (Edit utils.js x5 → one entry)
-      if (isFileOp && filePath) {
-        const existing = tools.find((t) => {
-          const tName = t.name.toLowerCase()
-          const tPath = toolInputPathLocal(t.input)
-          return tName === toolName && tPath === filePath
-        })
-        if (existing) {
-          return {
-            streamingByThread: {
-              ...state.streamingByThread,
-              [threadId]: {
-                ...cur,
-                lastBoundaryAt: Date.now(),
-                streamingTools: tools.map((t) =>
-                  t === existing
-                    ? {
-                        ...t,
-                        ...normalizedToolCall,
-                        id: normalizedToolCall.id,
-                        startedAt: t.startedAt ?? normalizedToolCall.startedAt,
-                      }
-                    : t
-                ),
-              },
-            },
-          }
-        }
-      }
-
+      const cur = state.streamingByThread[threadId] ?? emptyStreamState
       return {
         streamingByThread: {
           ...state.streamingByThread,
           [threadId]: {
             ...cur,
             lastBoundaryAt: Date.now(),
-            streamingTools: [...tools, normalizedToolCall],
+            ...(!existing ? { assistantTextBoundaryPending: true } : {}),
+            streamingTools: existing
+              ? cur.streamingTools.map((t) =>
+                  t.id === normalized.id ? normalized : t
+                )
+              : [...cur.streamingTools, normalized],
           },
         },
       }
@@ -1984,23 +1993,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   updateToolCallInput: (threadId, toolId, input) => {
-    set((state) => {
-      const cur = state.streamingByThread[threadId]
-      if (!cur) return state
-      return {
-        streamingByThread: {
-          ...state.streamingByThread,
-          [threadId]: {
-            ...cur,
-            streamingTools: cur.streamingTools.map((t) =>
-              t.id === toolId
-                ? { ...t, input, state: "input-available" as const }
-                : t
-            ),
-          },
-        },
-      }
-    })
+    observeStreamingTool(threadId, "updated", { toolId, input })
   },
 
   appendToolOutputDelta: (
@@ -2012,52 +2005,14 @@ export const useChatStore = create<ChatState>((set, get) => ({
     providerInstanceId,
     mode = "append"
   ) => {
-    if (!delta) return
-    set((state) => {
-      const cur = state.streamingByThread[threadId] ?? { ...emptyStreamState }
-      const now = new Date().toISOString()
-      const existing = cur.streamingTools.find((t) => t.id === toolId)
-      // A cumulative payload (ACP `detail`, Codex `patchUpdated`) is the whole
-      // output so far: it replaces rather than compounds on the stored
-      // preview, which is what put `npm testnpm testnpm test` on the card.
-      const nextOutput =
-        mode === "replace"
-          ? delta
-          : `${stringifyToolOutput(existing?.output)}${delta}`
-      const summary = summarizeToolOutput(nextOutput)
-      const nextTool: ToolCall = existing
-        ? {
-            ...existing,
-            providerKind: existing.providerKind ?? providerKind,
-            providerInstanceId:
-              existing.providerInstanceId ?? providerInstanceId,
-            output: summary.outputPreview,
-            ...summary,
-          }
-        : {
-            id: toolId,
-            name: toolName || "unknown",
-            input: {},
-            output: summary.outputPreview,
-            state: "input-available",
-            providerKind,
-            providerInstanceId,
-            startedAt: now,
-            ...summary,
-          }
-      return {
-        streamingByThread: {
-          ...state.streamingByThread,
-          [threadId]: {
-            ...cur,
-            isStreaming: true,
-            lastBoundaryAt: Date.now(),
-            streamingTools: existing
-              ? cur.streamingTools.map((t) => (t.id === toolId ? nextTool : t))
-              : [...cur.streamingTools, nextTool],
-          },
-        },
-      }
+    if (!delta && mode === "append") return
+    observeStreamingTool(threadId, "updated", {
+      toolId,
+      delta,
+      toolName,
+      providerKind,
+      providerInstanceId,
+      cumulative: mode === "replace",
     })
   },
 
@@ -2068,49 +2023,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
     providerKind,
     providerInstanceId
   ) => {
-    set((state) => {
-      const cur = state.streamingByThread[threadId] ?? { ...emptyStreamState }
-      const completedAt = new Date().toISOString()
-      const hasTool = cur.streamingTools.some((t) => t.id === toolId)
-      const fallbackTool: ToolCall = {
-        id: toolId,
-        name: "unknown",
-        input: {},
-        output,
-        state: "output-available",
-        providerKind,
-        providerInstanceId,
-        startedAt: completedAt,
-        completedAt,
-        durationMs: 0,
-        ...summarizeToolOutput(output),
-      }
-      return {
-        streamingByThread: {
-          ...state.streamingByThread,
-          [threadId]: {
-            ...cur,
-            lastBoundaryAt: Date.now(),
-            streamingTools: hasTool
-              ? cur.streamingTools.map((t) =>
-                  t.id === toolId
-                    ? {
-                        ...t,
-                        output,
-                        providerKind: t.providerKind ?? providerKind,
-                        providerInstanceId:
-                          t.providerInstanceId ?? providerInstanceId,
-                        state: "output-available" as const,
-                        completedAt,
-                        durationMs: toolDurationMs(t.startedAt, completedAt),
-                        ...summarizeToolOutput(output),
-                      }
-                    : t
-                )
-              : [...cur.streamingTools, fallbackTool],
-          },
-        },
-      }
+    observeStreamingTool(threadId, "completed", {
+      toolId,
+      output,
+      providerKind,
+      providerInstanceId,
     })
   },
 
@@ -2122,52 +2039,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
     providerKind,
     providerInstanceId
   ) => {
-    set((state) => {
-      const cur = state.streamingByThread[threadId] ?? { ...emptyStreamState }
-      const completedAt = new Date().toISOString()
-      const failureOutput = output ?? error
-      const hasTool = cur.streamingTools.some((t) => t.id === toolId)
-      const fallbackTool: ToolCall = {
-        id: toolId,
-        name: "unknown",
-        input: {},
-        output: failureOutput,
-        error,
-        state: "output-error",
-        providerKind,
-        providerInstanceId,
-        startedAt: completedAt,
-        completedAt,
-        durationMs: 0,
-        ...summarizeToolOutput(failureOutput),
-      }
-      return {
-        streamingByThread: {
-          ...state.streamingByThread,
-          [threadId]: {
-            ...cur,
-            lastBoundaryAt: Date.now(),
-            streamingTools: hasTool
-              ? cur.streamingTools.map((t) =>
-                  t.id === toolId
-                    ? {
-                        ...t,
-                        output: failureOutput,
-                        error,
-                        providerKind: t.providerKind ?? providerKind,
-                        providerInstanceId:
-                          t.providerInstanceId ?? providerInstanceId,
-                        state: "output-error" as const,
-                        completedAt,
-                        durationMs: toolDurationMs(t.startedAt, completedAt),
-                        ...summarizeToolOutput(failureOutput),
-                      }
-                    : t
-                )
-              : [...cur.streamingTools, fallbackTool],
-          },
-        },
-      }
+    observeStreamingTool(threadId, "failed", {
+      toolId,
+      error,
+      output: output ?? error,
+      providerKind,
+      providerInstanceId,
     })
   },
 
@@ -2253,11 +2130,19 @@ export const useChatStore = create<ChatState>((set, get) => ({
       streamingText,
       reasoningStartedAt,
       reasoningEndedAt,
-      streamingTools,
+      streamingTools: observedTools,
       streamingModelId,
       streamingDiffs,
       activeTurnId,
     } = threadStream
+
+    const streamingTools = options?.interruption
+      ? interruptOpenTools(
+          observedTools,
+          new Date().toISOString(),
+          options.interruption
+        )
+      : observedTools
 
     // A turn can think several times, so the stored message carries every
     // stretch — the sealed segments plus whatever is still in the live
@@ -2278,9 +2163,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
         : 0)
 
     const workingDurationMs =
-      threadStream.turnStartedAt !== null
+      options?.usage?.durationMs ??
+      (threadStream.turnStartedAt !== null
         ? Math.max(0, Date.now() - threadStream.turnStartedAt)
-        : 0
+        : 0)
 
     if (
       !threadStream.isPlanStreaming &&
@@ -2297,8 +2183,13 @@ export const useChatStore = create<ChatState>((set, get) => ({
         toolCalls: streamingTools.length > 0 ? [...streamingTools] : undefined,
         diffs: streamingDiffs.length > 0 ? [...streamingDiffs] : undefined,
         modelId: streamingModelId || undefined,
+        ...(threadStream.streamingProviderKind
+          ? { providerKind: threadStream.streamingProviderKind }
+          : {}),
         usage:
-          workingDurationMs > 0 ? { durationMs: workingDurationMs } : undefined,
+          workingDurationMs > 0
+            ? { ...options?.usage, durationMs: workingDurationMs }
+            : options?.usage,
         createdAt: new Date().toISOString(),
       }
       if (options?.persist === false) {
@@ -2358,6 +2249,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
           isStreaming: true,
           activeTurnId,
           streamingModelId,
+          streamingProviderKind: threadStream.streamingProviderKind,
           turnStartedAt: threadStream.turnStartedAt ?? Date.now(),
           lastBoundaryAt: Date.now(),
         }
@@ -2508,12 +2400,6 @@ export const useChatStore = create<ChatState>((set, get) => ({
     })
   },
 }))
-
-// Local alias to avoid a name collision with the re-exported selector module.
-function toolInputPathLocal(input: unknown): string {
-  const obj = input as Record<string, unknown> | null | undefined
-  return (obj?.path as string) || (obj?.file_path as string) || ""
-}
 
 // Generate thread title using Haiku 4.5 (cheap + fast) via dedicated IPC
 async function generateThreadTitle(threadId: string, userMessage: string) {

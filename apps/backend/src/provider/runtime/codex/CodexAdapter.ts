@@ -67,7 +67,8 @@ import {
   codexVersionAdvisory,
   parseCodexInitializeVersion,
 } from "./codexVersion"
-import { translateCodexEvent } from "./translator"
+import { CodexEventStream } from "./translator/event-stream"
+import { notificationThreadId } from "./translator/shared"
 import { isCodexCliAuthenticatedAsync } from "../../../cli/detect"
 import type { EventNdjsonLogger } from "../EventNdjsonLogger"
 
@@ -867,8 +868,16 @@ export class CodexAdapter implements ProviderAdapterShape {
       cwd: input.cwd ?? undefined,
       env: this.makeEnvironment(),
     })
+    const stream = new CodexEventStream(key)
     const listener = (e: CodexNativeEvent) => {
-      this.writeNativeEvent(key, e, runtime)
+      const root = runtime.getProviderThreadId()
+      const sender = notificationThreadId(e.params)
+      if (
+        (!sender || !root || sender === root) &&
+        e.method !== "item/commandExecution/terminalInteraction"
+      ) {
+        this.writeNativeEvent(key, e, runtime)
+      }
       const currentContext = this.sessions.get(key)
       if (
         e.kind === "notification" &&
@@ -878,9 +887,9 @@ export class CodexAdapter implements ProviderAdapterShape {
         observeCodexRuntimeConnectors(this, e.method, e.params)
       }
       const dispatchTurnId = currentContext?.activeDispatchTurnId ?? null
-      const events = translateCodexEvent(key, e).map((event) =>
-        withDispatchTurnId(event, dispatchTurnId)
-      )
+      const events = stream
+        .translate(e, root)
+        .map((event) => withDispatchTurnId(event, dispatchTurnId))
       for (const ev of events) {
         try {
           this.bus.emit("event", ev)
@@ -1434,7 +1443,7 @@ export class CodexAdapter implements ProviderAdapterShape {
     context: ProbeCleanupContext
   ): Promise<void> {
     if (context.closePromise) return await context.closePromise
-    const closePromise = context.client.close()
+    const closePromise = context.client.close({ idle: true })
     context.closePromise = closePromise
     try {
       await closePromise

@@ -90,6 +90,166 @@ afterEach(() => {
 })
 
 describe("Claude terminal polling", () => {
+  async function replayTranscript(records: unknown[]) {
+    const homePath = makeTempDir("betterc0de-terminal-jsonl-")
+    const cwd = makeTempDir("betterc0de-terminal-project-")
+    vi.spyOn(nativePty, "spawnNativePtyAsync").mockImplementation(
+      async (options) => {
+        const sessionId = options.args[options.args.indexOf("--session-id") + 1]
+        const dir = path.join(
+          homePath,
+          ".claude",
+          "projects",
+          claudeProjectDirectoryName(options.cwd)
+        )
+        fs.mkdirSync(dir, { recursive: true })
+        fs.writeFileSync(
+          path.join(dir, `${sessionId}.jsonl`),
+          records.map((record) => JSON.stringify(record)).join("\n") + "\n"
+        )
+        return {
+          pid: 9876,
+          write: vi.fn(),
+          resize: vi.fn(),
+          kill: vi.fn(),
+          waitForExit: async () => ({ exitCode: 0 }),
+        }
+      }
+    )
+    const events: ProviderRuntimeEvent[] = []
+    const adapter = new ClaudeTerminalAdapter({ homePath })
+    adapter.subscribe((event) => events.push(event))
+    try {
+      await adapter.sendTurn({
+        threadId: "terminal-replay" as ThreadId,
+        projectPath: cwd,
+        message: "hello",
+        modelId: "claude-opus-4-7",
+        history: [],
+      })
+      return events
+    } finally {
+      await adapter.stopAll()
+    }
+  }
+
+  it("preserves each transcript block once and keeps nested tools out of the parent reply", async () => {
+    const assistant = {
+      type: "assistant",
+      uuid: "reply-1",
+      message: {
+        content: [
+          { type: "thinking", thinking: "Step." },
+          { type: "text", text: "One " },
+          { type: "text", text: "two." },
+        ],
+      },
+    }
+    const child = {
+      type: "assistant",
+      parent_tool_use_id: "task",
+      message: {
+        content: [
+          { type: "text", text: "child text" },
+          { type: "thinking", thinking: "child reasoning" },
+          {
+            type: "mcp_tool_use",
+            id: "lookup",
+            name: "Lookup",
+            input: { query: "file" },
+          },
+          { type: "mcp_tool_result", tool_use_id: "lookup", content: "found" },
+        ],
+      },
+    }
+    const events = await replayTranscript([
+      child,
+      child,
+      assistant,
+      assistant,
+      { type: "result", subtype: "success", result: "One two." },
+    ])
+    expect(
+      events.filter(
+        (e) => e.type.startsWith("reasoning.") || e.type.startsWith("content.")
+      )
+    ).toMatchObject([
+      { type: "reasoning.delta", delta: "Step." },
+      { type: "content.delta", delta: "One " },
+      { type: "content.delta", delta: "two." },
+    ])
+    expect(
+      events.filter(
+        (e) => e.type.startsWith("tool.") || e.type === "item.updated"
+      )
+    ).toMatchObject([
+      { type: "tool.started", toolId: "lookup", parentToolId: "task" },
+      {
+        type: "tool.completed",
+        toolId: "lookup",
+        parentToolId: "task",
+        toolName: "Lookup",
+        output: "found",
+      },
+    ])
+  })
+
+  it("uses only the root result's elapsed time, cost and token counts on a terminal turn", async () => {
+    const events = await replayTranscript([
+      {
+        type: "result",
+        parent_tool_use_id: "nested",
+        usage: { input_tokens: 10000 },
+        duration_ms: 9999,
+      },
+      {
+        type: "result",
+        subtype: "success",
+        result: "Done.",
+        duration_ms: 501,
+        total_cost_usd: 0.023,
+        usage: {
+          input_tokens: 8,
+          output_tokens: 3,
+          cache_read_input_tokens: 23,
+          cache_creation_input_tokens: 7,
+        },
+      },
+    ])
+    const usage = {
+      inputTokens: 8,
+      outputTokens: 3,
+      totalTokens: 11,
+      cacheReadTokens: 23,
+      cacheCreationTokens: 7,
+      cachedInputTokens: 30,
+      durationMs: 501,
+      totalCostUsd: 0.023,
+    }
+    expect(events.filter((e) => e.type === "token.usage")).toMatchObject([
+      { usage },
+    ])
+    expect(events.filter((e) => e.type === "turn.completed")).toMatchObject([
+      { status: "completed", payload: { usage } },
+    ])
+  })
+
+  it("fails a CLI error result once even when the process exits successfully", async () => {
+    const events = await replayTranscript([
+      {
+        type: "result",
+        subtype: "success",
+        is_error: true,
+        result: "Provider detail",
+      },
+    ])
+    expect(events.filter((e) => e.type === "turn.completed")).toMatchObject([
+      { status: "failed" },
+    ])
+    expect(events.filter((e) => e.type === "runtime.error")).toHaveLength(1)
+    expect(events.some((e) => e.type === "content.delta")).toBe(false)
+    expect(JSON.stringify(events)).not.toContain("Provider detail")
+  })
   it.each(["../outside", "C:\\private\\history", "/absolute", "not-a-uuid"])(
     "discards unsafe persisted session identifiers: %s",
     async (sessionId) => {

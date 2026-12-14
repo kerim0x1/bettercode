@@ -287,6 +287,43 @@ describe("ToolCallGroup folding", () => {
     expect(html).toContain("<details>")
     expect(html).not.toContain("No further error details")
   })
+  it.each([
+    ["Read", "User denied the action", "User denied the action"],
+    [
+      "mcp__test__check",
+      "Tool failed",
+      { content: [{ type: "text", text: "Not available" }] },
+    ],
+  ] as const)(
+    "shows a %s refusal only once when it is also the entire result",
+    (name, error, output) => {
+      const html = render([
+        { id: name, name, input: {}, state: "output-error", error, output },
+      ])
+      expect(html).toContain("Copy error details")
+      expect(html).toContain(
+        typeof output === "string" ? output : "Not available"
+      )
+      expect(html).not.toContain('data-step-output=""')
+    }
+  )
+
+  it("keeps the result alongside an unrelated failure", () => {
+    const html = render([
+      {
+        id: "partial",
+        name: "Read",
+        input: { file_path: "file.ts" },
+        state: "output-error",
+        error: "Connection lost",
+        output: "partial output",
+      },
+    ])
+    expect(html).toContain("Connection lost")
+    expect(html).toContain('data-step-output=""')
+    expect(html).toContain("partial output")
+  })
+
   it("keeps a failed step closed until it is opened", () => {
     const html = renderToStaticMarkup(
       <ToolCallItem

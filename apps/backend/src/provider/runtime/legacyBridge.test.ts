@@ -1646,9 +1646,7 @@ describe("canonicalToLegacy", () => {
  */
 describe("canonicalToLegacy golden table", () => {
   const routing = { providerKind: "codex", providerInstanceId: "codex-work" }
-  const golden = (
-    event: Record<string, unknown>
-  ): ProviderRuntimeEvent =>
+  const golden = (event: Record<string, unknown>): ProviderRuntimeEvent =>
     ({ ...base(), ...event }) as unknown as ProviderRuntimeEvent
 
   const table: ReadonlyArray<{
@@ -1662,7 +1660,12 @@ describe("canonicalToLegacy golden table", () => {
       expected: {
         event_type: "content_delta",
         thread_id: "thread-1",
-        payload: { ...routing, delta: "hi", streamKind: "assistant_text", turn_id: "turn-1" },
+        payload: {
+          ...routing,
+          delta: "hi",
+          streamKind: "assistant_text",
+          turn_id: "turn-1",
+        },
       },
     },
     {
@@ -1676,7 +1679,12 @@ describe("canonicalToLegacy golden table", () => {
       expected: {
         event_type: "content_delta",
         thread_id: "thread-1",
-        payload: { ...routing, delta: "hi", streamKind: "assistant_text", turn_id: "turn-1" },
+        payload: {
+          ...routing,
+          delta: "hi",
+          streamKind: "assistant_text",
+          turn_id: "turn-1",
+        },
       },
     },
     {
@@ -1690,7 +1698,12 @@ describe("canonicalToLegacy golden table", () => {
       expected: {
         event_type: "content_delta",
         thread_id: "thread-1",
-        payload: { ...routing, delta: "$ ls", streamKind: "command_output", turn_id: "turn-1" },
+        payload: {
+          ...routing,
+          delta: "$ ls",
+          streamKind: "command_output",
+          turn_id: "turn-1",
+        },
       },
     },
     {
@@ -1704,17 +1717,35 @@ describe("canonicalToLegacy golden table", () => {
       expected: {
         event_type: "reasoning_delta",
         thread_id: "thread-1",
-        payload: { ...routing, delta: "thinking", streamKind: "reasoning_text", turn_id: "turn-1" },
+        payload: {
+          ...routing,
+          delta: "thinking",
+          streamKind: "reasoning_text",
+          turn_id: "turn-1",
+        },
       },
     },
     {
-      name: "content.delta without a stream kind is declined",
+      name: "content.delta without a stream kind uses the same default as content.replace",
       event: golden({ type: "content.delta", turnId: "turn-1", delta: "?" }),
-      expected: null,
+      expected: {
+        event_type: "content_delta",
+        thread_id: "thread-1",
+        payload: {
+          ...routing,
+          delta: "?",
+          streamKind: "assistant_text",
+          turn_id: "turn-1",
+        },
+      },
     },
     {
       name: "content.replace without a stream kind is assistant text",
-      event: golden({ type: "content.replace", turnId: "turn-1", text: "final" }),
+      event: golden({
+        type: "content.replace",
+        turnId: "turn-1",
+        text: "final",
+      }),
       expected: {
         event_type: "content_replace",
         thread_id: "thread-1",
@@ -1761,7 +1792,12 @@ describe("canonicalToLegacy golden table", () => {
       expected: {
         event_type: "reasoning_delta",
         thread_id: "thread-1",
-        payload: { ...routing, delta: "r", streamKind: "reasoning_text", turn_id: "turn-1" },
+        payload: {
+          ...routing,
+          delta: "r",
+          streamKind: "reasoning_text",
+          turn_id: "turn-1",
+        },
       },
     },
     {
@@ -1775,7 +1811,12 @@ describe("canonicalToLegacy golden table", () => {
       expected: {
         event_type: "reasoning_replace",
         thread_id: "thread-1",
-        payload: { ...routing, text: "R", streamKind: "reasoning_text", turn_id: "turn-1" },
+        payload: {
+          ...routing,
+          text: "R",
+          streamKind: "reasoning_text",
+          turn_id: "turn-1",
+        },
       },
     },
     {
@@ -1788,7 +1829,12 @@ describe("canonicalToLegacy golden table", () => {
       expected: {
         event_type: "turn_started",
         thread_id: "thread-1",
-        payload: { ...routing, model: "gpt-5.5", dispatchTurnId: "dispatch-1", turn_id: "turn-1" },
+        payload: {
+          ...routing,
+          model: "gpt-5.5",
+          dispatchTurnId: "dispatch-1",
+          turn_id: "turn-1",
+        },
       },
     },
     {
@@ -1822,7 +1868,12 @@ describe("canonicalToLegacy golden table", () => {
       expected: {
         event_type: "turn_interrupted",
         thread_id: "thread-1",
-        payload: { ...routing, state: "interrupted", status: "interrupted", turn_id: "turn-1" },
+        payload: {
+          ...routing,
+          state: "interrupted",
+          status: "interrupted",
+          turn_id: "turn-1",
+        },
       },
     },
     {
@@ -1835,7 +1886,12 @@ describe("canonicalToLegacy golden table", () => {
       expected: {
         event_type: "turn_interrupted",
         thread_id: "thread-1",
-        payload: { ...routing, state: "cancelled", status: "cancelled", turn_id: "turn-1" },
+        payload: {
+          ...routing,
+          state: "cancelled",
+          status: "cancelled",
+          turn_id: "turn-1",
+        },
       },
     },
     {
@@ -1890,7 +1946,12 @@ describe("canonicalToLegacy golden table", () => {
       expected: {
         event_type: "turn_completed",
         thread_id: "thread-1",
-        payload: { ...routing, state: "timed_out", status: "timed_out", turn_id: "turn-1" },
+        payload: {
+          ...routing,
+          state: "timed_out",
+          status: "timed_out",
+          turn_id: "turn-1",
+        },
       },
     },
     {
@@ -2178,7 +2239,10 @@ describe("canonicalToLegacy golden table", () => {
         turnId: "turn-1",
         requestId: "req-5",
         decision: "approve",
-        payload: { requestType: "exec_command_approval", resolution: "approved" },
+        payload: {
+          requestType: "exec_command_approval",
+          resolution: "approved",
+        },
       }),
       expected: {
         event_type: "tool_approval_resolved",
@@ -2261,7 +2325,11 @@ describe("canonicalToLegacy golden table", () => {
       expected: {
         event_type: "session.configured",
         thread_id: "thread-1",
-        payload: { ...routing, config: { model: "gpt-5.5" }, turn_id: undefined },
+        payload: {
+          ...routing,
+          config: { model: "gpt-5.5" },
+          turn_id: undefined,
+        },
       },
     },
     {
@@ -2363,7 +2431,11 @@ describe("canonicalToLegacy golden table", () => {
       event: golden({
         type: "turn.aborted",
         turnId: "turn-1",
-        payload: { reason: "user interrupt", status: "interrupted", dispatchTurnId: "d-1" },
+        payload: {
+          reason: "user interrupt",
+          status: "interrupted",
+          dispatchTurnId: "d-1",
+        },
       }),
       expected: {
         event_type: "turn.aborted",
@@ -2413,7 +2485,11 @@ describe("canonicalToLegacy golden table", () => {
         type: "item.updated",
         turnId: "turn-1",
         itemId: "item-1",
-        payload: { itemType: "command_execution", detail: "partial", data: { pid: 4 } },
+        payload: {
+          itemType: "command_execution",
+          detail: "partial",
+          data: { pid: 4 },
+        },
       }),
       expected: {
         event_type: "tool_call_delta",
@@ -2458,7 +2534,12 @@ describe("canonicalToLegacy golden table", () => {
       event: golden({
         type: "tool.progress",
         turnId: "turn-1",
-        payload: { toolUseId: "tool-1", toolName: "Bash", summary: "running", elapsedSeconds: 2 },
+        payload: {
+          toolUseId: "tool-1",
+          toolName: "Bash",
+          summary: "running",
+          elapsedSeconds: 2,
+        },
       }),
       expected: {
         event_type: "tool.progress",
@@ -2855,7 +2936,12 @@ describe("canonicalToLegacy golden table", () => {
     ])
     for (const type of passthrough) {
       const legacy = canonicalToLegacy(
-        golden({ type, turnId: "turn-1", itemId: "item-7", payload: { marker: type } })
+        golden({
+          type,
+          turnId: "turn-1",
+          itemId: "item-7",
+          payload: { marker: type },
+        })
       )
       expect(legacy, type).toEqual({
         event_type: type,

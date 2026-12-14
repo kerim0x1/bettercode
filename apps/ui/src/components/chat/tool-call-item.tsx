@@ -58,6 +58,8 @@ import { extractImagesFromToolCall } from "@/lib/chat-images"
 export type ToolCallData = {
   id: string
   name: string
+  assistantTextOffset?: number
+  progress?: string
   /** Latest provider title; ACP providers change it per event. */
   title?: string
   /** The provider's own classification of the call (ACP `kind`). */
@@ -332,7 +334,7 @@ export const ToolCallItem = memo(function ToolCallItem({
   const showDetails = hasCodePreview && expanded
   const detail = fileName || displayDetail || pattern
   const summary = running
-    ? runningToolLabel(description)
+    ? tc.progress || runningToolLabel(description)
     : action === "web_fetch" && /^https?:\/\//i.test(detail)
       ? "Read"
       : displayName === tc.name
@@ -693,6 +695,23 @@ function ToolStepOutput({
     />
   )
 
+  // Some CLI refusals arrive as both the error and the entire result.
+  // The failure row already displays and copies that line. Keep separate
+  // logs, command previews, diffs and fetchable output available.
+  if (
+    isError &&
+    !isBash &&
+    !isWrite &&
+    !isEdit &&
+    !tc.outputBounded &&
+    !tc.outputTruncated &&
+    !tc.fullOutput &&
+    outputText.length <= 240 &&
+    !/[\r\n]/.test(outputText) &&
+    outputText === toolStepFailureDetail(tc)
+  )
+    return null
+
   if (!codeContent && !showDiff && !tc.fullOutput) {
     if (isError || hasImages) return null
     return (
@@ -822,6 +841,14 @@ function ToolStepOutput({
   )
 }
 
+function toolStepFailureDetail(tc: ToolCallData) {
+  const failureText = toolFailureText(tc.error)
+  if (failureText && !/^tool failed\.?$/i.test(failureText)) return failureText
+  return (
+    toolFailureText(tc.output) || tc.outputPreview || fullOutputText(tc.output)
+  )
+}
+
 function ToolStepFailure({
   tc,
   context,
@@ -829,13 +856,7 @@ function ToolStepFailure({
   tc: ToolCallData
   context: string
 }) {
-  const failureText = toolFailureText(tc.error)
-  const failureDetail =
-    failureText && !/^tool failed\.?$/i.test(failureText)
-      ? failureText
-      : toolFailureText(tc.output) ||
-        tc.outputPreview ||
-        fullOutputText(tc.output)
+  const failureDetail = toolStepFailureDetail(tc)
   const failureSummary =
     failureDetail?.split(/\r?\n/, 1)[0]?.slice(0, 240) ||
     "The tool reported a failure without an error message. Expand the step to inspect its input and output."

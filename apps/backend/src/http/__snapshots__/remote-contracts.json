@@ -2148,6 +2148,9 @@
                   "modelId": {
                     "type": "string"
                   },
+                  "providerKind": {
+                    "type": "string"
+                  },
                   "systemInstructionCharacters": {
                     "type": "number",
                     "minimum": 0
@@ -3409,6 +3412,9 @@
                 "modelId": {
                   "type": "string"
                 },
+                "providerKind": {
+                  "type": "string"
+                },
                 "systemInstructionCharacters": {
                   "type": "number",
                   "minimum": 0
@@ -4143,6 +4149,9 @@
             "modelId": {
               "type": "string"
             },
+            "providerKind": {
+              "type": "string"
+            },
             "systemInstructionCharacters": {
               "type": "number",
               "minimum": 0
@@ -4535,6 +4544,9 @@
             "additionalProperties": {}
           },
           "modelId": {
+            "type": "string"
+          },
+          "providerKind": {
             "type": "string"
           },
           "systemInstructionCharacters": {
@@ -10682,6 +10694,9 @@
                             "additionalProperties": {}
                           },
                           "modelId": {
+                            "type": "string"
+                          },
+                          "providerKind": {
                             "type": "string"
                           },
                           "systemInstructionCharacters": {

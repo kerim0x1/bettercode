@@ -13,6 +13,8 @@ import {
   compactCodexToolPayload,
   readToolOutput,
   readToolError,
+  normalizeCodexItemType,
+  readOptionalNumber,
 } from "./shared"
 
 /**
@@ -27,38 +29,108 @@ export function translateItemEvents(
   const { threadId, method, params } = ctx
   const out: ProviderRuntimeEvent[] = []
 
-  if (method === "item/started") {
+  if (method === "item/started" || method === "item/completed") {
     const item = ((params as { item?: Record<string, unknown> }).item ??
       {}) as Record<string, unknown>
     const kind = typeof item.type === "string" ? item.type : "unknown"
-    const id = typeof item.id === "string" ? item.id : ""
-    if (isCodexToolItem(item)) {
-      out.push({
+    const id = readItemId(item) || readItemId(params) || ""
+    const turnId = readTurnId(params)
+    if (normalizeCodexItemType(kind) === "sub agent activity") {
+      // These are notifications about a child, not tool calls named
+      // "started" or "completed". The CLI may emit only item/completed.
+      if (method === "item/started") return []
+      const taskId = readOptionalString(item, [
+        "agentThreadId",
+        "agent_thread_id",
+      ])
+      if (!taskId) return []
+      const description = readOptionalString(item, ["agentPath", "agent_path"])
+      const fields = {
         ...base(threadId),
-        type: "tool.started",
-        toolId: readToolId(item),
-        toolName: normalizeCodexToolName(item) || kind,
-        turnId: readTurnId(params),
-        input: compactCodexToolPayload(item),
-      })
-      return out
+        itemId: id,
+        turnId,
+        agentId: taskId,
+        taskId,
+      }
+      if (item.kind === "started") {
+        return [
+          {
+            ...fields,
+            type: "task.started",
+            payload: { taskId, taskType: "subagent", description },
+          },
+        ]
+      }
+      if (item.kind === "interacted") {
+        return [
+          {
+            ...fields,
+            type: "task.progress",
+            payload: {
+              taskId,
+              description: description ?? "Subagent activity",
+            },
+          },
+        ]
+      }
+      if (
+        item.kind === "completed" ||
+        item.kind === "interrupted" ||
+        item.kind === "failed"
+      ) {
+        return [
+          {
+            ...fields,
+            type: "task.completed",
+            payload: {
+              taskId,
+              status: item.kind === "interrupted" ? "stopped" : item.kind,
+            },
+          },
+        ]
+      }
+      return []
     }
-    out.push({
-      ...base(threadId),
-      type: "item.started",
-      itemId: id,
-      kind,
-      payload: item,
-    })
-    return out
-  }
-  if (method === "item/completed") {
-    const item = ((params as { item?: Record<string, unknown> }).item ??
-      {}) as Record<string, unknown>
-    const kind = typeof item.type === "string" ? item.type : "unknown"
-    const id = typeof item.id === "string" ? item.id : ""
-    const type = typeof item.type === "string" ? item.type : ""
-    const lowered = type.toLowerCase()
+    if (isCodexToolItem(item)) {
+      const input = compactCodexToolPayload(item)
+      const timestamp = readOptionalNumber(params, [
+        method === "item/started" ? "startedAtMs" : "completedAtMs",
+      ])
+      const fields = {
+        ...base(threadId),
+        ...(timestamp !== undefined &&
+        Number.isSafeInteger(timestamp) &&
+        timestamp > 0 &&
+        timestamp <= 8.64e15
+          ? { at: timestamp }
+          : {}),
+        itemId: id || undefined,
+        toolId: id || readToolId(item),
+        toolName: normalizeCodexToolName(item) || kind,
+        turnId,
+        ...(input !== undefined ? { input } : {}),
+      }
+      if (method === "item/started")
+        return [{ ...fields, type: "tool.started" }]
+      const error = readToolError(item)
+      const output = readToolOutput(item)
+      return error
+        ? [{ ...fields, type: "tool.failed", error, output }]
+        : [{ ...fields, type: "tool.completed", output }]
+    }
+    if (method === "item/started") {
+      return [
+        {
+          ...base(threadId),
+          type: "item.started",
+          itemId: id,
+          turnId,
+          kind,
+          payload: item,
+        },
+      ]
+    }
+    const lowered = kind.toLowerCase()
     if (lowered === "plan" || lowered.includes("plan")) {
       const text = readItemText(item) || readReasoningSummary(item.summary)
       const planItemId = id || readItemId(params)
@@ -73,16 +145,15 @@ export function translateItemEvents(
             ...(planItemId ? { itemId: planItemId, item_id: planItemId } : {}),
           },
         })
-    } else if (
-      (lowered.includes("agent") || lowered.includes("assistant")) &&
-      !isCodexToolItem(item)
-    ) {
+    } else if (lowered.includes("agent") || lowered.includes("assistant")) {
       const text = readItemText(item)
       if (text)
         out.push({
           ...base(threadId),
           type: "content.replace",
           streamKind: "assistant_text",
+          itemId: id || undefined,
+          turnId,
           text,
         })
     } else if (lowered.includes("reasoning")) {
@@ -96,36 +167,16 @@ export function translateItemEvents(
           ...base(threadId),
           type: "reasoning.replace",
           streamKind: "reasoning_summary_text",
+          itemId: id || undefined,
+          turnId,
           text,
         })
-    } else if (isCodexToolItem(item)) {
-      const error = readToolError(item)
-      if (error) {
-        out.push({
-          ...base(threadId),
-          type: "tool.failed",
-          toolId: readToolId(item),
-          toolName: normalizeCodexToolName(item) || kind,
-          turnId: readTurnId(params),
-          error,
-          output: readToolOutput(item),
-        })
-      } else {
-        out.push({
-          ...base(threadId),
-          type: "tool.completed",
-          toolId: readToolId(item),
-          toolName: normalizeCodexToolName(item) || kind,
-          turnId: readTurnId(params),
-          output: readToolOutput(item),
-        })
-      }
-      return out
     }
     out.push({
       ...base(threadId),
       type: "item.completed",
       itemId: id,
+      turnId,
       kind,
       payload: item,
     })
@@ -176,7 +227,11 @@ export function translateItemEvents(
         ...(readOptionalString(item, ["detail", "message", "text"])
           ? { detail: readOptionalString(item, ["detail", "message", "text"]) }
           : {}),
-        data: params,
+        // stdin can contain an interactive password. The command's own
+        // start already captured its arguments and its progress needs no echo.
+        ...(method === "item/commandExecution/terminalInteraction"
+          ? {}
+          : { data: params }),
       },
     })
     return out

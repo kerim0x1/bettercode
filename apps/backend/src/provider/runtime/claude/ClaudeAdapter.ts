@@ -5,6 +5,14 @@ import {
 } from "../providerConnectorObservations"
 import { probeClaudeAccountConnectors } from "./claudeAccountConnectors"
 import { describeClaudeAccount } from "./account-label"
+import { claudeResultUsage } from "./claudeResultUsage"
+import {
+  type ActiveClaudeTool,
+  ClaudeToolBlocks,
+  claudeCommandOutput,
+  isClaudeToolBlockType,
+  isClaudeToolResult,
+} from "./claudeToolBlocks"
 import { EventEmitter } from "node:events"
 import { randomUUID } from "node:crypto"
 import {
@@ -298,8 +306,11 @@ interface ActiveClaudeTurn {
   forceCompleted: boolean
   items: unknown[]
   assistantResumeUuid: string | null
-  toolsByBlockIndex: Map<number, ActiveClaudeTool>
-  toolsById: Map<string, ActiveClaudeTool>
+  toolsByBlockIndex: Map<string, ActiveClaudeTool>
+  tools: ClaudeToolBlocks
+  assistantSnapshots: Set<string>
+  text: ClaudeTextStream
+  thinking: ClaudeTextStream
   capturedProposedPlanKeys: Set<string>
 }
 
@@ -358,12 +369,10 @@ interface PreparedClaudeTurn {
 /** The SDK's permission callback, as `createClaudeCanUseTool` builds it. */
 type ClaudeCanUseTool = NonNullable<ClaudeAgentSdk.Options["canUseTool"]>
 
-interface ActiveClaudeTool {
-  id: string
-  name: string
-  input: Record<string, unknown>
-  partialInputJson: string
-  started: boolean
+interface ClaudeTextStream {
+  /** Streamed blocks awaiting their assistant snapshots, in content order. */
+  pending: string[]
+  finalized: boolean
 }
 
 interface ClaudeTurnSnapshot {
@@ -1123,6 +1132,7 @@ function makeClaudeToolStartedEvent(
   return {
     ...eventBase(threadId),
     type: "tool.started",
+    ...(tool.parentToolId ? { parentToolId: tool.parentToolId } : {}),
     toolId: tool.id,
     toolName: tool.name,
     turnId,
@@ -1136,10 +1146,12 @@ function makeClaudeToolUpdatedEvent(
   turnId: string,
   tool: ActiveClaudeTool
 ): ProviderRuntimeEvent {
-  const detail = summarizeClaudeToolInput(tool.name, tool.input)
+  // This update only finishes collecting input. The bridge treats item
+  // detail as a cumulative result, so keep the command or path in input.
   return {
     ...eventBase(threadId),
     type: "item.updated",
+    ...(tool.parentToolId ? { parentToolId: tool.parentToolId } : {}),
     itemId: tool.id,
     kind: `tool:${tool.name}`,
     turnId,
@@ -1148,7 +1160,6 @@ function makeClaudeToolUpdatedEvent(
       status: "inProgress",
       title: claudeToolTitle(tool.name),
       input: tool.input,
-      ...(detail ? { detail } : {}),
       data: {
         toolName: tool.name,
         input: tool.input,
@@ -1234,36 +1245,6 @@ function readClaudeToolResult(block: Record<string, unknown>): unknown {
   return block
 }
 
-function readClaudeToolError(block: Record<string, unknown>): string | null {
-  const isError = block.is_error ?? block.isError
-  if (isError === true) {
-    const result = readClaudeToolResult(block)
-    if (typeof result === "string" && result) return result
-    if (result && typeof result === "object") {
-      const text = (result as Record<string, unknown>).text
-      if (typeof text === "string" && text) return text
-    }
-    return "Tool failed"
-  }
-  const error = block.error
-  if (typeof error === "string" && error) return error
-  if (error && typeof error === "object") {
-    const message = (error as Record<string, unknown>).message
-    if (typeof message === "string" && message) return message
-  }
-  return null
-}
-
-function isClaudeToolBlockType(type: string | undefined): boolean {
-  return (
-    type === "tool_use" || type === "server_tool_use" || type === "mcp_tool_use"
-  )
-}
-
-function readClaudeToolInput(value: unknown): Record<string, unknown> {
-  return asRecord(value)
-}
-
 function tryParseJsonRecord(text: string): Record<string, unknown> | null {
   try {
     const parsed = JSON.parse(text)
@@ -1292,26 +1273,6 @@ function claudeToolTitle(toolName: string): string {
     default:
       return "Tool call"
   }
-}
-
-function summarizeClaudeToolInput(
-  toolName: string,
-  input: Record<string, unknown>
-): string | undefined {
-  const command = readString(input, "command", "cmd")
-  if (command) return `${toolName}: ${command.slice(0, 400)}`
-
-  if (claudeToolItemType(toolName) === "collab_agent_tool_call") {
-    const description = readString(input, "description")
-    const prompt = readString(input, "prompt")
-    const subagentType = readString(input, "subagent_type", "subagentType")
-    const label = description ?? (prompt ? prompt.slice(0, 200) : undefined)
-    if (label) return subagentType ? `${subagentType}: ${label}` : label
-  }
-
-  const path = readString(input, "path", "file_path", "filePath")
-  if (path) return `${toolName}: ${path}`
-  return undefined
 }
 
 function claudeNativeMessageType(value: unknown): string | undefined {
@@ -1411,8 +1372,31 @@ function translateClaudeSystemMessage(
   turnId: string
 ): ProviderRuntimeEvent[] {
   const subtype = readString(msg, "subtype") ?? ""
-  const base = { ...eventBase(threadId), turnId }
+  const taskToolId = subtype.startsWith("task_")
+    ? readString(msg, "tool_use_id", "toolUseId")
+    : undefined
+  const base = {
+    ...eventBase(threadId),
+    turnId,
+    ...(taskToolId ? { parentToolId: taskToolId } : {}),
+  }
   switch (subtype) {
+    case "permission_denied": {
+      const toolName = readString(msg, "tool_name", "toolName")
+      if (!toolName) return []
+      return [
+        {
+          ...base,
+          type: "tool.denied",
+          payload: {
+            toolName,
+            toolUseId: readString(msg, "tool_use_id", "toolUseId"),
+            reason: readString(msg, "message", "decision_reason"),
+            agentId: readString(msg, "agent_id", "agentId"),
+          },
+        },
+      ]
+    }
     case "hook_started":
       return [
         {
@@ -1691,7 +1675,9 @@ interface SdkMessageTranslation {
   }
   readonly turnId: string
   readonly isPlanMode: boolean
-  readonly ctx?: SessionContext
+  readonly ctx: SessionContext
+  readonly active: ActiveClaudeTurn
+  readonly parentToolId?: string
   /** Events accumulate here in arrival order. */
   readonly out: ProviderRuntimeEvent[]
 }
@@ -3204,7 +3190,10 @@ export class ClaudeAdapter implements ProviderAdapterShape {
       items: [{ type: "user", text: boundedRetainedText(input.message) }],
       assistantResumeUuid: null,
       toolsByBlockIndex: new Map(),
-      toolsById: new Map(),
+      tools: new ClaudeToolBlocks(),
+      assistantSnapshots: new Set(),
+      text: { pending: [], finalized: false },
+      thinking: { pending: [], finalized: false },
       capturedProposedPlanKeys: new Set(),
     }
     ctx.activeTurn = activeTurn
@@ -3213,6 +3202,7 @@ export class ClaudeAdapter implements ProviderAdapterShape {
       type: "turn.started",
       turnId,
       payload: {
+        ...(modelId ? { model: modelId } : {}),
         ...(input.dispatchTurnId
           ? { dispatchTurnId: input.dispatchTurnId }
           : {}),
@@ -3245,7 +3235,8 @@ export class ClaudeAdapter implements ProviderAdapterShape {
           msg,
           turnId,
           { chatMode },
-          ctx
+          ctx,
+          activeTurn
         ).map((event) =>
           withDispatchTurnId(event, input.dispatchTurnId ?? null)
         )
@@ -3901,6 +3892,10 @@ export class ClaudeAdapter implements ProviderAdapterShape {
   private recordTurnMessage(ctx: SessionContext, msg: unknown): void {
     const active = ctx.activeTurn
     if (!active) return
+    // The main conversation can only resume at one of its own messages.
+    // Child tools are recorded as runtime events with a parentToolId.
+    if (readString(asRecord(msg), "parent_tool_use_id", "parentToolUseId"))
+      return
     const assistantUuid = sdkAssistantUuid(msg)
     if (assistantUuid) {
       active.assistantResumeUuid = assistantUuid
@@ -4131,8 +4126,9 @@ export class ClaudeAdapter implements ProviderAdapterShape {
     threadId: string,
     msg: unknown,
     turnId: string,
-    options: { chatMode?: string | null } = {},
-    ctx?: SessionContext
+    options: { chatMode?: string | null },
+    ctx: SessionContext,
+    active: ActiveClaudeTurn
   ): ProviderRuntimeEvent[] {
     if (!msg || typeof msg !== "object") return []
     const m = msg as {
@@ -4155,6 +4151,12 @@ export class ClaudeAdapter implements ProviderAdapterShape {
       turnId,
       isPlanMode,
       ctx,
+      active,
+      parentToolId: readString(
+        asRecord(msg),
+        "parent_tool_use_id",
+        "parentToolUseId"
+      ),
       out,
     }
     switch (m.type) {
@@ -4212,283 +4214,237 @@ export class ClaudeAdapter implements ProviderAdapterShape {
     }
   }
 
-  /**
-   * A complete assistant message: text, thinking and tool-use blocks. With
-   * partial messages enabled most of this already streamed; the blocks
-   * still settle tool ids and plan steps.
-   */
+  /** Claude Code sends a separate assistant snapshot for each completed block. */
   private translateAssistantMessage(t: SdkMessageTranslation): void {
-    const { threadId, m, turnId, isPlanMode, ctx, out } = t
-    const blocks = m.message?.content ?? []
-    for (const block of blocks) {
-      const t = (block as { type?: string }).type
-      if (t === "text") {
-        const text = (block as { text?: string }).text ?? ""
-        // Only a real <proposed_plan> block is a plan. Preliminary
-        // narration in plan mode ("let me read the UI first…") has no
-        // wrapper and must stay a normal assistant message — otherwise it
-        // renders as a premature plan card while the agent is still
-        // working. (Previously `normalizePlanMarkdown` fell back to the
-        // whole text, promoting any plan-turn text to a proposal.)
-        const planBlock = isPlanMode ? extractProposedPlanBlock(text) : null
-        if (planBlock) {
-          if (ctx) ctx.lastProposedPlanText = planBlock
+    const uuid = sdkAssistantUuid(t.msg)
+    if (uuid && t.active.assistantSnapshots.has(uuid)) return
+    if (uuid) t.active.assistantSnapshots.add(uuid)
+    const blocks = t.m.message?.content
+    if (!Array.isArray(blocks)) return
+    for (const value of blocks) {
+      const block = asRecord(value)
+      const kind = readString(block, "type")
+      if (kind === "text" || kind === "thinking") {
+        if (!t.parentToolId)
+          this.translateSnapshotText(t, kind, readString(block, kind) ?? "")
+      } else if (isClaudeToolBlockType(kind)) {
+        this.translateToolBlock(t, block)
+      } else if (isClaudeToolResult(block)) {
+        this.translateToolResult(t, block)
+      }
+    }
+  }
+
+  private translateSnapshotText(
+    t: SdkMessageTranslation,
+    kind: "text" | "thinking",
+    text: string
+  ): void {
+    const { threadId, turnId, ctx, out } = t
+    const stream = t.active[kind]
+    const pending = stream.pending.shift() ?? ""
+    const { finalized } = stream
+    if (!pending && !text) return
+    stream.finalized = true
+    // Empty thinking snapshots can follow a non-empty display summary.
+    if (!text) return
+    const base = { ...eventBase(threadId), turnId }
+    // Only an explicit proposal is a plan. Preliminary narration is ordinary
+    // assistant content, even during a plan turn.
+    const plan =
+      kind === "text" && t.isPlanMode ? extractProposedPlanBlock(text) : null
+    if (plan) {
+      ctx.lastProposedPlanText = plan
+      out.push({
+        ...base,
+        type: "turn.proposed.completed",
+        payload: { planMarkdown: plan },
+      })
+      return
+    }
+    if (text === pending) return
+    // Replacing a later block would erase earlier narration across tool calls.
+    // Append only the part that wasn't delivered by streaming.
+    if (finalized && text.startsWith(pending)) {
+      this.emitBlockDelta(t, kind, text.slice(pending.length))
+    } else if (kind === "text") {
+      out.push({
+        ...base,
+        type: "content.replace",
+        streamKind: "assistant_text",
+        text,
+      })
+    } else {
+      out.push({
+        ...base,
+        type: "reasoning.replace",
+        streamKind: "reasoning_text",
+        text,
+      })
+    }
+  }
+
+  private emitBlockDelta(
+    t: SdkMessageTranslation,
+    kind: "text" | "thinking",
+    delta: string
+  ): void {
+    const base = { ...eventBase(t.threadId), turnId: t.turnId, delta }
+    if (kind === "text") {
+      t.out.push({
+        ...base,
+        type: "content.delta",
+        streamKind: "assistant_text",
+      })
+    } else {
+      t.out.push({
+        ...base,
+        type: "reasoning.delta",
+        streamKind: "reasoning_text",
+      })
+    }
+  }
+
+  private translateToolBlock(
+    t: SdkMessageTranslation,
+    block: Record<string, unknown>,
+    blockKey?: string
+  ): void {
+    const { active, ctx, threadId, turnId, out } = t
+    const observed = active.tools.observe(block, t.parentToolId)
+    if (!observed) return
+    const { tool, phase } = observed
+    if (blockKey) active.toolsByBlockIndex.set(blockKey, tool)
+    // The full snapshot may follow an identical streamed input. Capture the
+    // proposal once, independently of whether that input needs another update.
+    if (
+      t.m.type === "assistant" &&
+      !tool.parentToolId &&
+      tool.name === "ExitPlanMode"
+    ) {
+      const planMarkdown = extractExitPlanModePlan(tool.input)
+      if (planMarkdown) {
+        ctx.lastProposedPlanText = planMarkdown
+        if (
+          markProposedPlanCaptured(ctx, { planMarkdown, toolUseId: tool.id })
+        ) {
           out.push({
             ...eventBase(threadId),
             type: "turn.proposed.completed",
             turnId,
-            payload: { planMarkdown: planBlock },
-          })
-        } else if (text) {
-          out.push({
-            ...eventBase(threadId),
-            type: "content.replace",
-            streamKind: "assistant_text",
-            text,
-          })
-        }
-      } else if (t === "thinking") {
-        const text = (block as { thinking?: string }).thinking ?? ""
-        if (text)
-          out.push({
-            ...eventBase(threadId),
-            type: "reasoning.replace",
-            streamKind: "reasoning_text",
-            text,
-          })
-      } else if (isClaudeToolBlockType(t)) {
-        const tb = block as { id?: string; name?: string; input?: unknown }
-        const toolId = tb.id ?? randomUUID()
-        const toolName = tb.name ?? "unknown"
-        const input = readClaudeToolInput(tb.input)
-        if (toolName === "ExitPlanMode") {
-          const planMarkdown = extractExitPlanModePlan(input)
-          if (planMarkdown && ctx) ctx.lastProposedPlanText = planMarkdown
-          if (
-            planMarkdown &&
-            markProposedPlanCaptured(ctx, {
-              planMarkdown,
-              toolUseId: toolId,
-            })
-          ) {
-            out.push({
-              ...eventBase(threadId),
-              type: "turn.proposed.completed",
-              turnId,
-              payload: { planMarkdown },
-            })
-          }
-        }
-        const knownTool = ctx?.activeTurn?.toolsById.get(toolId)
-        const tool: ActiveClaudeTool = knownTool
-          ? { ...knownTool, input }
-          : {
-              id: toolId,
-              name: toolName,
-              input,
-              partialInputJson: "",
-              started: false,
-            }
-        if (ctx?.activeTurn) {
-          ctx.activeTurn.toolsById.set(toolId, tool)
-        }
-        if (!knownTool?.started) {
-          tool.started = true
-          out.push(makeClaudeToolStartedEvent(threadId, turnId, tool))
-        } else if (Object.keys(input).length > 0) {
-          out.push(makeClaudeToolUpdatedEvent(threadId, turnId, tool))
-        }
-        const plan = isTodoTool(toolName)
-          ? extractPlanStepsFromTodoInput(input)
-          : []
-        if (plan.length > 0) {
-          out.push({
-            ...eventBase(threadId),
-            type: "turn.plan.updated",
-            turnId,
-            payload: { plan },
-          })
-        }
-      } else if (t === "tool_result") {
-        const tb = block as { tool_use_id?: string; name?: string }
-        const toolId = tb.tool_use_id ?? randomUUID()
-        const error = readClaudeToolError(block)
-        if (error) {
-          out.push({
-            ...eventBase(threadId),
-            type: "tool.failed",
-            toolId,
-            toolName: tb.name ?? "unknown",
-            turnId,
-            error,
-            output: readClaudeToolResult(block),
-          })
-        } else {
-          out.push({
-            ...eventBase(threadId),
-            type: "tool.completed",
-            toolId,
-            toolName: tb.name ?? "unknown",
-            turnId,
-            output: readClaudeToolResult(block),
+            payload: { planMarkdown },
           })
         }
       }
     }
+    if (phase === "unchanged") return
+    out.push(
+      phase === "start"
+        ? makeClaudeToolStartedEvent(threadId, turnId, tool)
+        : makeClaudeToolUpdatedEvent(threadId, turnId, tool)
+    )
+    if (tool.parentToolId || !isTodoTool(tool.name)) return
+    const plan = extractPlanStepsFromTodoInput(tool.input)
+    if (plan.length > 0) {
+      out.push({
+        ...eventBase(threadId),
+        type: "turn.plan.updated",
+        turnId,
+        payload: { plan },
+      })
+    }
   }
 
-  /**
-   * Raw Anthropic stream events: tool block starts, text/thinking/input
-   * deltas.
-   */
   private translateStreamEvent(t: SdkMessageTranslation): void {
-    const { threadId, m, turnId, ctx, out } = t
-    const ev = asRecord(m.event)
+    const { active, parentToolId } = t
+    const ev = asRecord(t.m.event)
     const eventType = readString(ev, "type")
-    if (eventType === "content_block_start") {
-      const blockIndex = readNumber(ev, "index")
-      const block = asRecord(ev.content_block)
-      const blockType = readString(block, "type")
-      if (!isClaudeToolBlockType(blockType)) return
-
-      const tool: ActiveClaudeTool = {
-        id: readString(block, "id") ?? randomUUID(),
-        name: readString(block, "name") ?? "unknown",
-        input: readClaudeToolInput(block.input),
-        partialInputJson: "",
-        started: true,
-      }
-      if (ctx?.activeTurn) {
-        if (blockIndex !== undefined) {
-          ctx.activeTurn.toolsByBlockIndex.set(blockIndex, tool)
-        }
-        ctx.activeTurn.toolsById.set(tool.id, tool)
-      }
-      out.push(makeClaudeToolStartedEvent(threadId, turnId, tool))
-
-      const plan = isTodoTool(tool.name)
-        ? extractPlanStepsFromTodoInput(tool.input)
-        : []
-      if (plan.length > 0) {
-        out.push({
-          ...eventBase(threadId),
-          type: "turn.plan.updated",
-          turnId,
-          payload: { plan },
-        })
+    if (eventType === "message_start" && !parentToolId) {
+      for (const stream of [active.text, active.thinking]) {
+        if (stream.pending.some(Boolean)) stream.finalized = true
+        stream.pending = []
       }
       return
     }
-
-    if (eventType === "content_block_stop") {
+    const index = readNumber(ev, "index")
+    // Block indices are local to the streaming message, including subagents.
+    const key =
+      index === undefined ? undefined : `${parentToolId ?? ""}:${index}`
+    const start = eventType === "content_block_start"
+    if (start || eventType === "content_block_stop") {
+      if (key) active.toolsByBlockIndex.delete(key)
+      if (!start) return
+    } else if (eventType !== "content_block_delta") {
       return
     }
 
-    if (eventType !== "content_block_delta") return
-    const delta = asRecord(ev.delta)
-    if (
-      delta.type === "text_delta" &&
-      typeof delta.text === "string" &&
-      delta.text
-    ) {
-      // Stream plan-mode text as normal assistant content (same path as
-      // any other turn). The frontend's `proposedPlanPrefixState` boundary
-      // detector routes a block that actually starts with <proposed_plan>
-      // into plan streaming; preliminary narration stays normal text.
-      // Previously plan mode blanket-emitted `turn.proposed.delta`, which
-      // set `isPlanStreaming` for narration and produced a premature plan
-      // card while the agent was still working.
-      out.push({
-        ...eventBase(threadId),
-        type: "content.delta",
-        streamKind: "assistant_text",
-        delta: delta.text as string,
-        turnId,
-      })
-    } else if (
-      delta.type === "thinking_delta" &&
-      typeof delta.thinking === "string" &&
-      delta.thinking
-    ) {
-      out.push({
-        ...eventBase(threadId),
-        type: "reasoning.delta",
-        streamKind: "reasoning_text",
-        delta: delta.thinking as string,
-        turnId,
-      })
-    } else if (
-      delta.type === "input_json_delta" &&
-      typeof delta.partial_json === "string" &&
-      delta.partial_json
-    ) {
-      const blockIndex = readNumber(ev, "index")
-      const tool =
-        blockIndex !== undefined
-          ? ctx?.activeTurn?.toolsByBlockIndex.get(blockIndex)
-          : undefined
-      if (!tool) return
-
-      tool.partialInputJson += delta.partial_json
-      const parsedInput = tryParseJsonRecord(tool.partialInputJson)
-      if (!parsedInput) return
-
-      tool.input = parsedInput
-      out.push(makeClaudeToolUpdatedEvent(threadId, turnId, tool))
-
-      const plan = isTodoTool(tool.name)
-        ? extractPlanStepsFromTodoInput(parsedInput)
-        : []
-      if (plan.length > 0) {
-        out.push({
-          ...eventBase(threadId),
-          type: "turn.plan.updated",
-          turnId,
-          payload: { plan },
-        })
-      }
+    const block = asRecord(start ? ev.content_block : ev.delta)
+    const type = readString(block, "type")
+    if (start && isClaudeToolBlockType(type)) {
+      this.translateToolBlock(t, block, key)
+    } else if (start && isClaudeToolResult(block)) {
+      this.translateToolResult(t, block)
+    } else if (type === "input_json_delta") {
+      const tool = key ? active.toolsByBlockIndex.get(key) : undefined
+      const partial = readString(block, "partial_json")
+      if (!tool || !partial) return
+      tool.partialInputJson += partial
+      const input = tryParseJsonRecord(tool.partialInputJson)
+      if (input) this.translateToolBlock(t, { id: tool.id, input })
+    } else if (!parentToolId) {
+      const kind =
+        type === "text" || type === "text_delta"
+          ? "text"
+          : type === "thinking" || type === "thinking_delta"
+            ? "thinking"
+            : undefined
+      if (!kind) return
+      const stream = active[kind]
+      if (start || stream.pending.length === 0) stream.pending.push("")
+      const delta = readString(block, kind)
+      if (!delta) return
+      stream.pending[stream.pending.length - 1] += delta
+      this.emitBlockDelta(t, kind, delta)
     }
   }
 
-  /**
-   * The SDK echoes tool results back as user messages; they complete the
-   * pending tool call.
-   */
   private translateUserMessage(t: SdkMessageTranslation): void {
-    const { threadId, m, turnId, ctx, out } = t
-    const blocks = m.message?.content ?? []
-    for (const block of blocks) {
-      const record = asRecord(block)
-      if (readString(record, "type") !== "tool_result") continue
-      const toolId =
-        readString(record, "tool_use_id", "toolUseId") ?? randomUUID()
-      const knownTool = ctx?.activeTurn?.toolsById.get(toolId)
-      const toolName =
-        readString(record, "name", "tool_name", "toolName") ??
-        knownTool?.name ??
-        "unknown"
-      const error = readClaudeToolError(record)
-      if (error) {
-        out.push({
-          ...eventBase(threadId),
-          type: "tool.failed",
-          toolId,
-          toolName,
-          turnId,
-          error,
-          output: readClaudeToolResult(record),
-        })
-      } else {
-        out.push({
-          ...eventBase(threadId),
-          type: "tool.completed",
-          toolId,
-          toolName,
-          turnId,
-          output: readClaudeToolResult(record),
-        })
-      }
+    const blocks = t.m.message?.content
+    if (!Array.isArray(blocks)) return
+    const commandOutput = claudeCommandOutput(asRecord(t.msg), blocks)
+    for (const value of blocks) {
+      const block = asRecord(value)
+      if (isClaudeToolResult(block))
+        this.translateToolResult(t, block, commandOutput)
     }
+  }
+
+  private translateToolResult(
+    t: SdkMessageTranslation,
+    block: Record<string, unknown>,
+    commandOutput?: string
+  ): void {
+    const result = t.active.tools.finish(
+      block,
+      t.parentToolId,
+      readClaudeToolResult,
+      commandOutput
+    )
+    if (!result) return
+    const { toolId, toolName, parentToolId, output, error } = result
+    const base = {
+      ...eventBase(t.threadId),
+      turnId: t.turnId,
+      toolId,
+      toolName,
+      ...(parentToolId ? { parentToolId } : {}),
+      output,
+    }
+    t.out.push(
+      error
+        ? { ...base, type: "tool.failed", error }
+        : { ...base, type: "tool.completed" }
+    )
   }
 
   /**
@@ -4500,6 +4456,7 @@ export class ClaudeAdapter implements ProviderAdapterShape {
     out.push({
       ...eventBase(threadId),
       type: "tool.progress",
+      ...(t.parentToolId ? { parentToolId: t.parentToolId } : {}),
       turnId,
       payload: {
         ...(readString(record, "tool_use_id", "toolUseId")
@@ -4591,104 +4548,25 @@ export class ClaudeAdapter implements ProviderAdapterShape {
    * text when nothing streamed.
    */
   private translateResultMessage(t: SdkMessageTranslation): void {
-    const { threadId, msg, m, turnId, out } = t
+    const { threadId, msg, turnId, out } = t
     const resultEnvelope = asRecord(msg)
-    const envelopeUsage = asRecord(resultEnvelope.usage)
-    const resultRecord = asRecord(m.result)
-    const messageUsage = asRecord(m.message?.usage)
-    const resultUsage = asRecord(resultRecord.usage)
-    const usage =
-      Object.keys(envelopeUsage).length > 0
-        ? envelopeUsage
-        : Object.keys(messageUsage).length > 0
-          ? messageUsage
-          : resultUsage
-    const totalCostUsd =
-      readNumber(resultEnvelope, "total_cost_usd", "totalCostUsd") ??
-      readNumber(resultRecord, "total_cost_usd", "totalCostUsd")
-    const durationMs =
-      readNumber(resultEnvelope, "duration_ms", "durationMs") ??
-      readNumber(resultRecord, "duration_ms", "durationMs")
-    let canonicalUsage:
-      | {
-          inputTokens: number
-          outputTokens: number
-          totalTokens: number
-          cachedInputTokens?: number
-          cacheReadTokens?: number
-          cacheCreationTokens?: number
-          reasoningOutputTokens?: number
-          totalCostUsd?: number
-          durationMs?: number
-        }
-      | undefined
-    if (Object.keys(usage).length > 0) {
-      const input = readNumber(usage, "input_tokens", "inputTokens") ?? 0
-      const output = readNumber(usage, "output_tokens", "outputTokens") ?? 0
-      const cacheRead =
-        readNumber(
-          usage,
-          "cache_read_input_tokens",
-          "cacheReadInputTokens",
-          "cache_read_tokens",
-          "cacheReadTokens"
-        ) ?? 0
-      const cacheCreation =
-        readNumber(
-          usage,
-          "cache_creation_input_tokens",
-          "cacheCreationInputTokens",
-          "cache_creation_tokens",
-          "cacheCreationTokens"
-        ) ?? 0
-      const reasoning =
-        readNumber(usage, "reasoning_output_tokens", "reasoningOutputTokens") ??
-        0
-      canonicalUsage = {
-        inputTokens: input,
-        outputTokens: output,
-        totalTokens: input + output,
-        ...(cacheRead + cacheCreation > 0
-          ? {
-              cachedInputTokens: cacheRead + cacheCreation,
-              cacheReadTokens: cacheRead,
-              cacheCreationTokens: cacheCreation,
-            }
-          : {}),
-        ...(reasoning > 0 ? { reasoningOutputTokens: reasoning } : {}),
-        ...(totalCostUsd !== undefined ? { totalCostUsd } : {}),
-        ...(durationMs !== undefined ? { durationMs } : {}),
-      }
+    const resultRecord = asRecord(resultEnvelope.result)
+    const canonicalUsage = claudeResultUsage(resultEnvelope)
+    const totalCostUsd = canonicalUsage?.totalCostUsd
+    if (canonicalUsage && canonicalUsage.totalTokens > 0) {
       out.push({
         ...eventBase(threadId),
         type: "token.usage",
         turnId,
         usage: canonicalUsage,
       })
-      if (input + output > 0) {
-        out.push({
-          ...eventBase(threadId),
-          type: "thread.token-usage.updated",
-          turnId,
-          payload: {
-            usage: {
-              usedTokens: input + output,
-              inputTokens: input,
-              outputTokens: output,
-              ...(cacheRead + cacheCreation > 0
-                ? {
-                    cachedInputTokens: cacheRead + cacheCreation,
-                    cacheReadTokens: cacheRead,
-                    cacheCreationTokens: cacheCreation,
-                  }
-                : {}),
-              ...(reasoning > 0 ? { reasoningOutputTokens: reasoning } : {}),
-              ...(totalCostUsd !== undefined ? { totalCostUsd } : {}),
-              ...(durationMs !== undefined ? { durationMs } : {}),
-            },
-          },
-        })
-      }
+      const { totalTokens, ...counts } = canonicalUsage
+      out.push({
+        ...eventBase(threadId),
+        type: "thread.token-usage.updated",
+        turnId,
+        payload: { usage: { usedTokens: totalTokens, ...counts } },
+      })
     }
     const subtype = readString(resultEnvelope, "subtype") ?? ""
     if (
@@ -4741,6 +4619,16 @@ export class ClaudeAdapter implements ProviderAdapterShape {
         },
       })
     } else {
+      const reply = readString(resultEnvelope, "result")
+      if (
+        reply &&
+        !t.active.text.finalized &&
+        !t.active.text.pending.some(Boolean) &&
+        !(t.isPlanMode && t.active.capturedProposedPlanKeys.size > 0) &&
+        !t.parentToolId
+      ) {
+        this.translateSnapshotText(t, "text", reply)
+      }
       out.push({
         ...eventBase(threadId),
         type: "turn.completed",

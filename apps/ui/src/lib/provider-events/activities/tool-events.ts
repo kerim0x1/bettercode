@@ -6,6 +6,7 @@
  * this family's.
  */
 
+import { toolCompletionError } from "@betterc0de/schema/activity-tools"
 import { readString } from "@betterc0de/schema"
 import {
   deriveProviderToolActivityPresentation,
@@ -77,7 +78,7 @@ export function projectToolActivity(
   if (type === "tool_result") {
     const toolId = payloadToolId(payload)
     const toolName = payloadToolName(payload)
-    const error = readString(payload, "error")
+    const error = toolCompletionError(payload)
     const presentation = toolPresentationFromPayload(payload)
     const suffix =
       !error && payload.canonicalItemLifecycle === "completed"

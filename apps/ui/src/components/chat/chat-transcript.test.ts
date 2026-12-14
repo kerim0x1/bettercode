@@ -306,6 +306,12 @@ describe("active turn activity", () => {
     expect(merged[1]).toMatchObject({ output: "one two", taskId: "agent-1" })
     expect(merged[2]).toBe(done)
     expect(mergeLiveTools(stream, [])).toBe(stream)
+    expect(
+      mergeLiveTools(
+        [{ ...pending, id: "done", assistantTextOffset: 11 }],
+        [done]
+      )
+    ).toEqual([{ ...done, assistantTextOffset: 11 }])
   })
 })
 

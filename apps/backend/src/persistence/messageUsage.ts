@@ -1,7 +1,8 @@
 // Compact derived data is maintained in the same transaction as each message.
 // Historical text and tool output never enter statistics queries.
 export function messageUsageProjectionSql(where = ""): string {
-  const validJson = "CASE WHEN json_valid(source.content_json) THEN source.content_json ELSE '{}' END"
+  const validJson =
+    "CASE WHEN json_valid(source.content_json) THEN source.content_json ELSE '{}' END"
   const inputTokens = numericJsonCoalesce(validJson, [
     "$.extra.usage.inputTokens",
     "$.extra.usage.input_tokens",
@@ -36,6 +37,8 @@ export function messageUsageProjectionSql(where = ""): string {
     "$.extra.usage.cost",
     "$.extra.usage.totalCost",
     "$.extra.usage.total_cost",
+    "$.extra.usage.totalCostUsd",
+    "$.extra.usage.total_cost_usd",
   ])
   return `INSERT INTO projection_message_usage
     (message_id, thread_id, role, created_at, runtime_sequence, model_id,
@@ -57,6 +60,9 @@ export function messageUsageProjectionSql(where = ""): string {
       cache_write_tokens = excluded.cache_write_tokens, cost = excluded.cost, tools_json = excluded.tools_json;`
 }
 
-function numericJsonCoalesce(validJson: string, paths: readonly string[]): string {
+function numericJsonCoalesce(
+  validJson: string,
+  paths: readonly string[]
+): string {
   return `COALESCE(${paths.map((key) => `CAST(json_extract(${validJson}, '${key}') AS REAL)`).join(", ")}, 0)`
 }

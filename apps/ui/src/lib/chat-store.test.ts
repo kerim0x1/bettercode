@@ -1457,6 +1457,57 @@ describe("chat-store", () => {
   })
 
   describe("hydrateThreadMessages", () => {
+    it.each(["replay", "selection"] as const)(
+      "retries a %s read if it completed before the initial chat list",
+      async (source) => {
+        const id = "early-" + source
+        const reply = makeMessage({
+          role: "assistant",
+          content: "Stored reply",
+        })
+        vi.mocked(loadMessages).mockResolvedValueOnce([reply])
+        if (source === "replay") {
+          await useChatStore.getState().ensureFullThreadMessages(id)
+        } else {
+          useChatStore.getState().setActiveThread(id)
+          await useChatStore.getState().hydrateThreadMessages(id)
+        }
+        expect(
+          useChatStore.getState().messagesLoadedByThread[id]
+        ).toBeUndefined()
+        useChatStore.setState({
+          threads: [
+            {
+              id,
+              title: "Test",
+              projectName: "Project",
+              projectPath: "/repo",
+              messages: [],
+              createdAt: reply.createdAt,
+              updatedAt: reply.createdAt,
+            },
+          ],
+        })
+        vi.mocked(loadMessages).mockResolvedValueOnce([reply])
+        useChatStore.getState().setActiveThread(id)
+        await useChatStore.getState().hydrateThreadMessages(id)
+        expect(useChatStore.getState().threads[0]?.messages).toEqual([reply])
+        expect(useChatStore.getState().messagesLoadedByThread[id]).toBe(true)
+      }
+    )
+
+    it("does not revive a removed chat when an in-flight message load finishes", async () => {
+      const id = useChatStore.getState().createThread("Temporary", "p")
+      const result = Promise.withResolvers<ChatMessage[]>()
+      vi.mocked(loadMessages).mockReturnValueOnce(result.promise)
+      const read = useChatStore.getState().hydrateThreadMessages(id, true)
+      await useChatStore.getState().deleteThread(id)
+      result.resolve([makeMessage()])
+      await read
+      expect(useChatStore.getState().messagesLoadedByThread[id]).toBeUndefined()
+      expect(useChatStore.getState().threads).toEqual([])
+    })
+
     it("is idempotent for already-loaded threads", async () => {
       const id = useChatStore.getState().createThread("T", "p")
       // Already loaded from createThread

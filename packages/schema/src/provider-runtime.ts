@@ -160,9 +160,18 @@ const runtimeItemStatusSchema = z
 
 const itemLifecyclePayloadSchema = z.object({
   itemType: canonicalItemTypeSchema,
+  text: z.string().optional(),
+  role: z.string().optional(),
+  content: z.unknown().optional(),
+  message: z.string().optional(),
   status: runtimeItemStatusSchema.optional(),
   title: z.string().optional(),
   detail: z.string().optional(),
+  toolName: z.string().optional(),
+  input: z.unknown().optional(),
+  output: z.unknown().optional(),
+  result: z.unknown().optional(),
+  error: z.unknown().optional(),
   data: z.unknown().optional(),
 })
 
@@ -810,6 +819,7 @@ export const providerRuntimeEventSchema = z.discriminatedUnion("type", [
     toolName: z.string().optional(),
     toolKind: z.string().optional(),
     turnId: z.string().optional(),
+    input: z.unknown().optional(),
     title: z.string().optional(),
     detail: z.string().optional(),
     output: z.unknown().optional(),
@@ -820,6 +830,7 @@ export const providerRuntimeEventSchema = z.discriminatedUnion("type", [
     toolId: z.string(),
     toolName: z.string(),
     turnId: z.string().optional(),
+    input: z.unknown().optional(),
     error: z.string(),
     output: z.unknown().optional(),
   }),

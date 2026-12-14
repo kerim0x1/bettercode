@@ -33,7 +33,11 @@ import {
   pendingRequestKindFromDecisionKind,
   StalePendingProviderRequestError,
 } from "../pendingRequestErrors"
-import { readTurnId } from "./translator/shared"
+import {
+  codexRecord,
+  notificationThreadId,
+  readTurnId,
+} from "./translator/shared"
 
 import {
   CHAT_BRIDGE_SERVER,
@@ -138,6 +142,8 @@ export class CodexSessionRuntime extends EventEmitter {
   /** Stop pressed before the turn id was known; sent once it arrives. */
   private interruptQueued = false
   private lastCompletedTurnId: string | null = null
+  private completedCleanly = false
+  private readonly runningChildThreads = new Set<string>()
   private lastStderrWarningAt = 0
   private agentVersion: string | null = null
   private startOptions: CodexSessionStartOptions | null = null
@@ -264,6 +270,7 @@ export class CodexSessionRuntime extends EventEmitter {
     if (params.collaborationMode !== undefined)
       payload.collaborationMode = params.collaborationMode
     this.interruptQueued = false
+    this.completedCleanly = false
     this.turnStartInFlight = true
     const started = this.rpc.call("turn/start", payload)
     this.turnStart = started
@@ -513,11 +520,21 @@ export class CodexSessionRuntime extends EventEmitter {
   }
 
   async close(): Promise<void> {
+    // Give a completed, idle server a chance to release its helpers. Never
+    // delay cancellation of a turn, an approval or a running child agent.
+    const idle =
+      this.completedCleanly &&
+      !this.closing &&
+      !this.turnStartInFlight &&
+      !this.activeTurnId &&
+      !this.interruptQueued &&
+      !this.pendingServerRequests.size &&
+      !this.runningChildThreads.size
     this.closing = true
     this.activeTurnId = null
     this.interruptQueued = false
     this.pendingServerRequests.clear()
-    await this.rpc.close()
+    await this.rpc.close({ idle })
   }
 
   private wireRpcListeners(): void {
@@ -559,12 +576,27 @@ export class CodexSessionRuntime extends EventEmitter {
           `[REASON-TRACE:CODEX-RPC-IN] method=${m} keys=${Object.keys(_p).join(",")} itemType=${_itemType}`
         )
       }
-      if (m === "turn/started") {
+      // Child turns share the transport. Only the session's own thread can
+      // change the interrupt target or clear a pending turn.
+      const sender = notificationThreadId(params)
+      const own =
+        !sender || !this.providerThreadId || sender === this.providerThreadId
+      if (!own && sender) {
+        if (m === "turn/started") this.runningChildThreads.add(sender)
+        if (
+          m === "turn/completed" ||
+          m === "turn/aborted" ||
+          m === "thread/closed"
+        )
+          this.runningChildThreads.delete(sender)
+      }
+      if (own && m === "turn/started") {
         const turnId = readStartedTurnId(params) ?? undefined
         if (this.isStaleTurn(turnId)) return
+        this.completedCleanly = false
         if (turnId) this.activeTurnId = turnId
       }
-      if (m === "turn/completed" || m === "turn/aborted") {
+      if (own && (m === "turn/completed" || m === "turn/aborted")) {
         const flatId = (params as { id?: unknown } | null)?.id
         const completedId =
           (m === "turn/completed"
@@ -574,6 +606,9 @@ export class CodexSessionRuntime extends EventEmitter {
         // Filter before emitting: the adapter clears dispatch correlation
         // on terminal notifications, and the hub cannot undo that change.
         if (this.isStaleTurn(completedId)) return
+        this.completedCleanly =
+          m === "turn/completed" &&
+          codexRecord(codexRecord(params)?.turn)?.status === "completed"
         this.lastCompletedTurnId = completedId ?? this.activeTurnId
         this.activeTurnId = null
         this.interruptQueued = false
@@ -584,7 +619,7 @@ export class CodexSessionRuntime extends EventEmitter {
         params,
       }
       this.emit("event", native)
-      if (m === "turn/started") this.flushQueuedInterrupt()
+      if (own && m === "turn/started") this.flushQueuedInterrupt()
     })
 
     this.rpc.onStderr((line) => {

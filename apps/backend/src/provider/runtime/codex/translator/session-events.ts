@@ -3,6 +3,7 @@ import type { CodexNotificationContext } from "./context"
 import {
   readOptionalString,
   readOptionalBoolean,
+  codexRecord,
   readDelta,
   base,
   readTurnId,
@@ -198,11 +199,30 @@ export function translateSessionEvents(
     method === "thread/realtime/transcript/delta" ||
     method === "thread/realtime/transcript/done"
   ) {
+    const role = readOptionalString(params, ["role"])
+    const done = method === "thread/realtime/transcript/done"
     const delta =
       readDelta(params) ||
       readOptionalString(params, ["transcript", "text", "content"]) ||
       ""
-    if (delta) {
+    if (role && role !== "assistant") {
+      // A user transcript is a separate realtime item, never assistant text.
+      if (done && delta)
+        out.push({
+          ...base(threadId),
+          type: "thread.realtime.item-added",
+          turnId: readTurnId(params),
+          payload: { item: { type: "transcript", role, text: delta } },
+        })
+    } else if (done && delta) {
+      out.push({
+        ...base(threadId),
+        type: "content.replace",
+        streamKind: "assistant_text",
+        turnId: readTurnId(params),
+        text: delta,
+      })
+    } else if (delta) {
       out.push({
         ...base(threadId),
         type: "content.delta",
@@ -288,6 +308,28 @@ export function translateSessionEvents(
         ...(params !== undefined ? { detail: params } : {}),
       },
     })
+    return out
+  }
+  if (method === "thread/settings/updated") {
+    const settings = codexRecord(codexRecord(params)?.threadSettings)
+    if (settings && typeof settings.model === "string") {
+      out.push({
+        ...base(threadId),
+        type: "thread.metadata.updated",
+        turnId: readTurnId(params),
+        payload: {
+          metadata: {
+            model: settings.model,
+            ...(typeof settings.effort === "string"
+              ? { effort: settings.effort }
+              : {}),
+            ...(typeof settings.serviceTier === "string"
+              ? { serviceTier: settings.serviceTier }
+              : {}),
+          },
+        },
+      })
+    }
     return out
   }
   if (method === "thread/name/updated") {

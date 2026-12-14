@@ -443,6 +443,7 @@ export const chatMessageResponseSchema: z.ZodType<ChatMessage> = z
     attachments: z.array(chatMessageAttachmentSchema).optional(),
     usage: usageSchema.optional(),
     modelId: text.optional(),
+    providerKind: text.optional(),
     systemInstructionCharacters: count.optional(),
     compactedContext: z.boolean().optional(),
     internalContext: z.literal("provider-handoff").optional(),

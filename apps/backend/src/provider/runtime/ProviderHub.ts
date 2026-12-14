@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events"
 import { randomUUID } from "node:crypto"
+import { asRecord } from "@betterc0de/schema"
 import { logger } from "../../observability/logger"
 import { canonicalProviderKindAlias } from "./providerKindAliases"
 import {
@@ -205,6 +206,7 @@ export {
 interface ProviderTurnAdmission {
   readonly admissionId: string
   readonly providerKind: ProviderKind
+  dispatchedModel?: string
   providerInstanceId: string | null
   providerInstance: ProviderRuntimeInstance | null
   providerInstanceGeneration: number | null
@@ -566,9 +568,9 @@ export class ProviderHub {
             admission.phase === "interrupting" &&
             admission.pendingTerminalEvent === null &&
             admission.interruptStatus !== null
-          const rawPayload = (
-            normalized as unknown as { readonly payload?: unknown }
-          ).payload
+          const payload = asRecord(
+            "payload" in normalized ? normalized.payload : undefined
+          )
           normalized = {
             ...normalized,
             ...(interruptedExit
@@ -580,11 +582,13 @@ export class ProviderHub {
                 }
               : {}),
             payload: {
-              ...(rawPayload &&
-              typeof rawPayload === "object" &&
-              !Array.isArray(rawPayload)
-                ? rawPayload
+              // Some CLIs omit the model on turn/start. Fall back to the
+              // selection admitted for this turn, keeping any native value.
+              ...(normalized.type === "turn.started" &&
+              admission.dispatchedModel
+                ? { model: admission.dispatchedModel }
                 : {}),
+              ...payload,
               dispatchTurnId: admission.admissionId,
               ...(interruptedExit ? { status: admission.interruptStatus } : {}),
             },
@@ -1226,6 +1230,7 @@ export class ProviderHub {
           })
           this.throwIfTurnDispatchCancelled(admission)
           metricModel = effectiveInput.modelSelection?.model ?? input.modelId
+          if (admission) admission.dispatchedModel = metricModel
           metricInstanceId = instance.instanceId
           this.catalogs.assertModelAllowed({
             instance,

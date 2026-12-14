@@ -270,6 +270,84 @@ describe("CodexSessionRuntime", () => {
     }
   )
 
+  it.each([
+    ["finished", true],
+    ["in progress", false],
+    ["failed", false],
+    ["aborted", false],
+    ["awaiting approval", false],
+    ["active child", false],
+    ["finished child", true],
+    ["next turn", false],
+  ] as const)(
+    "offers EOF shutdown only to a settled app-server (%s)",
+    async (scenario, idle) => {
+      const runtime = new CodexSessionRuntime({ binaryPath: "codex" })
+      const state = runtime as unknown as {
+        providerThreadId: string
+        initialized: boolean
+        rpc: {
+          handleLine(line: string): void
+          close(options?: { idle: boolean }): Promise<void>
+        }
+        pendingServerRequests: Map<string, unknown>
+        wireRpcListeners(): void
+      }
+      state.providerThreadId = "root"
+      state.initialized = true
+      state.wireRpcListeners()
+      const close = vi.spyOn(state.rpc, "close").mockResolvedValue(undefined)
+      const notify = (method: string, threadId = "root", id = "turn") => {
+        const status = scenario === "failed" ? "failed" : "completed"
+        state.rpc.handleLine(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            method,
+            params: { threadId, turn: { id, status } },
+          })
+        )
+      }
+      notify("turn/started")
+      if (scenario === "active child" || scenario === "finished child")
+        notify("turn/started", "child")
+      if (scenario === "finished child") notify("turn/completed", "child")
+      if (scenario === "awaiting approval")
+        state.pendingServerRequests.set("approval", {})
+      if (scenario !== "in progress")
+        notify(scenario === "aborted" ? "turn/aborted" : "turn/completed")
+      if (scenario === "next turn") notify("turn/started", "root", "next")
+      await runtime.close()
+      expect(close).toHaveBeenCalledWith({ idle })
+    }
+  )
+
+  it("does not adopt child turns as the parent's interrupt target, even after the parent settles", () => {
+    const runtime = new CodexSessionRuntime({ binaryPath: "codex" })
+    const state = runtime as unknown as {
+      providerThreadId: string
+      rpc: { handleLine(line: string): void }
+      wireRpcListeners(): void
+    }
+    state.providerThreadId = "root"
+    state.wireRpcListeners()
+    const notify = (method: string, threadId: string, id: string) =>
+      state.rpc.handleLine(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          method,
+          params: { threadId, turn: { id } },
+        })
+      )
+    notify("turn/started", "root", "lead")
+    notify("turn/completed", "child", "other")
+    expect(runtime.getActiveTurnId()).toBe("lead")
+    notify("turn/completed", "root", "lead")
+    notify("turn/started", "child", "later")
+    expect(runtime.getActiveTurnId()).toBeNull()
+    notify("turn/started", "root", "next")
+    expect(runtime.getActiveTurnId()).toBe("next")
+  })
+
   it("rejects approval callbacks for a different native turn", () => {
     const runtime = new CodexSessionRuntime({ binaryPath: "codex" })
     const state = runtime as unknown as {

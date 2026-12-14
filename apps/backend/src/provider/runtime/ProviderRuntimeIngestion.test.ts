@@ -2406,7 +2406,7 @@ describe("ProviderRuntimeIngestion", () => {
 
     expect(activities).toHaveLength(1)
     expect(activities[0]).toMatchObject({
-      activity_id: "thread-1::tool.started::tool-1",
+      activity_id: "thread-1::tool.started::tool-1::turn:turn-1",
       thread_id: "thread-1",
       turn_id: "turn-1",
       provider_instance_id: "codex-work",
@@ -2419,7 +2419,7 @@ describe("ProviderRuntimeIngestion", () => {
       expect.objectContaining({
         channel: "thread.activity",
         data: expect.objectContaining({
-          id: "thread-1::tool.started::tool-1",
+          id: "thread-1::tool.started::tool-1::turn:turn-1",
           threadId: "thread-1",
           turnId: "turn-1",
           providerInstanceId: "codex-work",
@@ -2486,7 +2486,7 @@ describe("ProviderRuntimeIngestion", () => {
 
     expect(activities).toEqual([
       expect.objectContaining({
-        activity_id: "thread-1::tool.denied::event-denied-1",
+        activity_id: "thread-1::tool.denied::event-denied-1::turn:turn-1",
         thread_id: "thread-1",
         turn_id: "turn-1",
         provider_instance_id: "claude-work",
@@ -2510,7 +2510,7 @@ describe("ProviderRuntimeIngestion", () => {
       expect.objectContaining({
         channel: "thread.activity",
         data: expect.objectContaining({
-          id: "thread-1::tool.denied::event-denied-1",
+          id: "thread-1::tool.denied::event-denied-1::turn:turn-1",
           kind: "tool.denied",
           tone: "error",
           summary: "Tool denied: Edit",
@@ -3763,7 +3763,7 @@ describe("canonical fixtures through the legacy bridge path (goldens)", () => {
     ],
     [
       "tool.started",
-      "thread-fixture::tool.started::tool-1",
+      "thread-fixture::tool.started::tool-1::turn:turn-1",
       "turn-1",
       "tool",
       103,
@@ -3772,7 +3772,7 @@ describe("canonical fixtures through the legacy bridge path (goldens)", () => {
     ],
     [
       "tool.updated",
-      "thread-fixture::tool.updated::tool-1",
+      "thread-fixture::tool.updated::tool-1::turn:turn-1",
       "turn-1",
       "tool",
       104,
@@ -3781,7 +3781,7 @@ describe("canonical fixtures through the legacy bridge path (goldens)", () => {
     ],
     [
       "tool.completed",
-      "thread-fixture::tool.completed::tool-1",
+      "thread-fixture::tool.completed::tool-1::turn:turn-1",
       "turn-1",
       "tool",
       105,
@@ -3790,7 +3790,7 @@ describe("canonical fixtures through the legacy bridge path (goldens)", () => {
     ],
     [
       "tool.failed",
-      "thread-fixture::tool.failed::tool-2",
+      "thread-fixture::tool.failed::tool-2::turn:turn-1",
       "turn-1",
       "error",
       106,
@@ -3799,7 +3799,7 @@ describe("canonical fixtures through the legacy bridge path (goldens)", () => {
     ],
     [
       "tool.started",
-      "thread-fixture::tool.started::item-2",
+      "thread-fixture::tool.started::item-2::turn:turn-1",
       "turn-1",
       "tool",
       107,
@@ -3808,7 +3808,7 @@ describe("canonical fixtures through the legacy bridge path (goldens)", () => {
     ],
     [
       "tool.completed",
-      "thread-fixture::tool.completed::item-2",
+      "thread-fixture::tool.completed::item-2::turn:turn-1",
       "turn-1",
       "tool",
       108,
@@ -3844,7 +3844,7 @@ describe("canonical fixtures through the legacy bridge path (goldens)", () => {
     ],
     [
       "tool.denied",
-      "thread-fixture::tool.denied::evt-tool-denied",
+      "thread-fixture::tool.denied::evt-tool-denied::turn:turn-1",
       "turn-1",
       "error",
       112,

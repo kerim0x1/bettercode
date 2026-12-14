@@ -442,17 +442,10 @@ export interface BetterC0deConfig {
   homePath?: string
 }
 
-/** Tool-call tracking used by `lib/provider-events/` for live editor updates. */
-interface BetterC0deToolCallInfo {
-  name: string
-  input: Record<string, unknown>
-}
-
 declare global {
   interface Window {
     electronAPI?: ElectronAPI
     __BETTERC0DE__?: BetterC0deConfig
-    __betterc0de_tool_calls__?: Record<string, BetterC0deToolCallInfo>
     __betterc0de_active_thread__?: { projectPath?: string }
   }
 }

@@ -294,6 +294,11 @@ export function ChatTranscript({
       ? state.streamingByThread[activeThreadId]?.streamingModelId
       : undefined
   )
+  const streamingProviderKind = useChatStore((state) =>
+    isVisible && isStreaming && activeThreadId
+      ? state.streamingByThread[activeThreadId]?.streamingProviderKind
+      : undefined
+  )
   const { timeline, activeTools, activeWork } = useMemo(
     () =>
       deriveTranscript(messages, activities, {
@@ -695,33 +700,12 @@ export function ChatTranscript({
                 </ErrorBoundary>
               )
             )}
-            {(pendingApprovals.length > 0 || pendingPlanApprovals.length > 0) &&
-            activeThreadId ? (
-              <div className="flex flex-col gap-2">
-                {pendingPlanApprovals.map((planApproval) => (
-                  <PlanApprovalCard
-                    key={planApproval.requestId}
-                    threadId={activeThreadId}
-                    planApproval={planApproval}
-                    onReviewFullPlan={(planMarkdown) =>
-                      setPlanModalContent(planMarkdown)
-                    }
-                  />
-                ))}
-                {pendingApprovals.map((approval) => (
-                  <PendingApprovalRow
-                    key={approval.requestId}
-                    threadId={activeThreadId}
-                    approval={approval}
-                  />
-                ))}
-              </div>
-            ) : null}
             {isStreaming && !isCompactingPreviousContext && (
               <ErrorBoundary label="Streaming message">
                 <StreamingMessage
                   key={activeThreadId}
                   modelId={streamingModelId}
+                  providerKind={streamingProviderKind}
                   streamingText={streamingText}
                   streamingPlanText={streamingPlanText}
                   streamingTools={liveTools}
@@ -749,6 +733,28 @@ export function ChatTranscript({
                 />
               </ErrorBoundary>
             )}
+            {(pendingApprovals.length > 0 || pendingPlanApprovals.length > 0) &&
+            activeThreadId ? (
+              <div className="flex flex-col gap-2">
+                {pendingPlanApprovals.map((planApproval) => (
+                  <PlanApprovalCard
+                    key={planApproval.requestId}
+                    threadId={activeThreadId}
+                    planApproval={planApproval}
+                    onReviewFullPlan={(planMarkdown) =>
+                      setPlanModalContent(planMarkdown)
+                    }
+                  />
+                ))}
+                {pendingApprovals.map((approval) => (
+                  <PendingApprovalRow
+                    key={approval.requestId}
+                    threadId={activeThreadId}
+                    approval={approval}
+                  />
+                ))}
+              </div>
+            ) : null}
           </>
         )}
       </ConversationContent>
@@ -1165,7 +1171,13 @@ export function mergeLiveTools(
     const live = remaining.get(record.id)
     if (!live) return record
     remaining.delete(record.id)
-    if (record.completedAt && !live.completedAt) return record
+    // The journal result is published before its corresponding runtime
+    // frame. Keep the stream's position while that frame is in flight.
+    if (record.completedAt && !live.completedAt) {
+      return live.assistantTextOffset === undefined
+        ? record
+        : { ...record, assistantTextOffset: live.assistantTextOffset }
+    }
     return { ...record, ...live }
   })
   return [...merged, ...remaining.values()]

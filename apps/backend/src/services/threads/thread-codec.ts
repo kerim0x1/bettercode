@@ -49,6 +49,8 @@ export function hydrateMessageRow(row: {
   if (extra.usage != null) message.usage = extra.usage
   if (typeof extra.modelId === "string" && extra.modelId)
     message.modelId = extra.modelId
+  if (typeof extra.providerKind === "string" && extra.providerKind)
+    message.providerKind = extra.providerKind
   if (
     typeof extra.systemInstructionCharacters === "number" &&
     Number.isInteger(extra.systemInstructionCharacters) &&

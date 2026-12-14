@@ -1,9 +1,6 @@
 import type { ProviderRuntimeEvent } from "../../contracts"
 import { parseTurnDiffFilesFromUnifiedDiff } from "../../contracts"
-import {
-  codexTokenUsageSchema,
-  codexTurnCompletedSchema,
-} from "../protocol"
+import { codexTokenUsageSchema, codexTurnCompletedSchema } from "../protocol"
 import type { CodexNotificationContext } from "./context"
 import {
   readStringField,
@@ -28,8 +25,14 @@ export function translateTurnEvents(
 
   if (method === "turn/started") {
     const turn = (params as { turn?: { id?: string } }).turn
+    const model = readOptionalString(turn, ["model", "modelId", "model_id"])
     if (turn?.id)
-      out.push({ ...base(threadId), type: "turn.started", turnId: turn.id })
+      out.push({
+        ...base(threadId),
+        type: "turn.started",
+        turnId: turn.id,
+        ...(model ? { payload: { model } } : {}),
+      })
     return out
   }
   if (method === "turn/completed") {

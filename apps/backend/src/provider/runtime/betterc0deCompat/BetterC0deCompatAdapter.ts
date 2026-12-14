@@ -1,4 +1,11 @@
 import { toolNameCategory } from "../tool-name-category"
+import {
+  asRecord,
+  assistantParagraphSeparator,
+  readNumber,
+  readString,
+} from "@betterc0de/schema"
+import { isDeepStrictEqual } from "node:util"
 import { randomUUID } from "node:crypto"
 import { EventEmitter } from "node:events"
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
@@ -194,8 +201,12 @@ interface SessionContext {
   readonly messageRoleById: Map<string, "user" | "assistant">
   readonly partById: Map<string, Part>
   readonly emittedTextByPartId: Map<string, string>
+  readonly emittedReasoningByPartId: Map<string, string>
   readonly completedAssistantPartIds: Set<string>
-  readonly nextToolCalls: Map<string, BetterC0deNextToolCallState>
+  readonly completedToolIds: Set<string>
+  readonly seenEventIds: Set<string>
+  nextTextId?: string
+  readonly toolCalls: Map<string, BetterC0deToolCallState>
   stopped: boolean
   unexpectedExit: boolean
   stopComplete: boolean
@@ -229,8 +240,11 @@ function resetTransientTurnState(context: SessionContext): void {
   context.messageRoleById.clear()
   context.partById.clear()
   context.emittedTextByPartId.clear()
+  context.emittedReasoningByPartId.clear()
   context.completedAssistantPartIds.clear()
-  context.nextToolCalls.clear()
+  context.completedToolIds.clear()
+  context.nextTextId = undefined
+  context.toolCalls.clear()
 }
 
 function clearPendingRequests(context: SessionContext): void {
@@ -602,13 +616,14 @@ interface BetterC0dePrompt {
   readonly references?: ReadonlyArray<unknown>
 }
 
-interface BetterC0deNextToolCallState {
+interface BetterC0deToolCallState {
   readonly callID: string
   toolName?: string
   rawInput?: string
   input?: Record<string, unknown>
+  output?: unknown
+  started?: boolean
   provider?: BetterC0deNextToolProviderState
-  startedAt?: number
 }
 
 type BetterC0deSdkEvent =
@@ -1862,8 +1877,11 @@ export class BetterC0deCompatAdapter implements ProviderAdapterShape {
         messageRoleById: new Map(),
         partById: new Map(),
         emittedTextByPartId: new Map(),
+        emittedReasoningByPartId: new Map(),
         completedAssistantPartIds: new Set(),
-        nextToolCalls: new Map(),
+        completedToolIds: new Set(),
+        seenEventIds: new Set(),
+        toolCalls: new Map(),
         stopped: false,
         unexpectedExit: false,
         stopComplete: false,
@@ -2011,6 +2029,7 @@ export class BetterC0deCompatAdapter implements ProviderAdapterShape {
       )
         throw err
       const publicMessage = "BetterC0de compatibility provider turn failed."
+      this.finishOpenTools(context, "failed", publicMessage)
       context.activeTurnId = null
       context.activeAgent = null
       context.activeVariant = null
@@ -2066,19 +2085,7 @@ export class BetterC0deCompatAdapter implements ProviderAdapterShape {
         })
       }
       if (context.stopped || context.activeTurnId !== turnId) return
-      context.activeTurnId = null
-      context.activeAgent = null
-      context.activeVariant = null
-      context.promptSubmission = null
-      clearPendingRequests(context)
-      resetTransientTurnState(context)
-      this.updateSession(context, { status: "ready", activeTurnId: null })
-      this.emitEvent({
-        ...this.eventBase(threadId as string),
-        turnId,
-        type: "turn.aborted",
-        payload: { reason: "Interrupted by user.", status: "interrupted" },
-      })
+      this.finishInterruption(context)
     })
     context.interruptPromise = interruption
     try {
@@ -2086,6 +2093,28 @@ export class BetterC0deCompatAdapter implements ProviderAdapterShape {
     } finally {
       context.interruptPromise = null
     }
+  }
+
+  private finishInterruption(context: SessionContext): void {
+    const turnId = context.activeTurnId
+    if (!turnId) return
+    const reason = context.interruptPromise
+      ? "Interrupted by user."
+      : "Turn interrupted."
+    this.finishOpenTools(context, "cancelled", reason)
+    context.activeTurnId = null
+    context.activeAgent = null
+    context.activeVariant = null
+    context.promptSubmission = null
+    clearPendingRequests(context)
+    resetTransientTurnState(context)
+    this.updateSession(context, { status: "ready", activeTurnId: null })
+    this.emitEvent({
+      ...this.eventBase(context.session.threadId),
+      turnId,
+      type: "turn.aborted",
+      payload: { reason, status: "interrupted" },
+    })
   }
 
   async respondToRequest(
@@ -2434,7 +2463,39 @@ export class BetterC0deCompatAdapter implements ProviderAdapterShape {
 
     // Everything below is scoped to the session this context subscribed.
     const properties = event.properties as { sessionID?: unknown }
-    if (properties.sessionID !== context.betterC0deSessionId) return
+    const partSession =
+      event.type === "message.part.updated"
+        ? event.properties.part.sessionID
+        : undefined
+    if (
+      (properties.sessionID ?? partSession) !== context.betterC0deSessionId ||
+      (partSession && partSession !== context.betterC0deSessionId)
+    )
+      return
+
+    // SSE can replay a frame after reconnect. Only a native frame ID is a
+    // replay key: identical text with distinct IDs is legitimate output.
+    if (
+      /^(message\.|session\.next\.(text|reasoning|tool|shell)\.)/.test(
+        event.type
+      )
+    ) {
+      if (!context.activeTurnId) return
+      if (event.id) {
+        if (context.seenEventIds.has(event.id)) return
+        context.seenEventIds.add(event.id)
+        if (context.seenEventIds.size > 4096) {
+          const first = context.seenEventIds.values().next().value
+          if (first) context.seenEventIds.delete(first)
+        }
+      }
+      if (
+        "callID" in event.properties &&
+        typeof event.properties.callID === "string" &&
+        context.completedToolIds.has(event.properties.callID)
+      )
+        return
+    }
 
     if (this.handleMessageEvent(context, event)) return
     if (this.handleRequestEvent(context, event)) return
@@ -2905,8 +2966,6 @@ export class BetterC0deCompatAdapter implements ProviderAdapterShape {
     context: SessionContext,
     event: BetterC0deSdkEvent
   ): boolean {
-    const threadId = context.session.threadId
-    const turnId = context.activeTurnId ?? undefined
     switch (event.type) {
       case "message.updated": {
         context.messageRoleById.set(
@@ -2916,7 +2975,7 @@ export class BetterC0deCompatAdapter implements ProviderAdapterShape {
         if (event.properties.info.role === "assistant") {
           for (const part of context.partById.values()) {
             if (part.messageID === event.properties.info.id) {
-              this.emitAssistantTextDelta(context, part, turnId, event)
+              this.emitAssistantTextDelta(context, part, event)
             }
           }
         }
@@ -2930,88 +2989,84 @@ export class BetterC0deCompatAdapter implements ProviderAdapterShape {
         const existingPart = context.partById.get(event.properties.partID)
         if (
           !existingPart ||
-          messageRoleForPart(context, existingPart) !== "assistant"
+          event.properties.field !== "text" ||
+          existingPart.messageID !== event.properties.messageID ||
+          (existingPart.type !== "text" && existingPart.type !== "reasoning") ||
+          context.completedAssistantPartIds.has(existingPart.id) ||
+          messageRoleForPart(context, existingPart) === "user"
         ) {
           break
         }
         const delta = event.properties.delta
         if (delta.length === 0) break
-        const previousText =
-          context.emittedTextByPartId.get(event.properties.partID) ??
-          textFromPart(existingPart) ??
-          ""
-        const { nextText, deltaToEmit } = appendBetterC0deAssistantTextDelta(
-          previousText,
+        const { nextText } = appendBetterC0deAssistantTextDelta(
+          existingPart.text,
           delta
         )
-        if (deltaToEmit.length === 0) break
-        context.emittedTextByPartId.set(event.properties.partID, nextText)
-        if (existingPart.type === "text" || existingPart.type === "reasoning") {
-          context.partById.set(event.properties.partID, {
-            ...existingPart,
-            text: nextText,
-          })
+        const part = { ...existingPart, text: nextText }
+        context.partById.set(part.id, part)
+        // A part can arrive before message.updated declares its role. Buffer
+        // until that frame rather than losing tokens or echoing a user prompt.
+        if (messageRoleForPart(context, part) === "assistant") {
+          this.emitTextSnapshot(
+            context,
+            part.id,
+            part.type === "reasoning",
+            nextText,
+            false,
+            event,
+            undefined,
+            delta
+          )
         }
-        this.emitEvent({
-          ...this.eventBase(threadId),
-          turnId,
-          itemId: event.properties.partID,
-          raw: { source: "betterc0de.sdk.event", payload: event },
-          type: "content.delta",
-          payload: {
-            streamKind: resolveTextStreamKind(existingPart),
-            delta: deltaToEmit,
-          },
-        })
         break
       }
       case "message.part.updated": {
         const part = event.properties.part
+        const previous = context.partById.get(part.id)
         context.partById.set(part.id, part)
-        if (messageRoleForPart(context, part) === "assistant") {
-          this.emitAssistantTextDelta(context, part, turnId, event)
+        if (messageRoleForPart(context, part) !== "assistant") break
+        if (part.type !== "tool") {
+          this.emitAssistantTextDelta(context, part, event)
+          break
         }
-        if (part.type === "tool") {
-          const detail = detailFromToolPart(part)
-          const title = titleFromToolPart(part)
-          const input = inputFromToolPart(part)
-          const output = outputFromToolPart(part)
-          const metadata = metadataFromToolPart(part)
-          this.emitEvent({
-            ...this.eventBase(threadId, toolStateCreatedAt(part)),
-            turnId,
-            itemId: part.callID,
-            raw: { source: "betterc0de.sdk.event", payload: event },
-            type:
-              part.state.status === "pending"
-                ? "item.started"
-                : part.state.status === "completed" ||
-                    part.state.status === "error"
-                  ? "item.completed"
-                  : "item.updated",
-            payload: {
-              itemType: toToolLifecycleItemType(part.tool),
-              status: toToolLifecycleStatus(part.state.status),
-              ...(title ? { title } : {}),
-              ...(detail ? { detail } : {}),
-              ...(input !== undefined ? { input } : {}),
-              ...(output !== undefined ? { output } : {}),
-              data: {
-                tool: part.tool,
-                toolName: part.tool,
-                state: part.state,
-                ...(input !== undefined ? { input } : {}),
-                ...(output !== undefined ? { output } : {}),
-                ...(metadata ? { metadata } : {}),
-              },
-            },
-          })
+        if (
+          context.completedToolIds.has(part.callID) ||
+          isDeepStrictEqual(previous, part)
+        )
+          break
+        const state = this.ensureToolCallState(context, part.callID)
+        const metadata = metadataFromToolPart(part)
+        const status = toToolLifecycleStatus(part)
+        const completed = status !== "pending" && status !== "running"
+        if (part.state.status === "pending") {
+          state.rawInput = part.state.raw
+          state.input = parseToolInput(state.rawInput) ?? state.input
         }
+        const error =
+          part.state.status === "error" ? part.state.error : undefined
+        const output =
+          part.state.status === "completed"
+            ? part.state.output || state.output || ""
+            : (readString(metadata ?? {}, "output") ?? state.output ?? error)
+        this.emitToolItem(context, state, event, {
+          lifecycle: completed ? "item.completed" : "item.updated",
+          status,
+          title: titleFromToolPart(part),
+          createdAt: toolStateCreatedAt(part),
+          toolName: part.tool,
+          detail: detailFromToolPart(part),
+          input: part.state.input,
+          output,
+          error,
+          data: { state: part.state, ...(metadata ? { metadata } : {}) },
+        })
         break
       }
       case "message.part.removed": {
         context.partById.delete(event.properties.partID)
         context.emittedTextByPartId.delete(event.properties.partID)
+        context.emittedReasoningByPartId.delete(event.properties.partID)
         context.completedAssistantPartIds.delete(event.properties.partID)
         break
       }
@@ -3184,6 +3239,10 @@ export class BetterC0deCompatAdapter implements ProviderAdapterShape {
           event.properties.status.type === "idle" &&
           context.activeTurnId
         ) {
+          if (context.interruptPromise) {
+            this.finishInterruption(context)
+            break
+          }
           const completedTurnId = context.activeTurnId
           context.activeTurnId = null
           context.activeAgent = null
@@ -3202,6 +3261,10 @@ export class BetterC0deCompatAdapter implements ProviderAdapterShape {
       }
       case "session.idle": {
         if (!context.activeTurnId) break
+        if (context.interruptPromise) {
+          this.finishInterruption(context)
+          break
+        }
         const completedTurnId = context.activeTurnId
         context.activeTurnId = null
         context.activeAgent = null
@@ -3307,8 +3370,16 @@ export class BetterC0deCompatAdapter implements ProviderAdapterShape {
         break
       }
       case "session.error": {
+        if (
+          context.interruptPromise ||
+          asRecord(event.properties.error).name === "MessageAbortedError"
+        ) {
+          this.finishInterruption(context)
+          break
+        }
         const message = sessionErrorMessage(event.properties.error)
         const activeTurnId = context.activeTurnId
+        this.finishOpenTools(context, "failed", message)
         context.activeTurnId = null
         context.activeAgent = null
         context.activeVariant = null
@@ -3521,89 +3592,63 @@ export class BetterC0deCompatAdapter implements ProviderAdapterShape {
         })
         break
       }
-      case "session.next.text.delta": {
-        if (event.properties.delta.length === 0) break
-        this.emitEvent({
-          ...this.eventBase(
-            threadId,
-            isoFromEpochMs(event.properties.timestamp)
-          ),
-          turnId,
-          itemId: event.id,
-          raw: { source: "betterc0de.sdk.event", payload: event },
-          type: "content.delta",
-          payload: {
-            streamKind: "assistant_text",
-            delta: event.properties.delta,
-          },
-        })
-        break
-      }
-      case "session.next.text.ended": {
-        this.emitEvent({
-          ...this.eventBase(
-            threadId,
-            isoFromEpochMs(event.properties.timestamp)
-          ),
-          turnId,
-          itemId: event.id,
-          raw: { source: "betterc0de.sdk.event", payload: event },
-          type: "item.completed",
-          payload: {
-            itemType: "assistant_message",
-            status: "completed",
-            title: "Assistant message",
-            ...(event.properties.text ? { detail: event.properties.text } : {}),
-          },
-        })
-        break
-      }
-      case "session.next.reasoning.delta": {
-        if (event.properties.delta.length === 0) break
-        this.emitEvent({
-          ...this.eventBase(
-            threadId,
-            isoFromEpochMs(event.properties.timestamp)
-          ),
-          turnId,
-          itemId: event.properties.reasoningID,
-          raw: { source: "betterc0de.sdk.event", payload: event },
-          type: "reasoning.delta",
-          payload: {
-            streamKind: "reasoning_text",
-            delta: event.properties.delta,
-          },
-        })
-        break
-      }
+      case "session.next.text.started":
+      case "session.next.text.delta":
+      case "session.next.text.ended":
+      case "session.next.reasoning.started":
+      case "session.next.reasoning.delta":
       case "session.next.reasoning.ended": {
-        this.emitEvent({
-          ...this.eventBase(
-            threadId,
-            isoFromEpochMs(event.properties.timestamp)
-          ),
-          turnId,
-          itemId: event.properties.reasoningID,
-          raw: { source: "betterc0de.sdk.event", payload: event },
-          type: "item.completed",
-          payload: {
-            itemType: "reasoning",
-            status: "completed",
-            title: "Reasoning",
-            ...(event.properties.text ? { detail: event.properties.text } : {}),
-          },
-        })
+        const properties = event.properties
+        const reasoning = "reasoningID" in properties
+        const starts = event.type.endsWith(".started")
+        const ends = event.type.endsWith(".ended")
+        if (starts && !reasoning) context.nextTextId = undefined
+        const itemId = reasoning
+          ? properties.reasoningID
+          : (context.nextTextId ??= event.id || randomUUID())
+        const parts = reasoning
+          ? context.emittedReasoningByPartId
+          : context.emittedTextByPartId
+        if (!parts.has(itemId)) {
+          parts.set(itemId, "")
+          this.emitEvent({
+            ...this.eventBase(threadId, isoFromEpochMs(properties.timestamp)),
+            turnId,
+            itemId,
+            raw: { source: "betterc0de.sdk.event", payload: event },
+            type: "item.started",
+            payload: {
+              itemType: reasoning ? "reasoning" : "assistant_message",
+              status: "running",
+            },
+          })
+        }
+        if (starts) break
+        const previous = parts.get(itemId) ?? ""
+        const text =
+          "delta" in properties
+            ? previous + properties.delta
+            : "text" in properties
+              ? properties.text || previous
+              : previous
+        this.emitTextSnapshot(
+          context,
+          itemId,
+          reasoning,
+          text,
+          ends,
+          event,
+          isoFromEpochMs(properties.timestamp),
+          "delta" in properties ? properties.delta : undefined
+        )
+        if (ends && !reasoning) context.nextTextId = undefined
         break
       }
       case "session.next.tool.input.started": {
-        const state: BetterC0deNextToolCallState = {
-          callID: event.properties.callID,
-          toolName: event.properties.name,
-          rawInput: "",
-          startedAt: event.properties.timestamp,
-        }
-        context.nextToolCalls.set(event.properties.callID, state)
-        this.emitNextToolItem(context, event, {
+        const state = this.ensureToolCallState(context, event.properties.callID)
+        if (state.started) break
+        state.rawInput = ""
+        this.emitToolItem(context, state, event, {
           lifecycle: "item.started",
           status: "pending",
           toolName: event.properties.name,
@@ -3613,12 +3658,9 @@ export class BetterC0deCompatAdapter implements ProviderAdapterShape {
         break
       }
       case "session.next.tool.input.delta": {
-        const state = this.ensureNextToolCallState(
-          context,
-          event.properties.callID
-        )
+        const state = this.ensureToolCallState(context, event.properties.callID)
         state.rawInput = `${state.rawInput ?? ""}${event.properties.delta}`
-        this.emitNextToolItem(context, event, {
+        this.emitToolItem(context, state, event, {
           lifecycle: "item.updated",
           status: "pending",
           toolName: state.toolName,
@@ -3628,29 +3670,22 @@ export class BetterC0deCompatAdapter implements ProviderAdapterShape {
         break
       }
       case "session.next.tool.input.ended": {
-        const state = this.ensureNextToolCallState(
-          context,
-          event.properties.callID
-        )
-        state.rawInput = event.properties.text
-        this.emitNextToolItem(context, event, {
+        const state = this.ensureToolCallState(context, event.properties.callID)
+        state.rawInput = event.properties.text || state.rawInput
+        state.input = parseToolInput(state.rawInput) ?? state.input
+        this.emitToolItem(context, state, event, {
           lifecycle: "item.updated",
           status: "pending",
           toolName: state.toolName,
-          detail: event.properties.text,
-          data: { rawInput: event.properties.text },
+          detail: state.rawInput,
         })
         break
       }
       case "session.next.tool.called": {
-        const state = this.ensureNextToolCallState(
-          context,
-          event.properties.callID
-        )
+        const state = this.ensureToolCallState(context, event.properties.callID)
         state.toolName = event.properties.tool
-        state.input = event.properties.input
         state.provider = event.properties.provider
-        this.emitNextToolItem(context, event, {
+        this.emitToolItem(context, state, event, {
           lifecycle: "item.updated",
           status: "running",
           toolName: event.properties.tool,
@@ -3662,12 +3697,9 @@ export class BetterC0deCompatAdapter implements ProviderAdapterShape {
         break
       }
       case "session.next.tool.progress": {
-        const state = this.ensureNextToolCallState(
-          context,
-          event.properties.callID
-        )
+        const state = this.ensureToolCallState(context, event.properties.callID)
         const detail = betterC0deNextToolContentText(event.properties.content)
-        this.emitNextToolItem(context, event, {
+        this.emitToolItem(context, state, event, {
           lifecycle: "item.updated",
           status: "running",
           toolName: state.toolName,
@@ -3681,18 +3713,17 @@ export class BetterC0deCompatAdapter implements ProviderAdapterShape {
         break
       }
       case "session.next.tool.success": {
-        const state = this.ensureNextToolCallState(
-          context,
-          event.properties.callID
-        )
+        const state = this.ensureToolCallState(context, event.properties.callID)
         state.provider = event.properties.provider
         const detail = betterC0deNextToolContentText(event.properties.content)
-        this.emitNextToolItem(context, event, {
+        this.emitToolItem(context, state, event, {
           lifecycle: "item.completed",
-          status: "completed",
+          status: commandFailed(state.toolName, event.properties.structured)
+            ? "failed"
+            : "completed",
           toolName: state.toolName,
           input: state.input,
-          output: detail || event.properties.structured,
+          output: detail ?? state.output ?? event.properties.structured,
           detail,
           data: {
             structured: event.properties.structured,
@@ -3700,31 +3731,33 @@ export class BetterC0deCompatAdapter implements ProviderAdapterShape {
             provider: event.properties.provider,
           },
         })
-        context.nextToolCalls.delete(event.properties.callID)
         break
       }
       case "session.next.tool.failed": {
-        const state = this.ensureNextToolCallState(
-          context,
-          event.properties.callID
-        )
+        const state = this.ensureToolCallState(context, event.properties.callID)
         state.provider = event.properties.provider
         const detail =
           event.properties.error.message ??
           "BetterC0de compatibility tool failed."
-        this.emitNextToolItem(context, event, {
+        this.emitToolItem(context, state, event, {
           lifecycle: "item.completed",
-          status: "failed",
+          status: toolWasInterrupted(
+            state.toolName,
+            detail,
+            event.properties.provider?.metadata
+          )
+            ? "cancelled"
+            : "failed",
           toolName: state.toolName,
           input: state.input,
-          output: detail,
+          output: state.output ?? detail,
+          error: detail,
           detail,
           data: {
             error: event.properties.error,
             provider: event.properties.provider,
           },
         })
-        context.nextToolCalls.delete(event.properties.callID)
         break
       }
       case "session.next.retried": {
@@ -3802,14 +3835,9 @@ export class BetterC0deCompatAdapter implements ProviderAdapterShape {
         break
       }
       case "session.next.shell.started": {
-        const state: BetterC0deNextToolCallState = {
-          callID: event.properties.callID,
-          toolName: "bash",
-          input: { command: event.properties.command },
-          startedAt: event.properties.timestamp,
-        }
-        context.nextToolCalls.set(event.properties.callID, state)
-        this.emitNextToolItem(context, event, {
+        const state = this.ensureToolCallState(context, event.properties.callID)
+        if (state.started) break
+        this.emitToolItem(context, state, event, {
           lifecycle: "item.started",
           status: "running",
           toolName: "bash",
@@ -3819,11 +3847,8 @@ export class BetterC0deCompatAdapter implements ProviderAdapterShape {
         break
       }
       case "session.next.shell.ended": {
-        const state = this.ensureNextToolCallState(
-          context,
-          event.properties.callID
-        )
-        this.emitNextToolItem(context, event, {
+        const state = this.ensureToolCallState(context, event.properties.callID)
+        this.emitToolItem(context, state, event, {
           lifecycle: "item.completed",
           status: "completed",
           toolName: state.toolName ?? "bash",
@@ -3831,7 +3856,6 @@ export class BetterC0deCompatAdapter implements ProviderAdapterShape {
           output: event.properties.output,
           detail: event.properties.output,
         })
-        context.nextToolCalls.delete(event.properties.callID)
         break
       }
       default:
@@ -3840,14 +3864,14 @@ export class BetterC0deCompatAdapter implements ProviderAdapterShape {
     return true
   }
 
-  private ensureNextToolCallState(
+  private ensureToolCallState(
     context: SessionContext,
     callID: string
-  ): BetterC0deNextToolCallState {
-    const existing = context.nextToolCalls.get(callID)
+  ): BetterC0deToolCallState {
+    const existing = context.toolCalls.get(callID)
     if (existing) return existing
-    const state: BetterC0deNextToolCallState = { callID }
-    context.nextToolCalls.set(callID, state)
+    const state: BetterC0deToolCallState = { callID }
+    context.toolCalls.set(callID, state)
     return state
   }
 
@@ -3898,122 +3922,204 @@ export class BetterC0deCompatAdapter implements ProviderAdapterShape {
     })
   }
 
-  private emitNextToolItem(
+  private emitToolItem(
     context: SessionContext,
-    event: BetterC0deSdkEvent & {
-      readonly properties: {
-        readonly callID: string
-        readonly timestamp: number
-      }
-    },
+    state: BetterC0deToolCallState,
+    event: BetterC0deSdkEvent | undefined,
     input: {
       readonly lifecycle: "item.started" | "item.updated" | "item.completed"
-      readonly status: "pending" | "running" | "completed" | "failed"
+      readonly status:
+        | "pending"
+        | "running"
+        | "completed"
+        | "failed"
+        | "cancelled"
       readonly toolName?: string
+      readonly title?: string
+      readonly createdAt?: string
       readonly detail?: string
+      readonly error?: string
       readonly input?: Record<string, unknown>
       readonly output?: unknown
       readonly data?: Record<string, unknown>
     }
   ): void {
-    const threadId = context.session.threadId
-    const turnId = context.activeTurnId ?? undefined
-    const state = this.ensureNextToolCallState(context, event.properties.callID)
     const toolName = input.toolName ?? state.toolName ?? "tool"
-    const toolInput = input.input ?? state.input
+    state.toolName = toolName
+    if (input.input && (Object.keys(input.input).length || !state.input))
+      state.input = input.input
+    const toolInput = state.input
+    const output = input.output ?? state.output
+    state.output = output
     const detail =
       input.detail ??
-      betterC0deNextToolDetail(
-        toolName,
-        toolInput,
-        input.output,
-        state.rawInput
-      )
-    const payload = {
-      itemType: toToolLifecycleItemType(toolName),
-      status: input.status,
-      title: titleCaseSlug(toolName),
-      ...(detail ? { detail } : {}),
-      ...(toolInput !== undefined ? { input: toolInput } : {}),
-      ...(input.output !== undefined ? { output: input.output } : {}),
-      data: {
-        tool: toolName,
-        toolName,
-        callID: event.properties.callID,
-        ...(state.rawInput !== undefined ? { rawInput: state.rawInput } : {}),
-        ...(toolInput !== undefined ? { input: toolInput } : {}),
-        ...(input.output !== undefined ? { output: input.output } : {}),
-        ...(state.provider ? { provider: state.provider } : {}),
-        ...(input.data ?? {}),
-      },
+      betterC0deNextToolDetail(toolName, toolInput, output, state.rawInput)
+    const type =
+      input.lifecycle === "item.completed"
+        ? "item.completed"
+        : state.started
+          ? "item.updated"
+          : "item.started"
+    state.started = true
+    if (type === "item.completed") {
+      context.toolCalls.delete(state.callID)
+      context.completedToolIds.add(state.callID)
     }
-
+    const timestamp =
+      event && "timestamp" in event.properties
+        ? event.properties.timestamp
+        : undefined
     this.emitEvent({
-      ...this.eventBase(threadId, isoFromEpochMs(event.properties.timestamp)),
-      turnId,
-      itemId: event.properties.callID,
-      raw: { source: "betterc0de.sdk.event", payload: event },
-      type: input.lifecycle,
-      payload,
+      ...this.eventBase(
+        context.session.threadId,
+        input.createdAt ??
+          (typeof timestamp === "number"
+            ? isoFromEpochMs(timestamp)
+            : undefined)
+      ),
+      turnId: context.activeTurnId ?? undefined,
+      itemId: state.callID,
+      ...(event
+        ? { raw: { source: "betterc0de.sdk.event" as const, payload: event } }
+        : {}),
+      type,
+      payload: {
+        itemType: toToolLifecycleItemType(toolName),
+        status: input.status,
+        title: input.title ?? titleCaseSlug(toolName),
+        ...(detail ? { detail } : {}),
+        ...(input.error ? { error: input.error } : {}),
+        ...(toolInput !== undefined ? { input: toolInput } : {}),
+        ...(output !== undefined ? { output } : {}),
+        data: {
+          tool: toolName,
+          toolName,
+          callID: state.callID,
+          ...(state.rawInput !== undefined ? { rawInput: state.rawInput } : {}),
+          ...(toolInput !== undefined ? { input: toolInput } : {}),
+          ...(output !== undefined ? { output } : {}),
+          ...(state.provider ? { provider: state.provider } : {}),
+          ...(input.data ?? {}),
+        },
+      },
     })
+  }
+
+  private finishOpenTools(
+    context: SessionContext,
+    status: "failed" | "cancelled",
+    error: string
+  ): void {
+    for (const state of context.toolCalls.values()) {
+      this.emitToolItem(context, state, undefined, {
+        lifecycle: "item.completed",
+        status,
+        error,
+      })
+    }
   }
 
   private emitAssistantTextDelta(
     context: SessionContext,
     part: Part,
-    turnId: TurnId | undefined,
-    rawEvent: BetterC0deSdkEvent
+    event: BetterC0deSdkEvent
   ): void {
-    const text = textFromPart(part)
-    if (text === undefined) return
-    const previousText = context.emittedTextByPartId.get(part.id)
-    const { latestText, deltaToEmit } = mergeBetterC0deAssistantText(
-      previousText,
-      text
+    if (part.type !== "text" && part.type !== "reasoning") return
+    const reasoning = part.type === "reasoning"
+    const previous = (
+      reasoning ? context.emittedReasoningByPartId : context.emittedTextByPartId
+    ).get(part.id)
+    const end = part.time?.end
+    const text =
+      end !== undefined && part.text
+        ? part.text
+        : mergeBetterC0deAssistantText(previous, part.text).latestText
+    if (text !== part.text) context.partById.set(part.id, { ...part, text })
+    this.emitTextSnapshot(
+      context,
+      part.id,
+      reasoning,
+      text,
+      end !== undefined,
+      event,
+      end !== undefined ? isoFromEpochMs(end) : textPartStartedAt(part)
     )
-    context.emittedTextByPartId.set(part.id, latestText)
-    if (
-      latestText !== text &&
-      (part.type === "text" || part.type === "reasoning")
-    ) {
-      context.partById.set(part.id, { ...part, text: latestText })
+  }
+
+  private emitTextSnapshot(
+    context: SessionContext,
+    itemId: string,
+    reasoning: boolean,
+    text: string,
+    completed: boolean,
+    event: BetterC0deSdkEvent,
+    createdAt?: string,
+    appended?: string
+  ): void {
+    const parts = reasoning
+      ? context.emittedReasoningByPartId
+      : context.emittedTextByPartId
+    const previous = parts.get(itemId) ?? ""
+    parts.set(itemId, text)
+    const base = () => ({
+      ...this.eventBase(context.session.threadId, createdAt),
+      turnId: context.activeTurnId ?? undefined,
+      itemId,
+      raw: { source: "betterc0de.sdk.event" as const, payload: event },
+    })
+    if (text !== previous) {
+      if (appended !== undefined || text.startsWith(previous)) {
+        const delta = appended ?? text.slice(previous.length)
+        this.emitEvent(
+          reasoning
+            ? {
+                ...base(),
+                type: "reasoning.delta",
+                payload: { streamKind: "reasoning_text", delta },
+              }
+            : {
+                ...base(),
+                type: "content.delta",
+                payload: { streamKind: "assistant_text", delta },
+              }
+        )
+      } else {
+        // A replace applies to the whole turn. Preserve the other parts when
+        // the CLI corrects the final text of a single streamed message.
+        let replacement = ""
+        for (const part of parts.values()) {
+          if (!part) continue
+          if (!reasoning && replacement)
+            replacement += assistantParagraphSeparator(replacement, part)
+          replacement += part
+        }
+        this.emitEvent(
+          reasoning
+            ? {
+                ...base(),
+                type: "reasoning.replace",
+                payload: { streamKind: "reasoning_text", text: replacement },
+              }
+            : {
+                ...base(),
+                type: "content.replace",
+                payload: { streamKind: "assistant_text", text: replacement },
+              }
+        )
+      }
     }
-    if (deltaToEmit.length > 0) {
-      this.emitEvent({
-        ...this.eventBase(context.session.threadId, textPartStartedAt(part)),
-        turnId,
-        itemId: part.id,
-        raw: { source: "betterc0de.sdk.event", payload: rawEvent },
-        type: "content.delta",
-        payload: {
-          streamKind: resolveTextStreamKind(part),
-          delta: deltaToEmit,
-        },
-      })
-    }
-    if (
-      part.type === "text" &&
-      part.time?.end !== undefined &&
-      !context.completedAssistantPartIds.has(part.id)
-    ) {
-      context.completedAssistantPartIds.add(part.id)
-      this.emitEvent({
-        ...this.eventBase(
-          context.session.threadId,
-          isoFromEpochMs(part.time.end)
-        ),
-        turnId,
-        itemId: part.id,
-        raw: { source: "betterc0de.sdk.event", payload: rawEvent },
-        type: "item.completed",
-        payload: {
-          itemType: "assistant_message",
-          status: "completed",
-          title: "Assistant message",
-          ...(latestText.length > 0 ? { detail: latestText } : {}),
-        },
-      })
-    }
+    if (!completed || context.completedAssistantPartIds.has(itemId)) return
+    context.completedAssistantPartIds.add(itemId)
+    this.emitEvent({
+      ...base(),
+      type: "item.completed",
+      payload: {
+        itemType: reasoning ? "reasoning" : "assistant_message",
+        status: "completed",
+        title: reasoning ? "Reasoning" : "Assistant message",
+        ...(text ? { detail: text } : {}),
+      },
+    })
   }
 
   private async emitUnexpectedExit(
@@ -4064,6 +4170,11 @@ export class BetterC0deCompatAdapter implements ProviderAdapterShape {
       else await abort.catch(() => {})
       await this.closeTrackedServer(context.server)
       context.stopComplete = true
+      this.finishOpenTools(
+        context,
+        exitKind === "error" ? "failed" : "cancelled",
+        reason
+      )
       this.emitEvent({
         ...this.eventBase(context.session.threadId),
         type: "session.exited",
@@ -5309,15 +5420,18 @@ function messageRoleForPart(
   return part.type === "tool" ? "assistant" : undefined
 }
 
-function textFromPart(part: Part): string | undefined {
-  if (part.type === "text" || part.type === "reasoning") return part.text
-  return undefined
-}
-
-function resolveTextStreamKind(
-  part: Part
-): "assistant_text" | "reasoning_text" {
-  return part.type === "reasoning" ? "reasoning_text" : "assistant_text"
+function parseToolInput(
+  raw: string | undefined
+): Record<string, unknown> | undefined {
+  if (!raw) return
+  try {
+    const input = asRecord(JSON.parse(raw))
+    return Object.keys(input).length ? input : undefined
+  } catch {
+    // Pending arguments may still be a fragment. Preserve rawInput until
+    // either a complete JSON object or a typed input arrives.
+    return undefined
+  }
 }
 
 function detailFromToolPart(
@@ -5349,18 +5463,26 @@ function titleFromToolPart(part: Extract<Part, { type: "tool" }>): string {
   }
 }
 
-function inputFromToolPart(
-  part: Extract<Part, { type: "tool" }>
-): Record<string, unknown> | undefined {
-  return "input" in part.state ? part.state.input : undefined
+function commandFailed(
+  name: string | undefined,
+  metadata?: Record<string, unknown>
+): boolean {
+  if (!name || toToolLifecycleItemType(name) !== "command_execution")
+    return false
+  const exit = readNumber(metadata ?? {}, "exit", "exitCode")
+  return exit !== undefined && exit !== 0
 }
 
-function outputFromToolPart(
-  part: Extract<Part, { type: "tool" }>
-): string | undefined {
-  if (part.state.status === "completed") return part.state.output
-  if (part.state.status === "error") return part.state.error
-  return undefined
+function toolWasInterrupted(
+  name: string | undefined,
+  message: string,
+  metadata?: Record<string, unknown>
+): boolean {
+  return (
+    metadata?.interrupted === true ||
+    message === "Tool execution aborted" ||
+    (name === "task" && message === "Task cancelled")
+  )
 }
 
 function betterC0deNextToolContentText(
@@ -5372,9 +5494,8 @@ function betterC0deNextToolContentText(
       const label = item.name ?? item.uri ?? "file"
       return label ? `[file] ${label}` : ""
     })
-    .filter((item) => item.trim().length > 0)
+    .filter((item) => item.length > 0)
     .join("\n")
-    .trim()
   return text || undefined
 }
 
@@ -5404,10 +5525,16 @@ function metadataFromToolPart(
 }
 
 function toToolLifecycleStatus(
-  status: Extract<Part, { type: "tool" }>["state"]["status"]
-): "pending" | "running" | "completed" | "failed" {
-  if (status === "error") return "failed"
-  return status
+  part: ToolPart
+): "pending" | "running" | "completed" | "failed" | "cancelled" {
+  const { state, tool } = part
+  if (state.status === "error")
+    return toolWasInterrupted(tool, state.error, state.metadata)
+      ? "cancelled"
+      : "failed"
+  if (state.status === "completed" && commandFailed(tool, state.metadata))
+    return "failed"
+  return state.status
 }
 
 function toolStateCreatedAt(

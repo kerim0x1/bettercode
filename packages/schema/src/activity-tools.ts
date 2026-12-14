@@ -5,58 +5,138 @@
  * step looks the same in both while it runs and after it finished.
  */
 
-import { asRecord, nonEmptyString, recordOrUndefined } from "./json-read"
+import { asRecord, nonEmptyString, readString } from "./json-read"
 import { providerKindFromDriver } from "./provider-kind"
-import type { ThreadActivity } from "./domain"
+import type { ThreadActivity, ToolCall } from "./domain"
 import { extractToolOutputText, isGenericToolName } from "./tool-activity"
 
-function record(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === "object"
-    ? (value as Record<string, unknown>)
-    : {}
+import {
+  completedToolOutput,
+  explicitToolInput,
+  toolCallTimestamp,
+  toolCompletionError,
+  toolFailureText,
+  updatedToolOutput,
+} from "./tool-lifecycle"
+
+export * from "./tool-lifecycle"
+
+export type ActivityTool = Omit<ToolCall, "state"> & { state?: string }
+
+export type ToolPhase =
+  | "started"
+  | "updated"
+  | "completed"
+  | "failed"
+  | "denied"
+
+export function providerToolId(payload: Record<string, unknown>) {
+  return readString(
+    payload,
+    "tool_id",
+    "toolId",
+    "toolUseId",
+    "tool_use_id",
+    "call_id",
+    "callId",
+    "item_id",
+    "itemId",
+    "id"
+  )
 }
 
-export function toolFailureText(value: unknown, depth = 0): string | undefined {
-  if (typeof value === "string") return value.trim() || undefined
-  if (depth > 3) return undefined
-  const data = record(value)
-  for (const key of ["message", "error", "stderr", "errorMessage", "detail"]) {
-    const text = toolFailureText(data[key], depth + 1)
-    if (text) return text
+/** One reducer for the durable transcript, activity replay and desktop stream. */
+export function applyToolObservation(
+  current: ToolCall | undefined,
+  phase: ToolPhase,
+  payload: Record<string, unknown>,
+  context: {
+    id: string
+    now: string
+    turnId?: string
+    providerKind?: string
+    providerInstanceId?: string
   }
-  const exitCode = data.exit_code ?? data.exitCode
-  return typeof exitCode === "number" && exitCode !== 0
-    ? `Command exited with code ${exitCode}.`
-    : undefined
-}
-
-export type ActivityTool = {
-  id: string
-  name: string
-  /** Latest provider title; ACP providers change it per event. */
-  title?: string
-  /** The provider's own classification of the call (ACP `kind`). */
-  kind?: string
-  input: unknown
-  output?: unknown
-  state?: string
-  providerKind?: string
-  providerInstanceId?: string
-  startedAt?: string
-  completedAt?: string
-  durationMs?: number
-  error?: string
-  outputPreview?: string
-  outputTruncated?: boolean
-  outputBytes?: number
-  outputLineCount?: number
-  turnId?: string
-  sessionId?: string
-  taskId?: string
-  parentTaskId?: string
-  agentId?: string
-  parentAgentId?: string
-  parentToolId?: string
+): ToolCall {
+  const terminal =
+    phase === "completed" || phase === "failed" || phase === "denied"
+  if (!terminal && current?.completedAt) return current
+  const data = asRecord(payload.data)
+  const title = nonEmptyString(payload.title)
+  const itemType = readString(payload, "itemType", "item_type")
+  const kind = nonEmptyString(data.kind) ?? nonEmptyString(payload.kind)
+  // Once known, the tool name is stable. A later ACP title can be a search
+  // pattern or the path being read and changes throughout the call.
+  const name =
+    current && !isGenericToolName(current.name)
+      ? current.name
+      : (readString(payload, "tool_name", "toolName", "tool", "name") ??
+        readString(data, "toolName", "tool_name") ??
+        title ??
+        itemType ??
+        current?.name ??
+        "unknown")
+  const observedAt =
+    toolCallTimestamp(payload.at ?? payload.createdAt ?? payload.created_at) ??
+    context.now
+  const startedAt =
+    current?.startedAt ??
+    toolCallTimestamp(payload.started_at ?? payload.startedAt) ??
+    observedAt
+  const tool: ToolCall = {
+    ...current,
+    id: context.id,
+    name,
+    ...(title ? { title } : {}),
+    ...(kind && kind !== itemType && !kind.startsWith("tool:") ? { kind } : {}),
+    input: explicitToolInput(payload) ?? current?.input ?? {},
+    providerKind:
+      providerKindFromActivityPayload(payload) ??
+      current?.providerKind ??
+      context.providerKind,
+    providerInstanceId:
+      readString(payload, "providerInstanceId", "provider_instance_id") ??
+      current?.providerInstanceId ??
+      context.providerInstanceId,
+    turnId: context.turnId ?? current?.turnId,
+    ...activityCorrelationFields(payload, current),
+    startedAt,
+    state: "input-available",
+  }
+  if (phase === "updated") {
+    // tool.progress reports a status, mirrored into output_delta for older
+    // clients. Mixing that text into the log would corrupt the next chunk.
+    const progress = readString(payload, "progress", "summary")
+    if (
+      progress &&
+      (payload.progress || payload.toolUseId || payload.tool_use_id)
+    ) {
+      tool.progress = progress.slice(0, 512)
+    } else {
+      tool.output = updatedToolOutput(current?.output, payload)
+    }
+  }
+  if (terminal) {
+    delete tool.progress
+    delete tool.outcomeUnknown
+    tool.output =
+      completedToolOutput(current?.output, payload) ??
+      payload.data ??
+      payload.content
+    tool.completedAt =
+      toolCallTimestamp(payload.completed_at ?? payload.completedAt) ??
+      observedAt
+    tool.error =
+      phase === "denied"
+        ? (readString(payload, "reason", "detail") ?? "Tool denied")
+        : (toolCompletionError(payload) ??
+          (phase === "failed"
+            ? (toolFailureText(tool.output) ?? "Tool failed")
+            : undefined))
+    tool.durationMs = toolDurationMs(startedAt, tool.completedAt)
+    tool.state = tool.error ? "output-error" : "output-available"
+  }
+  return tool
 }
 
 export function groupToolActivitiesByTurn(activities: ThreadActivity[]) {
@@ -75,154 +155,85 @@ export function groupToolActivitiesByTurn(activities: ThreadActivity[]) {
 export function buildActivityTools(
   activities: ThreadActivity[]
 ): ActivityTool[] {
-  const byId = new Map<string, ActivityTool>()
+  const byId = new Map<string, ToolCall>()
   const activeFallbackIds = new Map<string, string>()
   for (const activity of [...activities].sort(compareActivities)) {
     const payload = asRecord(activity.payload)
-    const explicitToolId =
-      nonEmptyString(payload.toolId) ??
-      nonEmptyString(payload.tool_id) ??
-      nonEmptyString(payload.id) ??
-      undefined
-    const fallbackKey = explicitToolId
+    const explicitToolId = providerToolId(payload)
+    const scope = JSON.stringify([activity.threadId, activity.turnId])
+    const fallback = explicitToolId
       ? undefined
       : fallbackToolLifecycleKey(activity, payload)
-    const fallbackToolId = fallbackKey
-      ? (activeFallbackIds.get(fallbackKey) ?? activity.id)
-      : activity.id
-    const toolId = explicitToolId ?? fallbackToolId
+    const fallbackKey = fallback ? scope + fallback : undefined
+    const toolId =
+      explicitToolId ??
+      (fallbackKey && activeFallbackIds.get(fallbackKey)) ??
+      activity.id
+    const key = scope + toolId
+    const current = byId.get(key)
+    const denied = activity.kind === "tool.denied"
+    const terminal =
+      denied ||
+      activity.kind === "tool.completed" ||
+      activity.kind === "tool.failed"
+    // A standalone refusal already has its own activity. Only settle a call
+    // when the provider actually started one.
+    if (denied && !current) continue
     if (
-      fallbackKey &&
-      activity.kind !== "tool.completed" &&
-      activity.kind !== "tool.failed"
-    ) {
-      activeFallbackIds.set(fallbackKey, toolId)
-    }
-    const toolName =
-      nonEmptyString(payload.toolName) ??
-      nonEmptyString(payload.tool_name) ??
-      nonEmptyString(payload.tool) ??
-      nonEmptyString(payload.title) ??
-      "tool"
-    const title = nonEmptyString(payload.title)
-    const kind =
-      nonEmptyString(payload.kind) ??
-      nonEmptyString(recordOrUndefined(payload.data)?.kind)
-    const titled = {
-      ...(title ? { title } : {}),
-      ...(kind ? { kind } : {}),
-    }
-    const current =
-      byId.get(toolId) ??
-      ({
-        id: toolId,
-        name: toolName,
-        ...titled,
-        input: payload.input ?? {},
-        providerKind: providerKindFromActivityPayload(payload),
-        providerInstanceId: providerInstanceIdFromActivityPayload(
-          activity,
-          payload
-        ),
-        turnId: activity.turnId ?? undefined,
-        ...activityCorrelationFields(payload),
-        startedAt: activity.createdAt,
-        state: "input-available",
-      } satisfies ActivityTool)
-
-    // The first real name sticks. Later events carry the provider's title,
-    // which for an ACP search is the pattern itself — no basis for a name.
-    const name = isGenericToolName(current.name) ? toolName : current.name
-
-    if (activity.kind === "tool.started") {
-      byId.set(toolId, {
-        ...current,
-        ...titled,
-        name,
-        input: payload.input ?? current.input,
-        providerKind:
-          providerKindFromActivityPayload(payload) ?? current.providerKind,
-        providerInstanceId:
-          providerInstanceIdFromActivityPayload(activity, payload) ??
-          current.providerInstanceId,
-        ...activityCorrelationFields(payload),
-        startedAt: current.startedAt ?? activity.createdAt,
-      })
+      !terminal &&
+      activity.kind !== "tool.started" &&
+      activity.kind !== "tool.updated"
+    )
       continue
+    if (!terminal && current?.completedAt) continue
+    if (fallbackKey) {
+      if (terminal) activeFallbackIds.delete(fallbackKey)
+      else activeFallbackIds.set(fallbackKey, toolId)
     }
-
-    if (activity.kind === "tool.updated") {
-      const delta =
-        nonEmptyString(payload.output_delta) ?? nonEmptyString(payload.delta)
-      const nextInput = toolInputFromActivityPayload(payload) ?? current.input
-      const nextOutput = delta
-        ? `${stringPreview(current.output)}${delta}`
-        : current.output
-      byId.set(toolId, {
-        ...current,
-        ...titled,
-        name,
-        input: nextInput,
-        providerKind:
-          providerKindFromActivityPayload(payload) ?? current.providerKind,
-        providerInstanceId:
-          providerInstanceIdFromActivityPayload(activity, payload) ??
-          current.providerInstanceId,
-        ...activityCorrelationFields(payload),
-        output: nextOutput,
-        ...summarizeOutput(nextOutput),
-      })
-      continue
-    }
-
-    if (activity.kind === "tool.completed" || activity.kind === "tool.failed") {
-      const output = payload.output ?? current.output
-      const completedAt = activity.createdAt
-      byId.set(toolId, {
-        ...current,
-        ...titled,
-        name,
-        providerKind:
-          providerKindFromActivityPayload(payload) ?? current.providerKind,
-        providerInstanceId:
-          providerInstanceIdFromActivityPayload(activity, payload) ??
-          current.providerInstanceId,
-        ...activityCorrelationFields(payload),
-        output,
-        completedAt,
-        error:
-          activity.kind === "tool.failed"
-            ? (toolFailureText(payload.error) ??
-              toolFailureText(output) ??
-              "Tool failed")
-            : undefined,
-        durationMs: toolDurationMs(current.startedAt, completedAt),
-        state:
-          activity.kind === "tool.failed" ? "output-error" : "output-available",
-        ...summarizeOutput(output),
-      })
-      if (fallbackKey) activeFallbackIds.delete(fallbackKey)
-    }
+    const phase =
+      activity.kind === "tool.started"
+        ? "started"
+        : activity.kind === "tool.updated"
+          ? "updated"
+          : denied
+            ? "denied"
+            : activity.kind === "tool.failed"
+              ? "failed"
+              : "completed"
+    const tool = applyToolObservation(current, phase, payload, {
+      id: toolId,
+      now: activity.createdAt,
+      turnId: activity.turnId ?? undefined,
+      providerInstanceId: activity.providerInstanceId ?? undefined,
+    })
+    byId.set(key, tool)
   }
-  return [...byId.values()]
+  // Compute previews once per call, even for thousands of stdout chunks.
+  return [...byId.values()].map((tool) =>
+    tool.output !== undefined || tool.completedAt
+      ? { ...tool, ...summarizeOutput(tool.output) }
+      : tool
+  )
 }
 
-export function activityCorrelationFields(payload: Record<string, unknown>) {
+export function activityCorrelationFields(
+  payload: Record<string, unknown>,
+  previous?: Partial<ActivityTool>
+) {
   return {
     sessionId:
-      nonEmptyString(payload.sessionId) ?? nonEmptyString(payload.session_id),
-    taskId: nonEmptyString(payload.taskId) ?? nonEmptyString(payload.task_id),
+      readString(payload, "sessionId", "session_id") ?? previous?.sessionId,
+    taskId: readString(payload, "taskId", "task_id") ?? previous?.taskId,
     parentTaskId:
-      nonEmptyString(payload.parentTaskId) ??
-      nonEmptyString(payload.parent_task_id),
-    agentId:
-      nonEmptyString(payload.agentId) ?? nonEmptyString(payload.agent_id),
+      readString(payload, "parentTaskId", "parent_task_id") ??
+      previous?.parentTaskId,
+    agentId: readString(payload, "agentId", "agent_id") ?? previous?.agentId,
     parentAgentId:
-      nonEmptyString(payload.parentAgentId) ??
-      nonEmptyString(payload.parent_agent_id),
+      readString(payload, "parentAgentId", "parent_agent_id") ??
+      previous?.parentAgentId,
     parentToolId:
-      nonEmptyString(payload.parentToolId) ??
-      nonEmptyString(payload.parent_tool_id),
+      readString(payload, "parentToolId", "parent_tool_id") ??
+      previous?.parentToolId,
   }
 }
 
@@ -296,17 +307,6 @@ function fallbackToolLifecycleKey(
     .map((part) => normalizeLifecycleKeyPart(part))
     .filter((part): part is string => Boolean(part))
   return parts.length > 0 ? parts.join("\u0000") : undefined
-}
-
-function toolInputFromActivityPayload(
-  payload: Record<string, unknown>
-): unknown | undefined {
-  if (payload.input !== undefined) return payload.input
-  const item = recordOrUndefined(payload.item)
-  if (item?.input !== undefined) return item.input
-  const data = recordOrUndefined(payload.data) ?? recordOrUndefined(item?.data)
-  if (data?.input !== undefined) return data.input
-  return undefined
 }
 
 function normalizeLifecycleKeyPart(

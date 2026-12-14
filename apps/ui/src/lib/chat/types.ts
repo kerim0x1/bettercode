@@ -29,8 +29,10 @@ export type AutonomousTask = AutonomyTask
 
 export interface FinalizeStreamOptions {
   readonly messageId?: string
+  readonly usage?: TokenUsage
   readonly persist?: boolean
   readonly keepTurnActive?: boolean
+  readonly interruption?: string
 }
 
 /** One finished stretch of thinking, with the time it took. */
@@ -45,6 +47,8 @@ export interface ReasoningSegment {
 export interface ThreadStreamState {
   isStreaming: boolean
   streamingText: string
+  assistantTextBoundaryPending?: boolean
+  assistantItemId?: string
   streamingPlanText: string
   isPlanStreaming: boolean
   reasoningText: string
@@ -72,6 +76,7 @@ export interface ThreadStreamState {
    */
   lastBoundaryAt: number | null
   streamingModelId: string | null
+  streamingProviderKind?: string
   streamingTools: ToolCall[]
   streamingTasks: { text: string; completed: boolean }[]
   streamingDiffs: {
@@ -324,7 +329,11 @@ export interface ChatState {
   replacePlanStreamText: (threadId: string, text: string) => void
   appendReasoningDelta: (threadId: string, delta: string) => void
   setStreamingModelId: (threadId: string, modelId: string) => void
-  setActiveTurnId: (threadId: string, turnId: string | null) => void
+  setActiveTurnId: (
+    threadId: string,
+    turnId: string | null,
+    source?: Pick<ChatMessage, "modelId" | "providerKind">
+  ) => void
   setThreadActivities: (threadId: string, activities: ThreadActivity[]) => void
   upsertThreadActivity: (threadId: string, activity: ThreadActivity) => void
   addToolCall: (threadId: string, toolCall: ToolCall) => void

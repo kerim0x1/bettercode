@@ -149,6 +149,22 @@ export function shouldJournalEntry(
   entry: ProviderRuntimeJournalEntry,
   transcriptSnapshotsEnabled: boolean
 ): boolean {
+  // Some CLI transports label command and patch output as content.
+  // These observations belong to the tool journal, including on replay.
+  if (
+    entry.shape === "canonical" &&
+    (entry.event.type === "content.delta" ||
+      entry.event.type === "content.replace" ||
+      entry.event.type === "message.delta")
+  ) {
+    const event = entry.event
+    const kind = event.streamKind ?? event.payload?.streamKind
+    if (
+      (kind === "command_output" || kind === "file_change_output") &&
+      (event.itemId || event.providerRefs?.providerItemId)
+    )
+      return true
+  }
   return shouldJournalEventType(
     journalEntryEventType(entry),
     transcriptSnapshotsEnabled

@@ -89,7 +89,10 @@ describe("CodexRpcClient child stream lifecycle", () => {
       pid: 7_303,
       exitCode: null as number | null,
       signalCode: null as string | null,
-      stdin: Object.assign(new EventEmitter(), { write: vi.fn(() => true) }),
+      stdin: Object.assign(new EventEmitter(), {
+        write: vi.fn(() => true),
+        end: vi.fn(),
+      }),
       stdout: new PassThrough(),
       stderr: new PassThrough(),
     })
@@ -100,6 +103,70 @@ describe("CodexRpcClient child stream lifecycle", () => {
     ).attachChild(child as unknown as ChildProcessWithoutNullStreams)
     return child
   }
+
+  it.skipIf(process.platform !== "win32")(
+    "waits for the idle server to close its pipes after exit and shares the shutdown",
+    async () => {
+      const client = new CodexRpcClient({
+        binaryPath: "codex",
+      })
+      const child = attachFakeChild(client)
+      const finished = vi.fn()
+      const first = client.close({ idle: true }).then(finished)
+      const second = client.close()
+      expect(child.stdin.end).toHaveBeenCalledOnce()
+      child.exitCode = 0
+      child.emit("exit", 0, null)
+      await Promise.resolve()
+      expect(finished).not.toHaveBeenCalled()
+      child.emit("close", 0, null)
+      await Promise.all([first, second])
+      expect(finished).toHaveBeenCalledOnce()
+      expect(terminateProviderChildProcessTree).not.toHaveBeenCalled()
+    }
+  )
+
+  it.skipIf(process.platform !== "win32")(
+    "terminates a stalled idle server when the EOF grace period expires",
+    async () => {
+      vi.useFakeTimers()
+      try {
+        const client = new CodexRpcClient({
+          binaryPath: "codex",
+        })
+        const child = attachFakeChild(client)
+        const closing = client.close({ idle: true })
+        expect(child.stdin.end).toHaveBeenCalledOnce()
+        expect(terminateProviderChildProcessTree).not.toHaveBeenCalled()
+        await vi.advanceTimersByTimeAsync(4_001)
+        await closing
+        expect(terminateProviderChildProcessTree).toHaveBeenCalledWith(child)
+      } finally {
+        vi.useRealTimers()
+      }
+    }
+  )
+
+  it.skipIf(process.platform !== "win32")(
+    "does not target the PID of an idle server after an abnormal exit",
+    async () => {
+      const client = new CodexRpcClient({
+        binaryPath: "codex",
+      })
+      const child = attachFakeChild(client)
+      const closing = client.close({ idle: true })
+      child.exitCode = 1
+      child.emit("exit", 1, null)
+      child.emit("close", 1, null)
+      await expect(closing).rejects.toThrow(
+        "without confirming a clean shutdown"
+      )
+      await expect(client.close()).rejects.toThrow(
+        "descendant cleanup remains unconfirmed"
+      )
+      expect(terminateProviderChildProcessTree).not.toHaveBeenCalled()
+    }
+  )
 
   it.skipIf(process.platform !== "win32").each(["during", "after"])(
     "retains unconfirmed descendants when the root exits %s failed cleanup",

@@ -29,10 +29,8 @@ import { affectUI } from "@/lib/ui-preview"
 import type { ReasoningSegment } from "@/lib/chat/types"
 import { PlanImplementationCard } from "@/components/chat/plan-implementation-card"
 import type { SetPlanModalContent } from "@/lib/plan-modal"
-import {
-  ToolCallGroup,
-  type ToolCallGroupWorkEntry,
-} from "@/components/chat/tool-call-group"
+import type { ToolCallGroupWorkEntry } from "./tool-call-group"
+import { layoutTurnTools, TurnToolSequence } from "./turn-tool-sequence"
 import type { ToolCallData } from "./tool-call-item"
 import { ChatImageGallery } from "@/components/chat/chat-image-gallery"
 import {
@@ -73,6 +71,7 @@ type StreamingTask = {
  */
 function StreamingMessageInner({
   modelId,
+  providerKind: turnProviderKind,
   streamingWork = NO_WORK,
   streamingText,
   streamingPlanText,
@@ -98,6 +97,7 @@ function StreamingMessageInner({
   concealCodeBlocks = false,
 }: {
   modelId?: string | null
+  providerKind?: string
   streamingWork?: ToolCallGroupWorkEntry[]
   streamingText: string
   streamingPlanText: string
@@ -139,7 +139,14 @@ function StreamingMessageInner({
       : candidates
   }, [streamingTools, streamingText, workspaceRoot])
   const hasReasoning = showThinking && Boolean(reasoning.text || isReasoning)
-  const providerKind = turnProvider(streamingTools, streamingWork)
+  const providerKind =
+    turnProviderKind ?? turnProvider(streamingTools, streamingWork)
+  const { sections, remaining } = layoutTurnTools(
+    streamingText,
+    streamingTools,
+    streamingWork,
+    !isPlanStreaming && !streamingPlanText
+  )
   const hasVisibleBody = Boolean(
     hasReasoning ||
     streamingWork.length > 0 ||
@@ -218,10 +225,15 @@ function StreamingMessageInner({
         )}
 
         {(streamingTools.length > 0 || streamingWork.length > 0) && (
-          <ToolCallGroup
+          <TurnToolSequence
             key={turnStartedAt}
-            tools={streamingTools}
-            work={streamingWork}
+            sections={sections}
+            response={{
+              modelId,
+              providerKind,
+              concealCodeBlocks,
+              workspaceRoot,
+            }}
             streaming
             showToolDetails={showToolDetails}
             shellToolPartsExpanded={shellToolPartsExpanded}
@@ -298,7 +310,7 @@ function StreamingMessageInner({
             {/* Not `isAnimating`: the answer should land as text, not
                 type itself out. The per-token fade made a finished reply feel
                 slower than it was and fought with the shimmer above it. */}
-            {streamingText && (
+            {remaining && (
               <AssistantResponse
                 modelId={modelId}
                 providerKind={providerKind}
@@ -306,7 +318,7 @@ function StreamingMessageInner({
                 workspaceRoot={workspaceRoot}
                 streaming
               >
-                {streamingText}
+                {remaining}
               </AssistantResponse>
             )}
           </>

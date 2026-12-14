@@ -3,9 +3,17 @@
  * plugin events. Owns the delta barrier and the chat store mutations.
  */
 
-import { asRecord, readString } from "@betterc0de/schema"
-import { toolFailureText } from "@/lib/execution-diagnostics"
-import { useChatStore, emptyStreamState } from "@/lib/chat-store"
+import {
+  asRecord,
+  readString,
+  isAssistantMessageItem,
+  isAssistantTextStream,
+} from "@betterc0de/schema"
+import {
+  useChatStore,
+  emptyStreamState,
+  observeStreamingTool,
+} from "@/lib/chat-store"
 import { maybeMarkBetterC0deAutoShare } from "@/lib/betterc0de-auto-share"
 import {
   buildBetterC0dePlanJson,
@@ -34,12 +42,10 @@ import {
   backendOwnedFinalizeOptions,
   providerKindFromPayload,
   providerInstanceIdFromPayload,
-  correlationFromPayload,
-  isCumulativeToolOutputPayload,
+  terminalUsage,
   usagePayload,
 } from "./payload"
 import {
-  isAssistantMessageItem,
   completeAssistantMessageItem,
   planMarkdownFromContent,
   upsertProposedPlanActivity,
@@ -65,12 +71,71 @@ export interface ProviderEventCallbacks {
   ) => void
 }
 
-/**
- * The turn whose error each chat shows last. A provider can report one
- * failure twice (a runtime error, then the failed turn itself), and the chat
- * shows it once.
- */
-const erroredTurnByThread = new Map<string, string>()
+const replyEvents = new Set([
+  "turn_started",
+  "content_delta",
+  "content_replace",
+  "reasoning_delta",
+  "reasoning_replace",
+  "item.completed",
+  "tool_call",
+  "tool_call_delta",
+  "tool.progress",
+  "tool_progress",
+  "tool.denied",
+  "tool_result",
+  "file_diff",
+  "task_list",
+  "turn.diff.updated",
+  "turn.proposed.delta",
+  "turn.proposed.completed",
+  "turn.plan.updated",
+  "user_input_requested",
+  "tool_approval_requested",
+  "plan_approval_requested",
+  "plan_approval_resolved",
+])
+
+// A provider may finish a detached tool after the answer, or replay a terminal
+// frame after the next turn has started. Keep the activity, but never let
+// that frame create a new live buffer or finalize the wrong answer. Bound
+// this history even when the chat list has not loaded during reconnect.
+const settledTurns = new Set<string>()
+
+function acceptReplyFrame(
+  threadId: string,
+  type: string,
+  payload: Record<string, unknown>
+): boolean {
+  const terminal =
+    type === "turn_completed" ||
+    type === "turn_error" ||
+    type === "turn_interrupted" ||
+    type === "turn.aborted" ||
+    type === "session.exited"
+  // Checkpoints, usage and session metadata can validly arrive much later.
+  if (!terminal && !replyEvents.has(type)) return true
+  const store = useChatStore.getState()
+  const stream = store.streamingByThread[threadId]
+  const active = stream?.activeTurnId
+  const turnId = payloadTurnId(payload) ?? (terminal ? active : null)
+  if (!turnId || (!terminal && turnId === active)) return true
+  if (active && turnId !== active && type !== "turn_started") return false
+  const key = JSON.stringify([threadId, turnId])
+  if (settledTurns.has(key)) return false
+  if (!active && stream?.isStreaming && type !== "turn_started") {
+    // Some CLIs send the native ID for the first time on a tool or result.
+    store.setActiveTurnId(threadId, turnId)
+  }
+  if (terminal) {
+    settledTurns.add(key)
+    if (settledTurns.size > 512) {
+      const oldest = settledTurns.values().next().value
+      if (oldest !== undefined) settledTurns.delete(oldest)
+    }
+  }
+  return true
+}
 
 export function handleProviderEvent(
   threadId: string,
@@ -121,33 +186,33 @@ export function handleProviderEvent(
     }
   }
 
-  // ACP providers can first report a tool through an update or completion.
-  // Establish that tool's boundary once, preserving later reasoning when an
-  // already-known tool sends a delayed result (including background tools).
-  if (
-    (type === "tool_call_delta" || type === "tool_result") &&
-    typeof payload.tool_id === "string" &&
-    !useChatStore
-      .getState()
-      .streamingByThread[
-        threadId
-      ]?.streamingTools.some((tool) => tool.id === payload.tool_id)
-  ) {
-    store.addToolCall(threadId, {
-      id: payload.tool_id,
-      name: readString(payload, "tool_name") ?? "unknown",
-      input: payload.input ?? {},
-      state: "input-available",
-      providerKind: providerKindFromPayload(payload),
-      providerInstanceId: providerInstanceIdFromPayload(payload),
-      ...correlationFromPayload(payload),
-      turnId: payloadTurnId(payload) ?? undefined,
-    })
-  }
+  if (!acceptReplyFrame(threadId, type, payload)) return
 
   switch (type) {
     case "content_delta":
-      if (payload.delta) {
+      if (!isAssistantTextStream(payload.streamKind ?? payload.stream_kind))
+        break
+      if (typeof payload.delta === "string" && payload.delta) {
+        const itemId = readString(payload, "itemId", "item_id")
+        const previous =
+          useChatStore.getState().streamingByThread[threadId]?.assistantItemId
+        if (itemId && previous !== itemId) {
+          flushPendingDeltas(threadId)
+          useChatStore.setState((state) => {
+            const stream = state.streamingByThread[threadId] ?? emptyStreamState
+            return {
+              streamingByThread: {
+                ...state.streamingByThread,
+                [threadId]: {
+                  ...stream,
+                  assistantItemId: itemId,
+                  assistantTextBoundaryPending:
+                    !!previous || stream.assistantTextBoundaryPending,
+                },
+              },
+            }
+          })
+        }
         const turnId = payloadTurnId(payload)
         if (turnId) store.setActiveTurnId(threadId, turnId)
         appendAssistantContentDelta(threadId, payload.delta as string)
@@ -155,7 +220,11 @@ export function handleProviderEvent(
       break
 
     case "content_replace":
-      if (payload.text) {
+      if (!isAssistantTextStream(payload.streamKind ?? payload.stream_kind))
+        break
+      if (typeof payload.text === "string") {
+        const turnId = payloadTurnId(payload)
+        if (turnId) store.setActiveTurnId(threadId, turnId)
         store.closeReasoningSegment(threadId)
         clearContentPlanCapture(threadId)
         const text = payload.text as string
@@ -182,6 +251,10 @@ export function handleProviderEvent(
                 ...cur,
                 isStreaming: true,
                 streamingText: text,
+                assistantTextBoundaryPending: false,
+                assistantItemId:
+                  readString(payload, "itemId", "item_id") ??
+                  cur.assistantItemId,
                 isReasoning: false,
               },
             },
@@ -196,10 +269,18 @@ export function handleProviderEvent(
       break
 
     case "reasoning_replace":
-      if (payload.text) {
+      if (typeof payload.text === "string") {
         useChatStore.setState((state) => {
           const cur = state.streamingByThread[threadId] ?? emptyStreamState
           const now = Date.now()
+          const previous = cur.reasoningSegments
+            .map((segment) => segment.text)
+            .join("\n\n")
+          const snapshot = payload.text as string
+          const current =
+            previous && snapshot.startsWith(previous)
+              ? snapshot.slice(previous.length).replace(/^\n+/, "")
+              : snapshot
           return {
             streamingByThread: {
               ...state.streamingByThread,
@@ -207,7 +288,7 @@ export function handleProviderEvent(
                 ...cur,
                 isStreaming: true,
                 turnStartedAt: cur.turnStartedAt ?? now,
-                reasoningText: payload.text as string,
+                reasoningText: current,
                 reasoningStartedAt:
                   cur.reasoningStartedAt ?? cur.lastBoundaryAt ?? now,
                 reasoningEndedAt: now,
@@ -220,103 +301,42 @@ export function handleProviderEvent(
       break
 
     case "tool_call":
-      {
-        const providerKind = providerKindFromPayload(payload)
-        const providerInstanceId = providerInstanceIdFromPayload(payload)
-        store.addToolCall(threadId, {
-          id: (payload.tool_id as string) || crypto.randomUUID(),
-          name: (payload.tool_name as string) || "unknown",
-          input: payload.input,
-          providerKind,
-          providerInstanceId,
-          ...correlationFromPayload(payload),
-          turnId:
-            typeof payload.turn_id === "string" ? payload.turn_id : undefined,
-          startedAt:
-            typeof payload.started_at === "string"
-              ? payload.started_at
-              : typeof payload.started_at === "number"
-                ? new Date(payload.started_at).toISOString()
-                : undefined,
-          state: "input-available",
+      observeStreamingTool(threadId, "started", payload)
+      break
+    case "tool_call_delta":
+      observeStreamingTool(threadId, "updated", payload)
+      break
+    case "tool.progress":
+    case "tool_progress":
+      if (payload.output_delta !== undefined) {
+        observeStreamingTool(threadId, "updated", {
+          ...payload,
+          cumulative: true,
         })
-        // Track tool name for live editor updates
-        if (payload.tool_id && payload.tool_name) {
-          window.__betterc0de_tool_calls__ =
-            window.__betterc0de_tool_calls__ || {}
-          window.__betterc0de_tool_calls__[payload.tool_id as string] = {
-            name: payload.tool_name as string,
-            input: payload.input as Record<string, unknown>,
-          }
-        }
       }
       break
-
-    case "tool_call_delta": {
-      if (!payload.tool_id) break
-      const providerKind = providerKindFromPayload(payload)
-      const providerInstanceId = providerInstanceIdFromPayload(payload)
-      if (payload.input !== undefined) {
-        store.updateToolCallInput(
-          threadId,
-          payload.tool_id as string,
-          payload.input
-        )
-      }
-      if (typeof payload.output_delta === "string") {
-        store.appendToolOutputDelta(
-          threadId,
-          payload.tool_id as string,
-          payload.output_delta,
-          typeof payload.tool_name === "string" ? payload.tool_name : undefined,
-          providerKind,
-          providerInstanceId,
-          // Same predicate as the activity key: a cumulative snapshot
-          // replaces the streaming output, a chunk appends to it.
-          isCumulativeToolOutputPayload(payload) ? "replace" : "append"
-        )
-      }
+    case "tool.denied":
+      observeStreamingTool(threadId, "denied", payload)
       break
-    }
-
     case "tool_result": {
-      const providerKind = providerKindFromPayload(payload)
-      const providerInstanceId = providerInstanceIdFromPayload(payload)
-      const failure = toolFailureText(payload.error)
-      if (failure) {
-        store.updateToolFailure(
-          threadId,
-          payload.tool_id as string,
-          failure,
-          payload.output,
-          providerKind,
-          providerInstanceId
-        )
-      } else {
-        store.updateToolResult(
-          threadId,
-          payload.tool_id as string,
-          payload.output,
-          providerKind,
-          providerInstanceId
-        )
-      }
+      const toolInfo = observeStreamingTool(threadId, "completed", payload)
+      if (!toolInfo || toolInfo.error) break
 
-      // Live editor update — if Write or Edit tool completed, refresh the editor tab
-      const toolInfo =
-        window.__betterc0de_tool_calls__?.[payload.tool_id as string]
-      const toolName = (toolInfo?.name || "").toLowerCase()
+      // Resolve edits inside the originating thread. Other CLI sessions
+      // can use the same tool id for a completely different file.
+      const toolName = toolInfo.name.toLowerCase()
       if (
-        toolInfo &&
-        (toolName === "write" ||
-          toolName === "edit" ||
-          toolName.includes("write") ||
-          toolName.includes("edit") ||
-          toolName.includes("file_change"))
+        toolName === "write" ||
+        toolName === "edit" ||
+        toolName.includes("write") ||
+        toolName.includes("edit") ||
+        toolName.includes("file_change")
       ) {
-        const relPath = (toolInfo.input?.path ||
-          toolInfo.input?.file_path ||
-          "") as string
+        const relPath = readString(
+          asRecord(toolInfo.input),
+          "path",
+          "file_path"
+        )
         if (relPath) {
           import("@/lib/editor-store")
             .then(({ useEditorStore }) => {
@@ -448,7 +468,11 @@ export function handleProviderEvent(
 
     case "item.completed":
       if (isAssistantMessageItem(payload)) {
-        completeAssistantMessageItem(threadId, payload)
+        completeAssistantMessageItem(
+          threadId,
+          payload,
+          callbacks?.projectActivities === false
+        )
       }
       break
 
@@ -531,13 +555,13 @@ export function handleProviderEvent(
       }
       {
         const finalStream = useChatStore.getState().streamingByThread[threadId]
-        store.finalizeStream(
-          threadId,
-          backendOwnedFinalizeOptions(
+        store.finalizeStream(threadId, {
+          ...backendOwnedFinalizeOptions(
             threadId,
             payloadTurnId(payload) ?? finalStream?.activeTurnId
-          )
-        )
+          ),
+          usage: terminalUsage(payload),
+        })
         store.setActiveTurnId(threadId, null)
         clearContentPlanCapture(threadId)
         const thread = useChatStore
@@ -569,18 +593,44 @@ export function handleProviderEvent(
 
     case "turn_error": {
       const errorMsg = (payload.error as string) || "Connection error"
-      const turnId = payloadTurnId(payload)
-      if (!turnId || erroredTurnByThread.get(threadId) !== turnId) {
-        store.addMessage(threadId, {
-          id: crypto.randomUUID(),
-          role: "assistant",
-          content: `Error: ${errorMsg}`,
-          createdAt: new Date().toISOString(),
+      const stream = useChatStore.getState().streamingByThread[threadId]
+      const turnId = payloadTurnId(payload) ?? stream?.activeTurnId
+      if (
+        stream &&
+        (stream.streamingText ||
+          stream.streamingTools.length ||
+          stream.reasoningText)
+      ) {
+        store.finalizeStream(threadId, {
+          ...backendOwnedFinalizeOptions(threadId, turnId),
+          usage: terminalUsage(payload),
+          interruption: "Turn failed before a tool result arrived",
         })
       }
-      if (turnId) erroredTurnByThread.set(threadId, turnId)
+      store.addMessage(threadId, {
+        id: crypto.randomUUID(),
+        role: "assistant",
+        content: `Error: ${errorMsg}`,
+        createdAt: new Date().toISOString(),
+      })
       store.clearStreaming(threadId)
       store.setActiveTurnId(threadId, null)
+      clearContentPlanCapture(threadId)
+      break
+    }
+
+    case "session.exited": {
+      const stream = useChatStore.getState().streamingByThread[threadId]
+      if (
+        !stream?.activeTurnId ||
+        (payloadTurnId(payload) &&
+          stream.activeTurnId !== payloadTurnId(payload))
+      )
+        break
+      store.finalizeStream(threadId, {
+        ...backendOwnedFinalizeOptions(threadId, stream.activeTurnId),
+        interruption: "Provider session ended before a tool result arrived",
+      })
       clearContentPlanCapture(threadId)
       break
     }
@@ -590,25 +640,28 @@ export function handleProviderEvent(
 
     case "turn_interrupted":
     case "turn.aborted":
-      store.finalizeStream(
-        threadId,
-        backendOwnedFinalizeOptions(
+      store.finalizeStream(threadId, {
+        ...backendOwnedFinalizeOptions(
           threadId,
           payloadTurnId(payload) ??
             useChatStore.getState().streamingByThread[threadId]?.activeTurnId
-        )
-      )
+        ),
+        usage: terminalUsage(payload),
+        interruption: "Tool interrupted",
+      })
       store.setActiveTurnId(threadId, null)
       clearContentPlanCapture(threadId)
       break
 
     case "turn_started":
       {
-        const turnId = payloadTurnId(payload) ?? crypto.randomUUID()
-        erroredTurnByThread.delete(threadId)
+        const turnId = payloadTurnId(payload) ?? null
         clearContentPlanCapture(threadId)
-        store.setActiveTurnId(threadId, turnId)
         store.appendStreamDelta(threadId, "")
+        store.setActiveTurnId(threadId, turnId, {
+          modelId: readString(payload, "model", "modelId", "model_id"),
+          providerKind: providerKindFromPayload(payload),
+        })
       }
       break
 
@@ -695,7 +748,10 @@ export function handleProviderEvent(
     }
 
     case "user_input_requested": {
-      finalizeAssistantTextAtInteractionBoundary(threadId)
+      finalizeAssistantTextAtInteractionBoundary(
+        threadId,
+        callbacks?.projectActivities === false
+      )
       const questions =
         (payload.questions as {
           question?: string
@@ -718,7 +774,10 @@ export function handleProviderEvent(
     }
 
     case "tool_approval_requested":
-      finalizeAssistantTextAtInteractionBoundary(threadId)
+      finalizeAssistantTextAtInteractionBoundary(
+        threadId,
+        callbacks?.projectActivities === false
+      )
       // Persisted/displayed as a pending activity. The user responds from the
       // chat approval row instead of an immediate window.confirm side effect.
       break
@@ -745,7 +804,6 @@ export function handleProviderEvent(
     case "session.started":
     case "session.configured":
     case "session.state.changed":
-    case "session.exited":
     case "task.started":
     case "task.progress":
     case "task.completed":

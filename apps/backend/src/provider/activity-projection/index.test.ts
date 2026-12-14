@@ -53,7 +53,7 @@ describe("provider activity projection", () => {
     )
 
     expect(activity).toMatchObject({
-      activity_id: "thread-1::tool.started::tool-1",
+      activity_id: "thread-1::tool.started::tool-1::turn:turn-1",
       thread_id: "thread-1",
       turn_id: "turn-1",
       kind: "tool.started",
@@ -233,7 +233,7 @@ describe("provider activity projection", () => {
     )
 
     expect(started).toMatchObject({
-      activity_id: "thread-1::tool.started::item-1",
+      activity_id: "thread-1::tool.started::item-1::turn:turn-1",
       kind: "tool.started",
       tone: "tool",
       summary: "Ran command: npm test",
@@ -245,7 +245,7 @@ describe("provider activity projection", () => {
       },
     })
     expect(completed).toMatchObject({
-      activity_id: "thread-1::tool.completed::item-1",
+      activity_id: "thread-1::tool.completed::item-1::turn:turn-1",
       kind: "tool.completed",
       tone: "tool",
       summary: "Ran command",
@@ -281,7 +281,8 @@ describe("provider activity projection", () => {
     )
 
     expect(activity).toMatchObject({
-      activity_id: "thread-1::tool.completed::item-read-path",
+      activity_id:
+        "thread-1::tool.completed::item-read-path::turn:turn-read-path",
       kind: "tool.completed",
       tone: "tool",
       summary: "Read file: /tmp/app.ts",
@@ -320,7 +321,7 @@ describe("provider activity projection", () => {
     )
 
     expect(activity).toMatchObject({
-      activity_id: "thread-1::tool.started::item-nested-1",
+      activity_id: "thread-1::tool.started::item-nested-1::turn:turn-1",
       provider_instance_id: "claude-main",
       turn_id: "turn-1",
       kind: "tool.started",
@@ -365,7 +366,7 @@ describe("provider activity projection", () => {
     )
 
     expect(activity).toMatchObject({
-      activity_id: "thread-1::tool.updated::item-delta-1",
+      activity_id: "thread-1::tool.updated::item-delta-1::turn:turn-1",
       turn_id: "turn-1",
       kind: "tool.updated",
       tone: "tool",
@@ -771,7 +772,7 @@ describe("provider activity projection", () => {
     )
 
     expect(toolProgress).toMatchObject({
-      activity_id: "thread-1::tool.progress::tool-1",
+      activity_id: "thread-1::tool.progress::tool-1::turn:turn-1",
       kind: "tool.updated",
       tone: "tool",
       summary: "Searching files",
@@ -1154,9 +1155,9 @@ describe("provider activity projection", () => {
       )
     )
     expect(rows.map((row) => row?.activity_id)).toEqual([
-      "thread-1::tool.updated::201",
-      "thread-1::tool.updated::202",
-      "thread-1::tool.updated::203",
+      "thread-1::tool.updated::201::turn:turn-1",
+      "thread-1::tool.updated::202::turn:turn-1",
+      "thread-1::tool.updated::203::turn:turn-1",
     ])
     const reconstructed = rows
       .map((row) => (row?.payload as { output_delta: string }).output_delta)
@@ -1199,7 +1200,7 @@ describe("provider activity projection", () => {
       expect(last?.kind).toBe("tool.updated")
       ids.add(last!.activity_id)
     }
-    expect([...ids]).toEqual(["thread-1::tool.updated::grep-42"])
+    expect([...ids]).toEqual(["thread-1::tool.updated::grep-42::turn:turn-1"])
     expect(last?.payload).toMatchObject({
       output_delta: "Searching src\nSearching src/lib\nFound 3 matches",
     })
@@ -1258,7 +1259,7 @@ describe("provider activity projection", () => {
       expect(row?.kind).toBe("tool.updated")
       ids.add(row!.activity_id)
     }
-    expect([...ids]).toEqual(["thread-1::tool.updated::patch-1"])
+    expect([...ids]).toEqual(["thread-1::tool.updated::patch-1::turn:turn-1"])
   })
 
   it("keys canonical item.updated rows the same way as bridged tool deltas", () => {
@@ -1316,7 +1317,7 @@ describe("tool output bounds in projected activities", () => {
     )
 
     expect(activity).toMatchObject({
-      activity_id: "thread-1::tool.completed::item-1",
+      activity_id: "thread-1::tool.completed::item-1::turn:turn-1",
       kind: "tool.completed",
       sequence: 77,
     })

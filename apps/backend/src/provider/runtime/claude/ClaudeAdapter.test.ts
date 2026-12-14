@@ -2273,6 +2273,341 @@ describe("ClaudeAdapter stream event tools", () => {
     await adapter.stopAll()
   })
 
+  async function collectClaudeEvents(messages: unknown[]) {
+    queryMock.mockReturnValueOnce(makeQuery(messages))
+    const adapter = new ClaudeAdapter()
+    const events: ProviderRuntimeEvent[] = []
+    adapter.subscribe((event) => events.push(event))
+    try {
+      await adapter.sendTurn({
+        threadId: "thread-blocks",
+        message: "test",
+        modelId: "claude-opus-4-7",
+        history: [],
+      })
+      return events
+    } finally {
+      await adapter.stopAll()
+    }
+  }
+
+  it("settles partial text and thinking once, preserving narration across tools", async () => {
+    const snapshot = {
+      type: "assistant",
+      uuid: "a1",
+      message: {
+        content: [
+          { type: "thinking", thinking: "One step." },
+          { type: "text", text: "Looking." },
+          {
+            type: "tool_use",
+            id: "reader",
+            name: "Read",
+            input: { file_path: "file.ts" },
+          },
+        ],
+      },
+    }
+    const events = await collectClaudeEvents([
+      {
+        type: "stream_event",
+        event: {
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "thinking", thinking: "One " },
+        },
+      },
+      {
+        type: "stream_event",
+        event: {
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "thinking_delta", thinking: "step." },
+        },
+      },
+      {
+        type: "stream_event",
+        event: {
+          type: "content_block_start",
+          index: 1,
+          content_block: { type: "text", text: "Look" },
+        },
+      },
+      {
+        type: "stream_event",
+        event: {
+          type: "content_block_delta",
+          index: 1,
+          delta: { type: "text_delta", text: "ing." },
+        },
+      },
+      snapshot,
+      snapshot,
+      {
+        type: "user",
+        message: {
+          content: [
+            { type: "tool_result", tool_use_id: "reader", content: "ok" },
+          ],
+        },
+      },
+      {
+        type: "stream_event",
+        event: {
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "text_delta", text: "All " },
+        },
+      },
+      {
+        type: "assistant",
+        uuid: "a2",
+        message: { content: [{ type: "text", text: "All done." }] },
+      },
+      { type: "result", subtype: "success", result: "All done." },
+    ])
+    expect(
+      events.filter(
+        (e) => e.type.startsWith("reasoning.") || e.type.startsWith("content.")
+      )
+    ).toMatchObject([
+      { type: "reasoning.delta", delta: "One " },
+      { type: "reasoning.delta", delta: "step." },
+      { type: "content.delta", delta: "Look" },
+      { type: "content.delta", delta: "ing." },
+      { type: "content.delta", delta: "All " },
+      { type: "content.delta", delta: "done." },
+    ])
+  })
+
+  it("matches grouped snapshots to streamed blocks and ignores signatures and empty summaries", async () => {
+    const blocks = [
+      { type: "thinking", thinking: "Summary." },
+      { type: "text", text: "First " },
+      { type: "text", text: "second." },
+    ]
+    const events = await collectClaudeEvents([
+      ...blocks.map((content_block, index) => ({
+        type: "stream_event",
+        event: { type: "content_block_start", index, content_block },
+      })),
+      {
+        type: "assistant",
+        message: {
+          content: [
+            { type: "thinking", thinking: "", signature: "hidden-signature" },
+            { type: "redacted_thinking", data: "hidden-data" },
+            ...blocks.slice(1),
+          ],
+        },
+      },
+      {
+        type: "assistant",
+        message: { content: [{ type: "thinking", thinking: "Next." }] },
+      },
+      { type: "result", subtype: "success" },
+    ])
+    expect(
+      events.filter(
+        (e) => e.type.startsWith("reasoning.") || e.type.startsWith("content.")
+      )
+    ).toMatchObject([
+      { type: "reasoning.delta", delta: "Summary." },
+      { type: "content.delta", delta: "First " },
+      { type: "content.delta", delta: "second." },
+      { type: "reasoning.delta", delta: "Next." },
+    ])
+    expect(JSON.stringify(events)).not.toContain("hidden-")
+  })
+
+  it("isolates subagent tool input at the same stream index and never forwards child narration", async () => {
+    const parent = { parent_tool_use_id: "task" }
+    const inputDelta = (partial_json: string) => ({
+      type: "stream_event",
+      event: {
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "input_json_delta", partial_json },
+      },
+    })
+    const childTool = {
+      type: "mcp_tool_use",
+      id: "child",
+      name: "lookup",
+      input: {},
+    }
+    const childResult = {
+      type: "mcp_tool_result",
+      tool_use_id: "child",
+      content: [{ type: "text", text: "found" }],
+    }
+    const events = await collectClaudeEvents([
+      {
+        type: "stream_event",
+        event: {
+          type: "content_block_start",
+          index: 0,
+          content_block: {
+            type: "tool_use",
+            id: "main",
+            name: "Read",
+            input: {},
+          },
+        },
+      },
+      inputDelta('{"file_path":'),
+      {
+        ...parent,
+        type: "stream_event",
+        event: {
+          type: "content_block_start",
+          index: 0,
+          content_block: childTool,
+        },
+      },
+      { ...parent, ...inputDelta('{"query":"term"}') },
+      inputDelta('"main.ts"}'),
+      {
+        ...parent,
+        type: "stream_event",
+        event: {
+          type: "content_block_delta",
+          index: 1,
+          delta: { type: "text_delta", text: "child text" },
+        },
+      },
+      {
+        ...parent,
+        type: "assistant",
+        message: {
+          content: [
+            { type: "text", text: "child text" },
+            { type: "thinking", thinking: "child thinking" },
+            { ...childTool, input: { query: "term" } },
+            childResult,
+          ],
+        },
+      },
+      { ...parent, type: "user", message: { content: [childResult] } },
+      { type: "result", subtype: "success", result: "Final" },
+    ])
+    const inputs = events.filter((e) => e.type === "item.updated")
+    // A description of a Read request must never surface as its result.
+    expect(inputs.find((e) => e.itemId === "main")?.payload).not.toHaveProperty(
+      "detail"
+    )
+    expect(inputs).toMatchObject([
+      {
+        itemId: "child",
+        parentToolId: "task",
+        payload: { input: { query: "term" } },
+      },
+      { itemId: "main", payload: { input: { file_path: "main.ts" } } },
+    ])
+    expect(events.filter((e) => e.type === "tool.completed")).toMatchObject([
+      {
+        toolId: "child",
+        parentToolId: "task",
+        toolName: "lookup",
+        output: "found",
+      },
+    ])
+    expect(
+      events.filter(
+        (e) => e.type.startsWith("reasoning.") || e.type.startsWith("content.")
+      )
+    ).toMatchObject([{ type: "content.replace", text: "Final" }])
+  })
+
+  it("settles typed server results without copying opaque data and reports auto-denials", async () => {
+    const events = await collectClaudeEvents([
+      {
+        type: "assistant",
+        message: {
+          content: [
+            { type: "server_tool_use", id: "search", name: "web_search" },
+            {
+              type: "web_search_tool_result",
+              tool_use_id: "search",
+              content: [
+                {
+                  type: "web_search_result",
+                  title: "Reference",
+                  url: "https://example.test",
+                  encrypted_content: "opaque-token",
+                },
+              ],
+            },
+            { type: "server_tool_use", id: "fetch", name: "web_fetch" },
+            {
+              type: "web_fetch_tool_result",
+              tool_use_id: "fetch",
+              content: {
+                type: "web_fetch_tool_result_error",
+                error_code: "url_not_allowed",
+              },
+            },
+          ],
+        },
+      },
+      {
+        type: "system",
+        subtype: "permission_denied",
+        tool_name: "Bash",
+        tool_use_id: "bash",
+        message: "Denied by policy",
+      },
+      { type: "result", subtype: "success" },
+    ])
+    expect(events.filter((e) => e.type.startsWith("tool."))).toMatchObject([
+      { type: "tool.started", toolId: "search" },
+      {
+        type: "tool.completed",
+        toolName: "web_search",
+        output: "Reference\nhttps://example.test",
+      },
+      { type: "tool.started", toolId: "fetch" },
+      { type: "tool.failed", toolName: "web_fetch", error: "url_not_allowed" },
+      {
+        type: "tool.denied",
+        payload: {
+          toolUseId: "bash",
+          toolName: "Bash",
+          reason: "Denied by policy",
+        },
+      },
+    ])
+    expect(JSON.stringify(events)).not.toContain("opaque-token")
+  })
+
+  it("uses only unambiguous command output when a result has no text", async () => {
+    const tool_use_result = {
+      stdout: "One",
+      stderr: "Two",
+      originalFile: "private",
+    }
+    const result = (tool_use_id: string) => ({
+      type: "tool_result",
+      tool_use_id,
+      content: [],
+    })
+    const events = await collectClaudeEvents([
+      { type: "user", tool_use_result, message: { content: [result("a")] } },
+      {
+        type: "user",
+        tool_use_result,
+        message: { content: [result("b"), result("c")] },
+      },
+      { type: "result", subtype: "success" },
+    ])
+    expect(events.filter((e) => e.type === "tool.completed")).toMatchObject([
+      { toolId: "a", output: "One\nTwo" },
+      { toolId: "b", output: "" },
+      { toolId: "c", output: "" },
+    ])
+    expect(JSON.stringify(events)).not.toContain("private")
+  })
+
   it("surfaces streamed tool starts, input JSON deltas, and tool results", async () => {
     queryMock.mockReturnValueOnce(
       makeQuery([

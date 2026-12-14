@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  completedAssistantItem,
   decodeRuntimeFrame,
   eventDelta,
   isReplayGapFrame,
@@ -8,6 +9,8 @@ import {
   reasoningDelta,
   replacementText,
   resolvedRequestId,
+  runtimeToolId,
+  terminalError,
 } from "./runtime-events"
 
 describe("mobile runtime event decoding", () => {
@@ -102,6 +105,108 @@ describe("mobile runtime event decoding", () => {
     })!
     expect(reasoningDelta(event)).toBe("prüfen")
     expect(eventDelta(event)).toBeNull()
+  })
+
+  it.each([
+    "command_output",
+    "file_change_output",
+    "plan_delta",
+    "plan_text",
+    "unknown",
+    "raw:debug",
+  ])(
+    "keeps %s chunks and replacements out of chat even without an item ID",
+    (kind) => {
+      for (const type of [
+        "message.delta",
+        "content_delta",
+        "content.replace",
+        "content_replace",
+      ]) {
+        for (const source of [
+          { streamKind: kind },
+          { stream_kind: kind },
+          { kind },
+        ]) {
+          const event = decodeRuntimeFrame({
+            channel: "provider.runtimeEvent",
+            data: {
+              type,
+              threadId: "thread",
+              payload: { ...source, delta: "hidden", text: "hidden" },
+            },
+          })!
+          expect(eventDelta(event)).toBeNull()
+          expect(reasoningDelta(event)).toBeNull()
+          expect(replacementText(event)).toBeNull()
+          expect(runtimeToolId(event)).toBeNull()
+        }
+      }
+    }
+  )
+
+  it("routes canonical command snapshots and reasoning summaries to their own channels", () => {
+    const frame = (type: string, payload: Record<string, unknown>) =>
+      decodeRuntimeFrame({
+        channel: "provider.runtimeEvent",
+        data: {
+          type,
+          threadId: "thread",
+          payload: { ...payload, turnId: "turn" },
+        },
+      })!
+    const output = frame("content.replace", {
+      streamKind: "command_output",
+      itemId: "shell",
+      text: "stdout",
+    })
+    expect(runtimeToolId(output)).toBe("shell")
+    expect(output.turnId).toBe("turn")
+    expect(replacementText(output)).toBeNull()
+    const thought = frame("content.replace", {
+      stream_kind: "reasoning_summary_text",
+      text: "Summary",
+    })
+    expect(replacementText(thought)).toEqual({
+      kind: "reasoning",
+      text: "Summary",
+    })
+    expect(
+      reasoningDelta(
+        frame("tool.delta", { streamKind: "reasoning_text", delta: "hidden" })
+      )
+    ).toBeNull()
+    expect(
+      eventDelta(frame("content.delta", { role: "user", delta: "hidden" }))
+    ).toBeNull()
+    for (const kind of [
+      "raw:message",
+      "reasoning",
+      "command_execution",
+      "file_change",
+      "plan",
+    ]) {
+      expect(
+        completedAssistantItem(
+          frame("item.completed", {
+            role: "assistant",
+            kind,
+            text: "hidden",
+          })
+        )
+      ).toBeNull()
+    }
+    expect(
+      terminalError(
+        frame("turn.completed", {
+          state: "failed",
+          error: { message: "Failed" },
+        })
+      )
+    ).toBe("Failed")
+    expect(
+      terminalError(frame("turn.completed", { state: "interrupted" }))
+    ).toBeNull()
   })
 
   it("supports legacy replacement events", () => {

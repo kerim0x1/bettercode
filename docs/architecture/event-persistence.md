@@ -28,6 +28,9 @@ updates to that tool do not interrupt a new reasoning phase. Mobile tracks
 these first-observed tool boundaries too. This is client projection only and
 does not add a persistence lane or alter provider events.
 
+See [CLI chat and tool capture](cli-event-capture.md) for native event
+translation, tool identities, message ordering and the T3 Code comparison.
+
 ## Live tool snapshots
 
 `ws/ToolSnapshotBuffer.ts` batches cumulative output on both wire channels. Both
