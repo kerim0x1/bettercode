@@ -372,6 +372,9 @@ export const captureScreenshot = async (): Promise<File | null> => {
 // Provider Context & Types
 // ============================================================================
 
+/** Preview metadata describes the original file, before send-time processing. */
+export type PromptAttachment = FileUIPart & { id: string; size: number }
+
 /**
  * Internal attachment item carried on state. The optional `_sourceFile` keeps
  * the original `File` reference so the submit path can `FileReader.readAsDataURL`
@@ -381,8 +384,7 @@ export const captureScreenshot = async (): Promise<File | null> => {
  * Consumers reading `AttachmentsContext.files` see only the public shape; the
  * underscore prefix marks `_sourceFile` as internal.
  */
-type InternalAttachmentItem = FileUIPart & {
-  id: string
+type InternalAttachmentItem = PromptAttachment & {
   _sourceFile?: File
 }
 
@@ -395,6 +397,7 @@ function previewFile({ id, file }: DraftFile): InternalAttachmentItem {
     filename: file.name,
     id,
     mediaType: file.type,
+    size: file.size,
     type: "file",
     url: URL.createObjectURL(file),
     _sourceFile: file,
@@ -402,7 +405,7 @@ function previewFile({ id, file }: DraftFile): InternalAttachmentItem {
 }
 
 export interface AttachmentsContext {
-  files: (FileUIPart & { id: string })[]
+  files: PromptAttachment[]
   add: (files: File[] | FileList) => void
   remove: (id: string) => void
   clear: () => void
@@ -892,17 +895,7 @@ export const PromptInput = ({
             message: "Too many files. Some were not added.",
           })
         }
-        const next: InternalAttachmentItem[] = []
-        for (const file of capped) {
-          next.push({
-            filename: file.name,
-            id: nanoid(),
-            mediaType: file.type,
-            type: "file",
-            url: URL.createObjectURL(file),
-            _sourceFile: file,
-          })
-        }
+        const next = capped.map((file) => previewFile({ id: nanoid(), file }))
         return [...prev, ...next]
       })
     },
@@ -1138,35 +1131,37 @@ export const PromptInput = ({
         // approach failed silently.
         const internalFiles = files as InternalAttachmentItem[]
         const converted = await Promise.all(
-          internalFiles.map(async ({ id: _id, _sourceFile, ...item }) => {
-            if (_sourceFile && item.url?.startsWith("blob:")) {
-              const preparedFile = await prepareImageAttachmentFile(
-                _sourceFile,
-                imageAttachmentPolicy
-              )
-              if (!preparedFile) {
-                onError?.({
-                  code: "image_attachment",
-                  message:
-                    "Image exceeds the configured BetterC0de attachment limits.",
-                })
-                return null
+          internalFiles.map(
+            async ({ id: _id, size: _size, _sourceFile, ...item }) => {
+              if (_sourceFile && item.url?.startsWith("blob:")) {
+                const preparedFile = await prepareImageAttachmentFile(
+                  _sourceFile,
+                  imageAttachmentPolicy
+                )
+                if (!preparedFile) {
+                  onError?.({
+                    code: "image_attachment",
+                    message:
+                      "Image exceeds the configured BetterC0de attachment limits.",
+                  })
+                  return null
+                }
+                const dataUrl = await blobToDataUrl(preparedFile)
+                if (!dataUrl) {
+                  const message = "Could not read the selected attachment."
+                  onError?.({ code: "attachment", message })
+                  throw new Error(message)
+                }
+                return {
+                  ...item,
+                  filename: preparedFile.name,
+                  mediaType: preparedFile.type || item.mediaType,
+                  url: dataUrl,
+                }
               }
-              const dataUrl = await blobToDataUrl(preparedFile)
-              if (!dataUrl) {
-                const message = "Could not read the selected attachment."
-                onError?.({ code: "attachment", message })
-                throw new Error(message)
-              }
-              return {
-                ...item,
-                filename: preparedFile.name,
-                mediaType: preparedFile.type || item.mediaType,
-                url: dataUrl,
-              }
+              return item
             }
-            return item
-          })
+          )
         )
         const convertedFiles: FileUIPart[] = converted.filter(
           (item): item is FileUIPart => Boolean(item)

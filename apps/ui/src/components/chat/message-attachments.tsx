@@ -64,9 +64,11 @@ interface AttachmentPreview {
 export function AttachmentPreviewDialog({
   preview,
   onClose,
+  returnFocusRef,
 }: {
   preview: AttachmentPreview | null
   onClose: () => void
+  returnFocusRef?: React.RefObject<HTMLButtonElement | null>
 }) {
   return (
     <Dialog
@@ -78,6 +80,11 @@ export function AttachmentPreviewDialog({
       {/* A fixed stage of three quarters of the screen; the image scales to
           fill it, so a small screenshot is as readable as a large one. */}
       <DialogContent
+        onCloseAutoFocus={(event) => {
+          if (!returnFocusRef?.current) return
+          event.preventDefault()
+          returnFocusRef.current.focus()
+        }}
         aria-label={
           preview ? `Preview of ${preview.label}` : "Attachment preview"
         }

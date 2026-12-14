@@ -177,6 +177,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 
 ### Changed
 
+- The chat composer shows larger, uncropped image previews with filename, format, original size and pixel dimensions. Open an image before sending to inspect it at a larger size. Other attachments also show their original file size.
 - Settings and chat model menus now show CLI providers only. Existing chats, saved credentials and favorites are preserved.
 - Usage → Limits now shows each upcoming reset on its own timeline row with a countdown and local date and time. Simultaneous resets stay readable in narrow panes.
 - Claude’s Fast mode button explains separate billing on hover and keyboard focus. Confirm before enabling Fast mode or switching to a Claude model. The dialog compares the current and new models, identifies each provider and flags separate billing when Fast is on. Switching Fast off takes effect immediately and overrides the Claude CLI default.
