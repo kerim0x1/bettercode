@@ -139,11 +139,32 @@ function linkSource(raw: unknown, title: string | undefined) {
 // Walk only result envelopes. In particular, do not harvest links from a
 // fetched page, command output, response headers, or MCP configuration.
 function searchResults(
-  output: unknown,
+  tool: ToolCallData,
   add: (url: unknown, title?: unknown) => void
 ) {
   let remaining = 128
   let chars = MAX_TEXT
+  // Claude's server tool projects only title/URL pairs into the transcript.
+  // Require the whole envelope, so snippets and partial results stay unlabelled.
+  if (
+    tool.providerKind === "claude" &&
+    tool.name === "web_search" &&
+    typeof tool.output === "string" &&
+    tool.output.length <= chars
+  ) {
+    const lines = tool.output.trim().split(/\r?\n/, remaining * 2 + 1)
+    if (
+      lines.length % 2 === 0 &&
+      lines.every((line, i) =>
+        i % 2 === 1
+          ? /^https?:\/\/\S+$/i.test(line)
+          : line.trim() && !/^(?:https?:\/\/|URL:|Links:)/i.test(line.trim())
+      )
+    ) {
+      for (let i = 0; i < lines.length; i += 2) add(lines[i + 1], lines[i])
+      return
+    }
+  }
   function visit(value: unknown, depth: number) {
     if (--remaining < 0 || depth > 7) return
     if (Array.isArray(value)) {
@@ -207,7 +228,7 @@ function searchResults(
       }
     }
   }
-  visit(output, 0)
+  visit(tool.output ?? tool.outputPreview, 0)
 }
 
 export function thinkingSearch(tools: readonly ToolCallData[]): {
@@ -245,7 +266,7 @@ export function thinkingSearch(tools: readonly ToolCallData[]): {
     // Codex records openPage and findInPage under web_search.
     const fetch = search.fetch || action.url || resultAction.url
     if (fetch) add(output.url ?? resultAction.url, output.title)
-    else searchResults(tool.output ?? tool.outputPreview, add)
+    else searchResults(tool, add)
     add(input.url ?? input.Url ?? input.uri ?? action.url, output.title)
     if (linked || fetch) continue
 

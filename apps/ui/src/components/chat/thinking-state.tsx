@@ -172,7 +172,7 @@ export const ThinkingState = memo(function ThinkingState({
                     ? "Searching"
                     : search === "failed"
                       ? "Search failed"
-                      : "Searched"}
+                      : "Searched"}{" "}
                   {sourceCount > 0 && (
                     <span className="thought-count">
                       {sourceCount} {sourceCount === 1 ? "source" : "sources"}

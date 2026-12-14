@@ -93,6 +93,53 @@ describe("thinkingSearch", () => {
     })
   })
 
+  it("matches Claude server search titles to links without exposing private labels or URLs", () => {
+    const url = "https://docs.example.com/migration"
+    const output = [
+      "Migration guide",
+      url,
+      "Release notes",
+      "https://github.com/example/releases",
+      "token=private",
+      "https://setup.example.org/",
+      "Signed",
+      "https://example.net/?access_token=secret",
+    ].join("\r\n")
+    expect(
+      thinkingSearch([
+        tool("WebFetch", { url }, { state: "output-available" }),
+        tool("web_search", {}, { providerKind: "claude", output }),
+      ]).sources
+    ).toEqual([
+      { href: url, label: "Migration guide", brand: "docs.example.com" },
+      {
+        href: "https://github.com/example/releases",
+        label: "Release notes",
+        brand: "GitHub",
+      },
+      { href: "https://setup.example.org/", label: "setup.example.org" },
+    ])
+  })
+
+  it("does not mistake prose, incomplete pairs or other providers' data for Claude result titles", () => {
+    const href = "https://example.com/"
+    const text = "Local note\n" + href
+    for (const search of [
+      tool("web_search", {}, { providerKind: "codex", output: text }),
+      tool(
+        "web_search",
+        {},
+        { providerKind: "claude", output: text + "\nPartial" }
+      ),
+      tool("web_search", {}, { providerKind: "claude", output: { text } }),
+      tool("mcp__notion__search", {}, { providerKind: "claude", output: text }),
+    ]) {
+      expect(thinkingSearch([search]).sources).toEqual([
+        { href, label: "example.com" },
+      ])
+    }
+  })
+
   it("keeps the first result title when multiple calls refer to the same URL", () => {
     const url = "https://docs.example.com/"
     const hit = {

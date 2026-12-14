@@ -294,6 +294,7 @@ describe("Thinking in the redesigned transcript", () => {
     expect(trail().textContent).toContain("Connecting trains")
     expect(trail().querySelector("a")).toBeNull()
     act(() => root.render(saved({ toolCalls: [tool, queryOnly] })))
+    expect(trail().textContent).toContain("Searched 7 sources")
     expect(trail().querySelector(".thought-count")?.textContent).toBe(
       "7 sources"
     )

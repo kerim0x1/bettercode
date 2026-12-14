@@ -59,7 +59,7 @@
     font-size: 0.91em;
     &::before {
       content: "·";
-      margin-inline: 0.33rem;
+      margin-inline-end: 0.33rem;
     }
   }
   .thought-summary {
