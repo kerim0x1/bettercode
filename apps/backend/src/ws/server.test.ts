@@ -2,7 +2,8 @@ import http from "node:http"
 import net from "node:net"
 import { Duplex } from "node:stream"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import WebSocket from "ws"
+import WebSocket, { WebSocketServer } from "ws"
+import { relayDeepgram } from "./deepgram"
 import {
   rejectUpgrade,
   WsHub,
@@ -66,6 +67,114 @@ function rejectedUpgrade(
     })
   })
 }
+
+describe("desktop dictation", () => {
+  it("only admits local desktop upgrades, never a paired session or anonymous socket", async () => {
+    const connect = vi.fn()
+    const { url } = await startHub({
+      onDeepgramConnection: connect,
+      authenticateToken: () => ({
+        kind: "remote",
+        sessionId: "phone",
+        accessLevel: "full",
+        expiresAt: Date.now() + 60_000,
+      }),
+    })
+    const path = url + "/deepgram?language=de"
+    expect(await rejectedUpgrade(path, {})).toBe(403)
+    expect(await rejectedUpgrade(path, { Authorization: "Bearer phone" })).toBe(
+      403
+    )
+    expect(
+      await rejectedUpgrade(path, {
+        Authorization: "Bearer secret",
+        Origin: "https://not-allowed.example",
+      })
+    ).toBe(403)
+    expect(connect).not.toHaveBeenCalled()
+  })
+
+  it("rejects an invalid language or a removed key before contacting Deepgram", async () => {
+    const connect = vi.fn()
+    const { url } = await startHub({
+      onDeepgramConnection: (client, language) =>
+        relayDeepgram(
+          client,
+          language,
+          language === "en" ? "" : "key",
+          connect
+        ),
+    })
+    for (const [language, code] of [
+      ["en", 4401],
+      ["de%26model%3Dcustom", 4400],
+    ] as const) {
+      const client = new WebSocket(url + "/deepgram?language=" + language, {
+        headers: { Authorization: "Bearer secret" },
+      })
+      expect(
+        await new Promise<number>((resolve) => client.once("close", resolve))
+      ).toBe(code)
+    }
+    expect(connect).not.toHaveBeenCalled()
+  })
+
+  it("relays audio and final text separately from app events, without exposing credentials or metadata", async () => {
+    const { url, hub } = await startHub({
+      onDeepgramConnection: (client, language) =>
+        relayDeepgram(client, language, "test-only", (locale, key) => {
+          expect(locale).toBe("de-CH")
+          expect(key).toBe("test-only")
+          return new WebSocket(upstreamUrl)
+        }),
+    })
+    const upstream = new WebSocketServer({ host: "127.0.0.1", port: 0 })
+    cleanups.push(
+      () =>
+        new Promise<void>((resolve) => {
+          for (const ws of upstream.clients) ws.terminate()
+          upstream.close(() => resolve())
+        })
+    )
+    await new Promise<void>((resolve) => upstream.once("listening", resolve))
+    const address = upstream.address()
+    if (!address || typeof address === "string") throw new Error("Missing port")
+    const upstreamUrl = `ws://127.0.0.1:${address.port}`
+    const chunks: string[] = []
+    upstream.on("connection", (peer) => {
+      peer.on("message", (data, binary) => {
+        chunks.push(data.toString())
+        if (binary) return
+        peer.send(
+          JSON.stringify({
+            type: "Results",
+            is_final: true,
+            metadata: { id: "private" },
+            channel: { alternatives: [{ transcript: "Hallo" }] },
+          })
+        )
+        peer.close(1000)
+      })
+    })
+    const client = new WebSocket(url + "/deepgram?language=de-CH", {
+      headers: { Authorization: "Bearer secret" },
+    })
+    expect(await nextJson(client)).toEqual({ type: "Ready" })
+    expect(hub.clientCount()).toBe(0)
+    const closed = new Promise<number>((resolve) =>
+      client.once("close", resolve)
+    )
+    client.send(Buffer.from("audio"))
+    client.send('{"type":"CloseStream"}')
+    expect(await nextJson(client)).toEqual({
+      type: "Results",
+      is_final: true,
+      channel: { alternatives: [{ transcript: "Hallo" }] },
+    })
+    expect(chunks).toEqual(["audio", '{"type":"CloseStream"}'])
+    expect(await closed).toBe(1000)
+  })
+})
 
 describe("rejectUpgrade", () => {
   it("attaches a persistent error listener and destroys only after the refusal flushed", () => {

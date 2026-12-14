@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useDictation } from "@/lib/use-dictation"
 import { useVoiceStore } from "@/lib/voice-store"
+import { HttpError } from "@/lib/errors/types"
 import {
   createDeepgramAccessToken,
   getSettings,
@@ -16,6 +17,7 @@ vi.mock("@/services/backend/coreApi", () => ({
   getSettings: vi.fn(),
   updateSettings: vi.fn(),
   createDeepgramAccessToken: vi.fn(),
+  getWsPort: async () => 4554,
 }))
 vi.mock("@/lib/local-speech/speech-engine", () => ({
   useLocalSpeechStore: Object.assign(() => null, {
@@ -40,6 +42,7 @@ const cleared = {
 const close = vi.fn()
 const start = vi.fn()
 const connect = vi.fn()
+const relayConnect = vi.fn()
 const stopTrack = vi.fn()
 
 function Setup() {
@@ -88,8 +91,9 @@ describe("Deepgram setup", () => {
         static CONNECTING = 0
         readyState = 0
         close = vi.fn()
-        constructor(_url: string, protocols: string[]) {
-          connect(protocols)
+        constructor(url: string, protocols?: string[]) {
+          if (protocols) connect(protocols)
+          else relayConnect(url)
         }
       }
     )
@@ -214,6 +218,35 @@ describe("Deepgram setup", () => {
     await click("Save & start")
     expect(start).toHaveBeenCalledOnce()
     expect(key().value).toBe("")
+  })
+
+  it("uses the local speech relay only when the saved key cannot mint grants", async () => {
+    vi.mocked(createDeepgramAccessToken).mockRejectedValueOnce(
+      new HttpError("Denied", 403, "/settings/deepgram-token", {
+        code: "deepgram_grant_forbidden",
+      })
+    )
+    await render()
+    await click("Save & start")
+    expect(relayConnect).toHaveBeenCalledWith(
+      "ws://127.0.0.1:4554/ws/deepgram?language=de"
+    )
+    expect(connect).not.toHaveBeenCalled()
+    expect(useVoiceStore.getState().deepgramConfigured).toBe(true)
+  })
+
+  it("does not relay invalid keys", async () => {
+    vi.mocked(createDeepgramAccessToken).mockRejectedValueOnce(
+      new HttpError("Rejected", 400, "/settings/deepgram-token", {
+        code: "deepgram_key_invalid",
+      })
+    )
+    await render()
+    await click("Save & start")
+    expect(host.textContent).toContain("rejected the saved key")
+    expect(relayConnect).not.toHaveBeenCalled()
+    expect(connect).not.toHaveBeenCalled()
+    expect(stopTrack).toHaveBeenCalledOnce()
   })
 
   it("keeps the saved state if granting a recording token fails", async () => {

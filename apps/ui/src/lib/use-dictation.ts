@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useVoiceStore } from "./voice-store"
-import { createDeepgramAccessToken } from "@/services/backend/coreApi"
+import {
+  createDeepgramAccessToken,
+  getWsPort,
+} from "@/services/backend/coreApi"
+import { getBackendMode } from "@/services/backend/runtime"
+import { HttpError } from "./errors/types"
 import {
   DeepgramSession,
   type DeepgramCallbacks,
@@ -106,9 +111,30 @@ export function useDictation() {
           try {
             const { accessToken } = await createDeepgramAccessToken()
             return { protocol: "bearer", credential: accessToken }
-          } catch {
+          } catch (error) {
+            if (error instanceof HttpError) {
+              if (
+                error.code === "deepgram_grant_forbidden" &&
+                getBackendMode() === "local_sidecar"
+              ) {
+                return { protocol: "relay", port: await getWsPort() }
+              }
+              if (error.code === "deepgram_key_invalid") {
+                throw new Error(
+                  "Deepgram rejected the saved key. Replace it in voice settings."
+                )
+              }
+              if (error.code === "deepgram_rate_limited") {
+                throw new Error(
+                  "Deepgram is busy. Wait a moment and try again."
+                )
+              }
+              if (error.code === "deepgram_key_missing") {
+                throw new Error("Add a Deepgram key in voice settings.")
+              }
+            }
             throw new Error(
-              "Could not start Deepgram with the saved key. Check your connection and key permissions."
+              "Could not reach Deepgram with the saved key. Check your connection and try again."
             )
           }
         },

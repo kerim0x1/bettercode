@@ -11,25 +11,49 @@ class FakeSocket {
   onclose: ((event: { code: number }) => void) | null = null
   onerror: (() => void) | null = null
   send = vi.fn()
-  close = vi.fn(() => { this.readyState = 3 })
-  constructor() { FakeSocket.instances.push(this) }
-  open() { this.readyState = 1; this.onopen?.() }
-  result(transcript: string, final: boolean) {
-    this.onmessage?.({ data: JSON.stringify({ type: "Results", is_final: final, channel: { alternatives: [{ transcript }] } }) })
+  close = vi.fn(() => {
+    this.readyState = 3
+  })
+  constructor() {
+    FakeSocket.instances.push(this)
   }
-  serverClose(code = 1000) { this.readyState = 3; this.onclose?.({ code }) }
+  open() {
+    this.readyState = 1
+    this.onopen?.()
+  }
+  result(transcript: string, final: boolean) {
+    this.onmessage?.({
+      data: JSON.stringify({
+        type: "Results",
+        is_final: final,
+        channel: { alternatives: [{ transcript }] },
+      }),
+    })
+  }
+  serverClose(code = 1000) {
+    this.readyState = 3
+    this.onclose?.({ code })
+  }
 }
 
 class FakeRecorder {
   static instances: FakeRecorder[] = []
-  static isTypeSupported() { return true }
+  static isTypeSupported() {
+    return true
+  }
   state = "inactive"
   ondataavailable: ((event: { data: Blob }) => void) | null = null
   onstop: (() => void) | null = null
   onerror: (() => void) | null = null
-  constructor() { FakeRecorder.instances.push(this) }
-  start() { this.state = "recording" }
-  stop = vi.fn(() => { this.state = "inactive" })
+  constructor() {
+    FakeRecorder.instances.push(this)
+  }
+  start() {
+    this.state = "recording"
+  }
+  stop = vi.fn(() => {
+    this.state = "inactive"
+  })
   flush() {
     this.ondataavailable?.({ data: new Blob(["last audio chunk"]) })
     this.onstop?.()
@@ -38,18 +62,26 @@ class FakeRecorder {
 
 class FakeStream {
   stop = vi.fn()
-  getTracks() { return [{ stop: this.stop }] }
+  getTracks() {
+    return [{ stop: this.stop }]
+  }
 }
 
-function setup(getStream?: () => Promise<MediaStream>) {
+function setup(getStream?: () => Promise<MediaStream>, relay = false) {
   const stream = new MediaStream()
   const callbacks = { onInterim: vi.fn(), onFinal: vi.fn(), onEnd: vi.fn() }
   const onPhase = vi.fn()
   const onError = vi.fn()
   const session = new DeepgramSession({
-    language: "de", getStream: getStream ?? (async () => stream),
-    getAuth: async () => ({ protocol: "token", credential: "test-only" }),
-    callbacks, onPhase, onError,
+    language: "de",
+    getStream: getStream ?? (async () => stream),
+    getAuth: async () =>
+      relay
+        ? { protocol: "relay", port: 3773 }
+        : { protocol: "bearer", credential: "test-only" },
+    callbacks,
+    onPhase,
+    onError,
   })
   return { session, callbacks, onPhase, onError, stream }
 }
@@ -62,9 +94,46 @@ beforeEach(() => {
   vi.stubGlobal("MediaRecorder", FakeRecorder)
   vi.stubGlobal("MediaStream", FakeStream)
 })
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
 
 describe("Deepgram recording lifecycle", () => {
+  it("waits for the authenticated relay before recording and accepts its final result", async () => {
+    const { session, callbacks, onPhase } = setup(undefined, true)
+    await session.start()
+    const socket = FakeSocket.instances[0]!
+    socket.open()
+    expect(FakeRecorder.instances).toHaveLength(0)
+    socket.onmessage?.({ data: '{"type":"Ready"}' })
+    socket.onmessage?.({ data: '{"type":"Ready"}' })
+    expect(FakeRecorder.instances).toHaveLength(1)
+    expect(onPhase).toHaveBeenLastCalledWith("recording")
+    session.stop()
+    FakeRecorder.instances[0]!.flush()
+    socket.result("Guten Tag", true)
+    socket.serverClose()
+    expect(callbacks.onFinal).toHaveBeenCalledWith("Guten Tag")
+    expect(onPhase).toHaveBeenLastCalledWith("idle")
+  })
+
+  it("stops the microphone if the relay refuses transcription or times out", async () => {
+    const a = setup(undefined, true)
+    await a.session.start()
+    FakeSocket.instances[0]!.serverClose(4403)
+    expect(a.onError).toHaveBeenCalledWith(
+      expect.stringContaining("cannot transcribe")
+    )
+    expect(a.stream.getTracks()[0]!.stop).toHaveBeenCalledOnce()
+    const b = setup(undefined, true)
+    await b.session.start()
+    vi.advanceTimersByTime(15_000)
+    expect(b.onError).toHaveBeenCalledWith(expect.stringContaining("timed out"))
+    expect(b.stream.getTracks()[0]!.stop).toHaveBeenCalledOnce()
+    expect(FakeRecorder.instances).toHaveLength(0)
+  })
+
   it("sends the final audio before CloseStream and receives final text after stopping", async () => {
     const { session, callbacks, onPhase, onError, stream } = setup()
     await session.start()
@@ -129,7 +198,9 @@ describe("Deepgram recording lifecycle", () => {
     session.stop()
     FakeRecorder.instances[0]?.flush()
     vi.advanceTimersByTime(5000)
-    expect(onError).toHaveBeenCalledWith("Final transcription timed out. Please try again.")
+    expect(onError).toHaveBeenCalledWith(
+      "Final transcription timed out. Please try again."
+    )
     expect(callbacks.onEnd).toHaveBeenCalledTimes(1)
     expect(socket.close).toHaveBeenCalledTimes(1)
   })
@@ -141,7 +212,9 @@ describe("Deepgram recording lifecycle", () => {
     socket.open()
     session.stop()
     socket.serverClose(1006)
-    expect(onError).toHaveBeenCalledWith("Deepgram connection closed unexpectedly")
+    expect(onError).toHaveBeenCalledWith(
+      "Deepgram connection closed unexpectedly"
+    )
     expect(callbacks.onEnd).toHaveBeenCalledTimes(1)
   })
 

@@ -23,6 +23,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 - **CLI chats keep text and tool results together.** Tool calls appear where they started in a reply. Parallel calls, approvals, interrupted commands and repeated tool IDs keep their own arguments, output and status across reloads. A subagent finishing its work leaves the main turn active.
 - Public Thinking summaries now keep distinct steps through corrections and reloads. Failed and interrupted replies keep their status, and long source lists expand within the chat.
 - Deepgram, provider and code search credentials survive a restart and unrelated settings edits. Failed saves leave the replacement available to retry. You can remove a saved Deepgram key from voice setup.
+- Desktop dictation now works with Deepgram keys that can transcribe speech but cannot issue temporary tokens. The saved key stays in the backend.
 - Voice setup releases the microphone even if permission arrives after closing the dialog or the level meter fails to start.
 - Saved Codex replies count the model requests in the current turn. Claude's reported USD amounts appear in usage statistics. Replies keep the original provider, model and elapsed time after a reload.
 - On Windows, closing an idle Codex chat or refreshing its model list gives short-lived helpers time to exit cleanly.

@@ -83,7 +83,7 @@ export const getUserRules = (): Promise<{ content: string }> =>
   invokeContract("getUserRules", { silentStatuses: [403] })
 
 export const createDeepgramAccessToken = (): Promise<DeepgramAccessToken> =>
-  invokeContract("deepgramToken")
+  invokeContract("deepgramToken", { silentStatuses: [403] })
 
 export const getRuntimeDebugInfo = (): Promise<RuntimeDebugInfo> =>
   invokeContract("runtimeDebugInfo")

@@ -100,6 +100,8 @@ interface ReplayJournalEntry {
 }
 
 export interface WsHubOptions {
+  /** Dedicated audio stream. Never join these sockets to the app event bus. */
+  readonly onDeepgramConnection?: (client: WebSocket, language: string) => void
   readonly allowedOrigins?: readonly string[]
   /**
    * Accept browser origins whose host exactly matches the upgrade Host.
@@ -311,13 +313,15 @@ export class WsHub {
         return
       }
       const url = request.url ?? ""
-      let pathname = ""
+      let parsed: URL
       try {
-        pathname = new URL(url, "http://localhost").pathname
+        parsed = new URL(url, "http://localhost")
       } catch {
-        pathname = ""
+        socket.destroy()
+        return
       }
-      if (pathname !== "/ws") {
+      const { pathname } = parsed
+      if (pathname !== "/ws" && pathname !== "/ws/deepgram") {
         socket.destroy()
         return
       }
@@ -383,6 +387,22 @@ export class WsHub {
       }
       if (insecureNonLoopback && headerPrincipal?.kind === "local") {
         rejectUpgrade(socket, 426, "Upgrade Required")
+        return
+      }
+      if (pathname === "/ws/deepgram") {
+        const connect = this.options.onDeepgramConnection
+        if (
+          !connect ||
+          !headerIsLocal ||
+          !isLoopbackUpgrade(request, this.options)
+        ) {
+          rejectUpgrade(socket, 403, "Forbidden")
+          return
+        }
+        const language = parsed.searchParams.get("language")
+        wss.handleUpgrade(request, socket, head, (ws) =>
+          connect(ws, language ?? "")
+        )
         return
       }
       const cookiePrincipal = cookieToken

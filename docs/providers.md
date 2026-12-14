@@ -17,7 +17,7 @@ An existing single saved key becomes the first entry when you add a backup or ed
 
 After a successful save, the replacement field goes blank. A stored status means the backend has the credential. Use **Check key** to check authentication separately. If saving fails, keep the form open, correct the reported problem and retry. A credential for one CLI profile stays with that profile. Changing the server address or executable can require a replacement credential. When first saving a named profile for a legacy BetterC0de server, enter the server password again if prompted.
 
-For voice input, right-click the microphone and choose **Deepgram cloud**. Enter the key and select **Save & start** to save it and begin dictating. The desktop obtains a temporary grant for each session. To remove the saved key, select **Clear stored key** and confirm with **Remove key**. The microphone preview closes while removal is pending. **Keep saved key** cancels the removal.
+For voice input, right-click the microphone and choose **Deepgram cloud**. Enter the key and select **Save & start** to save it and begin dictating. The desktop requests a short-lived token for each session. If Deepgram denies that request, the desktop backend can stream audio to Deepgram with the saved key. A key with streaming access is sufficient. The backend keeps the key out of the chat window. To remove the saved key, select **Clear stored key** and confirm with **Remove key**. The microphone preview closes while removal is pending. **Keep saved key** cancels the removal.
 
 ## Recovery behavior
 
