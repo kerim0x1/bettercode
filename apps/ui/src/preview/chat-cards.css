@@ -25,6 +25,9 @@
     [data-task-feed] [data-task-entry="cards"] {
       contain-intrinsic-block-size: auto 5.85rem;
     }
+    [data-task-feed] [data-task-entry][data-sub-agent] {
+      contain-intrinsic-block-size: auto 2.8rem;
+    }
   }
 
   [data-chat-row][data-task-entry],
@@ -186,6 +189,86 @@
           overflow-wrap: anywhere;
           text-wrap: pretty;
           white-space: normal;
+        }
+      }
+    }
+
+    /* Nested workers share one line for model, checkout and usage. Let
+       the checkout wrap first when the meter needs the available space. */
+    &[data-task-entry="compact"][data-sub-agent] {
+      padding-block: 0.32rem;
+      row-gap: 0.05rem;
+      border-radius: var(--radius-md);
+      > .task-heading .compact-title {
+        display: block;
+        white-space: nowrap;
+        font-size: 0.78rem;
+        line-height: 1.06rem;
+        font-weight: 500;
+      }
+      .sub-agent-meta {
+        grid-column: 2 / -1;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        min-width: 0;
+        column-gap: 0.44rem;
+        font-size: 0.68rem;
+        font-weight: 425;
+        line-height: 0.94rem;
+        color: var(--entry-ink);
+      }
+      .compact-meta {
+        display: contents;
+        container-type: normal;
+        font: inherit;
+      }
+      .compact-model {
+        max-width: 42%;
+        order: -2;
+      }
+      .compact-repo {
+        order: -1;
+        flex: 1 1 0%;
+        border-inline-start: 1px solid
+          color-mix(in srgb, currentColor 25%, transparent);
+        padding-inline-start: 0.44rem;
+        font-size: inherit;
+        line-height: 0.78rem;
+        > span:first-child:not(:only-child) {
+          max-width: clamp(35%, 100% - 3.6rem, 62%);
+        }
+      }
+      .compact-context {
+        margin-left: auto;
+        line-height: inherit;
+        font-size: inherit;
+      }
+      @container (width < 20rem) {
+        .sub-agent-meta:has(.compact-max, .compact-meta svg) {
+          .compact-meta {
+            display: flex;
+            flex: 0 0 100%;
+            flex-wrap: nowrap;
+          }
+          .compact-repo {
+            order: 1;
+            border: none;
+            padding: 0;
+            line-height: inherit;
+          }
+        }
+      }
+      @container (width < 14rem) {
+        .compact-model {
+          max-width: 100%;
+        }
+        .compact-repo {
+          order: 1;
+          flex-basis: 100%;
+          border: none;
+          padding: 0;
+          line-height: inherit;
         }
       }
     }

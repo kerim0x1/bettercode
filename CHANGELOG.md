@@ -20,6 +20,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 
 ### Fixed
 
+- **Sub-agent cards take up less space.** Compact list and Task cards keep the model, project, branch and token count together below the worker’s title when space allows.
 - **Agent handoffs are easier to follow.** Team tool calls show who ran each step and which agent wrote a note or received a task. Relayed messages show the sender once, with a direct link to the original chat.
 - **Sub Agents keep their conversation for follow-up tasks.** A completed worker can continue in the same chat when the coordinator uses its name and model again. The chat list updates during delegation, the composer shows the selected model names, and repeated team actions fold into a single expandable row.
 

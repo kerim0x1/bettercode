@@ -446,6 +446,38 @@ describe("live sidebar chat rows", () => {
     expect(row().closest('[aria-label="Personal"]')).toBeTruthy()
   })
 
+  it.each(["compact", "cards"] as const)(
+    "keeps the slim metadata layout specific to workers in %s",
+    async (layout) => {
+      const worker = {
+        ...lead,
+        id: "worker",
+        title: "Reviewer",
+        parentThreadId: lead.id,
+      }
+      const fork = { ...worker, id: "fork", title: "User fork" }
+      useChatStore.setState({
+        threads: [lead, worker, fork],
+        settingsByThread: { worker: { orchestrationWorker: true } },
+      })
+      await render(layout)
+      const slim = host.querySelectorAll("[data-sub-agent]")
+      expect(slim).toHaveLength(1)
+      expect(slim[0]?.getAttribute("data-chat-row")).toBe("worker")
+      const meta = slim[0]?.querySelector(".sub-agent-meta")
+      expect(meta?.querySelector(".compact-model")).toBeTruthy()
+      expect(
+        meta?.querySelector(".compact-context")?.getAttribute("aria-label")
+      ).toContain("12,125 of 400,000")
+      expect(
+        meta?.querySelector('[aria-label="Current branch release/fix"]')
+      ).toBeTruthy()
+      expect(
+        meta?.querySelector('[aria-label="Worktree /trees/review"]')
+      ).toBeTruthy()
+    }
+  )
+
   it("orders the lead by a working sub-agent and keeps the keyboard range in sync", async () => {
     const earlier = new Date(Date.parse(updatedAt) - 172800000).toISOString()
     const parent = {

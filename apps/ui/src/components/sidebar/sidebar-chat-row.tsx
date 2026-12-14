@@ -112,7 +112,7 @@ function useRowWorkspace(thread: ChatThread): CompactWorkspace {
   }
 }
 
-function useRowModel(thread: ChatThread) {
+function useRowIdentity(thread: ChatThread) {
   const streamModel = useChatStore((s) => {
     const stream = s.streamingByThread[thread.id]
     return stream?.isStreaming ? stream.streamingModelId : null
@@ -128,7 +128,10 @@ function useRowModel(thread: ChatThread) {
       thread.session?.providerKind ||
       settings?.selectedProviderId ||
       thread.settings?.selectedProviderId
-    return compactModel(modelId, provider)
+    return {
+      model: compactModel(modelId, provider),
+      worker: settings?.orchestrationWorker === true,
+    }
   }, [thread, streamModel, settings])
 }
 
@@ -194,7 +197,7 @@ export const SidebarChatRow = memo(function SidebarChatRow({
   const { id, title } = thread
   const active = useChatStore((s) => s.activeThreadId === id)
   const signal = useThreadStatus(thread)
-  const model = useRowModel(thread)
+  const { model, worker } = useRowIdentity(thread)
   const workspace = useRowWorkspace(thread)
   // Keep PR attribution tied to the chat's recorded branch, even if the
   // checkout is now on a different branch.
@@ -208,7 +211,18 @@ export const SidebarChatRow = memo(function SidebarChatRow({
   const slot = useChatJumpSlot(id)
   useClearBackWhenActive(id, active, back)
   const card = variant === "cards"
+  const subAgent = variant === "compact" && worker
   const label = title?.replace(/^\[Swarm:[^\]]+\]\s*/, "") || "New Task"
+  const metadata = (
+    <ThreadMeta
+      thread={thread}
+      workspace={workspace}
+      name={model.name}
+      cardProvider={card ? model.icon : undefined}
+      showFolderIcon={variant === "folders"}
+      pr={pullRequest && <PullRequestBadge pullRequest={pullRequest} />}
+    />
+  )
 
   return (
     <HoverCard openDelay={450} closeDelay={80} {...hoverCard}>
@@ -218,6 +232,7 @@ export const SidebarChatRow = memo(function SidebarChatRow({
           data-task-entry={variant === "folders" ? undefined : variant}
           aria-current={active ? "page" : undefined}
           data-sidebar-chat={variant}
+          data-sub-agent={subAgent || undefined}
           className={cn(
             "group relative grid min-w-0 shrink-0 cursor-pointer gap-x-2 gap-y-0.5 motion-safe:transition-colors motion-safe:duration-100",
             card
@@ -280,14 +295,11 @@ export const SidebarChatRow = memo(function SidebarChatRow({
               </DropdownMenu>
             </span>
           </TaskHeading>
-          <ThreadMeta
-            thread={thread}
-            workspace={workspace}
-            name={model.name}
-            cardProvider={card ? model.icon : undefined}
-            showFolderIcon={variant === "folders"}
-            pr={pullRequest && <PullRequestBadge pullRequest={pullRequest} />}
-          />
+          {subAgent ? (
+            <span className="sub-agent-meta">{metadata}</span>
+          ) : (
+            metadata
+          )}
         </div>
       </HoverCardTrigger>
       <HoverCardContent
