@@ -1783,66 +1783,98 @@ describe("CodexAdapter", () => {
     expect(inputText).toContain("Hallo!")
   })
 
-  it("recovers once onto a fresh thread with history when turn/start reports no rollout found", async () => {
-    const fake = makeFakeCodexSessionBinary()
-    const persisted: Array<{
-      threadId: string
-      providerThreadId: string | null
-    }> = []
-    const adapter = new CodexAdapter({
-      providerInstanceId: "codex",
-      continuationKey: "codex",
-      binaryPath: fake.binaryPath,
-      environment: [
-        { name: "FAKE_CODEX_LOG", value: fake.logPath },
-        {
-          name: "FAKE_CODEX_TURN_START_ERROR",
-          value: "no rollout found for thread id resumed-thread",
+  it.each(["read-only", "bypass"] as const)(
+    "recovers history and uses the current %s policy when turn/start reports no rollout found",
+    async (permissionLevel) => {
+      const fake = makeFakeCodexSessionBinary()
+      const persisted: Array<{
+        threadId: string
+        providerThreadId: string | null
+      }> = []
+      const adapter = new CodexAdapter({
+        providerInstanceId: "codex",
+        continuationKey: "codex",
+        binaryPath: fake.binaryPath,
+        environment: [
+          { name: "FAKE_CODEX_LOG", value: fake.logPath },
+          {
+            name: "FAKE_CODEX_TURN_START_ERROR",
+            value: "no rollout found for thread id resumed-thread",
+          },
+          { name: "FAKE_CODEX_TURN_START_ERROR_ONCE", value: "1" },
+        ],
+        clientInfo: { name: "test", title: "Test", version: "0.0.0" },
+        getStoredProviderThreadId: () => "resumed-thread",
+        persistProviderThreadId: (threadId, providerThreadId) => {
+          persisted.push({ threadId, providerThreadId })
         },
-        { name: "FAKE_CODEX_TURN_START_ERROR_ONCE", value: "1" },
-      ],
-      clientInfo: { name: "test", title: "Test", version: "0.0.0" },
-      getStoredProviderThreadId: () => "resumed-thread",
-      persistProviderThreadId: (threadId, providerThreadId) => {
-        persisted.push({ threadId, providerThreadId })
-      },
-    })
-    sessionAdapters.push(adapter)
+      })
+      sessionAdapters.push(adapter)
 
-    await adapter.startSession({
-      threadId: "thread-recover-turn" as ThreadId,
-      cwd: fake.dir,
-      resumeCursor: { threadId: "resumed-thread" },
-    })
-    await adapter.sendTurn({
-      threadId: "thread-recover-turn" as ThreadId,
-      projectPath: fake.dir,
-      modelId: "gpt-5.5",
-      message: "retry me",
-      history: [{ role: "assistant", content: "remember this" }],
-    })
+      await adapter.startSession({
+        threadId: "thread-recover-turn" as ThreadId,
+        cwd: fake.dir,
+        resumeCursor: { threadId: "resumed-thread" },
+        runtimeMode: permissionLevel === "bypass" ? "read-only" : "bypass",
+      })
+      await adapter.sendTurn({
+        threadId: "thread-recover-turn" as ThreadId,
+        projectPath: fake.dir,
+        modelId: "gpt-5.5",
+        message: "retry me",
+        permissionLevel,
+        history: [{ role: "assistant", content: "remember this" }],
+      })
 
-    expect(persisted).toEqual([
-      {
-        threadId: "thread-recover-turn",
-        providerThreadId: "provider-thread-1",
-      },
-    ])
-    const turnStarts = readRpcLog(fake.logPath).filter(
-      (entry) => entry.method === "turn/start"
-    )
-    expect(turnStarts).toHaveLength(2)
-    expect(turnStarts[0]?.params.threadId).toBe("resumed-thread")
-    expect(turnStarts[1]?.params.threadId).toBe("provider-thread-1")
-    expect(JSON.stringify(turnStarts[1]?.params.input ?? [])).toContain(
-      "remember this"
-    )
-  })
+      expect(persisted).toEqual([
+        {
+          threadId: "thread-recover-turn",
+          providerThreadId: "provider-thread-1",
+        },
+      ])
+      const calls = readRpcLog(fake.logPath)
+      const bypass = permissionLevel === "bypass"
+      const approvalPolicy = bypass ? "never" : "untrusted"
+      expect(
+        calls.find((entry) => entry.method === "thread/resume")?.params
+      ).toMatchObject({
+        approvalPolicy: bypass ? "untrusted" : "never",
+        sandbox: bypass ? "read-only" : "danger-full-access",
+      })
+      expect(
+        calls.find((entry) => entry.method === "thread/start")?.params
+      ).toMatchObject({
+        approvalPolicy,
+        sandbox: bypass ? "danger-full-access" : "read-only",
+      })
+      const turnStarts = calls.filter((entry) => entry.method === "turn/start")
+      expect(turnStarts).toHaveLength(2)
+      for (const turn of turnStarts)
+        expect(turn.params).toMatchObject({
+          approvalPolicy,
+          sandboxPolicy: { type: bypass ? "dangerFullAccess" : "readOnly" },
+        })
+      expect(turnStarts[0]?.params.threadId).toBe("resumed-thread")
+      expect(turnStarts[1]?.params.threadId).toBe("provider-thread-1")
+      expect(JSON.stringify(turnStarts[1]?.params.input ?? [])).toContain(
+        "remember this"
+      )
+    }
+  )
 })
 
 describe("Codex session permission policies", () => {
   it("maps level spellings through the shared alias table", () => {
     // The old picker label "Full Access" means allow-edits, never bypass.
+    expect(
+      codexNativePoliciesForSession({
+        runtimeMode: "full-access",
+        permissionLevel: "bypass",
+      })
+    ).toMatchObject({
+      approvalPolicy: "never",
+      threadSandbox: "danger-full-access",
+    })
     for (const runtimeMode of ["full", "full-access", "auto-accept-edits"]) {
       expect(codexNativePoliciesForSession({ runtimeMode })).toMatchObject({
         approvalPolicy: "on-request",

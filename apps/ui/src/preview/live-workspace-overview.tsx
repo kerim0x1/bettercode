@@ -79,6 +79,15 @@ const activityIcons = {
   thinking: Brain,
 }
 
+const teamPermissionLabels: Record<
+  NonNullable<OrchestratorSession["permissionLevel"]>,
+  string
+> = {
+  "read-only": "Read only",
+  "ask-on-edit": "Ask before editing",
+  bypass: "Full access",
+}
+
 function ActivityItem({ event }: { event: ThreadActivity }) {
   const Icon = activityIcons[event.tone] ?? Activity
   const label = event.kind
@@ -512,10 +521,7 @@ function AgentSummary({
           )}
           {session.permissionLevel && (
             <p>
-              Team permissions ·{" "}
-              {session.permissionLevel === "read-only"
-                ? "Read only"
-                : "Ask before editing"}
+              Team permissions · {teamPermissionLabels[session.permissionLevel]}
             </p>
           )}
           {jobs.length === 0 && session.threadId === thread.id && (

@@ -318,7 +318,7 @@ export const orchestratorSessionSchema = z.object({
   selectedModels: selectedModelsSchema.optional(),
   currentTaskCount: z.number().int().nonnegative().max(32).default(0),
   status: z.enum(["ready", "stopped"]),
-  permissionLevel: z.enum(["read-only", "ask-on-edit"]).nullable(),
+  permissionLevel: z.enum(["read-only", "ask-on-edit", "bypass"]).nullable(),
   jobs: z.array(orchestratorJobSchema).max(32),
   context: z
     .array(orchestratorContextSchema)

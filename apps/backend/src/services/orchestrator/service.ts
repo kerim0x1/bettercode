@@ -25,6 +25,7 @@ import {
   type ProviderRuntimeEvent,
 } from "@betterc0de/schema"
 import { HttpError } from "../../errors"
+import { normalizeLevel } from "../../provider/permissions"
 import {
   canReadContext,
   contextPreview,
@@ -42,6 +43,46 @@ const active = (job: OrchestratorJob) =>
   job.status === "cancelling"
 const terminal = (job: OrchestratorJob) =>
   !active(job) && job.status !== "queued"
+
+type WorkerPermission = NonNullable<OrchestratorSession["permissionLevel"]>
+
+function workerPermission(
+  level: string | null,
+  chatMode: string | null
+): WorkerPermission {
+  const preset = normalizeLevel(level)
+  if (
+    chatMode !== "agent" ||
+    preset === "read-only" ||
+    level?.trim().toLowerCase() === "plan"
+  )
+    return "read-only"
+  // The old "full" and "full-access" spellings mean allow-edits, not bypass.
+  return preset === "bypass" ? "bypass" : "ask-on-edit"
+}
+
+function narrowPermission(
+  current: WorkerPermission,
+  next: WorkerPermission
+): WorkerPermission {
+  if (current === "read-only" || next === "read-only") return "read-only"
+  return current === "bypass" ? next : current
+}
+
+function assertWorkerPermission(
+  ceiling: WorkerPermission,
+  requested: string | null
+): void {
+  const level = workerPermission(requested, "agent")
+  if (
+    narrowPermission(ceiling, level) !== level ||
+    (ceiling === "ask-on-edit" && normalizeLevel(requested) === "allow-edits")
+  )
+    throw new HttpError(
+      403,
+      "Worker permissions exceed the team's current limit."
+    )
+}
 
 export interface OrchestratorDependencies {
   settings(): {
@@ -76,14 +117,20 @@ export class OrchestratorService {
   private readonly sessions = new Map<string, OrchestratorSession>()
   private readonly owners = new Map<
     string,
-    { session: OrchestratorSession; job: OrchestratorJob }
+    {
+      session: OrchestratorSession
+      job: OrchestratorJob
+      permission: WorkerPermission
+      dispatchPermission?: WorkerPermission
+      requests: Set<string>
+    }
   >()
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly pending = new Set<Promise<unknown>>()
   private readonly admissions = new Map<string, Promise<void>>()
   private readonly cancellations = new Map<string, Promise<OrchestratorJob>>()
   private readonly interrupting = new Set<string>()
-  private readonly preparing = new Set<string>()
+  private readonly preparing = new Map<string, WorkerPermission>()
   private readonly cancelledPreparations = new Set<string>()
   private closed = false
 
@@ -148,7 +195,10 @@ export class OrchestratorService {
   async prepareForTurn(body: ChatSendBody): Promise<ChatSendBody> {
     if (this.preparing.has(body.thread_id))
       throw new HttpError(409, "This chat is already preparing a turn.")
-    this.preparing.add(body.thread_id)
+    this.preparing.set(
+      body.thread_id,
+      workerPermission(body.permission_level, body.chat_mode)
+    )
     try {
       return await this.configureForTurn(body)
     } finally {
@@ -158,9 +208,11 @@ export class OrchestratorService {
   }
 
   private async configureForTurn(body: ChatSendBody): Promise<ChatSendBody> {
-    if (this.owners.has(body.thread_id)) {
+    const owner = this.owners.get(body.thread_id)
+    if (owner) {
       if (body.orchestration?.enabled)
         throw new HttpError(403, "Workers cannot enable delegation.")
+      assertWorkerPermission(owner.permission, body.permission_level)
       return body
     }
     const previous = this.get(body.thread_id)
@@ -347,11 +399,9 @@ export class OrchestratorService {
       )
     }
     const nextPermission =
-      body.permission_level === "read-only" || body.chat_mode !== "agent"
-        ? "read-only"
-        : "ask-on-edit"
+      this.preparing.get(body.thread_id) ??
+      workerPermission(body.permission_level, body.chat_mode)
     if (
-      session.permissionLevel !== null &&
       session.permissionLevel !== nextPermission &&
       session.jobs.some((job) => active(job) || job.status === "queued")
     ) {
@@ -361,7 +411,13 @@ export class OrchestratorService {
       )
     }
     session.permissionLevel = nextPermission
-    this.deps.persist(session)
+    try {
+      this.deps.persist(session)
+    } catch (error) {
+      // Failed admission cannot leave a previous MCP capability newly elevated.
+      session.permissionLevel = null
+      throw error
+    }
     const roster = session.team.members
       .filter(
         (member) =>
@@ -394,6 +450,41 @@ export class OrchestratorService {
     }
   }
 
+  /** A live switch may narrow delegation. Only a new admitted turn can widen it. */
+  restrictWorkerPermissions(threadId: string, level: string): void {
+    const next = workerPermission(level, "agent")
+    const owner = this.owners.get(threadId)
+    if (owner && !terminal(owner.job)) {
+      assertWorkerPermission(owner.permission, level)
+      owner.permission = narrowPermission(owner.permission, next)
+      return
+    }
+    const preparing = this.preparing.get(threadId)
+    if (preparing)
+      this.preparing.set(threadId, narrowPermission(preparing, next))
+    const session = this.sessions.get(threadId)
+    if (!session) return
+    for (const job of session.jobs) {
+      const child = this.owners.get(job.threadId)
+      if (child && !terminal(job))
+        child.permission = narrowPermission(child.permission, next)
+    }
+    const current = session.permissionLevel
+    if (!current) return
+    session.permissionLevel = narrowPermission(current, next)
+    if (session.permissionLevel !== current) this.deps.persist(session)
+  }
+
+  /** Revoke the coordinator's grant on terminal events or failed provider startup. */
+  endFullAccess(threadId: string): void {
+    const session = this.sessions.get(threadId)
+    if (session?.permissionLevel !== "bypass") return
+    // Queued workers already have their own ceiling. An old coordinator capability
+    // must not be able to start additional Full Access jobs between turns.
+    session.permissionLevel = null
+    this.deps.persist(session)
+  }
+
   canUseTools(threadId: string, cwd: string): boolean {
     if (this.closed || !this.deps.settings().orchestrator_enabled) return false
     const owner = this.owners.get(threadId)
@@ -405,7 +496,7 @@ export class OrchestratorService {
         owner.job.status === "waiting") &&
       session.status === "ready" &&
       !this.interrupting.has(session.threadId) &&
-      session.permissionLevel !== null &&
+      (owner || session.permissionLevel !== null) &&
       session.projectPath === cwd &&
       this.deps.allowed(cwd)
     )
@@ -413,6 +504,14 @@ export class OrchestratorService {
 
   isCoordinator(threadId: string): boolean {
     return !this.owners.has(threadId) && this.get(threadId) !== null
+  }
+
+  /** A cached coordinator connection cannot gain authority on a later turn. */
+  fullAccessCoordinator(threadId: string): string | undefined {
+    const session = this.sessions.get(threadId)
+    return session?.permissionLevel === "bypass"
+      ? orchestratorModelKey(session.team.main)
+      : undefined
   }
 
   availableModels(threadId: string) {
@@ -556,6 +655,8 @@ export class OrchestratorService {
     const owner = this.owners.get(threadId)
     if (owner) {
       this.assertReady(owner.session)
+      if (owner.dispatchPermission)
+        assertWorkerPermission(owner.permission, owner.dispatchPermission)
       if (owner.job.status !== "running")
         throw new HttpError(
           409,
@@ -636,7 +737,12 @@ export class OrchestratorService {
       session.currentTaskCount--
       throw error
     }
-    this.owners.set(job.threadId, { session, job })
+    this.owners.set(job.threadId, {
+      session,
+      job,
+      permission: session.permissionLevel,
+      requests: new Set(),
+    })
     this.drain()
     return structuredClone(job)
   }
@@ -712,7 +818,9 @@ export class OrchestratorService {
       )
       const failed = results.find((result) => result.status === "rejected")
       if (failed?.status === "rejected") throw failed.reason
-      return await interruptMain()
+      const result = await interruptMain()
+      this.endFullAccess(threadId)
+      return result
     } finally {
       this.interrupting.delete(threadId)
     }
@@ -751,6 +859,8 @@ export class OrchestratorService {
   }
 
   onEvent(event: ProviderRuntimeEvent): void {
+    if (event.type === "turn.completed" || event.type === "turn.aborted")
+      this.endFullAccess(event.threadId)
     const owner = this.owners.get(event.threadId)
     if (!owner || terminal(owner.job)) return
     const { session, job } = owner
@@ -767,17 +877,26 @@ export class OrchestratorService {
       job.truncated = output.length > OUTPUT_LIMIT
       job.output = output.slice(0, OUTPUT_LIMIT)
     } else if (
+      event.type === "request.opened" ||
       event.type === "approval.requested" ||
       event.type === "user-input.requested"
     ) {
-      if (job.status !== "cancelling") job.status = "waiting"
-      this.deps.persist(session)
+      if (event.type === "request.opened" && event.autoDecision) return
+      owner.requests.add(event.requestId ?? "")
+      if (job.status === "running") {
+        job.status = "waiting"
+        this.deps.persist(session)
+      }
     } else if (
+      event.type === "request.resolved" ||
       event.type === "approval.resolved" ||
       event.type === "user-input.resolved"
     ) {
-      if (job.status === "waiting") job.status = "running"
-      this.deps.persist(session)
+      owner.requests.delete(event.requestId ?? "")
+      if (job.status === "waiting" && owner.requests.size === 0) {
+        job.status = "running"
+        this.deps.persist(session)
+      }
     } else if (event.type === "turn.completed") {
       const state = event.payload?.state ?? event.status
       this.finish(
@@ -869,6 +988,10 @@ export class OrchestratorService {
               )
                 ? null
                 : (member.reasoningEffort ?? null)
+              const owner = this.owners.get(job.threadId)
+              if (!owner || owner.session !== session)
+                throw new HttpError(403, "Worker authorization expired.")
+              owner.dispatchPermission = owner.permission
               await this.deps.dispatch(
                 chatSendSchema.parse({
                   threadId: job.threadId,
@@ -896,7 +1019,7 @@ export class OrchestratorService {
                   },
                   projectPath: session.projectPath,
                   chatMode: "agent",
-                  permissionLevel: session.permissionLevel,
+                  permissionLevel: owner.dispatchPermission,
                   userMessageId: randomUUID(),
                   userMessageContent: job.task,
                   userMessageCreatedAt: job.createdAt,
@@ -916,6 +1039,8 @@ export class OrchestratorService {
             }
           })
           .finally(() => {
+            const owner = this.owners.get(job.threadId)
+            if (owner) delete owner.dispatchPermission
             this.admissions.delete(job.threadId)
             this.drain()
           })
@@ -952,6 +1077,8 @@ export class OrchestratorService {
       )
     this.makeRoom()
     const session = parsed.data
+    // Saved status is not authorization for a new Full Access turn.
+    if (session.permissionLevel === "bypass") session.permissionLevel = null
     for (const job of session.jobs)
       if (!terminal(job)) {
         job.status = "interrupted"

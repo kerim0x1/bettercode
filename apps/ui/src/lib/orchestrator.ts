@@ -115,8 +115,17 @@ export function adoptOrchestratorChat(
   if (!member) restoreOrchestrationSelection(session)
   else if (!store.settingsByThread[id]?.orchestrationWorker)
     store.setThreadSetting(id, "orchestrationWorker", true)
-  // Navigating back must not overwrite a model the user selected in this chat.
   const saved = store.settingsByThread[id]
+  // The backend grants access for the current turn. Opening any chat,
+  // including an earlier worker, must never persist that turn's bypass.
+  if (saved?.permissionLevel == null) {
+    store.setThreadSetting(
+      id,
+      "permissionLevel",
+      session.permissionLevel === "read-only" ? "read-only" : "ask-on-edit"
+    )
+  }
+  // Navigating back must not overwrite a model the user selected in this chat.
   if ((!member || saved?.orchestrationWorker) && saved?.selectedModel) return id
   store.setThreadSetting(id, "selectedProviderId", providerId)
   store.setThreadSetting(id, "selectedModel", model.modelId)
@@ -130,10 +139,5 @@ export function adoptOrchestratorChat(
     },
   })
   store.setThreadSetting(id, "chatMode", "agent")
-  store.setThreadSetting(
-    id,
-    "permissionLevel",
-    session.permissionLevel ?? "ask-on-edit"
-  )
   return id
 }

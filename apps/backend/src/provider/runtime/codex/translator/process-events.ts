@@ -2,10 +2,20 @@ import type { ProviderRuntimeEvent } from "../../contracts"
 import type { CodexNativeEvent } from "../CodexSessionRuntime"
 import {
   base,
+  codexRecord,
   normalizeUserInputQuestions,
   normalizeMcpElicitationQuestions,
   readTurnId,
 } from "./shared"
+
+// Older Codex patch requests use a path-keyed map while newer versions
+// supply a list of changes with individual path fields.
+function patchInput(input: Record<string, unknown>) {
+  const map = codexRecord(
+    input.changes ?? input.fileChanges ?? input.file_changes
+  )
+  return map ? { ...input, paths: Object.keys(map) } : input
+}
 
 /**
  * Child-process level events: stderr, exit, spawn failures and the server
@@ -89,7 +99,7 @@ export function translateProcessEvents(
         requestId,
         kind: "tool_approval",
         tool: "file_edit",
-        input: { changes: params.changes },
+        input: patchInput({ changes: params.changes }),
       })
     } else if (method === "item/fileRead/requestApproval") {
       out.push({
@@ -120,7 +130,7 @@ export function translateProcessEvents(
         requestId,
         kind: "tool_approval",
         tool: "apply_patch",
-        input: params,
+        input: patchInput(params),
       })
     } else if (method === "execCommandApproval") {
       out.push({
@@ -143,13 +153,24 @@ export function translateProcessEvents(
         questions: normalizeUserInputQuestions(params.questions),
       })
     } else if (method === "mcpServer/elicitation/request") {
-      out.push({
-        ...request,
-        type: "request.opened",
-        requestId,
-        kind: "user_input",
-        questions: normalizeMcpElicitationQuestions(params),
-      })
+      const approval = native.mcpApproval
+      out.push(
+        approval
+          ? {
+              ...request,
+              type: "request.opened",
+              requestId,
+              kind: "tool_approval",
+              ...approval,
+            }
+          : {
+              ...request,
+              type: "request.opened",
+              requestId,
+              kind: "user_input",
+              questions: normalizeMcpElicitationQuestions(params),
+            }
+      )
     }
     return out
   }

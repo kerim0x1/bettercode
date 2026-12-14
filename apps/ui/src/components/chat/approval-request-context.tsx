@@ -5,6 +5,7 @@ import { InlineEdit } from "./inline-patch"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { cn } from "@/lib/utils"
 import { useChatStore } from "@/lib/chat-store"
+import { usePreferencesStore } from "@/lib/preferences-store"
 import {
   describeRequestResponseFailure,
   failedRequestResponseActivity,
@@ -228,6 +229,15 @@ export function ApprovalRequestContext({
       ) : null}
     </div>
   )
+}
+
+/** Both approval surfaces belong to the requesting chat, even in a split pane. */
+export function useApprovalIsReadOnly(threadId: string | undefined) {
+  const override = useChatStore((state) =>
+    threadId ? state.settingsByThread[threadId]?.permissionLevel : undefined
+  )
+  const fallback = usePreferencesStore((state) => state.permissionLevel)
+  return (override ?? fallback) === "read-only"
 }
 
 // "Always allow" is shared with the phone app's approval card, so neither

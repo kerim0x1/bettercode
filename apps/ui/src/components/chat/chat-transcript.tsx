@@ -73,11 +73,11 @@ import {
   buildAlwaysAllowUpdate,
   describeAlwaysAllowRules,
   submitApprovalDecision,
+  useApprovalIsReadOnly,
 } from "@/components/chat/approval-request-context"
 import { PlanApprovalCard } from "@/components/chat/plan-approval-card"
 import { isStructuredPlanMarkdown } from "@/lib/message-utils"
 import { stripProposedPlanWrapper } from "@/lib/plan-content"
-import { usePreferencesStore } from "@/lib/preferences-store"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -1435,8 +1435,7 @@ function PendingApprovalRow({
   const [submitting, setSubmitting] = useState<"approve" | "deny" | null>(null)
   const [denyMessageOpen, setDenyMessageOpen] = useState(false)
   const [denyMessage, setDenyMessage] = useState("")
-  const isReadOnly =
-    usePreferencesStore((state) => state.permissionLevel) === "read-only"
+  const isReadOnly = useApprovalIsReadOnly(threadId)
   // See the modal: `null` means no safely-rememberable scope for this call.
   // These are the exact rules that will be persisted — the label below renders
   // the same array that `buildAlwaysAllowUpdate` sends, so the menu can never

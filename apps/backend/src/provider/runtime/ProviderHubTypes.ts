@@ -11,6 +11,7 @@ import type {
   ProviderSlashCommand,
   ProviderTool,
 } from "./contracts"
+import type { ProviderSessionBindingStore } from "./ProviderSessionBindingStore"
 
 // The provider hub's public data shapes. They live apart from the hub so the
 // modules it is split into (status, sessions, capacity, approvals) can share
@@ -152,6 +153,17 @@ export type ProviderPreDispatchPolicyDecision =
       readonly reason: string
       readonly toolName?: string
     }
+
+export interface ProviderTurnStartOptions {
+  readonly bindings?: ProviderSessionBindingStore
+  readonly sharedToken?: symbol
+  /** Server-side only. Never forwarded to the native provider. */
+  readonly bypassForUnmatchedTools?: boolean
+  readonly onAccepted?: (
+    turnId: string,
+    providerInstanceId: string | null
+  ) => void
+}
 
 export interface ProviderTurnHandle {
   readonly turnId: string

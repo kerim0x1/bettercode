@@ -65,17 +65,16 @@ async function fixture() {
   )
   const session = await service.start(cwd)
   expect(await harness.resolveServer(cwd, session.threadId)).toBeNull()
-  service.prepareTurn(
-    chatSendSchema.parse({
-      threadId: session.threadId,
-      providerKind: "claude",
-      providerInstanceId: "claude",
-      modelId: "main",
-      projectPath: cwd,
-      chatMode: "agent",
-      message: "Work",
-    })
-  )
+  const message = chatSendSchema.parse({
+    threadId: session.threadId,
+    providerKind: "claude",
+    providerInstanceId: "claude",
+    modelId: "main",
+    projectPath: cwd,
+    chatMode: "agent",
+    message: "Work",
+  })
+  service.prepareTurn(message)
   const server = await harness.resolveServer(cwd, session.threadId)
   if (!server) throw new Error("Coordinator tools missing")
   const client = new Client({ name: "orchestrator-test", version: "1.0" })
@@ -85,10 +84,50 @@ async function fixture() {
       requestInit: { headers: server.headers },
     })
   )
-  return { service, harness, settings, session, server, client, cwd, dispatch }
+  return {
+    service,
+    harness,
+    settings,
+    session,
+    server,
+    client,
+    cwd,
+    dispatch,
+    message,
+  }
 }
 
 describe("coordinator-scoped MCP harness", () => {
+  it("requires a fresh Full Access credential and honors a live reduction on the same connection", async () => {
+    const f = await fixture()
+    const threadId = f.session.threadId
+    f.service.prepareTurn({ ...f.message, permission_level: "bypass" })
+    const server = await f.harness.resolveServer(f.cwd, threadId)
+    if (!server) throw new Error("Missing Full Access coordinator tools")
+    const spawn = (requestId: string) => ({
+      name: "spawn_task",
+      arguments: { memberId: "builder", requestId, task: "Build" },
+    })
+    await expect(f.client.callTool(spawn("stale"))).rejects.toThrow()
+    expect(f.dispatch).not.toHaveBeenCalled()
+    const client = new Client({ name: "coordinator", version: "1.0" })
+    cleanups.push(() => client.close())
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(server.url), {
+        requestInit: { headers: server.headers },
+      })
+    )
+    await client.callTool(spawn("one"))
+    expect(f.dispatch).toHaveBeenLastCalledWith(
+      expect.objectContaining({ permission_level: "bypass" })
+    )
+    f.service.restrictWorkerPermissions(threadId, "ask-on-edit")
+    await client.callTool(spawn("two"))
+    expect(f.dispatch).toHaveBeenLastCalledWith(
+      expect.objectContaining({ permission_level: "ask-on-edit" })
+    )
+  })
+
   it("gives workers scoped context tools without delegation or arbitrary thread reads", async () => {
     const f = await fixture()
     const job = f.service.spawn(

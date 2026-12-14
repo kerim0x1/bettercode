@@ -64,6 +64,62 @@ function evaluate(filePath = "src/private.txt") {
 }
 
 describe("session and durable permission precedence", () => {
+  it.each([
+    [{ path: "public.ts" }, { path: "restricted/second.ts" }],
+    [
+      { path: "public.ts" },
+      { path: "source.ts", kind: { movePath: "restricted/target.ts" } },
+    ],
+  ])(
+    "keeps a later file's explicit ask over a bypass-eligible default",
+    (first, second) => {
+      policy.upsertGrant({
+        destination: "workspace",
+        workspacePath,
+        toolName: "Write",
+        pathScope: "restricted",
+        behavior: "ask",
+      })
+      expect(
+        runtime.evaluateToolPermission({
+          threadId,
+          toolName: "file_edit",
+          toolInput: { changes: [first, second] },
+        })
+      ).toMatchObject({ decision: "ask", source: "grant" })
+    }
+  )
+
+  it.each(["deny", "ask", "allow"] as const)(
+    "does not infer permission on a pathless file approval with a scoped %s",
+    (behavior) => {
+      policy.upsertGrant({
+        destination: "workspace",
+        workspacePath,
+        toolName: "Edit",
+        pathScope: "restricted",
+        behavior,
+      })
+      const decision = runtime.evaluateToolPermission({
+        threadId,
+        toolName: "file_edit",
+        toolInput: {},
+      })
+      expect(decision).toMatchObject(
+        behavior === "allow"
+          ? { decision: "ask", source: "default" }
+          : { decision: behavior, source: "grant" }
+      )
+      expect(
+        runtime.evaluateToolPermission({
+          threadId,
+          toolName: "file_edit",
+          toolInput: { changes: [{ path: "public.ts" }] },
+        })
+      ).toMatchObject({ decision: "ask", source: "default" })
+    }
+  )
+
   it.each(["deny", "ask"] as const)(
     "preserves durable %s over session allow",
     (behavior) => {

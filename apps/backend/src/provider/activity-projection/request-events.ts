@@ -15,7 +15,15 @@ import {
 export function projectRequestEvents(
   ctx: ProjectionContext
 ): ThreadActivityProjection | null {
-  const { eventType, threadId, payload, providerKind, providerInstanceId, createdAt, sequence } = ctx
+  const {
+    eventType,
+    threadId,
+    payload,
+    providerKind,
+    providerInstanceId,
+    createdAt,
+    sequence,
+  } = ctx
 
   if (
     eventType === "plan_approval_requested" ||
@@ -123,11 +131,12 @@ export function projectRequestEvents(
         : decision === "deny"
           ? "error"
           : "info",
-      summary: canonicalRequestKind
-        ? "Approval resolved"
-        : decision === "deny"
-          ? "Approval denied"
-          : "Approval approved",
+      summary:
+        canonicalRequestKind || decision === "resolved"
+          ? "Approval resolved"
+          : decision === "deny"
+            ? "Approval denied"
+            : "Approval approved",
       payload: {
         ...payload,
         providerKind,

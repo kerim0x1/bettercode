@@ -597,6 +597,9 @@ export function canonicalToLegacy(
         },
       }
     case "request.opened":
+      // Automatic requests remain in the canonical journal. Sending these
+      // through the legacy view would briefly open a modal and notify clients.
+      if (event.kind === "tool_approval" && event.autoDecision) return null
       if (event.kind === "plan_approval") {
         const requestId = event.requestId ?? event.eventId
         return {
@@ -611,7 +614,11 @@ export function canonicalToLegacy(
           },
         }
       }
-      if (event.kind === "tool_approval") {
+      // ACP carries the tool context in payload.args and payload.detail.
+      if (
+        event.kind === "tool_approval" &&
+        !(event.raw?.source === "acp.jsonrpc" && event.payload?.requestType)
+      ) {
         const requestId = event.requestId ?? event.eventId
         return {
           event_type: "tool_approval_requested",

@@ -8,6 +8,7 @@ import type {
   ThreadId,
 } from "./contracts"
 import { ProviderHub } from "./ProviderHub"
+import { canonicalToLegacy } from "./legacyBridge"
 import {
   AgentPermissionRuntime,
   currentAgentPermissionRuntimeContext,
@@ -276,7 +277,11 @@ describe("live permission changes with pending approvals", () => {
     return evaluateTool
   }
 
-  async function start(provider: ProviderKind = "codex", chatMode = "agent") {
+  async function start(
+    provider: ProviderKind = "codex",
+    chatMode = "agent",
+    bypassForUnmatchedTools = false
+  ) {
     const fixture = deferredApprovalAdapter()
     const adapter = { ...fixture.adapter, provider }
     const hub = new ProviderHub({
@@ -286,21 +291,28 @@ describe("live permission changes with pending approvals", () => {
     const events: ProviderRuntimeEvent[] = []
     hub.subscribe((event) => events.push(event))
     const thread = "live-switch" as ThreadId
-    const turn = hub.startTurn(provider, {
-      threadId: thread,
-      message: "inspect",
-      modelId: "test-model",
-      history: [],
-      projectPath: process.cwd(),
-      appMode: "editor",
-      chatMode,
-      permissionLevel: "ask-on-edit",
-    })
+    const turn = hub.startTurn(
+      provider,
+      {
+        threadId: thread,
+        message: "inspect",
+        modelId: "test-model",
+        history: [],
+        projectPath: process.cwd(),
+        appMode: "editor",
+        chatMode,
+        permissionLevel: "ask-on-edit",
+      },
+      { bypassForUnmatchedTools }
+    )
     await turn.completion
     const request = (
       requestId: string,
-      kind: "tool_approval" | "user_input" = "tool_approval",
-      target = thread
+      kind: "tool_approval" | "user_input" | "plan_approval" = "tool_approval",
+      target = thread,
+      fields: Partial<
+        Extract<ProviderRuntimeEvent, { type: "request.opened" }>
+      > = {}
     ) =>
       fixture.emit({
         threadId: target,
@@ -313,6 +325,7 @@ describe("live permission changes with pending approvals", () => {
         requestId,
         tool: "shell",
         input: { command: "npm run check" },
+        ...fields,
       } as ProviderRuntimeEvent)
     const switchMode = (level: "bypass" | "ask-on-edit" | "read-only") =>
       hub.setPermissionMode(
@@ -323,7 +336,20 @@ describe("live permission changes with pending approvals", () => {
         undefined,
         level
       )
-    return { ...fixture, adapter, hub, thread, events, request, switchMode }
+    const prompts = () =>
+      events
+        .map(canonicalToLegacy)
+        .filter((entry) => entry?.event_type === "tool_approval_requested")
+    return {
+      ...fixture,
+      adapter,
+      hub,
+      thread,
+      events,
+      request,
+      switchMode,
+      prompts,
+    }
   }
 
   it.each(["codex", "claude", "cursor", "grok_cli", "betterc0de"] as const)(
@@ -348,6 +374,14 @@ describe("live permission changes with pending approvals", () => {
         expect(
           f.events.filter((e) => e.requestId === "pending").map((e) => e.type)
         ).toEqual(["request.opened", "request.resolved"])
+        expect(f.events.find((e) => e.requestId === "next")).toMatchObject({
+          type: "request.opened",
+          autoDecision: "approve",
+        })
+        expect(f.prompts().map((entry) => entry?.payload.requestId)).toEqual([
+          "pending",
+          "foreign",
+        ])
         expect(
           currentAgentPermissionRuntimeContext(f.thread)?.permissionLevel
         ).toBe("bypass")
@@ -356,6 +390,125 @@ describe("live permission changes with pending approvals", () => {
       }
     }
   )
+
+  it("only automates unmatched tools when grants require native interception", async () => {
+    const evaluate = configurePolicy()
+    const f = await start("claude", "agent", true)
+    try {
+      f.request("automatic")
+      f.request("project-ask", "tool_approval", f.thread, {
+        requiresUserApproval: true,
+      })
+      f.request("question", "user_input")
+      f.request("plan", "plan_approval")
+      evaluate.mockReturnValueOnce({
+        decision: "ask",
+        source: "grant",
+        reason: "Confirm edits",
+        normalizedPath: null,
+        grant: null,
+      })
+      f.request("ask-by-rule")
+      evaluate.mockReturnValueOnce({
+        decision: "deny",
+        source: "grant",
+        reason: "Denied",
+        normalizedPath: null,
+        grant: null,
+      })
+      f.request("denied")
+      await flush()
+      expect(
+        f.responses.map((r) => [r.requestId, toolApproval(r.decision).decision])
+      ).toEqual([
+        ["automatic", "approve"],
+        ["denied", "deny"],
+      ])
+      expect(f.prompts().map((entry) => entry?.payload.requestId)).toEqual([
+        "project-ask",
+        "ask-by-rule",
+      ])
+      expect(
+        f.events.map(canonicalToLegacy).map((entry) => entry?.event_type)
+      ).toEqual(
+        expect.arrayContaining([
+          "user_input_requested",
+          "plan_approval_requested",
+        ])
+      )
+      await f.switchMode("ask-on-edit")
+      f.request("after-downgrade")
+      expect(f.prompts().at(-1)?.payload.requestId).toBe("after-downgrade")
+    } finally {
+      await f.hub.stopAll()
+    }
+  })
+
+  it("never lets adapter-supplied decisions hide a manual request", async () => {
+    configurePolicy()
+    const f = await start()
+    try {
+      f.request("manual", "tool_approval", f.thread, {
+        autoDecision: "approve",
+      })
+      await flush()
+      expect(f.prompts()).toHaveLength(1)
+      expect(f.responses).toEqual([])
+    } finally {
+      await f.hub.stopAll()
+    }
+  })
+
+  it("reopens a failed automatic approval once with the same request and a fresh journal id", async () => {
+    configurePolicy()
+    const f = await start()
+    try {
+      await f.switchMode("bypass")
+      const spy = vi
+        .spyOn(f.adapter, "respondToRequest")
+        .mockRejectedValueOnce(new Error("delivery failed"))
+        .mockRejectedValueOnce(new Error("retry failed"))
+      f.request("retry")
+      expect(f.prompts()).toEqual([])
+      await flush()
+      expect(f.prompts().map((entry) => entry?.payload.requestId)).toEqual([
+        "retry",
+      ])
+      const opens = f.events.filter((e) => e.type === "request.opened")
+      expect(opens).toHaveLength(2)
+      expect(opens[0].eventId).not.toBe(opens[1].eventId)
+      await expect(f.switchMode("bypass")).rejects.toThrow("retry failed")
+      expect(f.prompts()).toHaveLength(1)
+      await f.switchMode("bypass")
+      expect(spy).toHaveBeenCalledTimes(3)
+      expect(f.responses).toHaveLength(1)
+    } finally {
+      await f.hub.stopAll()
+    }
+  })
+
+  it("does not revive a resolved request on a late delivery failure", async () => {
+    configurePolicy()
+    const f = await start()
+    try {
+      await f.switchMode("bypass")
+      const respond = f.adapter.respondToRequest
+      vi.spyOn(f.adapter, "respondToRequest").mockImplementationOnce(
+        async (...args) => {
+          await respond(...args)
+          throw new Error("transport closed after resolution")
+        }
+      )
+      f.request("resolved")
+      await flush()
+      expect(f.prompts()).toEqual([])
+      expect(
+        f.events.filter((e) => e.requestId === "resolved").map((e) => e.type)
+      ).toEqual(["request.opened", "request.resolved"])
+    } finally {
+      await f.hub.stopAll()
+    }
+  })
 
   it("stops auto-approving after switching back to Ask, and enforces a live read-only ceiling", async () => {
     configurePolicy()
@@ -373,6 +526,77 @@ describe("live permission changes with pending approvals", () => {
       expect(
         currentAgentPermissionRuntimeContext(f.thread)?.permissionLevel
       ).toBe("read-only")
+    } finally {
+      await f.hub.stopAll()
+    }
+  })
+
+  it.each(["ask-on-edit", "read-only"] as const)(
+    "rechecks an auto-answer still in the queue when the user switches to %s",
+    async (level) => {
+      configurePolicy()
+      const f = await start("claude", "agent", true)
+      try {
+        f.request("queued")
+        await f.switchMode(level)
+        await flush()
+        if (level === "read-only") {
+          expect(
+            f.responses.map((r) => toolApproval(r.decision).decision)
+          ).toEqual(["deny"])
+          expect(f.prompts()).toHaveLength(0)
+        } else {
+          expect(f.responses).toHaveLength(0)
+          expect(
+            f.prompts().map((prompt) => prompt?.payload.requestId)
+          ).toEqual(["queued"])
+          await f.switchMode("bypass")
+          expect(
+            f.responses.map((r) => toolApproval(r.decision).decision)
+          ).toEqual(["approve"])
+        }
+      } finally {
+        await f.hub.stopAll()
+      }
+    }
+  )
+
+  it("does not re-enable a superseded native Full Access update after reconciliation", async () => {
+    configurePolicy()
+    const f = await start("claude")
+    f.adapter.setPermissionMode = vi.fn(async () => ({
+      applied: "live" as const,
+    }))
+    try {
+      f.request("pending")
+      await Promise.all([f.switchMode("bypass"), f.switchMode("read-only")])
+      expect(f.responses.map((r) => toolApproval(r.decision).decision)).toEqual(
+        ["deny"]
+      )
+      expect(f.adapter.setPermissionMode).toHaveBeenCalledExactlyOnceWith(
+        f.thread,
+        "default"
+      )
+    } finally {
+      await f.hub.stopAll()
+    }
+  })
+
+  it("denies without a flash if the permission store cannot be read", async () => {
+    const evaluate = configurePolicy()
+    const f = await start("codex", "agent", true)
+    try {
+      evaluate.mockImplementationOnce(() => {
+        throw new Error("unavailable")
+      })
+      f.request("policy-offline")
+      await flush()
+      expect(f.prompts()).toHaveLength(0)
+      expect(f.responses).toHaveLength(1)
+      expect(f.responses[0]?.decision).toMatchObject({
+        decision: "deny",
+        message: expect.stringContaining("Unable to verify"),
+      })
     } finally {
       await f.hub.stopAll()
     }

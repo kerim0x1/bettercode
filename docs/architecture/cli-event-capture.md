@@ -70,6 +70,42 @@ process and its pipes to close. This avoids racing short-lived helpers. Active
 turns, child agents and outstanding requests keep their existing process-tree
 cancellation path. A failed cleanup stays tracked.
 
+## Tool approvals and delegated work
+
+The chat's **Full access** selection sends `bypass`. An older saved permission
+named `full-access` still means automatic edits. A Codex session receives the
+current selection separately from its saved runtime mode, including when a
+missing native thread has to be replaced.
+
+A workspace rule can require the CLI to send tool requests through BetterC0de.
+The host checks each call against the active chat mode, workspace trust and
+matching rules. An unrelated rule leaves Full access in effect for the rest
+of the turn. The host records automatic decisions in the canonical journal.
+Only requests that need a response reach the chat and its notifications.
+If delivery of an automatic approval fails while the request is still open,
+the chat offers that request for manual review. Questions, plan reviews and
+matching **Ask** rules remain interactive.
+
+Codex sometimes identifies a file approval by item ID alone. The stream
+matches that ID within the same native thread and turn, then checks every
+path, including rename destinations. A scoped restriction still applies if
+the target is missing. The transport acknowledgement of a completed reply
+cannot generate a second decision.
+
+Codex also uses MCP elicitation for tool consent. BetterC0de recognizes
+single-use consent only for an active, app-managed server and an exact
+match on the running tool, arguments and empty confirmation form. Ordinary
+forms and third-party requests stay on the user-input path. A CLI using
+its native never-ask policy may decline a form before the app receives it.
+
+Codex child requests use the parent turn for chat delivery and retain the
+child's own request and turn identifiers for the reply. A worker launched
+from the Workbench takes its permission from the launching chat. The
+[team coordinator](../../apps/backend/src/services/orchestrator/README.md)
+limits new and queued workers to its active permission. For providers that
+apply native permission changes on the next turn, stop an already running
+turn before restarting it with a narrower preset.
+
 ## Public progress and terminal state
 
 Codex public summaries can arrive in indexed fragments. Keep the indexes in

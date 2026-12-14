@@ -181,7 +181,7 @@ describe("native permission alias admission", () => {
           permissionLevel,
         })
         expect(startSession).toHaveBeenCalledWith(
-          expect.objectContaining({ runtimeMode })
+          expect.objectContaining({ runtimeMode, permissionLevel })
         )
       } finally {
         await hub.stopAll()

@@ -5,6 +5,11 @@ import {
 import { describe, expect, it, vi } from "vitest"
 import type { AppState } from "../../appState"
 import {
+  forgetSessionPermission,
+  getSessionPermission,
+  setSessionPermission,
+} from "../../provider/permissions"
+import {
   capRemoteChatPermissions,
   DESKTOP_PERMISSION_ACCESS,
   permittedApprovalUpdates,
@@ -158,6 +163,42 @@ describe("remote permission caps", () => {
         statusCode: 403,
         code: "remote_bypass_disabled",
       })
+    }
+  })
+
+  it("enforces the worker ceiling before changing a session or notifying its provider", async () => {
+    const threadId = "worker-permission-switch"
+    const setPermissionMode = vi.fn().mockResolvedValue({ applied: "live" })
+    const restrictWorkerPermissions = vi.fn().mockImplementationOnce(() => {
+      throw new Error("Worker limit")
+    })
+    const state = {
+      providerHub: { setPermissionMode },
+      orchestrator: { restrictWorkerPermissions },
+    } as unknown as AppState
+    const change = (permissionLevel: string) =>
+      updateChatPermissionMode(
+        state,
+        chatPermissionModeSchema.parse({
+          threadId,
+          providerKind: "claude",
+          permissionLevel,
+        })
+      )
+    setSessionPermission(threadId, "ask-on-edit")
+    try {
+      await expect(change("bypass")).rejects.toThrow("Worker limit")
+      expect(getSessionPermission(threadId)).toBe("ask-on-edit")
+      expect(setPermissionMode).not.toHaveBeenCalled()
+      await change("read-only")
+      expect(restrictWorkerPermissions).toHaveBeenLastCalledWith(
+        threadId,
+        "read-only"
+      )
+      expect(getSessionPermission(threadId)).toBe("read-only")
+      expect(setPermissionMode).toHaveBeenCalledTimes(1)
+    } finally {
+      forgetSessionPermission(threadId)
     }
   })
 

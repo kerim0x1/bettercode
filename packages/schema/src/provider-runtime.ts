@@ -842,6 +842,11 @@ export const providerRuntimeEventSchema = z.discriminatedUnion("type", [
     type: z.literal("request.opened"),
     requestId: z.string().optional(),
     kind: requestKindSchema.optional(),
+    // Applied by the host after evaluating a tool request. The journal keeps
+    // the request, but the client must not offer to answer it a second time.
+    autoDecision: z.enum(["approve", "deny"]).optional(),
+    // An adapter with an explicit project/session ask must keep the prompt.
+    requiresUserApproval: z.boolean().optional(),
     tool: z.string().optional(),
     input: z.unknown().optional(),
     questions: z.array(userInputQuestionSchema).optional(),

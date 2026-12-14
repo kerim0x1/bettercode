@@ -34,7 +34,11 @@ export function projectRequestActivity(
       "approval",
       "Plan approval requested",
       { ...payload, providerKind, providerInstanceId, requestId },
-      [threadId, "plan-approval.requested", requestId ?? upcomingActivitySequence()]
+      [
+        threadId,
+        "plan-approval.requested",
+        requestId ?? upcomingActivitySequence(),
+      ]
     )
   }
 
@@ -48,7 +52,11 @@ export function projectRequestActivity(
       "info",
       decision === "approve" ? "Plan approved" : "Plan sent back for changes",
       { ...payload, providerKind, providerInstanceId, requestId, decision },
-      [threadId, "plan-approval.resolved", requestId ?? upcomingActivitySequence()]
+      [
+        threadId,
+        "plan-approval.resolved",
+        requestId ?? upcomingActivitySequence(),
+      ]
     )
   }
 
@@ -110,7 +118,7 @@ export function projectRequestActivity(
         : decision === "deny"
           ? "error"
           : "info",
-      canonicalRequestKind
+      canonicalRequestKind || decision === "resolved"
         ? "Approval resolved"
         : decision === "deny"
           ? "Approval denied"
@@ -136,7 +144,11 @@ export function projectRequestActivity(
       "info",
       "User input requested",
       { ...payload, providerKind, providerInstanceId, requestId },
-      [threadId, "user-input.requested", requestId ?? upcomingActivitySequence()]
+      [
+        threadId,
+        "user-input.requested",
+        requestId ?? upcomingActivitySequence(),
+      ]
     )
   }
 

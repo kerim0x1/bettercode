@@ -2992,6 +2992,9 @@ export class ClaudeAdapter implements ProviderAdapterShape {
               kind: "tool_approval",
               tool: toolName,
               input: toolInput,
+              ...(projectRuleRequiresApproval
+                ? { requiresUserApproval: true }
+                : {}),
               turnId,
               ...(opts?.title ? { title: opts.title } : {}),
               ...(opts?.description ? { description: opts.description } : {}),

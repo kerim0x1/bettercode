@@ -439,6 +439,10 @@ export async function updateChatPermissionMode(
     throw remoteBypassRefusal()
   }
   return withChatRecoveryMutation(state, body.threadId, async () => {
+    state.orchestrator.restrictWorkerPermissions(
+      body.threadId,
+      body.permissionLevel
+    )
     setSessionPermission(body.threadId, body.permissionLevel)
     const hubKind = asHubProviderKind(body.providerKind)
     if (!hubKind) {

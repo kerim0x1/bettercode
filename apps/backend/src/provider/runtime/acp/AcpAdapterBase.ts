@@ -68,6 +68,7 @@ import {
 import { logger } from "../../../observability/logger"
 import {
   configuredAgentAllowMayAutoApprove,
+  currentAgentPermissionRuntimeContext,
   evaluateConfiguredAgentToolPermission,
 } from "../../agent-permission-runtime"
 import { providerRuntimeModeForLevel } from "../../permissions"
@@ -579,9 +580,21 @@ export class AcpAdapterBase<
         }
       }) ?? (() => {})
     runtime.onPermissionRequest(async (permissionRequest) => {
-      if (!context || context.stopped) {
+      const request = asRecord(permissionRequest.raw)
+      if (
+        !context ||
+        context.stopped ||
+        (request.sessionId !== undefined &&
+          request.sessionId !== context.session.providerThreadId) ||
+        asRecord(request._meta).isReplay === true
+      ) {
         return { outcome: { outcome: "cancelled" } }
       }
+      const allowOnce = selectPermissionOption(request, ["allow_once"])
+      const rejectOnce = selectPermissionOption(request, [
+        "reject_once",
+        "reject",
+      ])
       const permissionTool = canonicalRequestTypeFromAcpKind(
         permissionRequest.kind
       )
@@ -603,25 +616,14 @@ export class AcpAdapterBase<
             reason: ceiling.reason,
           },
         })
-        return {
-          outcome: {
-            outcome: "selected",
-            optionId:
-              selectRejectPermissionOption(permissionRequest.raw) ??
-              "reject-once",
-          },
-        }
+        return permissionOutcome(rejectOnce)
       }
       const durable = evaluateConfiguredAgentToolPermission({
         threadId: key,
         toolName: permissionTool,
         toolInput: permissionRequest.raw,
       })
-      if (
-        durable &&
-        durable.source !== "default" &&
-        durable.decision === "deny"
-      ) {
+      if (durable?.decision === "deny") {
         this.emitEvent({
           ...this.eventBase(key),
           turnId: context.activeTurnId ?? undefined,
@@ -631,41 +633,25 @@ export class AcpAdapterBase<
             reason: durable.reason,
           },
         })
-        return {
-          outcome: {
-            outcome: "selected",
-            optionId:
-              selectRejectPermissionOption(permissionRequest.raw) ??
-              "reject-once",
-          },
-        }
+        return permissionOutcome(rejectOnce)
       }
-      if (
+      const live = currentAgentPermissionRuntimeContext(key)
+      const granted =
         durable &&
         durable.source !== "default" &&
         durable.decision === "allow" &&
         configuredAgentAllowMayAutoApprove(key)
-      ) {
-        return {
-          outcome: {
-            outcome: "selected",
-            optionId:
-              selectAllowPermissionOption(permissionRequest.raw) ??
-              "allow-once",
-          },
-        }
-      }
-      if (
+      // The session mode can lag a live downgrade. A bound turn must still
+      // have explicit bypass and a default policy, with no trust restriction.
+      const bypass =
         context.permissionRuntimeMode === "full-access" &&
-        (!durable || durable.source === "default")
-      ) {
-        const autoApproved = selectAutoApprovedPermissionOption(
-          permissionRequest.raw
-        )
-        if (autoApproved) {
-          return { outcome: { outcome: "selected", optionId: autoApproved } }
-        }
-      }
+        (!live
+          ? !durable
+          : durable?.source === "default" &&
+            providerRuntimeModeForLevel(live.permissionLevel) ===
+              "full-access" &&
+            configuredAgentAllowMayAutoApprove(key))
+      if (allowOnce && (granted || bypass)) return permissionOutcome(allowOnce)
       const requestId = randomUUID()
       const turnId = context.activeTurnId ?? undefined
       const decisionPromise = waitForApprovalDecision(
@@ -684,6 +670,9 @@ export class AcpAdapterBase<
             payload: permissionRequest.raw,
           },
           type: "request.opened",
+          // Only a one-shot approval can be delegated to the hub. Preserve
+          // ACP's real request type, detail and raw arguments for policy and UI.
+          ...(allowOnce ? { kind: "tool_approval" as const } : {}),
           payload: {
             requestType: permissionTool,
             detail:
@@ -712,17 +701,11 @@ export class AcpAdapterBase<
             decision.kind === "tool_approval" ? decision.decision : "deny",
         },
       })
-      return {
-        outcome: {
-          outcome: "selected",
-          optionId:
-            decision.kind === "tool_approval" && decision.decision === "approve"
-              ? (selectAllowPermissionOption(permissionRequest.raw) ??
-                "allow-once")
-              : (selectRejectPermissionOption(permissionRequest.raw) ??
-                "reject-once"),
-        },
-      }
+      return permissionOutcome(
+        decision.kind === "tool_approval" && decision.decision === "approve"
+          ? (allowOnce ?? selectPermissionOption(request, ["allow_always"]))
+          : rejectOnce
+      )
     })
     this.profile.registerExtensions?.(runtime, {
       threadKey: key,
@@ -1903,16 +1886,10 @@ function runtimeItemStatusFromAcpToolStatus(
   }
 }
 
-function selectAutoApprovedPermissionOption(raw: unknown): string | undefined {
-  return selectPermissionOption(raw, ["allow_always", "allow_once"])
-}
-
-function selectAllowPermissionOption(raw: unknown): string | undefined {
-  return selectPermissionOption(raw, ["allow_once", "allow_always"])
-}
-
-function selectRejectPermissionOption(raw: unknown): string | undefined {
-  return selectPermissionOption(raw, ["reject_once", "reject_always", "reject"])
+function permissionOutcome(optionId: string | undefined) {
+  return optionId
+    ? { outcome: { outcome: "selected", optionId } }
+    : { outcome: { outcome: "cancelled" } }
 }
 
 function selectPermissionOption(
@@ -1924,7 +1901,15 @@ function selectPermissionOption(
   for (const kind of kinds) {
     const option = options.find((entry) => asRecord(entry).kind === kind)
     const optionId = readTrimmed(asRecord(option), "optionId")
-    if (optionId) return optionId
+    // ACP replies identify an option by id alone. An ambiguous id could
+    // also describe a permanent choice, even if the first entry says once.
+    if (
+      optionId &&
+      options.filter(
+        (entry) => readTrimmed(asRecord(entry), "optionId") === optionId
+      ).length === 1
+    )
+      return optionId
   }
   return undefined
 }

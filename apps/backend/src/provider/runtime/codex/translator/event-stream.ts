@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util"
 import type { ProviderRuntimeEvent } from "../../contracts"
 import type { CodexNativeEvent } from "../CodexSessionRuntime"
 import { translateCodexEvent } from "./index"
@@ -11,6 +12,7 @@ import {
   readItemId,
   readOptionalNumber,
   readReasoningSummary,
+  readRequestId,
   readTurnId,
 } from "./shared"
 
@@ -72,6 +74,10 @@ export class CodexEventStream {
   private readonly children = new Map<string, Child>()
   private readonly started = new Set<string>()
   private readonly completed = new Set<string>()
+  private readonly approvalItems = new Map<
+    string,
+    { sender: string; turnId: string; item: Record<string, unknown> }
+  >()
   private readonly missingSummaries = new Set<string>()
   private root: string | null = null
   private turnId?: string
@@ -80,21 +86,102 @@ export class CodexEventStream {
 
   constructor(private readonly threadId: string) {}
 
+  /** Only a spawn or subagent activity from the current tree establishes
+   * ownership. A turn/started on the shared transport alone does not. */
+  ownsChild(root: string, rootTurnId: string, sender: string): boolean {
+    return (
+      this.root === root &&
+      this.turnId === rootTurnId &&
+      this.children.get(sender)?.turnId === rootTurnId
+    )
+  }
+
+  /** Codex multiplexes tool consent and actual user forms on the same RPC.
+   * Bind consent to a single live native call, never to the prompt text. */
+  takeMcpApproval(params: Record<string, unknown>) {
+    const meta = codexRecord(params._meta)
+    const input = codexRecord(meta?.tool_params)
+    if (
+      params.mode !== "form" ||
+      params.url != null ||
+      params.environmentId != null ||
+      meta?.codex_approval_kind !== "mcp_tool_call" ||
+      typeof meta.tool_name !== "string" ||
+      !/^[a-z0-9_]+$/.test(meta.tool_name) ||
+      !input ||
+      !isDeepStrictEqual(params.requestedSchema, {
+        type: "object",
+        properties: {},
+      })
+    )
+      return
+    for (const [key, { sender, turnId, item }] of this.approvalItems) {
+      if (
+        item.type !== "mcpToolCall" ||
+        sender !== params.threadId ||
+        turnId !== params.turnId ||
+        item.server !== params.serverName ||
+        item.tool !== meta.tool_name ||
+        !isDeepStrictEqual(item.arguments, input)
+      )
+        continue
+      this.approvalItems.delete(key)
+      return { tool: `mcp__${item.server}__${item.tool}`, input }
+    }
+  }
+
   translate(
     native: CodexNativeEvent,
     root: string | null
   ): ProviderRuntimeEvent[] {
-    if (native.kind !== "notification" || !root)
+    if (
+      !root ||
+      (native.kind !== "notification" && native.kind !== "server-request")
+    )
       return translateCodexEvent(this.threadId, native)
 
     const params = codexRecord(native.params) ?? {}
     const sender = notificationThreadId(params) ?? root
     const turnId = readTurnId(params)
+    if (native.kind === "server-request" || native.requestId) {
+      // Recent app-servers send just the item ID for a file approval. Use
+      // the live changes from this exact agent/turn for scoped file grants.
+      if (
+        native.method === "item/fileChange/requestApproval" &&
+        turnId &&
+        params.changes == null
+      ) {
+        const key = JSON.stringify([sender, turnId, readItemId(params)])
+        const item = this.approvalItems.get(key)?.item
+        if (item?.type === "fileChange")
+          native = { ...native, params: { ...params, changes: item.changes } }
+      }
+      if (sender === root) return translateCodexEvent(this.threadId, native)
+      const child = this.children.get(sender)
+      if (!child || !this.turnId || !this.ownsChild(root, this.turnId, sender))
+        return []
+      // The hub correlates approvals and answers to the parent dispatch.
+      // Keep native ids as references rather than treating a child as a new turn.
+      const request = native.kind === "server-request" && readRequestId(params)
+      return translateCodexEvent(this.threadId, native).map((event) => ({
+        ...event,
+        turnId: child.turnId,
+        agentId: sender,
+        taskId: sender,
+        parentAgentId: child.parentAgentId,
+        parentToolId: child.parentToolId,
+        providerRefs: {
+          providerTurnId: turnId,
+          ...(request ? { providerRequestId: request } : {}),
+        },
+      }))
+    }
     const startsTurn = sender === root && native.method === "turn/started"
     if (this.root !== root || (startsTurn && turnId !== this.turnId)) {
       this.children.clear()
       this.started.clear()
       this.completed.clear()
+      this.approvalItems.clear()
       this.missingSummaries.clear()
       this.text = new CodexTurnText()
       if (this.root !== root) this.usage = new CodexTurnUsage()
@@ -117,6 +204,15 @@ export class CodexEventStream {
         return []
     }
 
+    if (
+      native.method === "turn/completed" ||
+      native.method === "turn/aborted"
+    ) {
+      for (const [key, call] of this.approvalItems) {
+        if (!child || (call.sender === sender && call.turnId === turnId))
+          this.approvalItems.delete(key)
+      }
+    }
     if (native.method === "turn/completed") {
       // Some app-server versions include terminal-only items on the turn.
       // Replay only unseen items in provider order, before closing the turn.
@@ -198,7 +294,14 @@ export class CodexEventStream {
         if (native.method === "item/started") {
           if (this.started.has(key)) return []
           this.started.add(key)
+          if (
+            turnId &&
+            (item.type === "mcpToolCall" || item.type === "fileChange") &&
+            item.environmentId == null
+          )
+            this.approvalItems.set(key, { sender, turnId, item })
         } else {
+          this.approvalItems.delete(key)
           this.completed.add(key)
           this.started.delete(key)
           if (

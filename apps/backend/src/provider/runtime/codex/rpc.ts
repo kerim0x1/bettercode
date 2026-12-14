@@ -53,7 +53,8 @@ export interface ServerRequestHandler {
     method: string,
     params: unknown,
     respond: (result: unknown) => void,
-    respondError: (code: number, message: string) => void
+    respondError: (code: number, message: string) => void,
+    rpcId: number | string
   ): void
 }
 
@@ -589,7 +590,8 @@ export class CodexRpcClient extends EventEmitter {
           method,
           msg.params ?? {},
           respond,
-          respondError
+          respondError,
+          id
         )
       } else {
         // Answer instead of leaving the app-server waiting forever (the ACP

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { orchestratorSessionSchema } from "@betterc0de/schema"
 import {
+  adoptOrchestratorChat,
   restoreOrchestrationSelection,
   openOrchestratorChat,
   teamModelChoices,
@@ -92,6 +93,53 @@ beforeEach(() => {
 })
 
 describe("orchestrator chat navigation", () => {
+  it.each([
+    ["bypass", "ask-on-edit"],
+    ["read-only", "read-only"],
+    ["ask-on-edit", "ask-on-edit"],
+    [null, "ask-on-edit"],
+  ] as const)(
+    "keeps %s team execution separate from permissions for manually opened chats",
+    (permissionLevel, expected) => {
+      const current = {
+        ...session,
+        permissionLevel,
+        jobs: [
+          ...session.jobs,
+          {
+            ...session.jobs[0],
+            id: "previous",
+            threadId: "older-worker",
+            status: "completed" as const,
+            finishedAt: "2026-09-20T00:01:00Z",
+          },
+        ],
+      }
+      for (const worker of [undefined, "worker", "older-worker"]) {
+        const id = adoptOrchestratorChat(current, providers, worker)
+        expect(
+          useChatStore.getState().getThreadSettings(id).permissionLevel
+        ).toBe(expected)
+      }
+    }
+  )
+  it("preserves explicit chat permissions even before the model is initialized", () => {
+    useChatStore.setState({
+      settingsByThread: {
+        main: { permissionLevel: "bypass" },
+        worker: { permissionLevel: "read-only" },
+      },
+    })
+    adoptOrchestratorChat(session, providers)
+    adoptOrchestratorChat(
+      { ...session, permissionLevel: "bypass" },
+      providers,
+      "worker"
+    )
+    const saved = useChatStore.getState().settingsByThread
+    expect(saved.main.permissionLevel).toBe("bypass")
+    expect(saved.worker.permissionLevel).toBe("read-only")
+  })
   it("restores exact model grants instead of widening a saved chat to the whole provider", () => {
     const selectedModels = [
       {

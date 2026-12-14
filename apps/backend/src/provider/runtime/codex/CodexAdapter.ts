@@ -863,12 +863,15 @@ export class CodexAdapter implements ProviderAdapterShape {
     }
 
     signal.throwIfAborted()
-    const runtime = new CodexSessionRuntime({
-      binaryPath: this.options.binaryPath,
-      cwd: input.cwd ?? undefined,
-      env: this.makeEnvironment(),
-    })
     const stream = new CodexEventStream(key)
+    const runtime = new CodexSessionRuntime(
+      {
+        binaryPath: this.options.binaryPath,
+        cwd: input.cwd ?? undefined,
+        env: this.makeEnvironment(),
+      },
+      stream
+    )
     const listener = (e: CodexNativeEvent) => {
       const root = runtime.getProviderThreadId()
       const sender = notificationThreadId(e.params)
@@ -1211,7 +1214,10 @@ export class CodexAdapter implements ProviderAdapterShape {
           },
           "codex turn/start rejected stale thread; recovering onto fresh thread"
         )
-        const freshThreadId = await ctx.runtime.recoverFreshThread()
+        const freshThreadId = await ctx.runtime.recoverFreshThread({
+          approvalPolicy: policies.approvalPolicy,
+          sandbox: policies.threadSandbox,
+        })
         ctx.session = {
           ...ctx.session,
           providerThreadId: freshThreadId,
@@ -1680,6 +1686,13 @@ export function codexNativePoliciesForSession(input: {
   const runtimeMode = (input.runtimeMode ?? "").trim().toLowerCase()
   if (runtimeMode === "plan") return codexNativePolicies("read-only")
   if (runtimeMode === "security") return codexNativePolicies("ask-on-edit")
+  // The host encodes an explicitly selected bypass as the runtime mode
+  // "full-access". That label alone (e.g. on old bindings) is only allow-edits.
+  if (
+    runtimeMode === "full-access" &&
+    normalizeLevel(input.permissionLevel) === "bypass"
+  )
+    return codexNativePolicies("bypass")
   if (CODEX_LEVEL_RUNTIME_MODES.has(runtimeMode)) {
     return codexNativePolicies(normalizeLevel(runtimeMode))
   }

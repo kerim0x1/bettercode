@@ -164,6 +164,9 @@ describe("chat send workspace and permission trust boundary", () => {
     const remote = await sendAs("remote-secret")
     expect(remote.status, await remote.clone().text()).toBe(200)
     expect(lastPermissionLevel()).toBe("ask-on-edit")
+    expect(
+      (startTurn.mock.lastCall as unknown as [unknown, unknown, unknown])[2]
+    ).toMatchObject({ bypassForUnmatchedTools: false })
 
     const desktop = await sendAs("desktop-secret")
     expect(desktop.status, await desktop.clone().text()).toBe(200)
@@ -344,6 +347,18 @@ describe("chat send workspace and permission trust boundary", () => {
         chatMode: "security",
         expectedPermissionLevel: "ask-on-edit",
       },
+      {
+        permissionLevel: "bypass",
+        chatMode: " PLAN ",
+        normalizedMode: "plan",
+        expectedPermissionLevel: "ask-on-edit",
+      },
+      {
+        permissionLevel: "bypass",
+        chatMode: "user-defined",
+        normalizedMode: "ask",
+        expectedPermissionLevel: "ask-on-edit",
+      },
     ]) {
       const response = await send(app, {
         projectPath: registered,
@@ -357,11 +372,19 @@ describe("chat send workspace and permission trust boundary", () => {
           Record<string, unknown>,
         ]
       )[1]
+      expect(
+        (startTurn.mock.lastCall as unknown as [unknown, unknown, unknown])[2]
+      ).toMatchObject({
+        bypassForUnmatchedTools:
+          request.permissionLevel === "bypass" && !request.chatMode,
+      })
       expect(dispatchedInput).toMatchObject({
         projectPath: await fs.realpath(registered),
         appMode: "agent",
         permissionLevel: request.expectedPermissionLevel,
-        ...(request.chatMode ? { chatMode: request.chatMode } : {}),
+        ...(request.chatMode
+          ? { chatMode: request.normalizedMode ?? request.chatMode }
+          : {}),
       })
     }
 
@@ -387,7 +410,68 @@ describe("chat send workspace and permission trust boundary", () => {
         appMode,
         permissionLevel: "ask-on-edit",
       })
+      expect(
+        (startTurn.mock.lastCall as unknown as [unknown, unknown, unknown])[2]
+      ).toMatchObject({ bypassForUnmatchedTools: true })
     }
+  })
+
+  it("uses the requested preset only for direct APIs with a per-tool gate", async () => {
+    const registered = await temporaryDirectory("api-grants")
+    const dispatch = vi.fn(() => completedTurn())
+    const app = chatApp({
+      projects: [registered],
+      threadProjectPath: registered,
+      startTurn: vi.fn(),
+      legacyDispatch: dispatch,
+      agentPermissions: {
+        evaluateTurnTrust: () => ({ decision: "allow", source: "default" }),
+        hasRestrictiveGrants: () => true,
+      },
+    })
+    for (const kind of [
+      "anthropic",
+      "openai",
+      "grok",
+      "openrouter",
+      "lmstudio",
+      "anthropic_cli",
+    ]) {
+      const response = await send(app, {
+        projectPath: registered,
+        providerKind: kind,
+        providerInstanceId: null,
+        permissionLevel: "bypass",
+      })
+      expect(response.status, await response.clone().text()).toBe(200)
+      expect(dispatch).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          permission_level: kind === "anthropic_cli" ? "ask-on-edit" : "bypass",
+        }),
+        kind,
+        expect.anything()
+      )
+    }
+  })
+
+  it("revokes a coordinator's temporary grant if the provider refuses startup", async () => {
+    const registered = await temporaryDirectory("refused")
+    const endFullAccess = vi.fn()
+    const app = chatApp({
+      projects: [registered],
+      threadProjectPath: registered,
+      startTurn: vi.fn(() => {
+        throw new Error("dispatch refused")
+      }),
+      endFullAccess,
+    })
+    const response = await send(app, {
+      projectPath: registered,
+      permissionLevel: "bypass",
+      chatMode: "agent",
+    })
+    expect(response.ok).toBe(false)
+    expect(endFullAccess).toHaveBeenCalledWith("thread-1")
   })
 })
 
@@ -419,13 +503,18 @@ function chatApp(input: {
   readonly threadProjectPath: string | null
   readonly worktree?: ReturnType<typeof registeredWorktree>
   readonly startTurn: ReturnType<typeof vi.fn>
+  readonly legacyDispatch?: ReturnType<typeof vi.fn>
+  readonly endFullAccess?: (threadId: string) => void
   readonly agentPermissions?: Record<string, unknown>
   readonly chatHelpers?: Record<string, unknown>
 }): Hono {
   const app = new Hono()
   const worktree = input.worktree ?? null
+  const services = routingTestServices()
+  if (input.endFullAccess)
+    services.orchestrator.endFullAccess = input.endFullAccess
   registerChatRoutes(app, {
-    ...routingTestServices(),
+    ...services,
     config: {
       dataDir: input.projects[0] ?? process.cwd(),
       authToken: "desktop-secret",
@@ -462,7 +551,8 @@ function chatApp(input: {
       startTurn: input.startTurn,
     },
     providers: {
-      resolveProviderKind: vi.fn(),
+      resolveProviderKind: (kind: string) => kind,
+      dispatchTurnWithHandle: input.legacyDispatch,
     },
     ...(input.agentPermissions
       ? { agentPermissions: input.agentPermissions }

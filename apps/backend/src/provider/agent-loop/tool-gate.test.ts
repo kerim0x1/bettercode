@@ -6,6 +6,7 @@ import {
 } from "../agent-permission-runtime"
 import {
   cancelPendingApprovals,
+  normalizeLevel,
   pendingApprovalCount,
   resolveApproval,
   type PermissionLevel,
@@ -88,6 +89,81 @@ describe("direct tool approval delivery", () => {
 })
 
 describe("direct tool gate mode ceilings", () => {
+  it.each([
+    ["security", "read-only", "allow"],
+    ["security", "read", "ask"],
+    ["agent", "read-only", "ask"],
+    ["plan", "bypass", "ask"],
+    ["ask", "bypass", "ask"],
+    ["unknown", "bypass", "ask"],
+  ] as const)(
+    "keeps writes blocked without a prompt for %s / %s despite a matching %s grant",
+    async (mode, level, decision) => {
+      const runtime = new AgentPermissionRuntime({
+        policy: {
+          listGrants: () => [],
+          evaluateTool: () => ({
+            decision,
+            source: "grant",
+            reason: "Matched path",
+            normalizedPath: "src",
+            grant: null,
+          }),
+        },
+      })
+      runtime.bindContext({
+        threadId,
+        workspacePath: path.resolve("workspace"),
+        chatMode: mode,
+        permissionLevel: level,
+      })
+      setDefaultAgentPermissionRuntime(runtime)
+      const emit = vi.fn()
+      const pending = gateToolCall({
+        emit,
+        providerKind: "anthropic",
+        threadId,
+        level: normalizeLevel(level),
+        mode,
+        toolName: "Write",
+        input: { file_path: "src/file.ts" },
+      })
+      expect(emit).not.toHaveBeenCalled()
+      await expect(pending).resolves.toMatchObject({ allow: false })
+    }
+  )
+
+  it.each(["full", "full-access", "bypass"])(
+    "only skips an unrelated command prompt for explicit bypass (%s)",
+    async (level) => {
+      const emit = vi.fn()
+      const pending = gateToolCall({
+        emit,
+        providerKind: "openai",
+        threadId,
+        level: normalizeLevel(level),
+        mode: "agent",
+        toolName: "Bash",
+        input: { command: "npm test" },
+        projectPermissionRules: [
+          { permission: "bash", pattern: "git push*", action: "deny" },
+        ],
+      })
+      if (level === "bypass") {
+        expect(emit).not.toHaveBeenCalled()
+        await expect(pending).resolves.toEqual({ allow: true })
+      } else {
+        expect(emit).toHaveBeenCalledOnce()
+        resolveApproval(
+          threadId,
+          emit.mock.calls[0]![0].payload.requestId,
+          "deny"
+        )
+        await expect(pending).resolves.toMatchObject({ allow: false })
+      }
+    }
+  )
+
   it.each([
     { mode: "security", level: "bypass", toolName: "Write" },
     { mode: "plan", level: "bypass", toolName: "WebFetch" },

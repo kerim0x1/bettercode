@@ -29,7 +29,6 @@ import {
   derivePendingApprovals,
   derivePendingPlanApprovals,
 } from "@/lib/pending-approvals"
-import { usePreferencesStore } from "@/lib/preferences-store"
 import {
   ALWAYS_ALLOW_DESTINATIONS,
   ApprovalRequestContext,
@@ -37,6 +36,7 @@ import {
   buildAlwaysAllowUpdate,
   describeAlwaysAllowRules,
   submitApprovalDecision,
+  useApprovalIsReadOnly,
 } from "@/components/chat/approval-request-context"
 import { submitPlanApprovalDecision } from "@/components/chat/plan-approval-submit"
 import { MessageResponse } from "@/components/ai-elements/message"
@@ -161,8 +161,7 @@ export function ApprovalRequestModal() {
     }
   }
 
-  const isReadOnly =
-    usePreferencesStore((state) => state.permissionLevel) === "read-only"
+  const isReadOnly = useApprovalIsReadOnly(target?.threadId)
   // `null` when this call has no scope narrow enough to remember safely (a
   // chained or substituting command, a tool with no path, or a provider
   // suggestion that arrived unscoped). The dropdown is hidden in that case

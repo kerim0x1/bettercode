@@ -82,6 +82,7 @@ import type {
   ProviderRuntimeInstance,
   ProviderRuntimeInstanceSnapshot,
   ProviderTurnHandle,
+  ProviderTurnStartOptions,
 } from "./ProviderHubTypes"
 import { ProviderSessionRegistry } from "./ProviderSessionRegistry"
 import { ProviderBackendQuarantines } from "./ProviderBackendQuarantines"
@@ -605,8 +606,7 @@ export class ProviderHub {
         }
         let terminalEmissionFailure: unknown
         try {
-          this.emitRuntimeEvent(normalized, instance.provider)
-          this.approvals.observe(instance, normalized)
+          this.approvals.deliver(instance, normalized)
         } catch (error) {
           // A listener failure — the ingestion lane rethrows for a terminal
           // event whose journal or projection failed — must not propagate
@@ -882,14 +882,7 @@ export class ProviderHub {
   async sendTurn(
     provider: ProviderKind,
     input: ProviderSendTurnInput,
-    options: {
-      readonly bindings?: ProviderSessionBindingStore
-      readonly sharedToken?: symbol
-      readonly onAccepted?: (
-        turnId: string,
-        providerInstanceId: string | null
-      ) => void
-    } = {}
+    options: ProviderTurnStartOptions = {}
   ): Promise<void> {
     await this.startTurn(provider, input, options).completion
   }
@@ -897,14 +890,7 @@ export class ProviderHub {
   startTurn(
     provider: ProviderKind,
     input: ProviderSendTurnInput,
-    options: {
-      readonly bindings?: ProviderSessionBindingStore
-      readonly sharedToken?: symbol
-      readonly onAccepted?: (
-        turnId: string,
-        providerInstanceId: string | null
-      ) => void
-    } = {}
+    options: ProviderTurnStartOptions = {}
   ): ProviderTurnHandle {
     this.assertAcceptingWork("start provider turn")
     if (this.maintenanceByThread.has(input.threadId)) {
@@ -1153,7 +1139,7 @@ export class ProviderHub {
   private async dispatchTurn(
     provider: ProviderKind,
     input: ProviderSendTurnInput,
-    options: { readonly bindings?: ProviderSessionBindingStore } = {},
+    options: ProviderTurnStartOptions = {},
     admission?: ProviderTurnAdmission
   ): Promise<void> {
     const instanceId =
@@ -1241,6 +1227,7 @@ export class ProviderHub {
             projectPath: effectiveInput.projectPath,
             modelSelection: effectiveInput.modelSelection,
             runtimeMode: requestedRuntimeMode,
+            permissionLevel: effectiveInput.permissionLevel,
           }
           const switchedProvider = Boolean(conflictingBinding)
           if (conflictingBinding && options.bindings) {
@@ -1325,7 +1312,11 @@ export class ProviderHub {
             workspacePath: effectiveInput.projectPath,
             appMode: effectiveInput.appMode,
             chatMode: effectiveInput.chatMode,
-            permissionLevel: effectiveInput.permissionLevel,
+            permissionLevel:
+              options.bypassForUnmatchedTools &&
+              effectiveInput.permissionLevel === "ask-on-edit"
+                ? "bypass"
+                : effectiveInput.permissionLevel,
           }
           const permissionContextToken =
             bindAgentPermissionRuntimeContext(permissionContext)

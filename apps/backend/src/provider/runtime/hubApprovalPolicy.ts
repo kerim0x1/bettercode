@@ -31,7 +31,10 @@ export interface HubApprovalPolicyDeps {
   ) => AgentPermissionRuntimeContext | null
   readonly evaluateConfiguredAgentToolPermission: (
     input: ConfiguredAgentToolPermissionInput
-  ) => Pick<AgentPermissionPolicyDecision, "decision" | "source" | "reason"> | null
+  ) => Pick<
+    AgentPermissionPolicyDecision,
+    "decision" | "source" | "reason"
+  > | null
   readonly configuredAgentAllowMayAutoApprove: (threadId: string) => boolean
 }
 
@@ -116,7 +119,8 @@ export function evaluateModeCeiling(input: {
   readonly permissionLevel: string | null | undefined
   readonly toolName: string
 }): { readonly reason: string } | null {
-  const chatMode = input.chatMode == null ? "agent" : input.chatMode.trim().toLowerCase()
+  const chatMode =
+    input.chatMode == null ? "agent" : input.chatMode.trim().toLowerCase()
   const knownMode =
     chatMode === "agent" ||
     chatMode === "debug" ||
@@ -128,7 +132,10 @@ export function evaluateModeCeiling(input: {
     chatMode === "ask" ||
     !knownMode ||
     normalizeLevel(input.permissionLevel) === "read-only"
-  if (!modeForbidsMutation || classifyToolPermission(input.toolName) === "read") {
+  if (
+    !modeForbidsMutation ||
+    classifyToolPermission(input.toolName) === "read"
+  ) {
     return null
   }
   const reason =
@@ -160,10 +167,14 @@ export function resolveDurableApprovalDecision(
     toolInput: input.toolInput,
   })
   if (!policy) return null
+  if (policy.decision === "deny") {
+    return { decision: "deny", reason: policy.reason }
+  }
   if (policy.source === "default") {
     // A live Bypass selection may answer a provider still running its original
     // approval policy. Explicit ask/deny grants and trust decisions take priority.
-    return input.bypass && deps.configuredAgentAllowMayAutoApprove(input.threadId)
+    return input.bypass &&
+      deps.configuredAgentAllowMayAutoApprove(input.threadId)
       ? { decision: "allow" }
       : null
   }
@@ -175,9 +186,6 @@ export function resolveDurableApprovalDecision(
     !deps.configuredAgentAllowMayAutoApprove(input.threadId)
   ) {
     return null
-  }
-  if (policy.decision === "deny") {
-    return { decision: "deny", reason: policy.reason }
   }
   return { decision: "allow" }
 }
@@ -192,10 +200,16 @@ export function decideHubApproval(
   const runtimeContext = deps.currentAgentPermissionRuntimeContext(
     event.threadId
   )
+  // Only these native request types describe a file read. Keep the original
+  // tool name for matching grants and reporting the decision.
+  const nativeRead =
+    (event.raw?.source === "acp.jsonrpc" &&
+      tool.toolName === "file_read_approval") ||
+    (event.providerKind === "codex" && tool.toolName === "file_read")
   const ceiling = evaluateModeCeiling({
     chatMode: runtimeContext?.chatMode,
     permissionLevel: runtimeContext?.permissionLevel,
-    toolName: tool.toolName,
+    toolName: nativeRead ? "Read" : tool.toolName,
   })
   if (ceiling) {
     return {
@@ -222,6 +236,9 @@ export function decideHubApproval(
       decision: "deny",
       reason: durable.reason,
     }
+  }
+  if (event.type === "request.opened" && event.requiresUserApproval) {
+    return { kind: "ignore" }
   }
   return { kind: "durable", toolName: tool.toolName, decision: "allow" }
 }

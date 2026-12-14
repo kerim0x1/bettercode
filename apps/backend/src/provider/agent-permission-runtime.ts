@@ -426,6 +426,7 @@ const PATH_FIELD_KEYS = new Set([
   "path",
   "paths",
   "filepath",
+  "movepath",
   "filepaths",
   "filename",
   "filenames",
@@ -455,5 +456,10 @@ function compareToolDecisions(
   right: AgentPermissionPolicyDecision
 ): number {
   const rank = { deny: 3, ask: 2, allow: 1 } as const
-  return rank[right.decision] - rank[left.decision]
+  // Only a default ask is eligible for Full Access. A patch with an
+  // unrestricted first file must not mask a later file's explicit ask.
+  return (
+    rank[right.decision] - rank[left.decision] ||
+    Number(left.source === "default") - Number(right.source === "default")
+  )
 }

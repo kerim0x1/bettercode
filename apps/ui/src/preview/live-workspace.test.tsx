@@ -2,7 +2,7 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { ChatMessage } from "@betterc0de/schema"
+import type { ChatMessage, OrchestratorSession } from "@betterc0de/schema"
 import { WorkspaceRightPanel } from "@/components/layout/workspace-right-panel"
 import { FileTreeNode } from "@/components/file-tree/file-tree-node"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -77,6 +77,7 @@ const data = vi.hoisted(() => {
     events,
     state,
     gitStatus,
+    teamPermission: null as OrchestratorSession["permissionLevel"],
     folderChats: [] as {
       id: string
       name: string
@@ -124,7 +125,15 @@ vi.mock("@/hooks/use-open-targets", () => ({
 }))
 vi.mock("@/hooks/use-providers", () => ({ useProviders: () => [] }))
 vi.mock("./live-orchestration", () => ({
-  useLiveOrchestration: () => ({ session: null }),
+  useLiveOrchestration: () => ({
+    session: data.teamPermission
+      ? {
+          threadId: data.thread.id,
+          permissionLevel: data.teamPermission,
+          jobs: [],
+        }
+      : null,
+  }),
 }))
 vi.mock("./live-fleet-data", () => ({
   useLiveChatBranches: () =>
@@ -229,6 +238,7 @@ describe("live workspace", () => {
     act(() => root.unmount())
     host.remove()
     data.gitError = ""
+    data.teamPermission = null
     data.plans.length = 0
     data.folderChats.length = 0
     data.thread.messages.splice(2)
@@ -750,6 +760,18 @@ describe("live workspace", () => {
       })
     }
   })
+  it.each([
+    ["bypass", "Full access"],
+    ["ask-on-edit", "Ask before editing"],
+    ["read-only", "Read only"],
+  ] as const)(
+    "shows %s team permissions in the agent overview",
+    async (permission, label) => {
+      data.teamPermission = permission
+      await render("agents")
+      expect(host.textContent).toContain(`Team permissions · ${label}`)
+    }
+  )
   it("shows a clear fallback when the selected metric has no data", async () => {
     await render("agents")
     await click('[aria-label="Agent metric"] button:last-child')

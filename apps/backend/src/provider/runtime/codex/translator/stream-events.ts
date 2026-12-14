@@ -97,9 +97,13 @@ export function translateStreamEvents(
         type: "request.resolved",
         requestId,
         turnId: readTurnId(params),
-        decision: normalizeApprovalDecision(
-          (params as Record<string, unknown>).decision
-        ),
+        ...((params as Record<string, unknown>).decision != null
+          ? {
+              decision: normalizeApprovalDecision(
+                (params as Record<string, unknown>).decision
+              ),
+            }
+          : {}),
       })
     }
     return out
