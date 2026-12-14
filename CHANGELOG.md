@@ -21,6 +21,9 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 ### Fixed
 
 - **CLI chats keep text and tool results together.** Tool calls appear where they started in a reply. Parallel calls, approvals, interrupted commands and repeated tool IDs keep their own arguments, output and status across reloads. A subagent finishing its work leaves the main turn active.
+- Public Thinking summaries now keep distinct steps through corrections and reloads. Failed and interrupted replies keep their status, and long source lists expand within the chat.
+- Deepgram, provider and code search credentials survive a restart and unrelated settings edits. Failed saves leave the replacement available to retry. You can remove a saved Deepgram key from voice setup.
+- Voice setup releases the microphone even if permission arrives after closing the dialog or the level meter fails to start.
 - Saved Codex replies count the model requests in the current turn. Claude's reported USD amounts appear in usage statistics. Replies keep the original provider, model and elapsed time after a reload.
 - On Windows, closing an idle Codex chat or refreshing its model list gives short-lived helpers time to exit cleanly.
 - **Agents and providers.**
@@ -166,7 +169,9 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 
 ### Changed
 
-- The compact model menu omits the standalone priority compute switch and its cost note. Models with three speed choices keep their speed selector.
+- The compact model picker has a lightning button for Fast mode with details on hover or keyboard focus. Models with three speed choices keep their speed selector.
+- Typing `/` or `$` opens suggestions next to the input without moving the conversation. Commands have distinct icons and retain keyboard navigation.
+- Context handoffs show the providers, models and a readable conversation when a summary is unavailable. Expand individual tool calls or inspect the original record.
 - **Files** keeps the project folder and its actions visible while scrolling. Hover or focus the folder name for its full path and the number of files and folders loaded so far. Shift+Tab moves back through the controls without changing the chat mode.
 - **Tool calls** in the chat and Activity panel start collapsed. Expand the summary to see each tool’s name, status and duration, then open a card to inspect and copy its arguments and result separately. Streaming updates keep your selection.
 - **Agents** groups chat activity by working folder. Saved definitions and skills stay out of this view. Search by status, branch or path and open related chats directly from **Overview**. Earlier provider errors no longer mark finished or idle chats as needing action.
