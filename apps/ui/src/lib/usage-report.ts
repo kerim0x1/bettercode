@@ -11,6 +11,7 @@ import {
   providerTotals,
   rangeDays,
   USAGE_RANGES,
+  type DayUsageRow,
   type UsageMetric,
   type UsageRangeId,
 } from "./usage-overview"
@@ -226,6 +227,18 @@ export function usageReport(
   }
 }
 
+// Opening a session can create an active day without any tokens to price.
+// Keep explicit zero rates on days with usage and count mixed days only once.
+export function pricingCoverage(rows: readonly DayUsageRow[]) {
+  const usage = rows.filter((d) => d.tokens > 0 || (d.cost ?? 0) > 0)
+  const missingDays = usage.filter((d) => d.cost === null || d.partialCost)
+  return {
+    usageDays: usage.length,
+    pricedDays: usage.length - missingDays.length,
+    missingDays,
+  }
+}
+
 export function usagePeriod(
   reports: readonly ProviderUsageReport[],
   now: number
@@ -247,6 +260,6 @@ export function usagePeriod(
       lastWeekPartial: recent.some((day) => day.partialCost),
     },
     activeDays: days.length,
-    pricedDays: days.filter((d) => d.cost !== null && !d.partialCost).length,
+    ...pricingCoverage(days),
   }
 }

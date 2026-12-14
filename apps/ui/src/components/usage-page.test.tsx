@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { ProviderUsageReport } from "@/services/backend/coreApi"
 import { TooltipProvider } from "@/components/ui/tooltip"
-import { localDayKey } from "@/lib/usage-overview"
-import { usagePeriod, usageReport } from "@/lib/usage-report"
+import { dayRows, localDayKey, rangeDays } from "@/lib/usage-overview"
+import { pricingCoverage, usagePeriod, usageReport } from "@/lib/usage-report"
 import { HistoryCard } from "./usage/usage-dashboard"
 import { UsageBudget } from "./usage/usage-budget"
 
@@ -93,7 +93,7 @@ describe("usage estimates", () => {
     provider: "claude",
     daily: [{ ...point, cost: undefined }],
   })
-  const budget = (reports: ProviderUsageReport[]) =>
+  const budget = (reports: ProviderUsageReport[], days: number | null = 30) =>
     renderToStaticMarkup(
       <UsageBudget
         metric="cost"
@@ -101,10 +101,51 @@ describe("usage estimates", () => {
         scopeLabel="All providers"
         onLimits={() => {}}
         period={usagePeriod(reports, now)}
+        coverage={{
+          ...pricingCoverage(
+            dayRows(reports, rangeDays(reports, days, now), "tokens")
+          ),
+          days,
+        }}
       />
     )
 
   afterEach(() => vi.unstubAllGlobals())
+
+  it("counts days with token usage in the selected range and keeps the budget at 30 days", () => {
+    const data = report({
+      provider: "codex",
+      daily: [
+        { ...point, date: "2026-09-01", cost: 5 },
+        { ...point, date: "2026-10-01", cost: undefined },
+        { ...point, date: "2026-10-13", cost: undefined, tokens: 0 },
+        { ...point, date: "2026-10-14", cost: 0 },
+        point,
+      ],
+    })
+    const week = budget([data], 7)
+    expect(week).toContain('aria-valuenow="100"')
+    expect(week).toContain("2 of 2")
+    expect(week).not.toContain("with missing data")
+    expect(budget([data], 30)).toContain("1 day with missing data")
+    expect(budget([data], 30)).toContain("2 of 3")
+    expect(budget([data], 90)).toContain("3 of 4")
+    expect(budget([data], null)).toContain("3 of 4")
+    vi.stubGlobal("localStorage", { getItem: () => "100" })
+    const capped = budget([data], 7)
+    expect(capped).toContain("2 of 3")
+    expect(capped).toContain("$7.00")
+    expect(capped).not.toContain("Remaining")
+  })
+
+  it("leaves coverage empty for sessions without tokens and shows zero for unpriced tokens", () => {
+    const empty = report({
+      provider: "codex",
+      daily: [{ ...point, tokens: 0, cost: undefined }],
+    })
+    expect(budget([empty])).not.toContain('role="meter"')
+    expect(budget([missing])).toContain('aria-valuenow="0"')
+  })
 
   it("uses a 7-day average instead of projecting a fixed end date for a rolling budget", () => {
     vi.stubGlobal("localStorage", { getItem: () => "100" })
@@ -122,6 +163,20 @@ describe("usage estimates", () => {
     expect(html).toContain("0 of 1")
     expect(html).not.toContain("Remaining")
     expect(html).not.toContain("$93.00")
+  })
+
+  it("identifies both years on a history that crosses New Year", () => {
+    const data = report({
+      provider: "codex",
+      daily: [{ ...point, date: "2025-12-18" }, point],
+    })
+    const history = renderToStaticMarkup(
+      <HistoryCard
+        metric="cost"
+        report={usageReport([data], "cost", "all", now)}
+      />
+    )
+    expect(history).toContain("Dec 18, 2025 – Oct 15, 2026")
   })
 
   it("distinguishes known free activity from missing prices and no activity", () => {

@@ -9,6 +9,14 @@ const calendar = new Intl.DateTimeFormat("en-US", {
 })
 export const dayLabel = (date: string) => calendar.format(new Date(date))
 
+export function daySpan(start: string, end: string) {
+  if (start === end) return dayLabel(start)
+  const acrossYears = start.slice(0, 4) !== end.slice(0, 4)
+  const label = (day: string) =>
+    dayLabel(day) + (acrossYears ? ", " + day.slice(0, 4) : "")
+  return label(start) + " – " + label(end)
+}
+
 export function formatUsage(
   metric: UsageMetric,
   value: number | null,
@@ -31,15 +39,15 @@ function groupDays(rows: UsagePlotDay[]) {
   const result = []
   for (let i = 0; i < rows.length; i += size) {
     const group = rows.slice(i, i + size)
-    const start = dayLabel(group[0]!.date)
-    const end = dayLabel(group.at(-1)!.date)
+    const start = group[0]!.date
+    const end = group.at(-1)!.date
     const priced = group.some(
       (r) => r.priced || (r.value !== null && r.value > 0)
     )
     const missing = group.some((r) => r.value === null || r.missing)
     result.push({
-      date: start,
-      title: group.length === 1 ? start : start + " – " + end,
+      date: dayLabel(start),
+      title: daySpan(start, end),
       value:
         missing && !priced
           ? null
@@ -127,7 +135,12 @@ export function TrendChart({
         aria-valuemin={1}
         aria-valuemax={series.length}
         aria-valuenow={selected + 1}
-        aria-valuetext={hovered.title + ", " + show(hovered.value)}
+        aria-valuetext={
+          hovered.title +
+          ", " +
+          show(hovered.value) +
+          (hovered.missing ? ", Missing price data" : "")
+        }
         onFocus={() => inspect(selected)}
         onBlur={() => inspect(null)}
         onKeyDown={(e) => {
@@ -236,8 +249,7 @@ export function TrendChart({
           <div
             className="trend-tooltip"
             style={{
-              left:
-                "clamp(5.2rem," + ratio(selected) * 100 + "%,100% - 5.2rem)",
+              left: `clamp(var(--tooltip-half), ${ratio(selected) * 100}%, 100% - var(--tooltip-half))`,
             }}
           >
             <strong>

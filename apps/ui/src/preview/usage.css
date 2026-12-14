@@ -522,10 +522,11 @@
     translate: 0 50%;
   }
   .trend-tooltip {
+    --tooltip-half: min(50%, 7rem);
     position: absolute;
     top: -2.1rem;
     transform: translateX(-50%);
-    width: 10.4rem;
+    width: calc(2 * var(--tooltip-half));
     z-index: 1;
     border: 1px solid var(--ui-line);
     padding: 0.69rem 0.76rem;
@@ -546,6 +547,8 @@
     }
     strong {
       margin-bottom: 0.24rem;
+      flex-wrap: wrap;
+      font-variant-numeric: tabular-nums;
     }
     strong span,
     b {

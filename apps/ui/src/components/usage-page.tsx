@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button"
 import { LimitsView } from "@/components/usage/limits-view"
 import { affectUI } from "@/lib/ui-preview"
 import { isRemoteRuntime } from "@/services/backend/runtime"
-import { usageReport, usagePeriod } from "@/lib/usage-report"
+import { pricingCoverage, usageReport, usagePeriod } from "@/lib/usage-report"
 import { ProviderIcon } from "@/components/provider-icon"
 import {
   usageProviderIcon,
@@ -274,6 +274,7 @@ export function UsagePage({
                 scope={scope}
                 scopeLabel={label}
                 period={usagePeriod(selected, now)}
+                coverage={{ ...pricingCoverage(rows), days }}
                 onLimits={() => setView("limits")}
               />
             </div>

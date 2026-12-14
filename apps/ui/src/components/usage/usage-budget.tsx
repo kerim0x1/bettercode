@@ -1,5 +1,5 @@
 import { useId, useState } from "react"
-import { ChevronRight, PencilLine, Plus } from "lucide-react"
+import { ChevronRight, CircleAlert, PencilLine, Plus } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
@@ -8,7 +8,7 @@ import {
   PopoverContent,
 } from "@/components/ui/popover"
 import type { UsageMetric } from "@/lib/usage-overview"
-import type { usagePeriod } from "@/lib/usage-report"
+import type { pricingCoverage, usagePeriod } from "@/lib/usage-report"
 import { formatUsage } from "@/preview/trend-chart"
 import { UsageDial } from "./usage-dashboard"
 
@@ -21,18 +21,73 @@ function readBudget(key: string) {
   }
 }
 
+function PriceGaps({
+  days,
+}: {
+  days: ReturnType<typeof pricingCoverage>["missingDays"]
+}) {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button
+          variant="ghost"
+          size="xs"
+          className="justify-start px-0 text-muted-foreground"
+        >
+          <CircleAlert className="text-[var(--sample-amber)]" />
+          {days.length} {days.length === 1 ? "day" : "days"} with missing data
+          <ChevronRight className="ml-auto" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="end"
+        className="preview-menu w-80 max-w-[calc(100vw-1.5rem)]"
+        collisionPadding={12}
+        aria-label="Missing price data"
+      >
+        <div className="p-2 text-xs">
+          <h3 className="font-medium">Missing price data</h3>
+          <p className="mt-1 text-muted-foreground">
+            Totals include only costs we can calculate.
+          </p>
+        </div>
+        <ul
+          className="max-h-64 divide-y divide-border overflow-y-auto px-2 text-xs"
+          tabIndex={0}
+          aria-label="Days with missing data"
+        >
+          {days.map(({ date, priceGaps }) => (
+            <li className="grid gap-1 py-2" key={date}>
+              <time className="font-medium tabular-nums" dateTime={date}>
+                {date}
+              </time>
+              {priceGaps?.map((gap, i) => (
+                <span key={i} className="break-words text-muted-foreground">
+                  {gap}
+                </span>
+              ))}
+            </li>
+          ))}
+        </ul>
+      </PopoverContent>
+    </Popover>
+  )
+}
+
 /** Personal targets do not change a provider's plan or enforce spend. */
 export function UsageBudget({
   metric,
   scope,
   scopeLabel,
   period,
+  coverage,
   onLimits,
 }: {
   metric: UsageMetric
   scope: string
   scopeLabel: string
   period: ReturnType<typeof usagePeriod>
+  coverage: ReturnType<typeof pricingCoverage> & { days: number | null }
   onLimits: () => void
 }) {
   const key = "betterc0de.usage.budget." + scope + "." + metric
@@ -41,12 +96,15 @@ export function UsageBudget({
   const [open, setOpen] = useState(false)
   const [failed, setFailed] = useState(false)
   const input = useId()
-  const { activeDays, pricedDays } = period
+  const { activeDays } = period
+  // Only saved budgets are tied to the rolling 30-day window.
+  const { usageDays, pricedDays, missingDays } =
+    cap === null ? coverage : period
   const { value, lastWeek } = period[metric]
   const partial = cost && period.cost.partial
   const left = !partial && cap !== null && value !== null ? cap - value : null
   const over = cap !== null && value !== null && value > cap
-  const priced = activeDays ? pricedDays + " of " + activeDays : "—"
+  const priced = usageDays ? pricedDays + " of " + usageDays : "—"
   const save = (next: number | null) => {
     try {
       if (next === null) localStorage.removeItem(key)
@@ -64,11 +122,13 @@ export function UsageBudget({
       ? value === null
         ? null
         : (value * 100) / cap
-      : !activeDays
-        ? null
-        : cost
-          ? (pricedDays * 100) / activeDays
-          : (activeDays * 100) / 30
+      : cost
+        ? usageDays
+          ? (pricedDays * 100) / usageDays
+          : null
+        : activeDays
+          ? (activeDays * 100) / 30
+          : null
   const caption =
     cap !== null
       ? partial
@@ -204,21 +264,32 @@ export function UsageBudget({
         ) : (
           <>
             <div>
-              {cost ? "Fully priced days" : "Active days"}{" "}
+              {cost
+                ? coverage.days === null
+                  ? "All time"
+                  : `Last ${coverage.days} days`
+                : "Active days"}{" "}
               <b>{cost ? priced : activeDays ? activeDays + " of 30" : "—"}</b>
             </div>
             <div>
-              {partial ? "30 days · known" : "Last 30 days"}{" "}
+              {partial
+                ? "30 days · known"
+                : cost
+                  ? "30-day cost"
+                  : "Last 30 days"}{" "}
               <b>{display(value)}</b>
             </div>
             <div>
               {cost && period.cost.lastWeekPartial
                 ? "7 days · known"
-                : "Last 7 days"}{" "}
+                : cost
+                  ? "7-day cost"
+                  : "Last 7 days"}{" "}
               <b>{display(lastWeek)}</b>
             </div>
           </>
         )}
+        {cost && missingDays.length > 0 && <PriceGaps days={missingDays} />}
       </div>
       <button type="button" onClick={onLimits}>
         View limits <ChevronRight />

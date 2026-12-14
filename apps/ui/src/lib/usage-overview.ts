@@ -172,28 +172,35 @@ export interface ProviderUsageTotals {
  * therefore cover only some of that model's tokens on a given day. Older
  * hosts without model details can only tell us whether the day was priced.
  */
-export function incompleteDayPrice(
-  point: ProviderUsageReport["daily"][number]
-): boolean {
-  if (point.cost == null) return point.tokens > 0
-  if (!point.models?.length) return false
-  let priced = 0
-  for (const model of point.models) {
-    if (model.cost == null) {
-      if (model.value > 0) return true
-      continue
-    }
+function dayPriceGaps(point: ProviderUsageReport["daily"][number]): string[] {
+  const gaps: string[] = []
+  if (point.cost == null && !point.tokens) return gaps
+  let attributed = 0
+  for (const model of point.models ?? []) {
+    attributed += model.value
     const split = model.breakdown
+    const name = model.label || model.id
     if (
       split &&
       split.input + split.output + split.cacheRead + split.cacheWrite !==
         model.value
-    )
-      return true
-    priced += model.value
+    ) {
+      gaps.push(name + " · Incomplete token split")
+    } else if (model.value > 0 && model.cost == null) {
+      gaps.push(name + (split ? " · Missing rate" : " · Missing token split"))
+    }
   }
   // Some indexed threads don't identify their model at all.
-  return priced !== point.tokens
+  if (point.models?.length && attributed !== point.tokens)
+    gaps.push("Model totals do not match the daily total")
+  if (!gaps.length && point.cost == null) gaps.push("No daily cost recorded")
+  return gaps
+}
+
+export function incompleteDayPrice(
+  point: ProviderUsageReport["daily"][number]
+): boolean {
+  return dayPriceGaps(point).length > 0
 }
 
 /** A provider's totals for the given days, or all time when `dates` is null. */
@@ -283,6 +290,7 @@ export interface DayUsageRow {
   cost: number | null
   /** The combined daily amount omits usage from at least one provider. */
   partialCost?: boolean
+  priceGaps?: string[]
   tokens: number
   sessions: number
   share: number
@@ -308,7 +316,12 @@ export function dayRows(
       day.tokens += point.tokens
       day.sessions += point.sessions
       if (point.cost !== undefined) day.cost = (day.cost ?? 0) + point.cost
-      if (incompleteDayPrice(point)) day.partialCost = true
+      const gaps = dayPriceGaps(point)
+      if (gaps.length) {
+        day.partialCost = true
+        for (const gap of gaps)
+          (day.priceGaps ??= []).push(report.label + " · " + gap)
+      }
       days.set(point.date, day)
     }
   }

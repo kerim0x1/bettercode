@@ -307,6 +307,38 @@ describe("Provider reporting for the dashboard", () => {
     })
   })
 
+  it("groups pricing gaps by date and identifies the provider, model and missing inputs", () => {
+    const partial = report({
+      provider: "codex",
+      daily: [{ ...point, tokens: 200, models: [{ ...entry, value: 200 }] }],
+    })
+    const unknown = report({
+      provider: "claude",
+      daily: [
+        {
+          ...point,
+          cost: undefined,
+          models: [
+            { ...entry, label: "Model 2", cost: undefined, charges: undefined },
+          ],
+        },
+      ],
+    })
+    const period = usagePeriod([partial, unknown], now)
+    expect(period.usageDays).toBe(1)
+    expect(period.pricedDays).toBe(0)
+    expect(period.missingDays).toMatchObject([
+      {
+        date: point.date,
+        priceGaps: [
+          "codex · Model 1 · Incomplete token split",
+          "claude · Model 2 · Missing rate",
+        ],
+      },
+    ])
+    expect(period.cost.value).toBe(point.cost)
+  })
+
   it("does not compare cost against a partially priced previous period", () => {
     const previous = {
       ...point,

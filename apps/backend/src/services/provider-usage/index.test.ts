@@ -123,10 +123,10 @@ describe("provider usage reports", () => {
     expect(updated[0]?.source).toBe("new read")
   })
 
-  it("ignores a saved copy from another version", async () => {
+  it("rebuilds reports saved before the Codex price update", async () => {
     fs.writeFileSync(
       path.join(profileA, "usage-reports.json"),
-      JSON.stringify({ version: 0, reports: [report("claude", "old")] })
+      JSON.stringify({ version: 2, reports: [report("codex", "old")] })
     )
     const { collectProviderUsage } = await import("./index")
     const reports = await collectProviderUsage({ dataDir: profileA })

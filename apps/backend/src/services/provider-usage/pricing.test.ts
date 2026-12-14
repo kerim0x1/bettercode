@@ -62,6 +62,32 @@ describe("PriceBook", () => {
     expect(book.rateFor("claude-haiku-5-5")).toBeNull()
   })
 
+  it.each([
+    ["gpt-6.3-astra", 8, 40, 0.4],
+    ["gpt-6.2-astra", 8, 40, 0.4],
+    ["gpt-6.2-sol", 2, 10, 0.1],
+    ["gpt-6.1-terra", 1, 5, 0.05],
+  ] as const)(
+    "prices retained %s usage in daily and all-time totals",
+    (model, input, output, cacheRead) => {
+      const usage = tokens({
+        input: 1_000_000,
+        output: 1_000_000,
+        cacheRead: 1_000_000,
+      })
+      const tally = new Map([[model, usage]])
+      expect(modelDetail(book, model, usage)).toMatchObject({
+        charges: { input, output, cacheRead, cacheWrite: 0 },
+      })
+      expect(dayCost(book, tally)).toBeCloseTo(input + output + cacheRead)
+      expect(priceModels(book, tally).pricing).toMatchObject({
+        total: input + output + cacheRead,
+        pricedTokens: 3_000_000,
+        unpricedTokens: 0,
+      })
+    }
+  )
+
   it("uses the cheaper cache read rate where the model has one", () => {
     expect(
       book.cost("claude-fable-5-1", tokens({ cacheRead: 1_000_000 }))

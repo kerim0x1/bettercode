@@ -31,7 +31,7 @@ import {
   type UsageReport,
   type UsageLine,
 } from "@/lib/usage-report"
-import { dayLabel, formatUsage, TrendChart } from "@/preview/trend-chart"
+import { daySpan, formatUsage, TrendChart } from "@/preview/trend-chart"
 
 const views = [
   ["tokens", "Token usage", Layers],
@@ -235,7 +235,7 @@ export function HistoryCard({
         </div>
       </div>
       <div className="usage-sub">
-        {dayLabel(rows[0]!.date)} – {dayLabel(rows.at(-1)!.date)}
+        {daySpan(rows[0]!.date, rows.at(-1)!.date)}
         {total !== null && !(cost && report.partialCost) && !limitedHistory && (
           <>
             <span>·</span>

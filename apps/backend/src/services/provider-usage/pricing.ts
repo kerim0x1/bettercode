@@ -72,9 +72,12 @@ const BUILT_IN: Readonly<Record<string, ModelRate>> = {
   "claude-sonnet-4-5": rate(3, 15),
   "claude-haiku-4-5": rate(1, 5),
 
-  // OpenAI — published rates, read 2026-09-22 (GPT-6.1 Sol 2026-11-16).
-  // Cached input is 0.1x and a cache write 1.25x of input, the same shape as
-  // above.
+  // OpenAI — developers.openai.com/api/docs/pricing.md, standard short
+  // context, checked 2026-12-15. Codex reports cached input separately.
+  "gpt-6.3-astra": rate(8, 40, 0.4),
+  "gpt-6.2-astra": rate(8, 40, 0.4),
+  "gpt-6.2-sol": rate(2, 10, 0.1),
+  "gpt-6.1-terra": rate(1, 5, 0.05),
   "gpt-6.1-sol": rate(2, 10, 0.1),
   "gpt-6-astra": rate(10, 50),
   "gpt-6-sol": rate(2, 10),
