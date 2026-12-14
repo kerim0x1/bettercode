@@ -177,6 +177,22 @@ describe("chat-store", () => {
   // 1. createThread
   // -----------------------------------------------------------------------
   describe("createThread", () => {
+    it("does not opt Claude into paid Fast mode through Codex or a global setting", () => {
+      const prefs = {
+        ...usePreferencesStore.getState(),
+        selectedProviderId: "claude",
+        selectedModel: "claude-opus-5-5",
+        fastMode: true,
+        modelSelectionByProvider: { codex: { fastMode: true } },
+      }
+      expect(resolveComposerPreferences(prefs, undefined).fastMode).toBe(false)
+      expect(
+        resolveComposerPreferences(prefs, {
+          modelSelectionByProvider: { claude: { fastMode: true } },
+        }).fastMode
+      ).toBe(true)
+    })
+
     it("ignores retired Feature modes in saved global and thread preferences", () => {
       const preferences = {
         ...usePreferencesStore.getState(),

@@ -36,7 +36,9 @@ import {
 import { cn } from "@/lib/utils"
 import { affectUI } from "@/lib/ui-preview"
 import { isDemoProvider } from "@/preview/demo-providers"
-import { groupProviders, providerGroup } from "./model-provider-groups"
+import { canonicalProviderKindAlias } from "@betterc0de/schema/provider-kind"
+import { providerGroup } from "./model-provider-groups"
+import { useModelMenu } from "./use-model-menu"
 import {
   Tooltip,
   TooltipContent,
@@ -44,6 +46,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { ProviderIcon } from "@/components/provider-icon"
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { mapSortedModelsByProvider } from "@/lib/model-ordering"
 import { formatContextTokens } from "@/lib/context-usage"
 import { modelIconProvider } from "@/lib/model-vendor-logo"
@@ -164,7 +167,7 @@ function rowKey(providerId: string, modelId: string): string {
   return `${providerId}::${modelId}`
 }
 
-/** In the preview a query such as "api sonnet" also filters by connection. */
+/** Match terms across the CLI account, model name and model ID. */
 function matches(
   terms: ReadonlyArray<string>,
   provider: UiProvider,
@@ -302,57 +305,79 @@ function scrollToRow(
     list.scrollTop = bottom - list.clientHeight + 4
 }
 
-function FastModeButton({
+export function FastModeButton({
   threadId,
   currentProvider,
   selectedModel,
   fastMode,
   setFastMode,
+  inDropdown = false,
 }: Pick<
   ComposerModelPanelProps,
   "threadId" | "currentProvider" | "selectedModel" | "fastMode" | "setFastMode"
->) {
+> & { inDropdown?: boolean }) {
   if (
     !selectedModel ||
     !supportsModelFastMode(currentProvider, selectedModel) ||
-    modelUltrafastOption(currentProvider, selectedModel)
+    (!inDropdown && modelUltrafastOption(currentProvider, selectedModel))
   )
     return null
-  const fastHint = getProviderModel(
-    currentProvider,
-    selectedModel
-  )?.capabilities?.optionDescriptors?.find(
-    (option) => option.id === "fastMode" && option.type === "boolean"
-  )?.description
+  const kind = canonicalProviderKindAlias(
+    currentProvider?.providerKind ?? currentProvider?.id
+  )
+  const isClaude = kind === "claude" || kind === "anthropic_cli"
+  const fastHint = isClaude
+    ? "Billed separately via the API or usage credits. Outside your plan allowance."
+    : getProviderModel(
+        currentProvider,
+        selectedModel
+      )?.capabilities?.optionDescriptors?.find(
+        (option) => option.id === "fastMode" && option.type === "boolean"
+      )?.description
+  const button = (
+    <button
+      type="button"
+      aria-label="Fast mode"
+      aria-pressed={fastMode}
+      aria-description={isClaude ? fastHint : undefined}
+      className="model-fast mr-2 flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/70 p-0 text-muted-foreground transition-[color,background-color,border-color,transform] duration-150 hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring motion-safe:active:scale-95 motion-reduce:transition-none"
+      onClick={() => {
+        setComposerUltrafastMode(threadId, currentProvider?.id, false)
+        setFastMode(!fastMode)
+      }}
+    >
+      <ComposerSpeedIcon
+        speed="fast"
+        on={fastMode}
+        className="size-[1.05rem]"
+      />
+    </button>
+  )
   return (
     <TooltipProvider delayDuration={260}>
       <Tooltip>
         <TooltipTrigger asChild>
-          <button
-            type="button"
-            aria-label="Fast mode"
-            aria-pressed={fastMode}
-            className="model-fast mr-2 flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/70 text-muted-foreground transition-[color,background-color,border-color,transform] duration-150 hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring motion-safe:active:scale-95 motion-reduce:transition-none"
-            onClick={() => {
-              setComposerUltrafastMode(threadId, currentProvider?.id, false)
-              setFastMode(!fastMode)
-            }}
-          >
-            <ComposerSpeedIcon
-              speed="fast"
-              on={fastMode}
-              className="size-[1.05rem]"
-            />
-          </button>
+          {inDropdown ? (
+            <DropdownMenuItem
+              asChild
+              className="p-0"
+              onSelect={(event) => event.preventDefault()}
+            >
+              {button}
+            </DropdownMenuItem>
+          ) : (
+            button
+          )}
         </TooltipTrigger>
         <TooltipContent
-          side="top"
-          align="end"
+          side={isClaude ? "right" : "top"}
+          align={isClaude ? "start" : "end"}
           sideOffset={7}
           className="z-[150] max-w-60 flex-col items-start gap-0.5 px-3 py-2 motion-reduce:animate-none"
         >
           <strong className="font-medium">
-            Fast mode · {fastMode ? "On" : "Off"}
+            {isClaude ? "Claude Fast mode" : "Fast mode"} ·{" "}
+            {fastMode ? "On" : "Off"}
           </strong>
           <span className="leading-4 opacity-85">
             {fastHint || "Faster responses may cost more."}
@@ -365,9 +390,9 @@ function FastModeButton({
 
 export function ComposerModelPanel({
   threadId,
-  providers,
+  providers: allProviders,
   isFavorite,
-  currentProvider,
+  currentProvider: selectedProvider,
   selectedModel,
   currentModelName,
   thinkingMode,
@@ -378,10 +403,12 @@ export function ComposerModelPanel({
   compare,
   onSelectModel,
 }: ComposerModelPanelProps) {
+  const { providers, currentProvider } = useModelMenu({
+    providers: allProviders,
+    currentProvider: selectedProvider,
+  })
   const [query, setQuery] = useState("")
-  const [activeId, setActiveId] = useState(
-    () => currentProvider?.id ?? providers[0]?.id ?? ""
-  )
+  const [activeId, setActiveId] = useState(currentProvider?.id)
   const [highlight, setHighlight] = useState<string | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
@@ -399,7 +426,9 @@ export function ComposerModelPanel({
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
   const searching = terms.length > 0
   const activeProvider =
-    providers.find((provider) => provider.id === activeId) ?? providers[0]
+    providers.find((provider) => provider.id === activeId) ??
+    ready[0] ??
+    providers[0]
 
   // Search spans every provider that is set up; browsing shows one.
   const sections: Section[] = searching
@@ -557,7 +586,7 @@ export function ComposerModelPanel({
             </button>
           )}
         </div>
-        {!compare.active && (
+        {currentProvider && !compare.active && (
           <FastModeButton
             threadId={threadId}
             currentProvider={currentProvider}
@@ -874,13 +903,6 @@ function ProviderRail({
     )
   }
 
-  const renderProviders = (entries: UiProvider[], isLocked: boolean) => {
-    const ordered = affectUI
-      ? groupProviders(entries).flatMap((group) => group.providers)
-      : entries
-    return ordered.map((provider) => tab(provider, isLocked))
-  }
-
   return (
     <div
       ref={railRef}
@@ -889,7 +911,7 @@ function ProviderRail({
       onKeyDown={onKeyDown}
       className="flex min-h-0 flex-col gap-px overflow-y-auto overscroll-contain border-r border-border/40 p-1 [scrollbar-width:none]"
     >
-      {renderProviders(ready, false)}
+      {ready.map((provider) => tab(provider, false))}
       {locked.length > 0 && (
         <>
           <button
@@ -909,7 +931,7 @@ function ProviderRail({
               )}
             />
           </button>
-          {showLocked && renderProviders(locked, true)}
+          {showLocked && locked.map((provider) => tab(provider, true))}
         </>
       )}
     </div>
@@ -957,7 +979,7 @@ function PanelSettings({
       </div>
     )
   }
-  if (!showReasoning && !ultrafast) return null
+  if (!currentProvider || (!showReasoning && !ultrafast)) return null
   return (
     <div className="shrink-0 space-y-3 border-t border-border/40 px-3.5 pt-3 pb-3.5">
       {showReasoning && (

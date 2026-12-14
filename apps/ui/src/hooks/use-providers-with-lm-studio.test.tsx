@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { act } from "react"
+import { act, useLayoutEffect } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ComposerModelPanel } from "@/components/chat/composer-model-panel"
+import { useModelMenu } from "@/components/chat/use-model-menu"
 import { resolveProviderModelSelection } from "@/lib/provider-model-selection"
 import type { UiProvider } from "@/lib/provider-types"
 import { SETTINGS_UPDATED_EVENT } from "@/lib/settings-store"
@@ -45,8 +46,23 @@ const settings = {
   providers: { openrouter: { custom_models: ["vendor/sample"] } },
 }
 
+const choose = vi.fn()
+let catalog: UiProvider[]
+const entry = (id: string) => catalog.find((provider) => provider.id === id)
+
 function Picker({ current = "codex" }: { current?: string }) {
   const providers = useProvidersWithLmStudio(true)
+  useLayoutEffect(() => {
+    catalog = providers
+  }, [providers])
+  const menu = useModelMenu({
+    providers,
+    favoriteEntries: providers.map((provider) => ({
+      key: provider.id,
+      provider,
+      model,
+    })),
+  })
   const { provider, modelId } = resolveProviderModelSelection({
     providers,
     selectedProviderId: current,
@@ -54,6 +70,9 @@ function Picker({ current = "codex" }: { current?: string }) {
   })
   return (
     <>
+      <span
+        data-favorites={menu.favoriteEntries.map(({ key }) => key).join(",")}
+      />
       <output>
         {provider?.id}:{modelId}
       </output>
@@ -68,7 +87,7 @@ function Picker({ current = "codex" }: { current?: string }) {
         fastMode={false}
         setFastMode={vi.fn()}
         isLmStudio={current === "lmstudio"}
-        onSelectModel={vi.fn()}
+        onSelectModel={choose}
         compare={{
           threadId: null,
           available: false,
@@ -136,10 +155,9 @@ describe("model picker setup for dynamic catalogs", () => {
       expect(host.querySelector("output")?.textContent).toBe(
         current + ":saved-model"
       )
-      expect(
-        host.querySelectorAll('[data-provider-id][aria-label$="not set up"]')
-      ).toHaveLength(2)
-      expect(host.querySelector("[data-model-key]")).toBeNull()
+      expect(rail()).toEqual(["codex"])
+      expect(host.querySelector('[data-model-key="codex::astra"]')).toBeTruthy()
+      expect(host.textContent).not.toContain("Not set up")
     }
   )
 
@@ -162,33 +180,69 @@ describe("model picker setup for dynamic catalogs", () => {
       finish(settings)
     })
     expect(rail()).toEqual(["codex"])
+    expect(entry("openrouter")?.models).toEqual([])
   })
 
-  it("folds an offline server and a keyed router with no custom model under Not set up", async () => {
-    await render([router, local, family])
-    expect(rail()).toEqual(["codex", "or-qwen"])
+  it("only lists CLI setup entries even when local and API setup hints exist", async () => {
+    await render([
+      router,
+      local,
+      family,
+      { ...codex, id: "cursor", name: "Cursor", configured: false },
+    ])
+    expect(rail()).toEqual(["codex"])
     await click('button[aria-expanded="false"]')
-    await click('[data-provider-id="lmstudio"]')
-    expect(host.textContent).toContain("Start the local server")
-    await click('[data-provider-id="openrouter"]')
-    expect(host.textContent).toContain("Custom Models")
+    expect(rail()).toEqual(["codex", "cursor"])
+    expect(entry("lmstudio")?.setupHint).toContain("Start the local server")
+    expect(entry("openrouter")?.setupHint).toContain("Custom Models")
+  })
+
+  it("excludes hidden providers from favorites, keyboard selection and search", async () => {
+    vi.mocked(getSettings).mockResolvedValue(settings)
+    await render([router, local, family])
+    expect(
+      host.querySelector<HTMLElement>("[data-favorites]")?.dataset.favorites
+    ).toBe("codex")
+    const input = host.querySelector("input")!
+    async function search(value: string) {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value"
+        )!.set!.call(input, value)
+        input.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+      await act(async () => {
+        input.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+        )
+      })
+    }
+    await search("vendor/sample")
+    expect(host.querySelector("[data-model-key]")).toBeNull()
+    expect(choose).not.toHaveBeenCalled()
+    await search("Astra")
+    expect(choose).toHaveBeenCalledWith(codex, "astra", null)
   })
 
   it("keeps a keyless router locked even with saved model IDs and an old selection", async () => {
     vi.mocked(getSettings).mockResolvedValue(settings)
     await render([{ ...router, configured: false }], "openrouter")
-    expect(host.textContent).toContain("Add an OpenRouter API key")
-    expect(host.querySelector("[data-model-key]")).toBeNull()
+    expect(entry("openrouter")?.setupHint).toContain(
+      "Add an OpenRouter API key"
+    )
+    expect(rail()).toEqual(["codex"])
+    expect(host.textContent).not.toContain("OpenRouter")
   })
 
   it("follows settings changes, preserving keyed families unless the router itself is disabled", async () => {
     vi.mocked(getSettings).mockResolvedValue(settings)
     await render([router, family])
-    expect(rail()).toEqual(["codex", "openrouter", "or-qwen"])
-    await click('[data-provider-id="openrouter"]')
-    expect(
-      host.querySelector('[data-model-key="openrouter::vendor/sample"]')
-    ).toBeTruthy()
+    expect(rail()).toEqual(["codex"])
+    expect(entry("openrouter")?.models.map((m) => m.id)).toEqual([
+      "vendor/sample",
+    ])
+    expect(entry("or-qwen")?.models).toEqual([model])
     vi.mocked(getSettings).mockResolvedValue({
       providers: {
         openrouter: { enabled: false, custom_models: ["vendor/sample"] },
@@ -198,34 +252,36 @@ describe("model picker setup for dynamic catalogs", () => {
       window.dispatchEvent(new Event(SETTINGS_UPDATED_EVENT))
     })
     expect(rail()).toEqual(["codex"])
-    expect(host.textContent).toContain("disabled")
+    expect(entry("openrouter")?.setupHint).toContain("disabled")
+    expect(entry("or-qwen")?.models).toEqual([])
     vi.mocked(getSettings).mockResolvedValue(settings)
     await act(async () => {
       window.dispatchEvent(new Event(SETTINGS_UPDATED_EVENT))
     })
-    expect(rail()).toEqual(["codex", "openrouter", "or-qwen"])
+    expect(rail()).toEqual(["codex"])
+    expect(entry("openrouter")?.models.map((m) => m.id)).toEqual([
+      "vendor/sample",
+    ])
+    expect(entry("or-qwen")?.models).toEqual([model])
   })
 
   it("offers a local model only while the server is serving it", async () => {
     vi.mocked(listLmStudioModels).mockResolvedValueOnce({ data: [] })
     await render([local])
     expect(rail()).toEqual(["codex"])
-    await click('button[aria-expanded="false"]')
-    await click('[data-provider-id="lmstudio"]')
-    expect(host.textContent).toContain("Load a model")
+    expect(entry("lmstudio")?.setupHint).toContain("Load a model")
     vi.mocked(listLmStudioModels).mockResolvedValueOnce({
       data: [{ id: "local/test" }],
     })
     await act(async () => {
       document.dispatchEvent(new Event("visibilitychange"))
     })
-    expect(
-      host.querySelector('[data-model-key="lmstudio::local/test"]')
-    ).toBeTruthy()
+    expect(entry("lmstudio")?.models.map((m) => m.id)).toEqual(["local/test"])
+    expect(rail()).toEqual(["codex"])
     await act(async () => {
       document.dispatchEvent(new Event("visibilitychange"))
     })
-    expect(host.querySelector("[data-model-key]")).toBeNull()
-    expect(host.textContent).toContain("Start the local server")
+    expect(entry("lmstudio")?.models).toEqual([])
+    expect(entry("lmstudio")?.setupHint).toContain("Start the local server")
   })
 })

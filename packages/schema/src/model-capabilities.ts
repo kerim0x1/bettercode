@@ -1,4 +1,8 @@
-import { anthropicSupportsExtendedEffort } from "./anthropic-model-family"
+import {
+  anthropicSupportsExtendedEffort,
+  anthropicSupportsFastMode,
+} from "./anthropic-model-family"
+import { canonicalProviderKindAlias } from "./provider-kind"
 import type { ModelCapabilities } from "./model-selection"
 
 export interface ModelCapabilityInput {
@@ -89,8 +93,11 @@ export function modelBooleanOption(
     return descriptors.some(
       (option) => option.type === "boolean" && option.id === optionId
     )
+  const kind = canonicalProviderKindAlias(input.providerKind)
   return (
-    optionId === "fastMode" && input.providerKind.toLowerCase() === "claude"
+    optionId === "fastMode" &&
+    (kind === "claude" || kind === "anthropic_cli") &&
+    anthropicSupportsFastMode(input.modelId)
   )
 }
 

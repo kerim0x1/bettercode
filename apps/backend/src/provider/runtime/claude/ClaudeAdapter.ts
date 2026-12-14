@@ -1004,14 +1004,10 @@ function resolveOptions(
   if (isHaiku(modelId)) {
     out.settings = { alwaysThinkingEnabled: thinking ?? true }
   }
-  // Claude CLI Fast Mode — wires `settings.fastMode: true` into the
-  // ClaudeQueryOptions block. This matches the verified reference behavior.
-  // Anthropic's
-  // SDK type does not formally expose this field but the underlying CLI
-  // accepts it; compatible Claude binaries
-  // route the turn through priority compute.
-  if (fastMode === true) {
-    out.settings = { ...(out.settings ?? {}), fastMode: true }
+  // Send an explicit off too, so a saved Claude CLI default cannot enable
+  // separately billed Fast mode when the composer has switched it off.
+  if (typeof fastMode === "boolean") {
+    out.settings = { ...(out.settings ?? {}), fastMode }
   }
   return out
 }

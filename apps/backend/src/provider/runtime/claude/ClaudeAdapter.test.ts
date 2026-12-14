@@ -2061,6 +2061,35 @@ describe("ClaudeAdapter prompt-injected effort", () => {
     expect(queryArgs?.options?.effort).toBe("xhigh")
   })
 
+  it.each([
+    ["claude-opus-5-5", true, true],
+    ["claude-opus-5-5", false, false],
+    ["claude-fable-5-2", true, true],
+    ["claude-sonnet-5", true, undefined],
+  ] as const)(
+    "forwards Fast mode for %s (%s) only where supported",
+    async (modelId, fastMode, expected) => {
+      queryMock.mockReturnValueOnce(
+        makeQuery([{ type: "result", subtype: "success" }])
+      )
+      const adapter = new ClaudeAdapter()
+      await adapter.sendTurn({
+        threadId: "thread-claude-fast",
+        message: "Hello",
+        modelId,
+        history: [],
+        modelSelection: {
+          instanceId: "claude",
+          model: modelId,
+          options: [{ id: "fastMode", value: fastMode }],
+        },
+      })
+      expect(queryMock.mock.calls[0]?.[0]?.options?.settings?.fastMode).toBe(
+        expected
+      )
+    }
+  )
+
   it.each([true, false])(
     "respects Haiku thinking=%s in the SDK settings",
     async (thinking) => {

@@ -87,7 +87,9 @@ export function parseAnthropicModelId(
   }
 }
 
-export function isAnthropicModelId(modelId: string | null | undefined): boolean {
+export function isAnthropicModelId(
+  modelId: string | null | undefined
+): boolean {
   return parseAnthropicModelId(modelId) !== null
 }
 
@@ -158,16 +160,17 @@ export function anthropicSupportsExtendedEffort(
   return atLeast(identity, 4.7)
 }
 
-/**
- * Fast mode was an Opus 4.5/4.6 affordance; the 4.7+ effort ladder replaced it.
- */
+/** Fallback for saved models and CLIs without a supportsFastMode flag.
+ * This is a separately billed capability, so never assume newer releases support it. */
 export function anthropicSupportsFastMode(
   modelId: string | null | undefined
 ): boolean {
   const identity = parseAnthropicModelId(modelId)
-  if (!identity || identity.family !== "opus") return false
-  if (identity.version === null) return false
-  return identity.version >= 4.5 && identity.version < 4.7
+  if (!identity || identity.version === null) return false
+  if (identity.family === "fable") return identity.version === 5.2
+  return (
+    identity.family === "opus" && [4.5, 4.6, 5, 5.5].includes(identity.version)
+  )
 }
 
 export function anthropicModelTier(
@@ -215,5 +218,8 @@ export function compareAnthropicModelIds(a: string, b: string): number {
   }
   const byFamily = familyOrder[left.family] - familyOrder[right.family]
   if (byFamily !== 0) return byFamily
-  return (right.version ?? Number.MAX_SAFE_INTEGER) - (left.version ?? Number.MAX_SAFE_INTEGER)
+  return (
+    (right.version ?? Number.MAX_SAFE_INTEGER) -
+    (left.version ?? Number.MAX_SAFE_INTEGER)
+  )
 }

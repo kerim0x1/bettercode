@@ -6,6 +6,7 @@ import {
 } from "@betterc0de/schema"
 import { CodexAdapter } from "./codex/CodexAdapter"
 import {
+  buildClaudeModelsFromInitialization,
   buildClaudeProviderModel,
   claudeModelSupportsBooleanOption,
   resolveClaudeContextWindow,
@@ -63,6 +64,20 @@ describe("provider model capabilities", () => {
           descriptor.type === "boolean" && descriptor.id === "thinking"
       )
     ).toBe(true)
+  })
+
+  it("respects a Claude runtime Fast mode override before the saved model fallback", () => {
+    const models = buildClaudeModelsFromInitialization([
+      { value: "claude-opus-5-5", supportsFastMode: false },
+      { value: "claude-opus-5", supportsEffort: true },
+      { value: "claude-fable-5-2" },
+      { value: "custom-model", supportsFastMode: true },
+    ])
+    expect(
+      models.map((model) =>
+        model.capabilities?.optionDescriptors?.some((d) => d.id === "fastMode")
+      )
+    ).toEqual([false, true, true, true])
   })
 
   it("gates Claude boolean options by the concrete selected model", () => {

@@ -8,9 +8,10 @@ vi.mock("@/lib/ui-preview", () => ({ affectUI: true, demoAvailable: false }))
 function renderMenu(
   models: UiProviderModel[],
   others: UiProvider[] = [],
-  fastMode = false
+  fastMode = false,
+  active?: UiProvider
 ) {
-  const provider: UiProvider = {
+  const provider: UiProvider = active ?? {
     id: "codex",
     logo: "codex.svg",
     name: "Codex CLI",
@@ -114,7 +115,37 @@ describe("compact model menu", () => {
     expect(html.match(/role="radio"/g)).toHaveLength(3)
   })
 
-  it("lists providers in the same order without connection headings", () => {
+  it("shows Claude billing on supported Fast buttons and honors a negative runtime flag", () => {
+    const model = {
+      id: "claude-opus-5-5",
+      name: "Opus 5.5",
+      tier: "Flagship",
+      context: "1M",
+    }
+    const claude = {
+      id: "work-account",
+      providerKind: "claude",
+      name: "Claude",
+      logo: "",
+      models: [model],
+    }
+    const html = renderMenu([model], [], false, claude)
+    expect(html).toContain('aria-label="Fast mode" aria-pressed="false"')
+    expect(html).toContain("Billed separately via the API or usage credits")
+    const disabled = {
+      ...model,
+      capabilities: {
+        optionDescriptors: [
+          { type: "boolean" as const, id: "thinking", label: "Thinking" },
+        ],
+      },
+    }
+    expect(
+      renderMenu([disabled], [], false, { ...claude, models: [disabled] })
+    ).not.toContain('aria-label="Fast mode"')
+  })
+
+  it("lists only CLI providers in order without connection headings", () => {
     const models = [
       { id: "astra", name: "Astra", tier: "Runtime", context: "runtime" },
     ]
@@ -122,15 +153,33 @@ describe("compact model menu", () => {
       { id: "lmstudio", name: "LM Studio", logo: "local.svg", models },
       { id: "anthropic-api", name: "Claude API", logo: "claude.svg", models },
       { id: "claude", name: "Claude CLI", logo: "claude.svg", models },
+      {
+        id: "or-qwen",
+        providerKind: "openrouter",
+        name: "Qwen",
+        logo: "",
+        models,
+      },
+      { id: "grok", name: "Grok API", logo: "", models },
+      { id: "grok-cli", name: "Grok CLI", logo: "", models },
+      {
+        id: "openai-api",
+        name: "OpenAI API",
+        configured: false,
+        logo: "",
+        models,
+      },
     ])
     expect(
       Array.from(
         html.matchAll(/data-provider-id="([^"]+)"/g),
         (match) => match[1]
       )
-    ).toEqual(["codex", "claude", "anthropic-api", "lmstudio"])
+    ).toEqual(["codex", "claude", "grok-cli"])
     expect(html).toContain(">Claude<")
-    expect(html).toContain(">Claude API<")
+    expect(html).not.toMatch(
+      /Claude API|OpenAI API|Grok API|Qwen|LM Studio|Not set up/
+    )
     expect(html).not.toContain("provider-heading")
     expect(html).not.toMatch(/aria-label="(CLI|API|Local|Other)"/)
   })

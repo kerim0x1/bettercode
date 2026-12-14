@@ -30,6 +30,7 @@ import { SimpleContextIndicator } from "@/components/chat/simple-context-indicat
 import { VoiceInputControl } from "@/components/chat/voice-input-control"
 import { ComposerSubmit } from "@/components/chat/composer-submit"
 import { mapSortedModelsByProvider } from "@/lib/model-ordering"
+import { useModelMenu } from "./use-model-menu"
 import {
   BYPASS_CONFIRM_TITLE,
   BYPASS_CONFIRM_BODY,
@@ -107,7 +108,6 @@ export function ComposerFullFooter(
     setSelectedModel,
     setSelectedProviderId,
     providers,
-    favoriteEntries,
     toggleFavorite,
     isFavorite,
     isStreaming,
@@ -131,9 +131,10 @@ export function ComposerFullFooter(
       ? "Refine"
       : "Implement"
 
+  const { providers: pickerProviders, favoriteEntries } = useModelMenu(props)
   const sortedModelsByProviderId = useMemo(
-    () => mapSortedModelsByProvider(providers, isFavorite),
-    [providers, isFavorite]
+    () => mapSortedModelsByProvider(pickerProviders, isFavorite),
+    [pickerProviders, isFavorite]
   )
   const selectProviderModel = (
     provider: (typeof providers)[number],
@@ -456,7 +457,12 @@ export function ComposerFullFooter(
                 <DropdownMenuSeparator />
               </>
             )}
-            {providers.map((provider, _pIdx) => {
+            {pickerProviders.length === 0 && (
+              <DropdownMenuItem disabled>
+                No CLI providers available
+              </DropdownMenuItem>
+            )}
+            {pickerProviders.map((provider) => {
               // `configured === false` ⇒ backend reported the provider as
               // unset (no API key, no logged-in CLI, no running local
               // server). `undefined` ⇒ status not yet fetched — leave
