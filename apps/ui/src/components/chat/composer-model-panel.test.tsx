@@ -24,7 +24,6 @@ function renderMenu(models: UiProviderModel[], others: UiProvider[] = []) {
       thinkingMode={null}
       fastMode={false}
       setFastMode={vi.fn()}
-      showFastMode={false}
       isLmStudio={false}
       onSelectModel={vi.fn()}
       compare={{
@@ -45,6 +44,19 @@ function renderMenu(models: UiProviderModel[], others: UiProvider[] = []) {
 }
 
 describe("compact model menu", () => {
+  it("omits the priority compute switch and its empty footer", () => {
+    const html = renderMenu([
+      {
+        id: "gpt-6.3-astra",
+        name: "Astra",
+        tier: "Runtime",
+        context: "runtime",
+      },
+    ])
+    expect(html).not.toMatch(/priority compute|1\.5× cost|role="switch"/i)
+    expect(html).not.toContain("space-y-3 border-t")
+  })
+
   it("lists providers in the same order without connection headings", () => {
     const models = [
       { id: "astra", name: "Astra", tier: "Runtime", context: "runtime" },

@@ -163,6 +163,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 
 ### Changed
 
+- The compact model menu omits the standalone priority compute switch and its cost note. Models with three speed choices keep their speed selector.
 - **Files** keeps the project folder and its actions visible while scrolling. Hover or focus the folder name for its full path and the number of files and folders loaded so far. Shift+Tab moves back through the controls without changing the chat mode.
 - **Tool calls** in the chat and Activity panel start collapsed. Expand the summary to see each tool’s name, status and duration, then open a card to inspect and copy its arguments and result separately. Streaming updates keep your selection.
 - **Agents** groups chat activity by working folder. Saved definitions and skills stay out of this view. Search by status, branch or path and open related chats directly from **Overview**. Earlier provider errors no longer mark finished or idle chats as needing action.

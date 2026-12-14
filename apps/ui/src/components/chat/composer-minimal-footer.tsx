@@ -724,7 +724,6 @@ export function ComposerMinimalFooter({
             setThinkingMode={affectUI && simple ? undefined : setThinkingMode}
             fastMode={fastMode}
             setFastMode={setFastMode}
-            showFastMode={showFastMode}
             isLmStudio={isLmStudio}
             compare={compare}
             onSelectModel={(provider, modelId, mode) =>

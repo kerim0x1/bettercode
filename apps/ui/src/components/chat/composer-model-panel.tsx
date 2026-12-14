@@ -10,7 +10,6 @@
  *   ├──────────────────────────────────────────────────────┤
  *   │ ▮ Extra High  Opus 5.5                          ↺   │
  *   │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━●───────────────         │
- *   │ ⚡ Fast mode  Priority compute, 1.5× cost        (●) │
  *   └──────────────────────────────────────────────────────┘
  *
  * Models sit under their generation (Claude, GPT, Gemini) or tier instead of
@@ -23,7 +22,6 @@
 
 import {
   useEffect,
-  useId,
   useMemo,
   useRef,
   useState,
@@ -47,7 +45,6 @@ import { affectUI } from "@/lib/ui-preview"
 import { isDemoProvider } from "@/preview/demo-providers"
 import { groupProviders, providerGroup } from "./model-provider-groups"
 import { ProviderIcon } from "@/components/provider-icon"
-import { Switch } from "@/components/ui/switch"
 import { mapSortedModelsByProvider } from "@/lib/model-ordering"
 import { formatContextTokens } from "@/lib/context-usage"
 import { modelIconProvider } from "@/lib/model-vendor-logo"
@@ -203,7 +200,6 @@ export interface ComposerModelPanelProps {
   setThinkingMode?: (mode: string | null, providerId?: string) => void
   fastMode: boolean
   setFastMode: (value: boolean) => void
-  showFastMode: boolean
   isLmStudio: boolean
   compare: ComposerCompare
   /** Selects a model, at `thinkingMode` where the model offers it. */
@@ -293,7 +289,6 @@ export function ComposerModelPanel({
   setThinkingMode,
   fastMode,
   setFastMode,
-  showFastMode,
   isLmStudio,
   compare,
   onSelectModel,
@@ -402,8 +397,7 @@ export function ComposerModelPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Picking a model keeps the panel open, so its reasoning and Fast mode
-  // can be set right after; Escape or a click outside closes it.
+  // Keep the panel open while adjusting reasoning or switching models.
   const pick = (event: PickEvent, provider: UiProvider, modelId: string) => {
     if (compare.handleModelClick(event, provider, modelId)) return
     onSelectModel(provider, modelId, thinkingMode)
@@ -595,7 +589,6 @@ export function ComposerModelPanel({
         setThinkingMode={setThinkingMode}
         fastMode={fastMode}
         setFastMode={setFastMode}
-        showFastMode={showFastMode}
         isLmStudio={isLmStudio}
         compare={compare}
       />
@@ -856,7 +849,6 @@ function PanelSettings({
   setThinkingMode,
   fastMode,
   setFastMode,
-  showFastMode,
   isLmStudio,
   compare,
 }: Pick<
@@ -869,7 +861,6 @@ function PanelSettings({
   | "setThinkingMode"
   | "fastMode"
   | "setFastMode"
-  | "showFastMode"
   | "isLmStudio"
   | "compare"
 >) {
@@ -879,15 +870,9 @@ function PanelSettings({
   )
   const showReasoning =
     !!setThinkingMode && !isLmStudio && thinkingOptions.length > 0
-  // Codex models with OpenAI's Ultrafast tier pick a speed instead of
-  // switching Fast mode on and off.
+  // Only models exposing all three speed tiers have a speed selector.
   const ultrafast = modelUltrafastOption(currentProvider, selectedModel)
   const ultrafastMode = useComposerUltrafastMode(threadId, currentProvider?.id)
-  const providerKey = (
-    currentProvider?.providerKind ??
-    currentProvider?.id ??
-    ""
-  ).toLowerCase()
   if (compare.active) {
     return (
       <div className="shrink-0 border-t border-border/40 p-1">
@@ -895,7 +880,7 @@ function PanelSettings({
       </div>
     )
   }
-  if (!showReasoning && !showFastMode && !ultrafast) return null
+  if (!showReasoning && !ultrafast) return null
   return (
     <div className="shrink-0 space-y-3 border-t border-border/40 px-3.5 pt-3 pb-3.5">
       {showReasoning && (
@@ -913,7 +898,7 @@ function PanelSettings({
           compact
         />
       )}
-      {ultrafast ? (
+      {ultrafast && (
         <SpeedRow
           speed={composerSpeed(fastMode, ultrafastMode)}
           onSpeedChange={(speed) => {
@@ -927,23 +912,11 @@ function PanelSettings({
           }}
           hints={{
             standard: "Standard compute and cost",
-            fast: "OpenAI priority compute, 1.5× cost",
+            fast: "Fast tier, higher cost",
             ultrafast:
               ultrafast.description ?? "OpenAI's fastest tier, highest cost",
           }}
         />
-      ) : (
-        showFastMode && (
-          <FastModeRow
-            fastMode={fastMode}
-            setFastMode={setFastMode}
-            hint={
-              providerKey === "codex"
-                ? "OpenAI priority compute, 1.5× cost"
-                : "Priority compute, 1.5× cost"
-            }
-          />
-        )
       )}
     </div>
   )
@@ -1095,7 +1068,6 @@ function SettingHead({
   label: string
   note: string
 }) {
-  // Spans only: Fast mode's head sits inside a <label>.
   return (
     <span className="flex min-w-0 flex-1 items-center gap-2.5">
       <span className="flex size-4 shrink-0 items-center justify-center">
@@ -1220,46 +1192,6 @@ function SpeedRow({
           )
         })}
       </div>
-    </div>
-  )
-}
-
-function FastModeRow({
-  fastMode,
-  setFastMode,
-  hint,
-}: {
-  fastMode: boolean
-  setFastMode: (value: boolean) => void
-  hint: string
-}) {
-  const id = useId()
-  return (
-    <div className="flex items-center gap-3">
-      <label htmlFor={id} className="flex min-w-0 flex-1 cursor-pointer">
-        <SettingHead
-          icon={
-            <HugeiconsIcon
-              icon={FlashHugeIcon}
-              aria-hidden="true"
-              strokeWidth={1.75}
-              fill={fastMode ? "currentColor" : "none"}
-              className={cn(
-                "size-4",
-                fastMode ? FAST_COLOR : "text-muted-foreground"
-              )}
-            />
-          }
-          label="Fast mode"
-          note={hint}
-        />
-      </label>
-      <Switch
-        id={id}
-        size="sm"
-        checked={fastMode}
-        onCheckedChange={setFastMode}
-      />
     </div>
   )
 }
