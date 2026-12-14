@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
+import { teamActivity } from "@/lib/team-activity"
 import {
   ToolCallGroup,
   type ToolCallGroupWorkEntry,
@@ -77,6 +78,127 @@ it("folds adjacent orchestration steps and keeps the worker name visible", () =>
   const single = render([calls[0]!])
   expect(single).toContain("Assign task")
   expect(single).not.toContain("mcp__betterc0de")
+})
+
+describe("team tool identity", () => {
+  function call(id: string, input: unknown, output?: unknown) {
+    return {
+      ...bash(id, ""),
+      providerKind: "codex",
+      name: "mcp__betterc0de_orchestrator__" + id,
+      input,
+      output,
+    }
+  }
+
+  it("uses the recorded caller and the assigned model across sections, including an in-flight wait", () => {
+    const calls = [
+      call(
+        "available_models",
+        {},
+        {
+          structuredContent: {
+            models: [
+              {
+                modelKey: "m",
+                providerKind: "grok_cli",
+                name: "Grok 4.7 Fast",
+              },
+            ],
+          },
+        }
+      ),
+      call("spawn_agent", JSON.stringify({ name: "Reviewer", modelKey: "m" }), {
+        content: [{ type: "text", text: '{"id":"job-1","memberId":"m"}' }],
+      }),
+      call("wait_task", { taskId: "job-1" }),
+    ]
+    const rows = teamActivity(calls)
+    const html = renderToStaticMarkup(
+      <ToolCallGroup defaultOpen tools={[calls[2]!]} teamRows={rows} />
+    )
+    expect(html).toContain("openai.svg")
+    expect(html).toContain("grok.svg")
+    expect(html).toContain("Codex")
+    expect(html).toContain("Wait for reply")
+    expect(html).toContain("Reviewer")
+    expect(html).not.toContain("job-1")
+    expect(render(calls)).toContain("Reviewer")
+    expect(teamActivity([calls[2]!]).get("wait_task")?.peer).toBeUndefined()
+  })
+
+  it("labels the sender on a read, the recipient on a share and never includes note bodies", () => {
+    const rows = teamActivity([
+      call("read_context", { contextId: "note-1" }),
+      call("share_context", {
+        recipient: { kind: "team" },
+        content: { title: "Review", body: "Private note" },
+      }),
+      call(
+        "context_inbox",
+        {},
+        {
+          self: { kind: "main", threadId: "lead" },
+          items: [
+            {
+              id: "note-1",
+              author: { kind: "member", memberId: "author" },
+              title: "Tests passed",
+            },
+          ],
+          members: [{ id: "author", name: "Opus 5.5" }],
+        }
+      ),
+    ])
+    expect(rows.get("read_context")).toMatchObject({
+      incoming: true,
+      peer: { name: "Opus 5.5", logo: expect.stringContaining("claude.svg") },
+      detail: "Tests passed",
+    })
+    expect(rows.get("share_context")).toMatchObject({
+      incoming: false,
+      peer: { name: "Team" },
+      detail: "Review",
+    })
+    expect(rows.get("context_inbox")?.detail).toBe("1 note")
+    expect(JSON.stringify([...rows])).not.toContain("Private note")
+  })
+
+  it("marks the agent's own notes without showing a second sender", () => {
+    const calls = [
+      call("context_inbox", {}, { self: { kind: "main", threadId: "lead" } }),
+      call(
+        "read_context",
+        {},
+        { author: { kind: "main", threadId: "lead" }, title: "Follow-up" }
+      ),
+    ]
+    const row = teamActivity(calls).get("read_context")
+    expect(row?.detail).toBe("Own note · Follow-up")
+    expect(row?.peer).toBeUndefined()
+  })
+
+  it("uses the worker's own identity in its chat and falls back safely for incomplete records", () => {
+    const calls = [
+      call(
+        "context_inbox",
+        {},
+        {
+          self: { kind: "member", threadId: "writer" },
+          agents: [{ threadId: "writer", name: "Writer" }],
+        }
+      ),
+      call("read_context", "{", "{"),
+    ].map((tool) => ({ ...tool, providerKind: "claude" }))
+    const row = teamActivity(calls, { providerKind: "codex" }).get(
+      "read_context"
+    )
+    expect(row?.caller).toEqual({
+      name: "Writer",
+      logo: expect.stringContaining("claude.svg"),
+    })
+    expect(row?.peer).toBeUndefined()
+  })
 })
 
 describe("ToolCallGroup folding", () => {

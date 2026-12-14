@@ -1,11 +1,15 @@
 import { memo, useEffect, useMemo, useState } from "react"
 import { create } from "zustand"
 import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
   CheckIcon,
   CircleIcon,
   ExternalLinkIcon,
   Loader2Icon,
   MaximizeIcon,
+  UsersIcon,
+  UserRoundIcon,
   XIcon,
   XCircleIcon,
 } from "lucide-react"
@@ -96,6 +100,8 @@ export type ToolCallData = {
 }
 
 import { teamTool } from "@/lib/team-tool"
+import { teamActivity, type TeamActivity } from "@/lib/team-activity"
+import { AnswerMark } from "./answer-heading"
 
 export { toolStepState }
 
@@ -194,6 +200,7 @@ export function runningToolLabel({
  */
 export const ToolCallItem = memo(function ToolCallItem({
   tc: record,
+  teamRow,
   defaultOpen = false,
   streaming = false,
   showGenericOutput = false,
@@ -203,6 +210,7 @@ export const ToolCallItem = memo(function ToolCallItem({
   workspaceRoot,
 }: {
   tc: ToolCallData
+  teamRow?: TeamActivity
   defaultOpen?: boolean
   streaming?: boolean
   showGenericOutput?: boolean
@@ -238,7 +246,6 @@ export const ToolCallItem = memo(function ToolCallItem({
       : ""
   const command = description.command ?? ""
   const pattern = description.pattern ?? ""
-  const scope = description.scope ? displayScope(description.scope) : ""
   const fileName = lastPathSegment(filePath || directoryPath)
   const displayName =
     !fileName &&
@@ -344,27 +351,28 @@ export const ToolCallItem = memo(function ToolCallItem({
   const showDetails = hasCodePreview && expanded
   const detail = fileName || displayDetail || pattern
   const team = teamTool(tc.name)
-  const summary = team
-    ? ""
-    : running
-      ? tc.progress || runningToolLabel(description)
-      : action === "web_fetch" && /^https?:\/\//i.test(detail)
-        ? "Read"
-        : displayName === tc.name
-          ? ""
-          : displayName
-  const shortDetail =
-    action === "web_fetch"
-      ? detail.replace(/^https?:\/\/(?:www\.)?/i, "")
-      : detail
+  const activity =
+    teamRow ??
+    (team?.group === "Sub Agents" ? teamActivity([tc]).get(tc.id) : undefined)
   return (
     <ToolCallCard
       name={team?.label ?? tc.name}
-      title={[providerLabel, displayName, filePath || detail]
+      nameAs={team ? "span" : "code"}
+      title={(activity
+        ? [
+            activity.caller.name,
+            team?.label,
+            activity.peer?.name,
+            activity.detail,
+          ]
+        : [providerLabel, displayName, filePath || detail]
+      )
         .filter(Boolean)
         .join(" · ")}
       icon={
-        affectUI && (filePath || directoryPath) && !isError ? (
+        activity?.caller.logo ? (
+          <AnswerMark logo={activity.caller.logo} />
+        ) : affectUI && (filePath || directoryPath) && !isError ? (
           <FileGlyph
             name={filePath || directoryPath}
             folder={!!directoryPath}
@@ -398,7 +406,13 @@ export const ToolCallItem = memo(function ToolCallItem({
       }
       badge={
         <>
-          {showProviderBadge &&
+          {activity && (
+            <span data-team-caller="" title={activity.caller.name}>
+              {activity.caller.name}
+            </span>
+          )}
+          {!activity &&
+            showProviderBadge &&
             (tc.providerKind || tc.providerInstanceId) &&
             !(claudeCommand && providerLabel === "Claude CLI") && (
               <span
@@ -413,20 +427,13 @@ export const ToolCallItem = memo(function ToolCallItem({
         </>
       }
       summary={
-        summary || shortDetail || scope ? (
-          <>
-            {summary}
-            {shortDetail && shortDetail !== summary && (
-              <>
-                {summary && (action === "web_search" ? " for " : " ")}
-                <span>{shortDetail}</span>
-              </>
-            )}
-            {isSearch && scope && (
-              <span title={description.scope}> in {scope}</span>
-            )}
-          </>
-        ) : null
+        activity ? (
+          activity.peer || activity.detail ? (
+            <TeamDetail activity={activity} />
+          ) : null
+        ) : (
+          toolSummary(tc, description, team ? "" : displayName, detail, running)
+        )
       }
       action={
         filePath && (
@@ -851,6 +858,78 @@ function ToolStepOutput({
         </div>
       </DialogContent>
     </Dialog>
+  )
+}
+
+function toolSummary(
+  tc: ToolCallData,
+  description: ReturnType<typeof describeTool>,
+  displayName: string,
+  detail: string,
+  running: boolean
+) {
+  const { action } = description
+  const isSearch = action === "search" || action === "web_search"
+  const scope = description.scope ? displayScope(description.scope) : ""
+  const summary = !displayName
+    ? ""
+    : running
+      ? tc.progress || runningToolLabel(description)
+      : action === "web_fetch" && /^https?:\/\//i.test(detail)
+        ? "Read"
+        : displayName === tc.name
+          ? ""
+          : displayName
+  const shortDetail =
+    action === "web_fetch"
+      ? detail.replace(/^https?:\/\/(?:www\.)?/i, "")
+      : detail
+  return summary || shortDetail || scope ? (
+    <>
+      {summary}
+      {shortDetail && shortDetail !== summary && (
+        <>
+          {summary && (action === "web_search" ? " for " : " ")}
+          <span>{shortDetail}</span>
+        </>
+      )}
+      {isSearch && scope && <span title={description.scope}> in {scope}</span>}
+    </>
+  ) : null
+}
+
+function TeamDetail({
+  activity: { peer, incoming, detail },
+}: {
+  activity: TeamActivity
+}) {
+  const Arrow = incoming ? ArrowLeftIcon : ArrowRightIcon
+  const Fallback = peer?.name === "Team" ? UsersIcon : UserRoundIcon
+  return (
+    <span data-team-detail="">
+      {peer && (
+        <>
+          <Arrow className="size-3 shrink-0" aria-hidden="true" />
+          <span className="sr-only">{incoming ? "from" : "to"}</span>
+          <span className="flex size-3.5 shrink-0">
+            {peer.logo ? (
+              <AnswerMark logo={peer.logo} />
+            ) : (
+              <Fallback aria-hidden="true" className="size-3.5" />
+            )}
+          </span>
+          <span data-team-peer="" title={peer.name}>
+            {peer.name}
+          </span>
+        </>
+      )}
+      {detail && (
+        <span className="min-w-0 truncate">
+          {peer && "· "}
+          {detail}
+        </span>
+      )}
+    </span>
   )
 }
 

@@ -26,6 +26,7 @@ type ToolCallStatus = "running" | "success" | "error" | "incomplete"
 
 type ToolCallCardProps = {
   name: string
+  nameAs?: "span" | "code"
   title?: string
   summary?: ReactNode
   icon: ReactNode
@@ -42,6 +43,7 @@ type ToolCallCardProps = {
 
 export function ToolCallCard({
   name,
+  nameAs: Name = "code",
   title,
   summary,
   icon,
@@ -95,9 +97,9 @@ export function ToolCallCard({
           </span>
           {badge}
           <span className="ui-tcl__main">
-            <code className="ui-tcl__name" data-step-name="" title={name}>
+            <Name className="ui-tcl__name" data-step-name="" title={name}>
               {name}
-            </code>
+            </Name>
             {summary != null && (
               <span className="ui-tcl__summary" data-step-detail="" dir="auto">
                 {summary}

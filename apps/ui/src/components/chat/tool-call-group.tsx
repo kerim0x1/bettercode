@@ -7,9 +7,12 @@ import {
   LayersIcon,
   ServerIcon,
   WrenchIcon,
+  WorkflowIcon,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { teamTool } from "@/lib/team-tool"
+import { teamActivity, type TeamActivity } from "@/lib/team-activity"
+import { AnswerMark } from "./answer-heading"
 import { ToolCallGroup as ToolCardGroup } from "@/preview/affect/tool-call-card"
 import { AgentActivityOrb } from "@/components/ai-elements/agent-activity"
 import { toolActionIcon } from "@/lib/tool-step-icon"
@@ -86,6 +89,7 @@ type GroupItem =
  */
 export const ToolCallGroup = memo(function ToolCallGroup({
   tools,
+  teamRows: turnRows,
   work = [],
   streaming = false,
   defaultOpen = false,
@@ -98,6 +102,7 @@ export const ToolCallGroup = memo(function ToolCallGroup({
   className,
 }: {
   tools: ToolCallData[]
+  teamRows?: ReadonlyMap<string, TeamActivity>
   work?: ToolCallGroupWorkEntry[]
   streaming?: boolean
   defaultOpen?: boolean
@@ -109,6 +114,10 @@ export const ToolCallGroup = memo(function ToolCallGroup({
   treeKey?: string
   className?: string
 }) {
+  const teamRows = useMemo(
+    () => turnRows ?? teamActivity(tools),
+    [turnRows, tools]
+  )
   const items = useMemo(() => mergeGroupItems(tools, work), [tools, work])
   const tree = useMemo(() => buildGroupTree(items), [items])
   // A long turn produces hundreds of rows — forty searches, a dozen reads,
@@ -146,8 +155,17 @@ export const ToolCallGroup = memo(function ToolCallGroup({
     ? tools.findLast((tool) => toolStepState(tool) === "pending")
     : undefined
   const lastWork = streaming ? work.at(-1) : undefined
+  const activeTeamRow = runningTool && teamRows.get(runningTool.id)
   const liveLabel = runningTool
-    ? buildLiveLabel(descriptions.get(runningTool.id)!)
+    ? activeTeamRow
+      ? [
+          activeTeamRow.caller.name,
+          descriptions.get(runningTool.id)?.summary,
+          activeTeamRow.peer?.name,
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : buildLiveLabel(descriptions.get(runningTool.id)!)
     : lastWork?.kind === "task.started" || lastWork?.kind === "task.progress"
       ? lastWork.label
       : ""
@@ -177,6 +195,7 @@ export const ToolCallGroup = memo(function ToolCallGroup({
     <ToolTreeNodeRow
       key={node.id}
       node={node}
+      teamRows={teamRows}
       collapsedNodeIds={collapsedNodeIds}
       onToggle={(nodeId) => {
         setCollapsedNodeIds((current) => {
@@ -197,22 +216,47 @@ export const ToolCallGroup = memo(function ToolCallGroup({
     />
   )
 
-  const icons = tools.length
-    ? tools.slice(-3).map((tool) => {
-        const Icon = toolActionIcon(
-          descriptions.get(tool.id)?.action,
-          tool.name
-        )
-        return <Icon key={tool.id} />
-      })
-    : work.slice(-3).map((entry) => {
-        const Icon = entry.kind.endsWith(".completed")
-          ? CircleCheckIcon
-          : BrainIcon
-        return <Icon key={entry.id} />
-      })
-  if (isWorking)
-    icons[icons.length - 1] = <AgentActivityOrb key="active" state={orbState} />
+  const teamOnly =
+    tools.length > 0 && tools.every((tool) => teamRows.has(tool.id))
+  const marks = teamOnly
+    ? [
+        ...new Set(
+          tools.flatMap((tool) => {
+            const row = teamRows.get(tool.id)!
+            return [row.caller.logo, row.peer?.logo].filter(Boolean)
+          })
+        ),
+      ]
+    : []
+  const icons = teamOnly
+    ? open || !marks.length
+      ? [<WorkflowIcon key="team" />]
+      : marks.slice(0, 3).map((logo) => <AnswerMark key={logo} logo={logo} />)
+    : tools.length
+      ? tools.slice(-3).map((tool) => {
+          const row = teamRows.get(tool.id)
+          const logo = row?.peer?.logo ?? row?.caller.logo
+          if (logo) return <AnswerMark key={tool.id} logo={logo} />
+          const Icon = toolActionIcon(
+            descriptions.get(tool.id)?.action,
+            tool.name
+          )
+          return <Icon key={tool.id} />
+        })
+      : work.slice(-3).map((entry) => {
+          const Icon = entry.kind.endsWith(".completed")
+            ? CircleCheckIcon
+            : BrainIcon
+          return <Icon key={entry.id} />
+        })
+  if (isWorking) {
+    const orb = <AgentActivityOrb key="active" state={orbState} />
+    if (activeTeamRow && !open) {
+      icons.splice(0, icons.length, orb)
+      const logo = activeTeamRow.peer?.logo ?? activeTeamRow.caller.logo
+      if (logo) icons.push(<AnswerMark key={logo} logo={logo} />)
+    } else icons[icons.length - 1] = orb
+  }
   const count = tools.length
     ? `Used ${tools.length} ${tools.length === 1 ? "tool" : "tools"}`
     : stepLabel
@@ -262,11 +306,13 @@ export const ToolCallGroup = memo(function ToolCallGroup({
         entry.type === "run" ? (
           <FoldedToolRun
             key={entry.id}
-            label={foldedRunLabel(
-              entry.signature,
-              entry.nodes.length,
-              entry.details
-            )}
+            signature={entry.signature}
+            agents={
+              entry.signature === "Sub Agents"
+                ? groupAgents(entry.nodes, teamRows)
+                : []
+            }
+            details={entry.details}
             count={entry.nodes.length}
             hasClaudeCommand={entry.nodes.some(
               (node) =>
@@ -285,6 +331,21 @@ export const ToolCallGroup = memo(function ToolCallGroup({
   )
 })
 
+function groupAgents(
+  nodes: readonly GroupTreeNode[],
+  rows: ReadonlyMap<string, TeamActivity>
+) {
+  const agents = new Map<string, TeamActivity["caller"]>()
+  for (const node of nodes) {
+    const row = node.value && rows.get(node.value.id)
+    if (!row) continue
+    if (row.caller.logo) agents.set(row.caller.name, row.caller)
+    if (row.peer && row.peer.name !== "Team" && row.peer.name !== "You")
+      agents.set(row.peer.name, row.peer)
+  }
+  return [...agents.values()]
+}
+
 /**
  * One row standing in for a run of same-action rows, e.g.
  * "Read file ×6 · a.ts, b.ts, c.ts, +3". Collapsed by default — the label
@@ -292,17 +353,22 @@ export const ToolCallGroup = memo(function ToolCallGroup({
  * click away.
  */
 function FoldedToolRun({
-  label,
+  signature,
+  agents,
+  details,
   count,
   hasClaudeCommand,
   children,
 }: {
-  label: string
+  signature: string
+  agents: TeamActivity["caller"][]
+  details: readonly string[]
   count: number
   hasClaudeCommand: boolean
   children: React.ReactNode
 }) {
   const [open, setOpen] = useState(false)
+  const label = foldedRunLabel(signature, count, details)
   return (
     <div className="flex flex-col gap-px" data-folded-steps="">
       <button
@@ -311,13 +377,44 @@ function FoldedToolRun({
         aria-expanded={open}
         className="flex w-full cursor-pointer items-center gap-1.5 rounded-md px-1 py-1 text-left text-[11px] text-muted-foreground transition-colors duration-150 hover:bg-muted/40 hover:text-foreground"
       >
-        <LayersIcon className="size-3.5 shrink-0" strokeWidth={1.75} />
-        <span className="min-w-0 flex-1 truncate">
-          {!open && hasClaudeCommand && <ClaudeCliBadge />}
-          {label}
-        </span>
+        {agents.length ? (
+          <>
+            <span className="shrink-0 font-medium text-foreground">
+              {signature}
+            </span>
+            <span
+              className="min-w-0 flex-1 truncate"
+              title={agents.map((agent) => agent.name).join(", ")}
+            >
+              {agents.slice(0, 3).map((agent) => (
+                <span
+                  key={agent.name}
+                  data-team-member=""
+                  title={agent.name}
+                  className="mr-2.5 inline-flex items-center gap-1 align-middle"
+                >
+                  {agent.logo && (
+                    <span className="flex size-3.5">
+                      <AnswerMark logo={agent.logo} />
+                    </span>
+                  )}
+                  <span data-agent-name="">{agent.name}</span>
+                </span>
+              ))}
+              {agents.length > 3 && `+${agents.length - 3}`}
+            </span>
+          </>
+        ) : (
+          <>
+            <LayersIcon className="size-3.5 shrink-0" strokeWidth={1.75} />
+            <span className="min-w-0 flex-1 truncate">
+              {!open && hasClaudeCommand && <ClaudeCliBadge />}
+              {label}
+            </span>
+          </>
+        )}
         <span className="shrink-0 text-[10px] text-muted-foreground/60 tabular-nums">
-          {count}
+          {agents.length ? `${count} steps` : count}
         </span>
         <ChevronDownIcon
           className={cn(
@@ -339,6 +436,7 @@ type GroupTreeNode = ToolCallTreeNode<ToolCallData, ToolCallGroupWorkEntry>
 
 function ToolTreeNodeRow({
   node,
+  teamRows,
   collapsedNodeIds,
   onToggle,
   defaultOpen,
@@ -350,6 +448,7 @@ function ToolTreeNodeRow({
   workspaceRoot,
 }: {
   node: GroupTreeNode
+  teamRows: ReadonlyMap<string, TeamActivity>
   collapsedNodeIds: ReadonlySet<string>
   onToggle: (nodeId: string) => void
   defaultOpen: boolean
@@ -386,6 +485,7 @@ function ToolTreeNodeRow({
           {node.kind === "tool" && node.value ? (
             <ToolCallItem
               tc={node.value as ToolCallData}
+              teamRow={teamRows.get(node.value.id)}
               defaultOpen={defaultOpen}
               streaming={streaming}
               showGenericOutput={showGenericOutput}
@@ -413,6 +513,7 @@ function ToolTreeNodeRow({
             <ToolTreeNodeRow
               key={child.id}
               node={child}
+              teamRows={teamRows}
               collapsedNodeIds={collapsedNodeIds}
               onToggle={onToggle}
               defaultOpen={defaultOpen}

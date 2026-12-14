@@ -1,7 +1,6 @@
 import { copyText } from "@/lib/clipboard"
 import React from "react"
 import {
-  BotIcon,
   BrainIcon,
   ClockIcon,
   CopyIcon,
@@ -9,14 +8,9 @@ import {
   RefreshCwIcon,
   UndoIcon,
 } from "lucide-react"
-import { logoNeedsDarkInvert } from "@/lib/logo-invert"
+import { openChatFromList } from "@/lib/chat-list-nav"
 import { parseCrossChatMessage } from "@/lib/cross-chat-message"
-import {
-  CrossChatMessageCard,
-  crossChatModelDisplayName,
-  crossChatProviderDisplayName,
-  crossChatSenderLogo,
-} from "@/components/chat/cross-chat-message-card"
+import { CrossChatMessageCard } from "@/components/chat/cross-chat-message-card"
 import { cn } from "@/lib/utils"
 import { MessageAttachments } from "@/components/chat/message-attachments"
 import { readBrowserElementAttachment } from "@betterc0de/schema"
@@ -216,23 +210,6 @@ function ChatMessageItemInner({
   const modelInfo = msg.role === "user" ? getModelInfo(msg.modelId) : null
   const crossChatMessage =
     msg.role === "user" ? parseCrossChatMessage(msg.content) : null
-  const crossChatLogo = crossChatMessage
-    ? crossChatSenderLogo(
-        crossChatMessage.fromProviderKind,
-        crossChatMessage.fromProviderLabel
-      )
-    : undefined
-  const crossChatSenderLabel = crossChatMessage
-    ? [
-        crossChatModelDisplayName(crossChatMessage.fromModelId),
-        crossChatProviderDisplayName(
-          crossChatMessage.fromProviderKind,
-          crossChatMessage.fromProviderLabel
-        ),
-      ]
-        .filter(Boolean)
-        .join(" · ") || crossChatMessage.fromTitle
-    : null
   const githubUser = useUserIdentityStore((state) => state.githubUser)
   const gitName = useUserIdentityStore((state) => state.name)
   const authorName = githubUser || gitName || "You"
@@ -331,76 +308,39 @@ function ChatMessageItemInner({
         {affectUI && msg.role === "assistant" && !hidePlanCard && (
           <AnswerHeading modelId={msg.modelId} providerKind={providerKind} />
         )}
-        {showMeta && (
+        {showMeta && !crossChatMessage && (
           <span
             data-prompt-author=""
             className="not-prose inline-flex items-center gap-1.5 text-[10.5px] leading-none whitespace-nowrap text-muted-foreground/60"
-            title={
-              crossChatMessage
-                ? `${crossChatMessage.isReply ? "Agent reply" : "Cross-chat message"} from "${crossChatMessage.fromTitle}"${modelInfo ? ` · Target: ${modelInfo.name}` : ""}`
-                : modelInfo
-                  ? `Sent to ${modelInfo.name}`
-                  : undefined
-            }
+            title={modelInfo ? `Sent to ${modelInfo.name}` : undefined}
           >
-            {crossChatMessage ? (
+            <Avatar className="size-4 after:hidden">
+              {githubUser ? (
+                <AvatarImage src={githubAvatarUrl(githubUser, 16)} alt="" />
+              ) : null}
+              <AvatarFallback className="text-[7px] font-semibold">
+                {identityInitials(authorName)}
+              </AvatarFallback>
+            </Avatar>
+            <span className="font-medium text-foreground/80">{authorName}</span>
+            {(showTimestamp || showTaskCategory) && (
+              <span className="text-muted-foreground/30">·</span>
+            )}
+            {showTimestamp && <span>{formatTime(msg.createdAt)}</span>}
+            {showTaskCategory && taskCategory ? (
               <>
-                {crossChatLogo ? (
-                  <img
-                    src={crossChatLogo}
-                    alt=""
-                    className={cn(
-                      "size-3.5 shrink-0 object-contain",
-                      logoNeedsDarkInvert(crossChatLogo) && "dark:invert"
-                    )}
-                  />
-                ) : (
-                  <BotIcon
-                    className="size-3.5 shrink-0 text-primary"
-                    aria-hidden="true"
-                  />
-                )}
-                <span className="font-medium text-foreground/85">
-                  {crossChatSenderLabel}
-                </span>
                 {showTimestamp && (
                   <span className="text-muted-foreground/30">·</span>
                 )}
-                {showTimestamp && <span>{formatTime(msg.createdAt)}</span>}
-              </>
-            ) : (
-              <>
-                <Avatar className="size-4 after:hidden">
-                  {githubUser ? (
-                    <AvatarImage src={githubAvatarUrl(githubUser, 16)} alt="" />
-                  ) : null}
-                  <AvatarFallback className="text-[7px] font-semibold">
-                    {identityInitials(authorName)}
-                  </AvatarFallback>
-                </Avatar>
-                <span className="font-medium text-foreground/80">
-                  {authorName}
-                </span>
-                {(showTimestamp || showTaskCategory) && (
-                  <span className="text-muted-foreground/30">·</span>
-                )}
-                {showTimestamp && <span>{formatTime(msg.createdAt)}</span>}
-                {showTaskCategory && taskCategory ? (
-                  <>
-                    {showTimestamp && (
-                      <span className="text-muted-foreground/30">·</span>
-                    )}
-                    {/* Deliberately NOT `getCategoryColor` here. The meta line is
+                {/* Deliberately NOT `getCategoryColor` here. The meta line is
                         model · time · category; giving one of the three a
                         saturated hue made an automatic classification the loudest
                         thing above the user's own message. */}
-                    <span className="font-medium">
-                      {getCategoryLabel(taskCategory.category)}
-                    </span>
-                  </>
-                ) : null}
+                <span className="font-medium">
+                  {getCategoryLabel(taskCategory.category)}
+                </span>
               </>
-            )}
+            ) : null}
           </span>
         )}
 
@@ -569,9 +509,13 @@ function ChatMessageItemInner({
               <CrossChatMessageCard
                 message={crossChatMessage}
                 workspaceRoot={workspaceRoot}
-                onOpenThread={(targetId) => {
-                  useChatStore.getState().setActiveThread(targetId)
-                }}
+                timestamp={
+                  showTimestamp ? formatTime(msg.createdAt) : undefined
+                }
+                targetModel={modelInfo?.name}
+                onOpenThread={(targetId) =>
+                  openChatFromList(targetId, crossChatMessage.fromTitle)
+                }
               />
             </div>
           ) : (

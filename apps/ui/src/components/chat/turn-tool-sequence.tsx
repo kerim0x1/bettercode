@@ -1,4 +1,5 @@
-import { Fragment, type ComponentProps } from "react"
+import { Fragment, useMemo, type ComponentProps } from "react"
+import { teamActivity } from "@/lib/team-activity"
 import { assistantParagraphSeparator } from "@betterc0de/schema"
 import { AssistantResponse } from "./assistant-response"
 import { ToolCallGroup, type ToolCallGroupWorkEntry } from "./tool-call-group"
@@ -120,7 +121,7 @@ export function layoutTurnTools(
 
 type SequenceProps = Omit<
   ComponentProps<typeof ToolCallGroup>,
-  "tools" | "work"
+  "tools" | "work" | "teamRows"
 > & {
   sections: Section[]
   response: Omit<ComponentProps<typeof AssistantResponse>, "children">
@@ -131,6 +132,15 @@ export function TurnToolSequence({
   response,
   ...props
 }: SequenceProps) {
+  const { providerKind, modelId } = response
+  const teamRows = useMemo(
+    () =>
+      teamActivity(
+        sections.flatMap((section) => section.tools),
+        { providerKind, modelId }
+      ),
+    [sections, providerKind, modelId]
+  )
   return sections.map(({ offset, before, tools, work }) => (
     <Fragment key={offset}>
       {before.trim() && (
@@ -140,6 +150,7 @@ export function TurnToolSequence({
       )}
       <ToolCallGroup
         {...props}
+        teamRows={teamRows}
         tools={tools}
         work={work}
         treeKey={
