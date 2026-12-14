@@ -29,7 +29,14 @@ export const publicSettingsSchema = z
       const result: Record<string, unknown> = {}
       for (const [key, nested] of Object.entries(value)) {
         const fieldPath = [...path, key]
-        if (key === "secretState" || key === "secret_state") {
+        if (path.length === 1 && path[0] === "provider_instances") {
+          // Instance names can themselves contain words like "token".
+          result[key] = validateSecrets(nested, fieldPath)
+        } else if (
+          (key === "secretState" || key === "secret_state") &&
+          path[0] === "provider_instances" &&
+          path[2] === "environment"
+        ) {
           if (!secretStateSchema.safeParse(nested).success)
             context.addIssue({
               code: "custom",

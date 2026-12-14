@@ -4357,11 +4357,13 @@ export class BetterC0deCompatAdapter implements ProviderAdapterShape {
   }
 
   private serverPassword(): string | null {
-    const value =
-      this.options.serverPassword?.trim() ||
-      process.env.BETTERC0DE_SERVER_PASSWORD?.trim() ||
-      process.env.BetterC0de_SERVER_PASSWORD?.trim()
-    return value ? value : null
+    return (
+      [
+        this.options.serverPassword,
+        process.env.BETTERC0DE_SERVER_PASSWORD,
+        process.env.BetterC0de_SERVER_PASSWORD,
+      ].find((value) => value?.trim()) ?? null
+    )
   }
 
   private serverUsername(): string {

@@ -26,12 +26,19 @@ function useMicLevel(deviceId: string, active: boolean): number {
     let frame = 0
     let stream: MediaStream | null = null
     let context: AudioContext | null = null
+    const release = () => {
+      for (const track of stream?.getTracks() ?? []) track.stop()
+      stream = null
+      void context?.close().catch(() => {})
+      context = null
+    }
     void (async () => {
       try {
         stream = await navigator.mediaDevices.getUserMedia({
           audio: deviceId ? { deviceId: { exact: deviceId } } : true,
         })
-        if (cancelled) return
+        // The permission prompt can outlive the dialog or a device switch.
+        if (cancelled) return release()
         context = new AudioContext()
         const analyser = context.createAnalyser()
         analyser.fftSize = 1024
@@ -53,14 +60,14 @@ function useMicLevel(deviceId: string, active: boolean): number {
         }
         tick()
       } catch {
+        release()
         if (!cancelled) setLevel(0)
       }
     })()
     return () => {
       cancelled = true
       cancelAnimationFrame(frame)
-      for (const track of stream?.getTracks() ?? []) track.stop()
-      void context?.close().catch(() => {})
+      release()
       smoothed.current = 0
       setLevel(0)
     }

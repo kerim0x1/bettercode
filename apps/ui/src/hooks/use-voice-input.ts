@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useDictation } from "@/lib/use-dictation"
 import { useVoiceReady, useVoiceStore } from "@/lib/voice-store"
+import { onBackendReady } from "@/services/backend/runtime"
 import { findComposerTextarea, setComposerInput } from "@/lib/composer-input"
 import {
   publishDictationPreview,
@@ -27,10 +28,11 @@ export function useVoiceInput() {
   const [recordingInputId, setRecordingInputId] = useState<string>()
 
   useEffect(() => {
-    void useVoiceStore
-      .getState()
-      .init()
-      .catch(() => {})
+    const loadVoiceSettings = () => {
+      void useVoiceStore.getState().init()
+    }
+    loadVoiceSettings()
+    return onBackendReady(loadVoiceSettings)
   }, [])
 
   const releaseTarget = useCallback((discard: "all" | "interim" | "none") => {

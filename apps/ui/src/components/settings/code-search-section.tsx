@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { secretStateSchema } from "@betterc0de/schema"
+import { secretStateSchema, type SecretPatch } from "@betterc0de/schema"
 import { getSettings, updateSettings } from "@/services/backend/coreApi"
 import { SETTINGS_UPDATED_EVENT } from "@/lib/settings-store"
 import { isRemoteRuntime } from "@/services/backend/runtime"
@@ -74,7 +74,10 @@ export function SettingsCodeSearchSection() {
     }
   }, [])
 
-  async function save(patch: Record<string, unknown>, clearDraft = false) {
+  async function save(patch: {
+    jev_api_key?: SecretPatch
+    jev_search_enabled?: boolean
+  }) {
     if (mutationPending.current) return
     mutationPending.current = true
     ++revision.current
@@ -82,9 +85,22 @@ export function SettingsCodeSearchSection() {
     setError(null)
     try {
       const result = await updateSettings(patch)
-      setSettings(readSettings(result))
-      if (clearDraft) setDraftKey("")
-      mutationPending.current = false
+      const saved = readSettings(result)
+      const key = patch.jev_api_key
+      if (
+        (key && (!result.jev_api_key || saved.configured !== "set" in key)) ||
+        (patch.jev_search_enabled !== undefined &&
+          saved.enabled !== patch.jev_search_enabled)
+      ) {
+        setError(
+          "Couldn't confirm the change. Check secure storage and try again."
+        )
+        return
+      }
+      setSettings(saved)
+      if (key) setDraftKey("")
+      // The response above is authoritative. Skip this section's own
+      // listener while notifying the rest of the app.
       window.dispatchEvent(new CustomEvent(SETTINGS_UPDATED_EVENT))
     } catch {
       // Only the host owner can change this setting (see the backend's
@@ -109,14 +125,9 @@ export function SettingsCodeSearchSection() {
       error={error}
       onKeyChange={setDraftKey}
       onEnabledChange={(enabled) => void save({ jev_search_enabled: enabled })}
-      onSaveKey={() =>
-        void save({ jev_api_key: { set: draftKey.trim() } }, true)
-      }
+      onSaveKey={() => void save({ jev_api_key: { set: draftKey.trim() } })}
       onRemoveKey={() =>
-        void save(
-          { jev_api_key: { clear: true }, jev_search_enabled: false },
-          true
-        )
+        void save({ jev_api_key: { clear: true }, jev_search_enabled: false })
       }
     />
   )
@@ -185,9 +196,16 @@ export function CodeSearchSettingsPanel({
               : "Key saved in plaintext on this device; encrypted storage is unavailable."
             : "Save a TypeSafe API key before enabling search. Jev usage is billed by TypeSafe AI."}
         </p>
-        <div className="flex gap-2">
+        <form
+          className="flex flex-wrap gap-2"
+          onSubmit={(event) => {
+            event.preventDefault()
+            if (settings && !saving && draftKey.trim()) onSaveKey()
+          }}
+        >
           <Input
             id="jev-api-key"
+            className="min-w-[min(100%,10rem)] flex-1"
             type="password"
             autoComplete="off"
             spellCheck={false}
@@ -200,17 +218,22 @@ export function CodeSearchSettingsPanel({
             onChange={(event) => onKeyChange(event.target.value)}
           />
           <Button
+            type="submit"
             disabled={!settings || saving || !draftKey.trim()}
-            onClick={onSaveKey}
           >
             Save key
           </Button>
-          {settings?.configured && (
-            <Button variant="outline" disabled={saving} onClick={onRemoveKey}>
+          {settings?.configured && !draftKey && (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={saving}
+              onClick={onRemoveKey}
+            >
               Remove key
             </Button>
           )}
-        </div>
+        </form>
         <p className="text-xs text-muted-foreground">
           Jev is TypeSafe AI&apos;s ranking model: BetterC0de finds a bounded
           set of keyword matches locally and Jev orders them by relevance.

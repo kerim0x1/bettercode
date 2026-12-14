@@ -584,7 +584,7 @@ describe("BetterC0deCompatAdapter", () => {
       continuationKey: "betterc0de:instance:betterc0de-main",
       serverUrl: "http://127.0.0.1:4096",
       serverUsername: "alice",
-      serverPassword: "secret",
+      serverPassword: " fixture ",
       clientFactory: clientFactory as never,
       serverConnector: vi.fn(async () => ({
         url: "http://127.0.0.1:4096",
@@ -603,7 +603,7 @@ describe("BetterC0deCompatAdapter", () => {
       baseUrl: "http://127.0.0.1:4096",
       directory: "/tmp/project",
       serverUsername: "alice",
-      serverPassword: "secret",
+      serverPassword: " fixture ",
     })
     expect(client.session.create).toHaveBeenCalledWith(
       expect.objectContaining({

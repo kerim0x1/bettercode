@@ -13,7 +13,7 @@ import {
 } from "./schema"
 import {
   decryptSecret,
-  encryptSecret,
+  encryptPlaintextSecret,
   getMasterKey,
   isEncrypted,
 } from "./crypto"
@@ -149,8 +149,19 @@ function visitSensitiveNamedSettingsFields(
   if (!isUnknownRecord(value)) return
   for (const [key, nested] of Object.entries(value)) {
     const nestedPath = [...path, key]
+    // Keys here are user-chosen instance ids. "custom-token" names a
+    // profile, not a credential. Always inspect the fields inside it.
+    if (path.length === 1 && path[0] === "provider_instances") {
+      visitSensitiveNamedSettingsFields(nested, visitor, nestedPath)
+      continue
+    }
     // These are public metadata produced by redaction, never credentials.
-    if (key === "secretState" || key === "secret_state") continue
+    if (
+      (key === "secretState" || key === "secret_state") &&
+      path[0] === "provider_instances" &&
+      path[2] === "environment"
+    )
+      continue
     if (isSensitiveProviderFieldName(key)) {
       visitor(value, key, nestedPath)
     } else {
@@ -257,7 +268,10 @@ export class InvalidSettingsPatchError extends HttpError {
  * observed; the caller uses that to trigger a re-persist that encrypts the
  * value on disk.
  */
-function decryptSettingsSecrets(settings: Settings): SettingsSecretLoadState {
+function decryptSettingsSecrets(
+  settings: Settings,
+  jevKey: SecretLoadResult
+): SettingsSecretLoadState {
   let sawPlaintext = false
   const undecryptableSecretPaths: string[] = []
   const recordSecret = (result: SecretLoadResult, secretPath: string): void => {
@@ -300,7 +314,9 @@ function decryptSettingsSecrets(settings: Settings): SettingsSecretLoadState {
 
   visitSensitiveNamedSettingsFields(settings, (record, key, secretPath) => {
     recordSecret(
-      decryptSecretProperty(record, key),
+      secretPath.length === 1 && key === "jev_api_key"
+        ? jevKey
+        : decryptSecretProperty(record, key),
       settingsPathLabel(secretPath)
     )
   })
@@ -370,8 +386,13 @@ function encryptSettingsForDisk(settings: Settings): Settings {
 
 function encryptSecretProperty(record: UnknownRecord, key: string): void {
   const value = record[key]
-  if (typeof value === "string" && value.length > 0)
-    record[key] = encryptSecret(value)
+  if (typeof value !== "string" || !value) return
+  if (!getMasterKey() && isEncrypted(value)) {
+    throw new InvalidSettingsPatchError(
+      "This credential requires encrypted storage."
+    )
+  }
+  record[key] = encryptPlaintextSecret(value)
 }
 
 function hasConfiguredSecrets(settings: Settings): boolean {
@@ -568,37 +589,72 @@ function instanceSecretsExplicitlyMutated(
   return true
 }
 
-function environmentChanges(
+/** Secret edits do not change where a credential is sent. Only permit
+ * explicit mutations of credential variables here. In particular, marking
+ * a proxy or binary override as sensitive does not waive the binding check. */
+function environmentChangesBinding(
   currentEnvironment: unknown[],
   rawEnvironment: unknown[]
 ): boolean {
-  if (currentEnvironment.length !== rawEnvironment.length) return true
-  return rawEnvironment.some((rawEntry) => {
-    if (!isUnknownRecord(rawEntry) || typeof rawEntry.name !== "string")
-      return true
-    const currentEntry = currentEnvironment.find(
-      (entry) => isUnknownRecord(entry) && entry.name === rawEntry.name
-    )
-    if (!isUnknownRecord(currentEntry)) return true
+  const remaining = new Map<string, UnknownRecord>()
+  for (const entry of currentEnvironment) {
+    if (!isUnknownRecord(entry) || typeof entry.name !== "string") return true
+    if (remaining.has(entry.name)) return true
+    remaining.set(entry.name, entry)
+  }
+  for (const raw of rawEnvironment) {
+    if (!isUnknownRecord(raw) || typeof raw.name !== "string") return true
+    const current = remaining.get(raw.name)
+    remaining.delete(raw.name)
     if (
-      "sensitive" in rawEntry &&
-      !Object.is(rawEntry.sensitive, currentEntry.sensitive)
-    ) {
-      return true
-    }
-    const redactedSecret =
-      currentEntry.sensitive === true &&
-      configuredSecret(currentEntry.value) &&
-      (rawEntry.valueRedacted === true ||
-        secretStateSchema.safeParse(rawEntry.secretState).success) &&
-      !explicitlyMutatesSecret(rawEntry.value) &&
-      !explicitlyMutatesSecret(rawEntry.secretState)
-    return (
-      !redactedSecret &&
-      "value" in rawEntry &&
-      !Object.is(rawEntry.value, currentEntry.value)
+      isSensitiveProviderFieldName(raw.name) &&
+      raw.sensitive !== false &&
+      (explicitlyMutatesSecret(raw.value) ||
+        explicitlyMutatesSecret(raw.secretState))
     )
-  })
+      continue
+    if (!current) return true
+    if ("sensitive" in raw && raw.sensitive !== current.sensitive) return true
+    if (
+      current.sensitive === true &&
+      environmentValuePatch(raw, current.value) === undefined
+    )
+      continue
+    if ("value" in raw && raw.value !== current.value) return true
+  }
+  for (const [name, entry] of remaining) {
+    // Deleting an empty row after an explicit clear is harmless.
+    if (
+      !isSensitiveProviderFieldName(name) ||
+      entry.sensitive !== true ||
+      configuredSecret(entry.value)
+    )
+      return true
+  }
+  return false
+}
+
+function environmentValuePatch(
+  raw: UnknownRecord,
+  currentValue: unknown
+): unknown {
+  // A set/clear from the editor takes precedence over redaction metadata
+  // left over from the previous GET. A redacted empty string means keep.
+  if (explicitlyMutatesSecret(raw.value)) return raw.value
+  if (explicitlyMutatesSecret(raw.secretState)) return raw.secretState
+  if (raw.valueRedacted === true) return undefined
+  const metadata = secretStateSchema.safeParse(raw.secretState)
+  if (metadata.success) {
+    // Older editors echoed the unconfigured state alongside the first value.
+    if (
+      !metadata.data.configured &&
+      !configuredSecret(currentValue) &&
+      configuredSecret(raw.value)
+    )
+      return raw.value
+    return undefined
+  }
+  return raw.value
 }
 
 function normalizeSettingsPatch(
@@ -755,7 +811,7 @@ function normalizeSettingsPatch(
       if (
         Array.isArray(rawInstance.environment) &&
         instanceHasConfiguredSecrets(currentInstance) &&
-        environmentChanges(currentEnvironment, rawEnvironment) &&
+        environmentChangesBinding(currentEnvironment, rawEnvironment) &&
         !instanceSecretsExplicitlyMutated(currentInstance, rawInstance)
       ) {
         throw new InvalidSettingsPatchError(
@@ -793,16 +849,24 @@ function normalizeSettingsPatch(
         nextInstance.config = nextConfig
       }
       if (Array.isArray(rawInstance.environment)) {
+        const names = new Set<string>()
         nextInstance.environment = rawInstance.environment.map(
           (rawEnv, index) => {
             if (!isUnknownRecord(rawEnv)) return rawEnv
-            if (
-              typeof rawEnv.name === "string" &&
-              isUnsafeChildEnvironmentKey(rawEnv.name)
-            ) {
-              throw new InvalidSettingsPatchError(
-                `provider_instances.${instanceId}.environment.${index}.name is not allowed`
-              )
+            if (typeof rawEnv.name === "string") {
+              const name = rawEnv.name.trim()
+              const canonical =
+                process.platform === "win32" ? name.toUpperCase() : name
+              if (
+                names.has(canonical) ||
+                name !== rawEnv.name ||
+                isUnsafeChildEnvironmentKey(name)
+              ) {
+                throw new InvalidSettingsPatchError(
+                  `provider_instances.${instanceId}.environment.${index}.name is not allowed or is duplicated`
+                )
+              }
+              names.add(canonical)
             }
             const currentEnv = currentEnvironment.find(
               (item) => isUnknownRecord(item) && item.name === rawEnv.name
@@ -812,9 +876,11 @@ function normalizeSettingsPatch(
               currentRecord.sensitive === true &&
               typeof currentRecord.value === "string" &&
               currentRecord.value.length > 0
-            const clearsSecret =
-              explicitlyClearsSecret(rawEnv.value) ||
-              explicitlyClearsSecret(rawEnv.secretState)
+            const secretPatch = environmentValuePatch(
+              rawEnv,
+              currentRecord.value
+            )
+            const clearsSecret = explicitlyClearsSecret(secretPatch)
             if (
               currentIsConfiguredSecret &&
               rawEnv.sensitive === false &&
@@ -824,20 +890,11 @@ function normalizeSettingsPatch(
                 `provider_instances.${instanceId}.environment.${index}.sensitive cannot be disabled until the stored secret is cleared`
               )
             }
-            const isRedacted =
-              rawEnv.valueRedacted === true ||
-              secretStateSchema.safeParse(rawEnv.secretState).success
-            const value = isRedacted
-              ? resolveSecretUpdate(
-                  rawEnv.secretState,
-                  currentRecord.value,
-                  `provider_instances.${instanceId}.environment.${index}.value`
-                )
-              : resolveSecretUpdate(
-                  rawEnv.value,
-                  currentRecord.value,
-                  `provider_instances.${instanceId}.environment.${index}.value`
-                )
+            const value = resolveSecretUpdate(
+              secretPatch,
+              currentRecord.value,
+              `provider_instances.${instanceId}.environment.${index}.value`
+            )
             const {
               valueRedacted: _valueRedacted,
               secretState: _secretState,
@@ -845,7 +902,9 @@ function normalizeSettingsPatch(
             } = rawEnv
             return {
               ...cleanEnv,
-              ...(currentIsConfiguredSecret && !clearsSecret
+              ...((currentRecord.sensitive === true ||
+                explicitlyMutatesSecret(secretPatch)) &&
+              !clearsSecret
                 ? { sensitive: true }
                 : {}),
               value,
@@ -938,7 +997,12 @@ export class SettingsService extends EventEmitter {
       getMasterKey()
     ) {
       try {
-        this.persist()
+        this.withWriteLock(() => {
+          // A second process may have updated the file during startup.
+          if (sameSettingsFileStamp(readSettingsFileStamp(filePath), fileStamp))
+            this.persist()
+          else this.reloadIfFileChanged()
+        })
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
         console.warn(
@@ -1022,6 +1086,12 @@ export class SettingsService extends EventEmitter {
         fileStamp,
       }
     }
+    // Jev has a plaintext length limit. A valid key can grow past that
+    // limit when wrapped for disk. Unwrap it once before validation so it
+    // cannot make every other credential disappear on the next launch.
+    const jevKey = isUnknownRecord(parsed)
+      ? decryptSecretProperty(parsed, "jev_api_key")
+      : "none"
     const result = settingsSchema.safeParse(parsed)
     if (!result.success) {
       console.warn(
@@ -1036,7 +1106,7 @@ export class SettingsService extends EventEmitter {
         fileStamp,
       }
     }
-    const secretState = decryptSettingsSecrets(result.data)
+    const secretState = decryptSettingsSecrets(result.data, jevKey)
     return {
       settings: result.data,
       ...secretState,

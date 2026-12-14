@@ -42,8 +42,11 @@ export function normalizeProviderInstanceConfig(
 export function isValidEnvironmentDraft(
   environment: ProviderInstanceConfig["environment"]
 ): boolean {
-  return environment.every((item) =>
-    /^[a-zA-Z_][a-zA-Z0-9_]{0,127}$/.test(item.name)
+  return (
+    new Set(environment.map((item) => item.name)).size === environment.length &&
+    environment.every((item) =>
+      /^[a-zA-Z_][a-zA-Z0-9_]{0,127}$/.test(item.name)
+    )
   )
 }
 

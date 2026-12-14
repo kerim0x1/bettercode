@@ -691,6 +691,26 @@ describe("ProviderInstanceManager", () => {
     ])
   })
 
+  it("preserves spaces in a compatibility server password when deriving an instance", () => {
+    const configs = deriveProviderInstanceConfigs(
+      settingsSchema.parse({
+        providers: {
+          betterc0de: {
+            enabled: true,
+            serverUrl: " http://127.0.0.1:4096 ",
+            serverPassword: " fixture ",
+          },
+        },
+      })
+    )
+    expect(
+      configs.find((it) => it.instanceId === "betterc0de")?.config
+    ).toMatchObject({
+      serverUrl: "http://127.0.0.1:4096",
+      serverPassword: " fixture ",
+    })
+  })
+
   it("builds BetterC0de with the live SDK adapter instead of a pending placeholder", () => {
     const settings = settingsSchema.parse({
       providers: {

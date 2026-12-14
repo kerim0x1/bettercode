@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { useVoiceStore, getEffectiveApiKey } from "./voice-store"
+import { useVoiceStore } from "./voice-store"
 import { createDeepgramAccessToken } from "@/services/backend/coreApi"
 import {
   DeepgramSession,
@@ -87,8 +87,7 @@ export function useDictation() {
         onError,
       })
     } else {
-      const apiKey = getEffectiveApiKey()
-      if (!apiKey && !voice.deepgramConfigured) {
+      if (!voice.deepgramConfigured) {
         setError("No Deepgram API key configured")
         callbacks.onEnd?.()
         return
@@ -103,13 +102,16 @@ export function useDictation() {
           })
           return stream
         },
-        getAuth: async () =>
-          apiKey
-            ? { protocol: "token", credential: apiKey }
-            : {
-                protocol: "bearer",
-                credential: (await createDeepgramAccessToken()).accessToken,
-              },
+        getAuth: async () => {
+          try {
+            const { accessToken } = await createDeepgramAccessToken()
+            return { protocol: "bearer", credential: accessToken }
+          } catch {
+            throw new Error(
+              "Could not start Deepgram with the saved key. Check your connection and key permissions."
+            )
+          }
+        },
         callbacks,
         onPhase,
         onError,

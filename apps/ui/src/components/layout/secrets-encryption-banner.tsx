@@ -3,7 +3,7 @@ import { getElectronApi } from "@/services/ipc-facade"
 
 /**
  * S4: persistent banner shown when the OS keyring is unavailable and
- * settings and plugin secrets end up stored as plaintext on disk.
+ * the desktop cannot encrypt new credentials.
  * Renders nothing in the happy path so it carries zero visual cost on
  * Windows / macOS / Linux-with-keyring.
  *
@@ -18,9 +18,9 @@ const DISMISS_KEY = "bc_secrets_banner_dismissed_v1"
 function platformAdvice(platform?: NodeJS.Platform): string {
   switch (platform) {
     case "linux":
-      return "Install gnome-keyring (apt: gnome-keyring; dnf: gnome-keyring) or kwallet, then restart BetterC0de."
+      return "Unlock your keyring or install GNOME Keyring or KWallet, then restart BetterC0de."
     case "win32":
-      return "Restart BetterC0de — Windows DPAPI should be available; if this persists, check Local Group Policy for Credential Manager restrictions."
+      return "Restart BetterC0de and try again."
     case "darwin":
       return "Unlock the macOS Keychain in Keychain Access, then restart BetterC0de."
     default:
@@ -91,9 +91,9 @@ export function SecretsEncryptionBanner() {
       }}
     >
       <span>
-        <strong>Stored secrets are unencrypted.</strong> The OS keyring is
-        unavailable, so API keys, passwords, and plugin secrets live in
-        plaintext on disk. {platformAdvice(platform)}
+        <strong>Secure storage is unavailable.</strong> BetterC0de blocks new
+        API keys and passwords by default while the system keyring is
+        unavailable. {platformAdvice(platform)}
       </span>
       <button
         type="button"

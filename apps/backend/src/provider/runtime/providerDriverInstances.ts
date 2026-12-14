@@ -362,7 +362,7 @@ const FACTORIES: {
         binaryPath,
         serverUrl: readConfigString(config.config, "serverUrl"),
         serverUsername: readConfigString(config.config, "serverUsername"),
-        serverPassword: readConfigString(config.config, "serverPassword"),
+        serverPassword: readServerPassword(config.config),
         environment,
         customModels: readConfigStringArray(config.config, "customModels"),
         nativeEventLogger: options.nativeEventLogger,
@@ -409,9 +409,7 @@ const FACTORIES: {
                   serverUsername:
                     readConfigString(betterC0deProvider, "serverUsername") ??
                     "",
-                  serverPassword:
-                    readConfigString(betterC0deProvider, "serverPassword") ??
-                    "",
+                  serverPassword: readServerPassword(betterC0deProvider) ?? "",
                   customModels: betterC0deProvider?.custom_models ?? [],
                 },
               },
@@ -634,6 +632,14 @@ function inheritedProviderEnvironment(
     const value = process.env[name]
     return value?.trim() ? [{ name, value, sensitive: true }] : []
   })
+}
+
+// A password may contain leading or trailing spaces, unlike paths and URLs.
+function readServerPassword(config: unknown): string | null {
+  const { serverPassword } = readConfigRecord(config)
+  return typeof serverPassword === "string" && serverPassword.trim()
+    ? serverPassword
+    : null
 }
 
 function readConfigString(config: unknown, key: string): string | null {

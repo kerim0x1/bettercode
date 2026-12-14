@@ -14,6 +14,7 @@ import {
   LaptopIcon,
   Loader2Icon,
   LockIcon,
+  Trash2Icon,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import {
@@ -23,11 +24,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
-import {
-  BUILTIN_DEEPGRAM_KEY,
-  useVoiceStore,
-  type VoiceEngine,
-} from "@/lib/voice-store"
+import { useVoiceStore, type VoiceEngine } from "@/lib/voice-store"
 import {
   findLocalSpeechModel,
   formatModelSize,
@@ -121,20 +118,44 @@ function EngineSwitch({
   )
 }
 
-export function VoiceSetupModal({
-  open,
-  onOpenChange,
-  onSaved,
-}: VoiceSetupModalProps) {
+export function VoiceSetupModal(props: VoiceSetupModalProps) {
+  const loaded = useVoiceStore((s) => s.loaded)
+  const loadFailed = useVoiceStore((s) => s.loadFailed)
+  const init = useVoiceStore((s) => s.init)
+
+  useEffect(() => {
+    if (props.open) void init()
+  }, [props.open, init])
+
+  if (!props.open) return null
+  // Mount the form only after the backend has confirmed the stored settings.
+  // This keeps a slow initial read from overwriting edits or showing defaults.
+  if (loaded) return <VoiceSetupForm {...props} />
+  return (
+    <Dialog open onOpenChange={props.onOpenChange}>
+      <DialogContent>
+        <DialogTitle>Voice input</DialogTitle>
+        <DialogDescription role={loadFailed ? "alert" : "status"}>
+          {loadFailed
+            ? "Could not load your voice settings."
+            : "Loading voice settings…"}
+        </DialogDescription>
+        {loadFailed && <Button onClick={() => void init()}>Try again</Button>}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function VoiceSetupForm({ open, onOpenChange, onSaved }: VoiceSetupModalProps) {
   const voice = useVoiceStore()
   const runtime = useLocalSpeechStore((s) => s.runtime)
   const downloaded = useLocalSpeechStore((s) => s.downloaded)
   const downloads = useLocalSpeechStore((s) => s.downloads)
 
-  const [engine, setEngine] = useState<VoiceEngine>("local")
-  const [language, setLanguage] = useState("multi")
-  const [modelId, setModelId] = useState("")
-  const [micId, setMicId] = useState("")
+  const [engine, setEngine] = useState<VoiceEngine>(voice.voiceEngine)
+  const [language, setLanguage] = useState(voice.voiceLanguage)
+  const [modelId, setModelId] = useState(voice.localModelId)
+  const [micId, setMicId] = useState(voice.micDeviceId)
   const [apiKey, setApiKey] = useState("")
   const [clearStoredKey, setClearStoredKey] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -142,36 +163,15 @@ export function VoiceSetupModal({
   const waitingFor = useRef<string | null>(null)
   const openRef = useRef(open)
 
-  // Take the stored settings each time the dialog opens, not while it is
-  // open: saving before a download must not reset the form.
   useEffect(() => {
-    if (open && !openRef.current) waitingFor.current = null
-    openRef.current = open
-  }, [open])
-  // Closing mid-download keeps downloading but must not start dictating.
-  useEffect(
-    () => () => {
+    openRef.current = true
+    void useLocalSpeechStore.getState().init()
+    return () => {
+      // Closing while saving or downloading must never start dictation.
       openRef.current = false
       waitingFor.current = null
-    },
-    []
-  )
-  const syncedOpen = useRef(false)
-  useEffect(() => {
-    if (!open) {
-      syncedOpen.current = false
-      return
     }
-    void useLocalSpeechStore.getState().init()
-    if (syncedOpen.current) return
-    syncedOpen.current = true
-    setEngine(voice.voiceEngine)
-    setLanguage(voice.voiceLanguage)
-    setModelId(voice.localModelId)
-    setMicId(voice.micDeviceId)
-    setApiKey(voice.deepgramApiKey)
-    setClearStoredKey(false)
-  }, [open, voice])
+  }, [])
 
   useEffect(() => {
     if (open && !modelId && runtime) setModelId(recommendedModelId(runtime))
@@ -183,7 +183,7 @@ export function VoiceSetupModal({
   const modelDownload = model ? downloads[model.id] : undefined
   const modelSupported = !model || modelSupportsLanguage(model, spokenLanguage)
   const storedKey = voice.deepgramConfigured && !clearStoredKey
-  const hasKey = !!(apiKey.trim() || BUILTIN_DEEPGRAM_KEY || storedKey)
+  const removeOnly = engine === "deepgram" && clearStoredKey && !apiKey.trim()
 
   const changeLanguage = (code: string) => {
     setLanguage(code)
@@ -193,18 +193,18 @@ export function VoiceSetupModal({
     }
   }
 
-  const persist = () =>
-    voice.update({
-      ...(apiKey.trim()
+  const persist = () => {
+    if (removeOnly) return voice.update({ deepgramApiKey: "" })
+    return voice.update({
+      ...(engine === "deepgram" && apiKey.trim()
         ? { deepgramApiKey: apiKey.trim() }
-        : clearStoredKey
-          ? { deepgramApiKey: "" }
-          : {}),
+        : {}),
       micDeviceId: micId,
       voiceLanguage: language,
       voiceEngine: engine,
       localModelId: modelId,
     })
+  }
 
   const finish = () => {
     onOpenChange(false)
@@ -215,11 +215,18 @@ export function VoiceSetupModal({
     setSaving(true)
     try {
       await persist()
+      setApiKey("")
+      setClearStoredKey(false)
     } catch {
-      // voice-store rolled back and reported the error.
+      // Keep the draft in this form so a failed save can be retried.
       return
     } finally {
       setSaving(false)
+    }
+    if (!openRef.current) return
+    if (removeOnly) {
+      onOpenChange(false)
+      return
     }
     if (engine === "local" && model && !modelReady) {
       waitingFor.current = model.id
@@ -253,7 +260,10 @@ export function VoiceSetupModal({
       primaryLabel = `Download & start · ${formatModelSize(modelVariant(model, runtime).sizeMb)}`
       primaryIcon = <DownloadIcon aria-hidden="true" />
     }
-  } else if (!hasKey) {
+  } else if (removeOnly) {
+    primaryLabel = "Remove key"
+    primaryIcon = <Trash2Icon aria-hidden="true" />
+  } else if (!apiKey.trim() && !storedKey) {
     primaryLabel = "Add an API key"
     primaryDisabled = true
   }
@@ -316,20 +326,34 @@ export function VoiceSetupModal({
             <Section title="API key">
               <DeepgramKeyField
                 value={apiKey}
-                onChange={setApiKey}
-                storedKey={storedKey}
-                onClearStored={() => setClearStoredKey(true)}
+                onChange={(value) => {
+                  setApiKey(value)
+                  if (value.trim()) setClearStoredKey(false)
+                }}
+                storage={storedKey ? voice.deepgramStorage : null}
+                disabled={saving}
+                onKeepStored={
+                  removeOnly ? () => setClearStoredKey(false) : undefined
+                }
+                onClearStored={() => {
+                  setApiKey("")
+                  setClearStoredKey(true)
+                }}
               />
             </Section>
           )}
-          <Section title="Microphone">
-            <VoiceMicField value={micId} onChange={setMicId} active={open} />
-          </Section>
+          {!removeOnly && (
+            <Section title="Microphone">
+              <VoiceMicField value={micId} onChange={setMicId} active={open} />
+            </Section>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/40 px-6 py-4">
           <span className="inline-flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
-            {engine === "local" ? (
+            {removeOnly ? (
+              "Your microphone will stay off"
+            ) : engine === "local" ? (
               <>
                 <LockIcon aria-hidden="true" className="size-3.5" />
                 Your voice never leaves this computer
@@ -346,6 +370,7 @@ export function VoiceSetupModal({
               Cancel
             </Button>
             <Button
+              variant={removeOnly ? "destructive" : "default"}
               onClick={() => void handlePrimary()}
               disabled={primaryDisabled}
             >
