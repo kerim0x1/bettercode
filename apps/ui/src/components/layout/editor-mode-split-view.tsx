@@ -5,6 +5,8 @@ import type { UiProvider } from "@/lib/provider-types"
 import type { InlineEditRequest } from "@/components/monaco-editor-wrapper"
 import { resolveProviderModelSwitchSelection } from "@/lib/provider-model-selection"
 import { clampEditorChatPanelWidth } from "@/lib/editor-layout"
+import { useConfirmModelChange } from "@/hooks/use-confirm-model-change"
+import { useChatStore } from "@/lib/chat-store"
 
 /**
  * Editor-mode left side: the code editor + inline diff panel, followed by a
@@ -52,6 +54,7 @@ export function EditorModeSplitView({
   chatPanelWidth: number
   setChatPanelWidth: (width: number) => void
 }) {
+  const confirmChange = useConfirmModelChange()
   if (!projectPath) {
     return null
   }
@@ -67,8 +70,19 @@ export function EditorModeSplitView({
             inlineEditProviders={providers}
             inlineEditSelectedModelId={selectedModel}
             inlineEditSelectedProviderId={selectedProviderId}
-            onInlineEditModelChange={(modelId, providerId) => {
+            onInlineEditModelChange={async (modelId, providerId) => {
               const provider = providers.find((item) => item.id === providerId)
+              if (
+                provider &&
+                !(await confirmChange({
+                  provider,
+                  modelId,
+                  currentProviderId: selectedProviderId,
+                  currentModelId: selectedModel,
+                  threadId: useChatStore.getState().activeThreadId,
+                }))
+              )
+                return
               if (!provider) {
                 setSelectedModel(modelId, providerId)
                 setSelectedProviderId(providerId)

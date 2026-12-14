@@ -1,4 +1,5 @@
 import { initializeSampleSelection, useSampleSelection } from "./sample-context"
+import { useConfirmModelChange } from "@/hooks/use-confirm-model-change"
 import { sampleTab } from "./sample-panes"
 import { useDemo } from "./demo"
 import { Button as AffectButton } from "./affect/button"
@@ -236,6 +237,7 @@ function demoDirectory(
 }
 
 export default function Integrations({ providers, inline }: Props) {
+  const confirmChange = useConfirmModelChange()
   const studio = useStudio()
   const { provider, target, connections, requests } = studio
   const prefs = useAppPreferences(null)
@@ -295,12 +297,13 @@ export default function Integrations({ providers, inline }: Props) {
     setFilter("All")
     search("")
   }
-  function useInChat() {
+  async function useInChat() {
     const saved = resolveThreadProviderSelection(prefs.prefs, undefined, id)
     const fallback = active.models[0]
     if (!fallback) return
     const model =
       active.models.find((m) => m.id === saved?.selectedModel) ?? fallback
+    if (!(await confirmChange({ provider: active, modelId: model.id }))) return
     const next = resolveProviderModelSwitchSelection({
       provider: active,
       modelId: model.id,

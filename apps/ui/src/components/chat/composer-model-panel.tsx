@@ -36,7 +36,11 @@ import {
 import { cn } from "@/lib/utils"
 import { affectUI } from "@/lib/ui-preview"
 import { isDemoProvider } from "@/preview/demo-providers"
-import { canonicalProviderKindAlias } from "@betterc0de/schema/provider-kind"
+import {
+  CLAUDE_FAST_BILLING,
+  isClaudeProvider,
+  useConfirmModelChange,
+} from "@/hooks/use-confirm-model-change"
 import { providerGroup } from "./model-provider-groups"
 import { useModelMenu } from "./use-model-menu"
 import {
@@ -206,12 +210,6 @@ export interface ComposerModelPanelProps {
   setFastMode: (value: boolean) => void
   isLmStudio: boolean
   compare: ComposerCompare
-  /** Selects a model, at `thinkingMode` where the model offers it. */
-  onSelectModel: (
-    provider: UiProvider,
-    modelId: string,
-    thinkingMode: string | null
-  ) => void
 }
 
 // The provider rail already handles up/down. Cross between the two
@@ -316,18 +314,16 @@ export function FastModeButton({
   ComposerModelPanelProps,
   "threadId" | "currentProvider" | "selectedModel" | "fastMode" | "setFastMode"
 > & { inDropdown?: boolean }) {
+  const confirmChange = useConfirmModelChange()
   if (
     !selectedModel ||
     !supportsModelFastMode(currentProvider, selectedModel) ||
     (!inDropdown && modelUltrafastOption(currentProvider, selectedModel))
   )
     return null
-  const kind = canonicalProviderKindAlias(
-    currentProvider?.providerKind ?? currentProvider?.id
-  )
-  const isClaude = kind === "claude" || kind === "anthropic_cli"
+  const isClaude = isClaudeProvider(currentProvider)
   const fastHint = isClaude
-    ? "Billed separately via the API or usage credits. Outside your plan allowance."
+    ? CLAUDE_FAST_BILLING
     : getProviderModel(
         currentProvider,
         selectedModel
@@ -341,8 +337,20 @@ export function FastModeButton({
       aria-pressed={fastMode}
       aria-description={isClaude ? fastHint : undefined}
       className="model-fast mr-2 flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/70 p-0 text-muted-foreground transition-[color,background-color,border-color,transform] duration-150 hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring motion-safe:active:scale-95 motion-reduce:transition-none"
-      onClick={() => {
-        setComposerUltrafastMode(threadId, currentProvider?.id, false)
+      onClick={async () => {
+        if (
+          isClaude &&
+          currentProvider &&
+          !fastMode &&
+          !(await confirmChange({
+            provider: currentProvider,
+            modelId: selectedModel,
+            action: "enable",
+          }))
+        )
+          return
+        if (!isClaude)
+          setComposerUltrafastMode(threadId, currentProvider?.id, false)
         setFastMode(!fastMode)
       }}
     >
@@ -401,7 +409,6 @@ export function ComposerModelPanel({
   setFastMode,
   isLmStudio,
   compare,
-  onSelectModel,
 }: ComposerModelPanelProps) {
   const { providers, currentProvider } = useModelMenu({
     providers: allProviders,
@@ -492,10 +499,7 @@ export function ComposerModelPanel({
   }, [])
 
   // Keep the panel open while adjusting reasoning or switching models.
-  const pick = (event: PickEvent, provider: UiProvider, modelId: string) => {
-    if (compare.handleModelClick(event, provider, modelId)) return
-    onSelectModel(provider, modelId, thinkingMode)
-  }
+  const pick = compare.handleModelClick
 
   const showProvider = (providerId: string) => {
     setActiveId(providerId)

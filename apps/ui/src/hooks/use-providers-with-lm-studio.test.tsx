@@ -13,6 +13,9 @@ import { useProviders } from "./use-providers"
 import { useProvidersWithLmStudio } from "./use-providers-with-lm-studio"
 
 vi.mock("@/lib/ui-preview", () => ({ affectUI: true, demoAvailable: false }))
+vi.mock("@/components/dialogs/confirm-provider", () => ({
+  useConfirm: () => vi.fn(),
+}))
 vi.mock("@/lib/settings-store", () => ({
   SETTINGS_UPDATED_EVENT: "betterc0de:settings-updated",
 }))
@@ -87,7 +90,6 @@ function Picker({ current = "codex" }: { current?: string }) {
         fastMode={false}
         setFastMode={vi.fn()}
         isLmStudio={current === "lmstudio"}
-        onSelectModel={choose}
         compare={{
           threadId: null,
           available: false,
@@ -96,7 +98,7 @@ function Picker({ current = "codex" }: { current?: string }) {
           progress: null,
           extraCount: 0,
           isRowSelected: () => false,
-          handleModelClick: () => false,
+          handleModelClick: (_, provider, modelId) => choose(provider, modelId),
           handleModelKeyDown: vi.fn(),
           setThinking: vi.fn(),
           clear: vi.fn(),
@@ -222,7 +224,7 @@ describe("model picker setup for dynamic catalogs", () => {
     expect(host.querySelector("[data-model-key]")).toBeNull()
     expect(choose).not.toHaveBeenCalled()
     await search("Astra")
-    expect(choose).toHaveBeenCalledWith(codex, "astra", null)
+    expect(choose).toHaveBeenCalledWith(codex, "astra")
   })
 
   it("keeps a keyless router locked even with saved model IDs and an old selection", async () => {

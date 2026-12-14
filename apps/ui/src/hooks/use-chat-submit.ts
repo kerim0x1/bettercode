@@ -1,4 +1,5 @@
 import { useCallback } from "react"
+import { useConfirmModelChange } from "@/hooks/use-confirm-model-change"
 import {
   ATTACHMENTS_ONLY_MESSAGE,
   browserElementAttachment,
@@ -135,6 +136,7 @@ export function useChatSubmit({
   closeSlash: () => void
   closeMention: () => void
 }) {
+  const confirmChange = useConfirmModelChange()
   return useCallback(
     async (msg: ChatSubmitPayload) => {
       const rawText =
@@ -708,6 +710,23 @@ export function useChatSubmit({
             isFavorite,
             setSelectedProviderId,
             setSelectedModel,
+            confirmModelSwitch: (providerId, modelId) => {
+              const provider =
+                providers?.find((p) => p.id === providerId) ??
+                favoriteEntries?.find((item) => item.provider.id === providerId)
+                  ?.provider
+              return (
+                !!provider &&
+                confirmChange({
+                  provider,
+                  modelId,
+                  threadId,
+                  currentProviderId: selectedProvider?.id ?? selectedProviderId,
+                  currentModelId: selectedModel,
+                  currentFastMode: fastMode,
+                })
+              )
+            },
             thinkingMode,
             chatMode,
             setChatMode,
@@ -963,6 +982,7 @@ export function useChatSubmit({
       }
     },
     [
+      confirmChange,
       providers,
       favoriteEntries,
       toggleFavorite,

@@ -1,5 +1,5 @@
 import * as React from "react"
-import { CircleAlertIcon, CircleHelpIcon } from "lucide-react"
+import { CircleAlertIcon, CircleHelpIcon, type LucideIcon } from "lucide-react"
 
 import {
   AlertDialog,
@@ -14,6 +14,7 @@ import {
 import { ActionHeading, focusScrollableDetails } from "./action-heading"
 
 export interface ConfirmOptions {
+  icon?: LucideIcon
   title: string
   description?: string
   confirmLabel?: string
@@ -72,7 +73,10 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
           <AlertDialogHeader ref={focusScrollableDetails} data-action-body="">
             <ActionHeading
               icon={
-                pending?.options.destructive ? CircleAlertIcon : CircleHelpIcon
+                pending?.options.icon ??
+                (pending?.options.destructive
+                  ? CircleAlertIcon
+                  : CircleHelpIcon)
               }
             >
               <AlertDialogTitle>{pending?.options.title}</AlertDialogTitle>

@@ -40,7 +40,6 @@ import { applyPermissionModeLive } from "@/lib/permission-mode-live"
 import { PermissionPicker } from "@/components/chat/permission-menu-row"
 import { useConfirm } from "@/components/dialogs/confirm-provider"
 import { supportsModelContextWindow } from "@/lib/model-capabilities"
-import { resolveProviderModelSwitchSelection } from "@/lib/provider-model-selection"
 import { useMultiAgentStore } from "@/lib/multi-agent-store"
 import { buildSystemInstruction } from "@/lib/mode-instructions"
 import { resolveProviderTarget } from "@/lib/resolve-provider-target"
@@ -95,18 +94,13 @@ export function ComposerFullFooter(
     handleVoiceClick,
     threadId,
     handleVoiceContextMenu,
-    thinkingMode,
-    setThinkingMode,
     chatMode,
     setChatMode,
     autonomousMode,
     autonomousStatus,
     permissionLevel,
     setPermissionLevel,
-    setContextWindow,
     selectedProvider,
-    setSelectedModel,
-    setSelectedProviderId,
     providers,
     toggleFavorite,
     isFavorite,
@@ -136,22 +130,6 @@ export function ComposerFullFooter(
     () => mapSortedModelsByProvider(pickerProviders, isFavorite),
     [pickerProviders, isFavorite]
   )
-  const selectProviderModel = (
-    provider: (typeof providers)[number],
-    modelId: string,
-    nextContextWindow: string = "1m"
-  ) => {
-    const nextSelection = resolveProviderModelSwitchSelection({
-      provider,
-      modelId,
-      thinkingMode,
-      contextWindow: nextContextWindow,
-    })
-    setSelectedProviderId(nextSelection.providerId)
-    setSelectedModel(nextSelection.modelId, nextSelection.providerId)
-    setContextWindow(nextSelection.contextWindow, nextSelection.providerId)
-    setThinkingMode(nextSelection.thinkingMode, nextSelection.providerId)
-  }
   const choosePermission = async (id: PermissionLevelOption["id"]) => {
     if (id === "bypass" && permissionLevel !== "bypass") {
       const okToProceed = await confirm({
@@ -429,10 +407,9 @@ export function ComposerFullFooter(
                   return (
                     <DropdownMenuItem
                       key={fav.key}
-                      onClick={(event) => {
-                        if (compare.handleModelClick(event, p, m.id)) return
-                        selectProviderModel(p, m.id)
-                      }}
+                      onClick={(event) =>
+                        compare.handleModelClick(event, p, m.id)
+                      }
                       onKeyDown={(event) =>
                         compare.handleModelKeyDown(event, p, m.id)
                       }
@@ -543,17 +520,9 @@ export function ComposerFullFooter(
                       return (
                         <DropdownMenuItem
                           key={model.id}
-                          onClick={(event) => {
-                            if (
-                              compare.handleModelClick(
-                                event,
-                                provider,
-                                model.id
-                              )
-                            )
-                              return
-                            selectProviderModel(provider, model.id)
-                          }}
+                          onClick={(event) =>
+                            compare.handleModelClick(event, provider, model.id)
+                          }
                           onKeyDown={(event) =>
                             compare.handleModelKeyDown(
                               event,

@@ -4,6 +4,9 @@ import type { UiProvider, UiProviderModel } from "@/lib/provider-types"
 import { ComposerModelPanel } from "./composer-model-panel"
 
 vi.mock("@/lib/ui-preview", () => ({ affectUI: true, demoAvailable: false }))
+vi.mock("@/components/dialogs/confirm-provider", () => ({
+  useConfirm: () => vi.fn(),
+}))
 
 function renderMenu(
   models: UiProviderModel[],
@@ -30,7 +33,6 @@ function renderMenu(
       fastMode={fastMode}
       setFastMode={vi.fn()}
       isLmStudio={false}
-      onSelectModel={vi.fn()}
       compare={{
         threadId: null,
         available: false,
@@ -131,7 +133,7 @@ describe("compact model menu", () => {
     }
     const html = renderMenu([model], [], false, claude)
     expect(html).toContain('aria-label="Fast mode" aria-pressed="false"')
-    expect(html).toContain("Billed separately via the API or usage credits")
+    expect(html).toContain("separately via the API or usage credits")
     const disabled = {
       ...model,
       capabilities: {

@@ -65,7 +65,6 @@ import {
 import { useComposerUltrafastMode } from "@/lib/composer-speed"
 import { ReasoningLevelIcon } from "@/components/chat/reasoning-level-icon"
 import { reasoningColorClass } from "@/lib/reasoning-appearance"
-import { resolveProviderModelSwitchSelection } from "@/lib/provider-model-selection"
 import { useMultiAgentStore } from "@/lib/multi-agent-store"
 import { buildSystemInstruction } from "@/lib/mode-instructions"
 import { resolveProviderTarget } from "@/lib/resolve-provider-target"
@@ -198,15 +197,12 @@ export function ComposerMinimalFooter({
     setChatMode,
     permissionLevel,
     setPermissionLevel,
-    setContextWindow,
     fastMode,
     setFastMode,
     currentModelName,
     selectedProvider,
     currentProvider,
     selectedModel,
-    setSelectedModel,
-    setSelectedProviderId,
     providers,
     isFavorite,
     isLmStudio,
@@ -251,23 +247,6 @@ export function ComposerMinimalFooter({
     ultrafastChosen &&
     Boolean(selectedModel) &&
     modelUltrafastOption(currentProvider, selectedModel) !== null
-  const selectProviderModel = (
-    provider: (typeof providers)[number],
-    modelId: string,
-    nextContextWindow: string = "1m",
-    nextThinkingMode: string | null = thinkingMode
-  ) => {
-    const nextSelection = resolveProviderModelSwitchSelection({
-      provider,
-      modelId,
-      thinkingMode: nextThinkingMode,
-      contextWindow: nextContextWindow,
-    })
-    setSelectedProviderId(nextSelection.providerId)
-    setSelectedModel(nextSelection.modelId, nextSelection.providerId)
-    setContextWindow(nextSelection.contextWindow, nextSelection.providerId)
-    setThinkingMode(nextSelection.thinkingMode, nextSelection.providerId)
-  }
 
   const buildThinkingOptions = () =>
     getModelThinkingOptions(currentProvider, selectedModel)
@@ -726,9 +705,6 @@ export function ComposerMinimalFooter({
             setFastMode={setFastMode}
             isLmStudio={isLmStudio}
             compare={compare}
-            onSelectModel={(provider, modelId, mode) =>
-              selectProviderModel(provider, modelId, "1m", mode)
-            }
           />
         </SimpleDropdown>
 

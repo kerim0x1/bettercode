@@ -3,6 +3,7 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { builtinProviders } from "@/lib/builtin-providers"
+import { ConfirmProvider } from "@/components/dialogs/confirm-provider"
 import { withDemoModels } from "./demo-providers"
 import Integrations from "./integrations"
 import { useStudio } from "./studio-store"
@@ -26,7 +27,9 @@ describe("browser integrations", () => {
     root = createRoot(host)
     act(() =>
       root.render(
-        <Integrations inline providers={withDemoModels(builtinProviders)} />
+        <ConfirmProvider>
+          <Integrations inline providers={withDemoModels(builtinProviders)} />
+        </ConfirmProvider>
       )
     )
   })

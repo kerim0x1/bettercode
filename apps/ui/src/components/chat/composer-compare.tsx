@@ -9,6 +9,7 @@ import {
 import type { ChatThread } from "@betterc0de/schema"
 import { ProviderIcon } from "@/components/provider-icon"
 import { useConfirm } from "@/components/dialogs/confirm-provider"
+import { useConfirmModelChange } from "@/hooks/use-confirm-model-change"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -165,16 +166,12 @@ export interface ComposerCompare {
   readonly extraCount: number
   /** A row's check: membership while comparing, else the single selection. */
   isRowSelected: (providerId: string, modelId: string) => boolean
-  /**
-   * A model row's click. With Shift, Ctrl or ⌘ it toggles the model in the
-   * comparison, keeps the menu open and returns `true`; a plain click ends
-   * the comparison and returns `false`, so the row selects as before.
-   */
+  /** Plain clicks select the model. Modifier clicks toggle a comparison. */
   handleModelClick: (
     event: CompareClickEvent,
     provider: UiProvider,
     modelId: string
-  ) => boolean
+  ) => void
   /** Enter or Space with a modifier on a Radix menu row, which would drop it. */
   handleModelKeyDown: (
     event: KeyboardEvent,
@@ -190,6 +187,7 @@ type CompareProps = Pick<
   | "threadId"
   | "providers"
   | "selectedProviderId"
+  | "fastMode"
   | "selectedModel"
   | "thinkingMode"
   | "contextWindow"
@@ -201,6 +199,21 @@ type CompareProps = Pick<
 
 export function useComposerCompare(props: CompareProps): ComposerCompare {
   const threadId = props.threadId ?? null
+  const confirmChange = useConfirmModelChange()
+  const check = (
+    provider: UiProvider,
+    modelId: string,
+    action: "switch" | "compare"
+  ) =>
+    confirmChange({
+      provider,
+      modelId,
+      action,
+      threadId,
+      currentProviderId: props.selectedProviderId,
+      currentModelId: props.selectedModel,
+      currentFastMode: props.fastMode,
+    })
   const available = useChatStore(
     useCallback(
       (state: ChatStoreState) => acceptsCompare(state, threadId),
@@ -240,7 +253,7 @@ export function useComposerCompare(props: CompareProps): ComposerCompare {
     props.setThinkingMode(next.thinkingMode, next.providerId)
   }
 
-  const toggle = (provider: UiProvider, modelId: string) => {
+  const toggle = async (provider: UiProvider, modelId: string) => {
     if (!threadId) return
     const store = useCompareSelectionStore.getState()
     const candidate: CompareModelEntry = {
@@ -260,8 +273,18 @@ export function useComposerCompare(props: CompareProps): ComposerCompare {
       candidate
     )
     if (result.kind === "changed") {
+      if (
+        result.extras.length > extras.length &&
+        !(await check(provider, modelId, "compare"))
+      )
+        return
       store.setExtras(threadId, result.extras)
     } else if (result.kind === "promoted") {
+      const next = props.providers.find(
+        (p) => p.id === result.primary.providerId
+      )
+      if (!next || !(await check(next, result.primary.modelId, "switch")))
+        return
       selectEntry(result.primary)
       store.setExtras(threadId, result.extras)
     } else if (result.kind === "full") {
@@ -289,20 +312,25 @@ export function useComposerCompare(props: CompareProps): ComposerCompare {
           )
         : props.selectedProviderId === providerId &&
           props.selectedModel === modelId,
-    handleModelClick: (event, provider, modelId) => {
+    handleModelClick: async (event, provider, modelId) => {
       if (available && isCompareModifier(event)) {
         event.preventDefault()
-        toggle(provider, modelId)
-        return true
+        return toggle(provider, modelId)
       }
+      // Wait before clearing a comparison or writing any part of the selection.
+      if (!(await check(provider, modelId, "switch"))) return
       if (extras.length > 0) clear()
-      return false
+      selectEntry({
+        providerId: provider.id,
+        modelId,
+        thinkingMode: props.thinkingMode,
+      })
     },
     handleModelKeyDown: (event, provider, modelId) => {
       if (!available || !isCompareModifier(event)) return
       if (event.key !== "Enter" && event.key !== " ") return
       event.preventDefault()
-      toggle(provider, modelId)
+      void toggle(provider, modelId)
     },
     setThinking: (model, mode) => {
       if (!threadId) return

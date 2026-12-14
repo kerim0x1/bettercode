@@ -20,6 +20,9 @@ import { useBrowserContextStore } from "@/lib/browser-context-store"
 import { useWorkspaceTrustPromptStore } from "@/lib/workspace-trust-prompts"
 import { readBrowserElementAttachment } from "@betterc0de/schema"
 
+vi.mock("@/components/dialogs/confirm-provider", () => ({
+  useConfirm: () => vi.fn(),
+}))
 vi.mock("@/lib/chat/send-message", () => ({
   sendChatMessage: vi.fn().mockResolvedValue(undefined),
   sendGoalControl: vi.fn().mockResolvedValue(undefined),

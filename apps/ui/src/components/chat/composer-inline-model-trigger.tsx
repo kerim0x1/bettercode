@@ -36,10 +36,7 @@ import {
   setComposerUltrafastMode,
   useComposerUltrafastMode,
 } from "@/lib/composer-speed"
-import {
-  resolveDefaultProvider,
-  resolveProviderModelSwitchSelection,
-} from "@/lib/provider-model-selection"
+import { resolveDefaultProvider } from "@/lib/provider-model-selection"
 import type { ComposerFooterProps } from "./chat-composer-types"
 import { FastModeButton } from "./composer-model-panel"
 import { useModelMenu } from "./use-model-menu"
@@ -61,10 +58,6 @@ export function ComposerInlineModelTrigger(props: ComposerFooterProps) {
     currentModelName,
     selectedProvider,
     selectedModel,
-    setSelectedModel,
-    setSelectedProviderId,
-    contextWindow,
-    setContextWindow,
     providers: allProviders,
     setModelPickerOpen,
   } = props
@@ -106,22 +99,6 @@ export function ComposerInlineModelTrigger(props: ComposerFooterProps) {
       model,
     }))
   }, [favoriteEntries, currentProvider, providers])
-
-  const selectProviderModel = (
-    provider: (typeof providers)[number],
-    modelId: string
-  ) => {
-    const next = resolveProviderModelSwitchSelection({
-      provider,
-      modelId,
-      thinkingMode,
-      contextWindow,
-    })
-    setSelectedProviderId(next.providerId)
-    setSelectedModel(next.modelId, next.providerId)
-    setContextWindow(next.contextWindow, next.providerId)
-    setThinkingMode(next.thinkingMode, next.providerId)
-  }
 
   if (!triggerProvider) return null
 
@@ -203,11 +180,9 @@ export function ComposerInlineModelTrigger(props: ComposerFooterProps) {
               return (
                 <DropdownMenuItem
                   key={key}
-                  onClick={(event) => {
-                    if (compare.handleModelClick(event, provider, model.id))
-                      return
-                    selectProviderModel(provider, model.id)
-                  }}
+                  onClick={(event) =>
+                    compare.handleModelClick(event, provider, model.id)
+                  }
                   onKeyDown={(event) =>
                     compare.handleModelKeyDown(event, provider, model.id)
                   }

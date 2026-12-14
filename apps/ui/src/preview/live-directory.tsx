@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from "react"
+import { useConfirmModelChange } from "@/hooks/use-confirm-model-change"
 import {
   Check,
   ChevronDown,
@@ -115,6 +116,7 @@ function ProviderBar({
   providers: UiProvider[]
 }) {
   const prefs = useAppPreferences(null)
+  const confirmChange = useConfirmModelChange()
   const current = resolveProviderModelSelection({
     providers,
     selectedProviderId: prefs.selectedProviderId,
@@ -127,7 +129,7 @@ function ProviderBar({
     active.status !== "disabled" &&
     active.status !== "error" &&
     !!active.models.length
-  function start() {
+  async function start() {
     const saved = resolveThreadProviderSelection(
       prefs.prefs,
       undefined,
@@ -137,6 +139,14 @@ function ProviderBar({
       active.models.find((m) => m.id === saved?.selectedModel) ??
       active.models[0]
     if (!model || !usable) return
+    if (
+      !(await confirmChange({
+        provider: active,
+        modelId: model.id,
+        action: "new",
+      }))
+    )
+      return
     const next = resolveProviderModelSwitchSelection({
       provider: active,
       modelId: model.id,

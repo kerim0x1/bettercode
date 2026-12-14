@@ -9,11 +9,8 @@ export const sampleDrafts = new Map<string, string>()
 
 type Preferences = ReturnType<typeof useAppPreferences>
 type Selection = Partial<
-  Pick<
-    Preferences,
-    "selectedModel" | "selectedProviderId" | "thinkingMode" | "fastMode"
-  >
->
+  Pick<Preferences, "selectedModel" | "selectedProviderId" | "thinkingMode">
+> & { fastByProvider?: Record<string, boolean> }
 const useSampleSelections = create<Record<string, Selection>>(() => ({}))
 
 export function useSampleSelection(tab: string | undefined) {
@@ -24,11 +21,19 @@ export function initializeSampleSelection(tab: string, selection: Selection) {
   useSampleSelections.setState({ [tab]: selection })
 }
 
+export function sampleFastMode(tab: string, providerId: string) {
+  return (
+    useSampleSelections.getState()[tab]?.fastByProvider?.[providerId] ?? false
+  )
+}
+
 // A model/effort change in one sample must not edit another sample's defaults.
 export function useSampleComposer(defaults: Preferences): Preferences {
   const key = useContext(SampleTabContext)
   const selection = useSampleSelection(key)
   if (!key) return defaults
+  const providerId =
+    selection?.selectedProviderId ?? defaults.selectedProviderId
   function save(patch: Selection) {
     if (key)
       useSampleSelections.setState((s) => ({ [key]: { ...s[key], ...patch } }))
@@ -39,7 +44,14 @@ export function useSampleComposer(defaults: Preferences): Preferences {
     setSelectedProviderId: (selectedProviderId) => save({ selectedProviderId }),
     setSelectedModel: (selectedModel) => save({ selectedModel }),
     setThinkingMode: (thinkingMode) => save({ thinkingMode }),
-    setFastMode: (fastMode) => save({ fastMode }),
+    fastMode: selection?.fastByProvider?.[providerId] ?? false,
+    setFastMode: (fastMode) =>
+      save({
+        fastByProvider: {
+          ...selection?.fastByProvider,
+          [providerId]: fastMode,
+        },
+      }),
     // The sample catalog uses the fixed, maximum context of the selected model.
     setContextWindow: () => {},
   }
