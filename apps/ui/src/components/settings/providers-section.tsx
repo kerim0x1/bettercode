@@ -8,6 +8,7 @@ import { useState, useCallback, useEffect, useRef, type ReactNode } from "react"
 import { cn } from "@/lib/utils"
 import { affectUI } from "@/lib/ui-preview"
 import { SettingsRow } from "@/components/settings/atoms"
+import { providerGroup } from "@/components/chat/model-provider-groups"
 import { getSettings, updateSettings } from "@/services/backend/coreApi"
 import {
   validateProviderKey,
@@ -170,7 +171,7 @@ const PROVIDER_GROUPS: ReadonlyArray<{
     access: "cli",
     title: "CLI accounts",
     description:
-      "Uses the login of a CLI installed on this computer. No API key: usage runs through that account.",
+      "Use the accounts signed in through the CLIs on this computer.",
   },
   {
     access: "api",
@@ -254,7 +255,11 @@ function cliStatusPill(state: CliState): {
  * live status. CLI instances follow as the advanced section.
  */
 
-export function SettingsProvidersSection() {
+export function SettingsProvidersSection({
+  cliOnly = true,
+}: {
+  cliOnly?: boolean
+}) {
   const [providerSettings, setProviderSettings] = useState<
     Record<string, Record<string, unknown>>
   >({})
@@ -404,11 +409,14 @@ export function SettingsProvidersSection() {
     void loadCatalog(controller.signal)
     void refreshCliStatus()
     void refreshProviderInstances()
-    void refreshProviderModels()
-    void checkLmStudio()
+    if (!cliOnly) {
+      void refreshProviderModels()
+      void checkLmStudio()
+    }
     return () => controller.abort()
   }, [
     checkLmStudio,
+    cliOnly,
     loadCatalog,
     refreshCliStatus,
     refreshProviderInstances,
@@ -595,6 +603,7 @@ export function SettingsProvidersSection() {
   return (
     <div className="space-y-8">
       {PROVIDER_GROUPS.map((group) => {
+        if (cliOnly && group.access !== "cli") return null
         const items = catalog.filter(
           (provider) => providerAccess(provider) === group.access
         )
@@ -658,6 +667,7 @@ export function SettingsProvidersSection() {
         )
       })}
       <ProviderInstancesSection
+        cliOnly={cliOnly}
         instances={providerInstances}
         snapshots={instanceSnapshots}
         updatingInstanceId={updatingInstanceId}
@@ -719,14 +729,18 @@ function ProviderRow({
   onRecheckCli,
   onCheckLmStudio,
 }: ProviderRowProps) {
-  const apiKeyMethod = provider.authMethods.find(
-    (m): m is Extract<ProviderAuthMethod, { type: "api-key" }> =>
-      m.type === "api-key"
-  )
-  const localServerMethod = provider.authMethods.find(
-    (m): m is Extract<ProviderAuthMethod, { type: "local-server" }> =>
-      m.type === "local-server"
-  )
+  const apiKeyMethod =
+    access === "api" &&
+    provider.authMethods.find(
+      (m): m is Extract<ProviderAuthMethod, { type: "api-key" }> =>
+        m.type === "api-key"
+    )
+  const localServerMethod =
+    access === "local" &&
+    provider.authMethods.find(
+      (m): m is Extract<ProviderAuthMethod, { type: "local-server" }> =>
+        m.type === "local-server"
+    )
   const cliMethod = provider.authMethods.find(
     (m): m is Extract<ProviderAuthMethod, { type: "cli" }> => m.type === "cli"
   )
@@ -736,7 +750,10 @@ function ProviderRow({
     (typeof config.api_key === "string" && config.api_key.length > 0)
   const customModels = (config.custom_models as string[] | undefined) ?? []
   const hiddenModels = (config.hidden_models as string[] | undefined) ?? []
-  const managedProvider = apiKeyProviderSchema.safeParse(provider.id)
+  const managedProvider =
+    access === "api"
+      ? apiKeyProviderSchema.safeParse(provider.id).data
+      : undefined
   const keyLook =
     keyStatus !== "idle"
       ? KEY_STATUS_LOOK[keyStatus]
@@ -768,7 +785,7 @@ function ProviderRow({
       access={access}
       status={status}
       actions={
-        managedProvider.success ? (
+        managedProvider ? (
           <Switch
             aria-label={`Enable ${provider.name}`}
             title="Offer this provider in the model picker when its keys are usable"
@@ -780,13 +797,10 @@ function ProviderRow({
         ) : null
       }
     >
-      {managedProvider.success && (
-        <ProviderApiKeys
-          provider={managedProvider.data}
-          onChanged={onKeysChanged}
-        />
+      {managedProvider && (
+        <ProviderApiKeys provider={managedProvider} onChanged={onKeysChanged} />
       )}
-      {managedProvider.success && provider.docsUrl && (
+      {managedProvider && provider.docsUrl && (
         <SettingsRow
           label="Get an API key"
           description="Create keys in your provider account."
@@ -825,7 +839,7 @@ function ProviderRow({
       )}
 
       {/* API key method */}
-      {apiKeyMethod && !managedProvider.success && (
+      {apiKeyMethod && !managedProvider && (
         <SettingsRow
           label={apiKeyMethod.label}
           description={
@@ -915,9 +929,7 @@ function ProviderRow({
         <SettingsRow
           label="Custom Models"
           description="Add model IDs not in the default list"
-          className={
-            managedProvider.success ? "flex-wrap sm:flex-nowrap" : undefined
-          }
+          className={managedProvider ? "flex-wrap sm:flex-nowrap" : undefined}
         >
           <CustomModelInput
             providerId={provider.id}
@@ -931,7 +943,7 @@ function ProviderRow({
 
       {/* Visible models: the backend honours these for the managed API
           providers; the Model Visibility section covers the rest. */}
-      {managedProvider.success && (
+      {managedProvider && (
         <SettingsRow
           label="Visible Models"
           description="Toggle models on/off in the dropdown"
@@ -1095,6 +1107,7 @@ function CustomModelInput({
 }
 
 interface ProviderInstancesSectionProps {
+  cliOnly: boolean
   instances: ProviderInstancesMap
   snapshots: ProviderInstanceSnapshot[]
   updatingInstanceId: string | null
@@ -1135,8 +1148,9 @@ const FIELD_INPUT =
   "h-8 rounded-lg border-border/50 bg-background/50 px-2.5 text-[12px] md:text-[12px] dark:bg-input/30"
 
 function ProviderInstancesSection({
+  cliOnly,
   instances,
-  snapshots,
+  snapshots: allSnapshots,
   updatingInstanceId,
   onChange,
   onRefresh,
@@ -1148,7 +1162,13 @@ function ProviderInstancesSection({
   )
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
   const [refreshing, setRefreshing] = useState(false)
-  const rows = mergedInstanceRows(instances, snapshots)
+  // Hidden profiles still reserve their IDs when a new CLI instance is added.
+  const allRows = mergedInstanceRows(instances, allSnapshots)
+  const visibleDriver = (driver: string) =>
+    !cliOnly || providerGroup({ id: driver }) === "CLI"
+  const rows = allRows.filter(({ config }) => visibleDriver(config.driver))
+  const snapshots = allSnapshots.filter(({ driver }) => visibleDriver(driver))
+  const drivers = INSTANCE_DRIVERS.filter(({ driver }) => visibleDriver(driver))
   const updateCandidates = collectProviderUpdateCandidates(snapshots)
   const updateNotificationKey = providerUpdateNotificationKey(updateCandidates)
   const oneClickUpdateCandidates = updateCandidates.filter((candidate) =>
@@ -1244,7 +1264,7 @@ function ProviderInstancesSection({
     const baseId = `${driver}-${Object.keys(instances).length + 1}`
     let instanceId = baseId
     let counter = 2
-    while (rows.some((row) => row.config.instanceId === instanceId)) {
+    while (allRows.some((row) => row.config.instanceId === instanceId)) {
       instanceId = `${baseId}-${counter++}`
     }
     void onChange(instanceId, createProviderInstanceConfig(instanceId, driver))
@@ -1281,9 +1301,8 @@ function ProviderInstancesSection({
             CLI instances
           </h3>
           <p className="mt-0.5 max-w-[62ch] text-[12.5px] leading-snug text-muted-foreground">
-            Advanced: separate setups of Codex, Claude Code and Cursor (or the
-            BetterC0de compatibility server), each with its own binary, config,
-            environment and models.
+            Set up separate accounts with their own executable, environment and
+            models.
           </p>
         </div>
         <div className="flex items-center gap-1.5">
@@ -1323,7 +1342,7 @@ function ProviderInstancesSection({
                 affectUI ? "w-72 max-w-[calc(100vw-1rem)]" : "w-60"
               )}
             >
-              {INSTANCE_DRIVERS.map((item) => (
+              {drivers.map((item) => (
                 <DropdownMenuItem
                   key={item.driver}
                   onSelect={() => addInstance(item.driver)}

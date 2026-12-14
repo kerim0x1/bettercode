@@ -6,7 +6,12 @@ export type ProviderGroup = (typeof groupOrder)[number]
 
 /** Group by connection, so Claude CLI and the Anthropic API stay distinct
  * even if their model catalogs or account display names are identical. */
-export function providerGroup(provider: UiProvider): ProviderGroup {
+export function providerGroup(
+  provider: Pick<
+    UiProvider,
+    "id" | "providerKind" | "openaiTransport" | "authType"
+  >
+): ProviderGroup {
   if (provider.openaiTransport === "cli") return "CLI"
   if (provider.openaiTransport === "api") return "API"
   if (provider.authType === "local-server") return "Local"

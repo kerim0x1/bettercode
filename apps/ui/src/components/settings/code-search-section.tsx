@@ -157,7 +157,7 @@ export function CodeSearchSettingsPanel({
       title="Jev code search"
       description={
         <>
-          Smarter code search for your CLI and API providers. Off by default.
+          Give your agents access to code search. Off by default.
           <span className="mt-1.5 flex">
             <BrandMarks ids={CODE_SEARCH_BRANDS} />
           </span>

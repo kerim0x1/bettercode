@@ -628,10 +628,7 @@ export function SettingsSkillsSection() {
           description="Claude Code and Codex use their own skills folders."
           icon={<WaypointsIcon />}
         >
-          <span className="flex shrink-0 items-center gap-2 text-[12.5px] text-muted-foreground">
-            <BrandMarks ids={["antigravity", "cursor", "grok-cli"]} />
-            <span>API models</span>
-          </span>
+          <BrandMarks ids={["antigravity", "cursor", "grok-cli"]} />
         </SettingsRow>
         <SettingsRow
           label="Import from Claude Code and Codex"

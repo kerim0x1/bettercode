@@ -21,6 +21,8 @@ import {
   type LucideIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { providerGroup } from "@/components/chat/model-provider-groups"
+import { canonicalProviderKindAlias } from "@betterc0de/schema/provider-kind"
 import { SettingsRow, SettingsSection } from "@/components/settings/atoms"
 import { BrandMarks } from "@/components/settings/brand-mark"
 import { useActiveThread } from "@/lib/chat-store"
@@ -143,23 +145,22 @@ function skillBrands(sourcePath: string): readonly string[] {
   return []
 }
 
-/** The brand mark id for a provider id from the project's config. */
-function providerBrandId(id: string): string | null {
-  switch (id.trim().toLowerCase()) {
-    case "anthropic":
-      return "anthropic"
-    case "openai":
-      return "openai"
-    case "xai":
-    case "grok":
-      return "grok"
-    case "openrouter":
-      return "openrouter"
-    case "lmstudio":
-      return "lmstudio"
-    default:
-      return null
-  }
+function cliProvider(id: string): boolean {
+  return providerGroup({ id }) === "CLI"
+}
+
+function cliModel(value: string | undefined) {
+  if (!value) return undefined
+  const [id] = value.split("/", 1)
+  return id && cliProvider(id) ? value : undefined
+}
+
+function providerBrandId(id: string) {
+  const kind = canonicalProviderKindAlias(id)
+  if (kind === "anthropic_cli") return "claude"
+  if (kind === "codex_cli") return "codex"
+  if (kind === "grok_cli") return "grok-cli"
+  return kind
 }
 
 function brandMarks(ids: readonly string[]): ReactNode {
@@ -271,7 +272,28 @@ export function SettingsBetterC0deSection() {
   const allFailed = Object.keys(BLOCK_LABEL).every(
     (key) => (affectUI && key === "skills") || key in errors
   )
-  const providerSummary = state.providers
+  // Keep the full project policy intact. Only its CLI entries belong in Settings.
+  const providerSummary = state.providers && {
+    defaultModel: cliModel(state.providers.defaultModel),
+    smallModel: cliModel(state.providers.smallModel),
+    enabledProviders: state.providers.enabledProviders.filter(cliProvider),
+    disabledProviders: state.providers.disabledProviders.filter(cliProvider),
+    providers: state.providers.providers.filter((p) => cliProvider(p.id)),
+    authAccounts: state.providers.authAccounts.filter((a) =>
+      cliProvider(a.serviceId)
+    ),
+  }
+  // The unfiltered config duplicates the provider policy shown above the table.
+  const configRows = state.config.filter(
+    ({ key }) =>
+      ![
+        "provider",
+        "model",
+        "small_model",
+        "enabled_providers",
+        "disabled_providers",
+      ].includes(key)
+  )
   const runtimeConfigRows = state.config.filter((setting) =>
     isBetterC0deRuntimeConfigKey(setting.key)
   )
@@ -376,7 +398,7 @@ export function SettingsBetterC0deSection() {
     value: number
     block: BlockKey
   }> = [
-    { label: "Config", value: state.config.length, block: "config" },
+    { label: "Config", value: configRows.length, block: "config" },
     { label: "Commands", value: state.commands.length, block: "commands" },
     { label: "Agents", value: state.agents.length, block: "agents" },
     { label: "Skills", value: state.skills.length, block: "skills" },
@@ -506,7 +528,7 @@ export function SettingsBetterC0deSection() {
       {allFailed ? null : (
         <>
           <ConfigSection
-            title="Provider Policy"
+            title="CLI Provider Policy"
             icon={SlidersHorizontalIcon}
             errors={errors}
             blocks={["providers"]}
@@ -612,7 +634,7 @@ export function SettingsBetterC0deSection() {
           >
             <CompactTable
               empty="No config settings found."
-              rows={state.config.map(configRow)}
+              rows={configRows.map(configRow)}
               failed={Boolean(errors.config)}
             />
           </ConfigSection>

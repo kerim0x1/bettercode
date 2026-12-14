@@ -85,9 +85,9 @@ export const settingsTabs = [
     group: "Agents",
     label: "Providers",
     icon: CpuIcon,
-    description: "CLI sign-ins, API keys, and which models appear",
+    description: "CLI accounts, instances and model visibility",
     keywords:
-      "models api key cli claude codex openai anthropic grok xai cursor openrouter lm studio login",
+      "models cli claude codex grok cursor antigravity gemini agy login sign-in",
   },
   {
     id: "rules",

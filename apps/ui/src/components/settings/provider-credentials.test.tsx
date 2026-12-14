@@ -148,7 +148,10 @@ describe("provider settings credentials", () => {
     host = document.createElement("div")
     document.body.appendChild(host)
     root = createRoot(host)
-    await act(async () => root.render(<SettingsProvidersSection />))
+    // Exercise the saved credential forms independently of the visible CLI catalog.
+    await act(async () =>
+      root.render(<SettingsProvidersSection cliOnly={false} />)
+    )
   })
   afterEach(() => {
     act(() => root.unmount())
@@ -363,7 +366,9 @@ describe("provider settings credentials", () => {
       profile("https://old.example.test")
     )
     await act(async () => root.render(null))
-    await act(async () => root.render(<SettingsProvidersSection />))
+    await act(async () =>
+      root.render(<SettingsProvidersSection cliOnly={false} />)
+    )
     await open("work")
     type("Server password", "old-password-draft")
     type("Value of SERVICE_TOKEN", "old-token-draft")

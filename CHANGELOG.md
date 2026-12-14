@@ -170,6 +170,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 
 ### Changed
 
+- Settings now shows CLI accounts and models only. API and local connections, including OpenRouter and LM Studio, keep their credentials and chat picker preferences.
 - Usage → Limits now shows each upcoming reset on its own timeline row with a countdown and local date and time. Simultaneous resets stay readable in narrow panes.
 - The model picker groups LM Studio and OpenRouter under **Not set up** when they have no usable models. Select the provider to see which setup step is missing.
 - The compact model picker has a lightning button for Fast mode with details on hover or keyboard focus. Models with three speed choices keep their speed selector.
