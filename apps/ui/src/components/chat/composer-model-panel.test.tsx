@@ -5,7 +5,11 @@ import { ComposerModelPanel } from "./composer-model-panel"
 
 vi.mock("@/lib/ui-preview", () => ({ affectUI: true, demoAvailable: false }))
 
-function renderMenu(models: UiProviderModel[], others: UiProvider[] = []) {
+function renderMenu(
+  models: UiProviderModel[],
+  others: UiProvider[] = [],
+  fastMode = false
+) {
   const provider: UiProvider = {
     id: "codex",
     logo: "codex.svg",
@@ -22,7 +26,7 @@ function renderMenu(models: UiProviderModel[], others: UiProvider[] = []) {
       selectedModel={current.id}
       currentModelName={current.name}
       thinkingMode={null}
-      fastMode={false}
+      fastMode={fastMode}
       setFastMode={vi.fn()}
       isLmStudio={false}
       onSelectModel={vi.fn()}
@@ -55,6 +59,59 @@ describe("compact model menu", () => {
     ])
     expect(html).not.toMatch(/priority compute|1\.5× cost|role="switch"/i)
     expect(html).not.toContain("space-y-3 border-t")
+    expect(html).not.toContain('aria-label="Fast mode"')
+  })
+
+  it.each([true, false])(
+    "restores Fast as an icon button when the model offers it, pressed=%s",
+    (fast) => {
+      const html = renderMenu(
+        [
+          {
+            id: "astra",
+            name: "Astra",
+            tier: "Runtime",
+            context: "runtime",
+            capabilities: {
+              optionDescriptors: [
+                {
+                  type: "boolean",
+                  id: "fastMode",
+                  label: "Fast",
+                  description: "Priority compute",
+                },
+              ],
+            },
+          },
+        ],
+        [],
+        fast
+      )
+      expect(html).toContain(`aria-label="Fast mode" aria-pressed="${fast}"`)
+      expect(html).not.toMatch(
+        /priority compute|1\.5× cost|role="switch"|>Fast mode</i
+      )
+    }
+  )
+
+  it("shows a single speed selector when the provider also offers Ultrafast", () => {
+    const html = renderMenu([
+      {
+        id: "astra",
+        name: "Astra",
+        tier: "Runtime",
+        context: "runtime",
+        capabilities: {
+          optionDescriptors: [
+            { type: "boolean", id: "fastMode", label: "Fast" },
+            { type: "boolean", id: "ultrafastMode", label: "Ultrafast" },
+          ],
+        },
+      },
+    ])
+    expect(html).toContain('role="radiogroup" aria-label="Speed"')
+    expect(html).not.toContain('aria-label="Fast mode"')
+    expect(html.match(/role="radio"/g)).toHaveLength(3)
   })
 
   it("lists providers in the same order without connection headings", () => {

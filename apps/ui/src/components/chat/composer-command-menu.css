@@ -1,0 +1,159 @@
+/* The native top layer keeps the list out of the transcript's scroll area
+   without moving it out of its own composer or stealing textarea focus. */
+[data-slash-command-menu] {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  overflow: visible;
+  max-width: calc(100vw - 1rem);
+  z-index: 50;
+  container: composer-commands / inline-size;
+
+  & > .preview-menu {
+    display: flex;
+    flex-direction: column;
+    max-height: min(17.75rem, var(--command-space, 20rem));
+    padding: 0;
+    border-radius: var(--radius-2xl);
+  }
+  &[data-navigation="keyboard"] [data-selected="true"] {
+    outline: 2px solid var(--ui-focus, var(--ring));
+    outline-offset: -2px;
+  }
+  [data-suggestion-header] {
+    flex-shrink: 0;
+    padding: 0.35rem 0.95rem 0.35rem 0.42rem;
+    height: 2.5rem;
+    white-space: nowrap;
+    > span {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-size: 0.76rem;
+      color: var(--menu-secondary, var(--muted-foreground));
+    }
+  }
+  [data-slash-command-filter] button {
+    font-size: 0.775rem;
+    font-weight: 500;
+    padding-inline: 0.65rem;
+    height: 1.65rem;
+    color: var(--menu-secondary, var(--muted-foreground));
+    &:is(:hover, [aria-pressed="true"]) {
+      color: var(--popover-foreground);
+      background-color: var(--menu-highlight, var(--accent));
+    }
+    &:focus-visible {
+      outline-color: var(--ui-focus, var(--ring));
+    }
+  }
+  [data-suggestion-list] {
+    overscroll-behavior: contain;
+    min-height: 0;
+    overflow-x: hidden;
+    scrollbar-width: thin;
+    scrollbar-color: var(--ui-line, var(--border)) transparent;
+    scrollbar-gutter: stable;
+    padding: 0.38rem;
+  }
+  [data-command-id] {
+    cursor: pointer;
+    min-width: 0;
+    line-height: 1.18rem;
+    min-height: 2.1rem;
+    padding: 0.32rem 0.63rem;
+    gap: 0.65rem;
+    font-size: 0.86rem;
+    font-weight: 500;
+    letter-spacing: -0.014em;
+    color: var(--popover-foreground);
+    .command-glyph {
+      position: relative;
+      display: grid;
+      place-items: center;
+      width: 1.125rem;
+      height: 1.125rem;
+      flex: none;
+      color: color-mix(in srgb, currentColor 82%, transparent);
+      > svg, > img {
+        grid-area: 1 / 1;
+        width: 1rem;
+        height: 1rem;
+        object-fit: contain;
+      }
+      &[data-direction] {
+        > svg { width: .91rem; height: .91rem; stroke-width: 2.25; }
+        &::after {
+          content: "";
+          position: absolute;
+          width: .35rem;
+          height: .35rem;
+          border-top: 1.5px solid currentColor;
+          border-right: 1.5px solid currentColor;
+          border-radius: .04rem;
+        }
+      }
+      &[data-direction="next"] {
+        > svg { transform: translateX(-3px); }
+        &::after { right: -1px; transform: rotate(45deg); }
+      }
+      &[data-direction="previous"] {
+        > svg { transform: translateX(3px); }
+        &::after { left: -1px; transform: rotate(-135deg); }
+      }
+    }
+    small, code { color: var(--menu-secondary, var(--muted-foreground)); }
+    &:is([data-selected="true"], :focus-visible) {
+      background-color: var(--menu-highlight, var(--accent));
+      .command-glyph { color: var(--ui-focus, var(--primary)); }
+    }
+    small, code {
+      font-weight: 400;
+      font-size: 0.8rem;
+    }
+    .command-kind, code {
+      max-width: 33%;
+      background: color-mix(in srgb, currentColor 7%, transparent);
+      padding: 0.08rem 0.38rem;
+      border-radius: var(--radius-sm);
+      font-size: 0.7rem;
+      line-height: 1rem;
+      letter-spacing: normal;
+    }
+    &:focus-visible {
+      outline-color: var(--ui-focus, var(--ring));
+    }
+    @media (pointer: coarse) {
+      min-height: 2.5rem;
+    }
+  }
+  @container composer-commands (width < 32rem) {
+    code { display: none; }
+  }
+  @container composer-commands (width < 24rem) {
+    [data-command-id] {
+      display: grid;
+      grid-template-columns: 1.125rem minmax(0, 1fr) auto;
+      row-gap: 0;
+      padding-block: 0.42rem;
+      > .command-title { max-width: none; }
+      .command-kind { grid-row: 1; grid-column: 3; max-width: none; }
+      .command-summary { grid-column: 2 / -1; font-size: 0.75rem; }
+    }
+  }
+  @container composer-commands (width < 18rem) {
+    [data-suggestion-header]:has([data-slash-command-filter]) > span {
+      display: none;
+    }
+    [data-slash-command-filter] button {
+      padding-inline: 0.42rem;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    button { transition: none; }
+  }
+}

@@ -132,6 +132,7 @@ import {
   WrapTextIcon,
   WrenchIcon,
   XIcon,
+  ZapIcon,
   type LucideIcon,
 } from "lucide-react"
 import type { SlashCommand } from "@/lib/slash-command-catalog"
@@ -234,6 +235,7 @@ const WORD_ICONS: [words: string[], icon: LucideIcon][] = [
   [["fork", "parent", "child", "children", "sibling"], GitForkIcon],
   [["merge"], GitMergeIcon],
   [["vcs", "git", "branch", "worktree", "workspace", "commit"], GitBranchIcon],
+  [["fast", "fastmode", "ultrafast"], ZapIcon],
   [["model", "models", "variant", "variants"], BoxIcon],
   [["agent", "agents", "subagent", "subagents"], BotIcon],
   [["mode"], RepeatIcon],

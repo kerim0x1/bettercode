@@ -96,6 +96,15 @@ function SampleDraftSync({ tab }: { tab: string }) {
   return null
 }
 
+const CARET_NAVIGATION_KEYS = new Set([
+  "ArrowLeft",
+  "ArrowRight",
+  "Home",
+  "End",
+  "ArrowUp",
+  "ArrowDown",
+])
+
 export function ChatComposer(props: ChatComposerProps) {
   const sampleTab = useContext(SampleTabContext)
   const attachmentDrafts = usePaneAttachmentDrafts(props.threadId, sampleTab)
@@ -251,6 +260,9 @@ export function ChatComposer(props: ChatComposerProps) {
         checkSlash(e.currentTarget.value, e.currentTarget.selectionStart)
       }}
       onKeyUp={(e) => {
+        // Text changes already run onChange. Recheck only caret navigation,
+        // so Escape and a completed selection stay dismissed on key release.
+        if (!CARET_NAVIGATION_KEYS.has(e.key)) return
         checkSlash(e.currentTarget.value, e.currentTarget.selectionStart)
       }}
       onKeyDown={(e) => {

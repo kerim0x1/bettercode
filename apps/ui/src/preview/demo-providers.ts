@@ -32,7 +32,19 @@ const grok = [model("grok-5", "Grok 5"), model("grok-4", "Grok 4", "256K")]
 
 const catalog: Readonly<Record<string, UiProviderModel[] | undefined>> = {
   claude,
-  codex,
+  codex: codex.map(
+    (entry): UiProviderModel =>
+      entry.id === "gpt-6.2-astra"
+        ? {
+            ...entry,
+            capabilities: {
+              optionDescriptors: [
+                { type: "boolean", id: "fastMode", label: "Fast" },
+              ],
+            },
+          }
+        : entry
+  ),
   "openai-api": codex,
   "anthropic-api": claude,
   cursor: [

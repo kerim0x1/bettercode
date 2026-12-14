@@ -34,6 +34,24 @@ html[data-ui="affect"] {
     max-height: min(36rem, calc(100dvh - 2rem));
     overflow: hidden;
 
+    .model-fast {
+      background: var(--picker-inset);
+      border-color: var(--sample-edge);
+      &:hover {
+        background: var(--menu-highlight);
+        border-color: var(--ui-line);
+      }
+      &:focus-visible {
+        outline-color: var(--ui-focus);
+      }
+      &[aria-pressed="true"] {
+        color: var(--sample-amber);
+        border-color: color-mix(in srgb, currentColor 32%, transparent);
+        background: color-mix(in srgb, currentColor 11%, transparent);
+        &:hover { background: color-mix(in srgb, currentColor 17%, transparent); }
+      }
+    }
+
     .model-search {
       margin: 0.5rem;
       padding-inline: 0.625rem;

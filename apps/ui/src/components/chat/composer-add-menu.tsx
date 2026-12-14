@@ -41,6 +41,10 @@ import { subagentModelChoices } from "@/lib/orchestration-models"
 import type { ComposerFooterProps } from "./chat-composer-types"
 import { ComposerProjectPicker } from "./composer-context-chips"
 import { resolveStartSurface } from "./empty-state-hero"
+import {
+  composerMenuPosition,
+  observeComposerPosition,
+} from "./composer-menu-position"
 import "./composer-add-menu.css"
 
 const ComposerSketch = lazy(() => import("./composer-sketch"))
@@ -76,34 +80,19 @@ function useAddPosition() {
     if (!button) return
     const box = (button.form ?? button).getBoundingClientRect()
     const anchor = button.getBoundingClientRect()
-    const above = box.top - 16
-    const below = window.innerHeight - box.bottom - 16
-    const top = above >= 156 || above >= below
-    const width = Math.min(box.width, window.innerWidth - 16)
-    const left = Math.max(8, Math.min(box.left, window.innerWidth - 8 - width))
+    const { top, width, left, height } = composerMenuPosition(box)
     setPosition({
       side: top ? "top" : "bottom",
       sideOffset: 6 + (top ? anchor.top - box.top : box.bottom - anchor.bottom),
       alignOffset: left - anchor.left,
       width,
-      height: Math.max(64, top ? above : below),
+      height,
     })
   }, [])
   useLayoutEffect(() => {
     const form = trigger.current?.form
     if (!open || !form) return
-    const observer = new ResizeObserver(measure)
-    observer.observe(form)
-    const scroll = (e: Event) => {
-      if (e.target instanceof Node && e.target.contains(form)) measure()
-    }
-    window.addEventListener("resize", measure)
-    window.addEventListener("scroll", scroll, true)
-    return () => {
-      observer.disconnect()
-      window.removeEventListener("resize", measure)
-      window.removeEventListener("scroll", scroll, true)
-    }
+    return observeComposerPosition(form, measure)
   }, [measure, open])
   // Keep the last dimensions during the menu's close animation.
   return {

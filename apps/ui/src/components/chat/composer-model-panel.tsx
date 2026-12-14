@@ -20,14 +20,7 @@
  * panel open.
  */
 
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type ReactNode,
-} from "react"
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -44,6 +37,12 @@ import { cn } from "@/lib/utils"
 import { affectUI } from "@/lib/ui-preview"
 import { isDemoProvider } from "@/preview/demo-providers"
 import { groupProviders, providerGroup } from "./model-provider-groups"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { ProviderIcon } from "@/components/provider-icon"
 import { mapSortedModelsByProvider } from "@/lib/model-ordering"
 import { formatContextTokens } from "@/lib/context-usage"
@@ -54,7 +53,9 @@ import {
 } from "@/lib/provider-status-hint"
 import {
   getModelThinkingOptions,
+  getProviderModel,
   modelUltrafastOption,
+  supportsModelFastMode,
 } from "@/lib/model-capabilities"
 import {
   composerSpeed,
@@ -278,6 +279,90 @@ function modelPanelHeight(
   return Math.min(BODY_MAX, Math.max(BODY_MIN, tallest + 8))
 }
 
+// Scrolls the list only: `scrollIntoView` would also move the page behind
+// this fixed panel.
+function scrollToRow(
+  list: HTMLDivElement | null,
+  key: string,
+  align: "center" | "nearest"
+) {
+  const row = list?.querySelector<HTMLElement>(
+    `[data-model-key="${CSS.escape(key)}"]`
+  )
+  if (!list || !row) return
+  const top =
+    row.getBoundingClientRect().top -
+    list.getBoundingClientRect().top +
+    list.scrollTop
+  const bottom = top + row.offsetHeight
+  if (align === "center")
+    list.scrollTop = top - (list.clientHeight - row.offsetHeight) / 2
+  else if (top < list.scrollTop) list.scrollTop = top - 28
+  else if (bottom > list.scrollTop + list.clientHeight)
+    list.scrollTop = bottom - list.clientHeight + 4
+}
+
+function FastModeButton({
+  threadId,
+  currentProvider,
+  selectedModel,
+  fastMode,
+  setFastMode,
+}: Pick<
+  ComposerModelPanelProps,
+  "threadId" | "currentProvider" | "selectedModel" | "fastMode" | "setFastMode"
+>) {
+  if (
+    !selectedModel ||
+    !supportsModelFastMode(currentProvider, selectedModel) ||
+    modelUltrafastOption(currentProvider, selectedModel)
+  )
+    return null
+  const fastHint = getProviderModel(
+    currentProvider,
+    selectedModel
+  )?.capabilities?.optionDescriptors?.find(
+    (option) => option.id === "fastMode" && option.type === "boolean"
+  )?.description
+  return (
+    <TooltipProvider delayDuration={260}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button
+            type="button"
+            aria-label="Fast mode"
+            aria-pressed={fastMode}
+            className="model-fast mr-2 flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/70 text-muted-foreground transition-[color,background-color,border-color,transform] duration-150 hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring motion-safe:active:scale-95 motion-reduce:transition-none"
+            onClick={() => {
+              setComposerUltrafastMode(threadId, currentProvider?.id, false)
+              setFastMode(!fastMode)
+            }}
+          >
+            <ComposerSpeedIcon
+              speed="fast"
+              on={fastMode}
+              className="size-[1.05rem]"
+            />
+          </button>
+        </TooltipTrigger>
+        <TooltipContent
+          side="top"
+          align="end"
+          sideOffset={7}
+          className="z-[150] max-w-60 flex-col items-start gap-0.5 px-3 py-2 motion-reduce:animate-none"
+        >
+          <strong className="font-medium">
+            Fast mode · {fastMode ? "On" : "Off"}
+          </strong>
+          <span className="leading-4 opacity-85">
+            {fastHint || "Faster responses may cost more."}
+          </span>
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  )
+}
+
 export function ComposerModelPanel({
   threadId,
   providers,
@@ -370,29 +455,9 @@ export function ComposerModelPanel({
     modelsOf
   )
 
-  // Scrolls the list only: `scrollIntoView` would also move the page behind
-  // this fixed panel.
-  const scrollToRow = (key: string, align: "center" | "nearest") => {
-    const list = listRef.current
-    const row = list?.querySelector<HTMLElement>(
-      `[data-model-key="${CSS.escape(key)}"]`
-    )
-    if (!list || !row) return
-    const top =
-      row.getBoundingClientRect().top -
-      list.getBoundingClientRect().top +
-      list.scrollTop
-    const bottom = top + row.offsetHeight
-    if (align === "center")
-      list.scrollTop = top - (list.clientHeight - row.offsetHeight) / 2
-    else if (top < list.scrollTop) list.scrollTop = top - 28
-    else if (bottom > list.scrollTop + list.clientHeight)
-      list.scrollTop = bottom - list.clientHeight + 4
-  }
-
   // Open on the model in use.
   useEffect(() => {
-    if (selectedKey) scrollToRow(selectedKey, "center")
+    if (selectedKey) scrollToRow(listRef.current, selectedKey, "center")
     // Only on open: later scrolling belongs to the user.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -427,7 +492,7 @@ export function ComposerModelPanel({
       const entry = flat[next]
       if (!entry) return
       setHighlight(entry.key)
-      scrollToRow(entry.key, "nearest")
+      scrollToRow(listRef.current, entry.key, "nearest")
       return
     }
     if (event.key === "Enter") {
@@ -446,49 +511,60 @@ export function ComposerModelPanel({
 
   return (
     <>
-      <div
-        className={cn(
-          "flex h-11 shrink-0 items-center gap-2.5 border-b border-border/40 px-3.5",
-          affectUI && "model-search"
-        )}
-      >
-        <SearchIcon
-          aria-hidden="true"
-          className="size-4 shrink-0 text-muted-foreground/70"
-          strokeWidth={1.75}
-        />
-        <input
-          ref={searchRef}
-          autoFocus
-          type="text"
-          value={query}
-          onChange={(event) => {
-            setQuery(event.target.value)
-            setHighlight(null)
-            listRef.current?.scrollTo({ top: 0 })
-          }}
-          onKeyDown={onSearchKeyDown}
-          placeholder={
-            affectUI ? "Search models and providers" : "Search models"
-          }
-          aria-label="Search models"
-          spellCheck={false}
-          autoComplete="off"
-          className="h-full min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground/55"
-        />
-        {affectUI && !query && <kbd aria-hidden="true">Esc</kbd>}
-        {query && (
-          <button
-            type="button"
-            aria-label="Clear search"
-            onClick={() => {
-              setQuery("")
-              searchRef.current?.focus()
+      <div className="flex shrink-0 items-center">
+        <div
+          className={cn(
+            "flex h-11 min-w-0 flex-1 shrink-0 items-center gap-2.5 border-b border-border/40 px-3.5",
+            affectUI && "model-search"
+          )}
+        >
+          <SearchIcon
+            aria-hidden="true"
+            className="size-4 shrink-0 text-muted-foreground/70"
+            strokeWidth={1.75}
+          />
+          <input
+            ref={searchRef}
+            autoFocus
+            type="text"
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value)
+              setHighlight(null)
+              listRef.current?.scrollTo({ top: 0 })
             }}
-            className="flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/50 focus-visible:outline-none"
-          >
-            <XIcon aria-hidden="true" className="size-3.5" />
-          </button>
+            onKeyDown={onSearchKeyDown}
+            placeholder={
+              affectUI ? "Search models and providers" : "Search models"
+            }
+            aria-label="Search models"
+            spellCheck={false}
+            autoComplete="off"
+            className="h-full min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground/55"
+          />
+          {affectUI && !query && <kbd aria-hidden="true">Esc</kbd>}
+          {query && (
+            <button
+              type="button"
+              aria-label="Clear search"
+              onClick={() => {
+                setQuery("")
+                searchRef.current?.focus()
+              }}
+              className="flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/50 focus-visible:outline-none"
+            >
+              <XIcon aria-hidden="true" className="size-3.5" />
+            </button>
+          )}
+        </div>
+        {!compare.active && (
+          <FastModeButton
+            threadId={threadId}
+            currentProvider={currentProvider}
+            selectedModel={selectedModel}
+            fastMode={fastMode}
+            setFastMode={setFastMode}
+          />
         )}
       </div>
 
@@ -1058,44 +1134,13 @@ function ModelRow({
   )
 }
 
-/** Icon, label and a note on the right: the head of a settings row. */
-function SettingHead({
-  icon,
-  label,
-  note,
-}: {
-  icon: ReactNode
-  label: string
-  note: string
-}) {
-  return (
-    <span className="flex min-w-0 flex-1 items-center gap-2.5">
-      <span className="flex size-4 shrink-0 items-center justify-center">
-        {icon}
-      </span>
-      <span className="shrink-0 text-[12.5px] font-medium text-foreground">
-        {label}
-      </span>
-      <span
-        aria-live="polite"
-        className="ml-auto min-w-0 truncate text-[11px] text-muted-foreground"
-      >
-        {note}
-      </span>
-    </span>
-  )
-}
-
 const SPEEDS: ReadonlyArray<{ id: ComposerSpeed; label: string }> = [
   { id: "standard", label: "Standard" },
   { id: "fast", label: "Fast" },
   { id: "ultrafast", label: "Ultrafast" },
 ]
 
-/**
- * Fast's bolt, or Ultrafast's rocket; in Fast mode's blue when `on`. The
- * composer chip shows the same icon while a speed is on.
- */
+/** The picker and the selected model chip use the same speed indicator. */
 export function ComposerSpeedIcon({
   speed,
   on,
@@ -1147,13 +1192,6 @@ function SpeedRow({
   }
   return (
     <div className="space-y-2">
-      <span className="flex">
-        <SettingHead
-          icon={<ComposerSpeedIcon speed={speed} on={speed !== "standard"} />}
-          label="Speed"
-          note={hints[speed]}
-        />
-      </span>
       <div
         role="radiogroup"
         aria-label="Speed"
@@ -1170,6 +1208,7 @@ function SpeedRow({
               }}
               type="button"
               role="radio"
+              title={hints[option.id]}
               aria-checked={active}
               tabIndex={active ? 0 : -1}
               onClick={() => onSpeedChange(option.id)}

@@ -13,9 +13,11 @@ import type { UiProvider } from "@/lib/provider-types"
 export function ProviderIcon({
   provider,
   className,
+  onError,
 }: {
   provider: UiProvider
   className?: string
+  onError?: () => void
 }) {
   if (!provider?.logo)
     return <TerminalIcon className={cn("size-4", className)} />
@@ -30,7 +32,8 @@ export function ProviderIcon({
         className
       )}
       onError={(e) => {
-        ;(e.target as HTMLImageElement).style.display = "none"
+        if (onError) onError()
+        else e.currentTarget.style.display = "none"
       }}
     />
   )

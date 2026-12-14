@@ -74,6 +74,7 @@
   ):not(
     .preview-model-picker,
     .preview-thinking-picker,
+    .command-suggestions,
     :has([data-slot="reasoning-slider"])
   ),
   [data-radix-select-viewport] {

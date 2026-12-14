@@ -4,8 +4,19 @@
  * open/query state lives in `lib/composer-menu-store.ts`.
  */
 
-import { useState, useEffect, useMemo, useCallback, useRef } from "react"
-import { cn } from "@/lib/utils"
+import {
+  useState,
+  useEffect,
+  useMemo,
+  useCallback,
+  useRef,
+  useLayoutEffect,
+} from "react"
+import {
+  composerMenuPosition,
+  observeComposerPosition,
+} from "./chat/composer-menu-position"
+import "./chat/composer-command-menu.css"
 import {
   ComposerSuggestionItem,
   ComposerSuggestionPanel,
@@ -14,6 +25,8 @@ import {
   slashCommandIcon,
   splitSlashCommandDescription,
 } from "@/lib/slash-command-display"
+import { SquareSlashIcon } from "lucide-react"
+import { ProviderIcon } from "@/components/provider-icon"
 import type { UiProvider } from "@/lib/provider-types"
 import { searchProviderSkills } from "@/lib/provider-skill-search"
 import {
@@ -64,6 +77,44 @@ export {
   providerSkillCommands,
 } from "@/lib/slash-command-query"
 
+/** Keep the same glyph family for next/previous. Native commands without
+ * a specific action glyph can use the installed provider's own artwork. */
+function CommandGlyph({
+  command,
+  provider,
+}: {
+  command: SlashCommand
+  provider?: UiProvider
+}) {
+  const [unavailable, setUnavailable] = useState<string>()
+  const Icon = slashCommandIcon(command)
+  const direction =
+    command.category === "builtin"
+      ? /^(?:favorite|model)-(previous|next)$/.exec(command.id)?.[1]
+      : undefined
+  const brand =
+    command.category === "provider" &&
+    Icon === SquareSlashIcon &&
+    provider?.logo &&
+    provider.logo !== unavailable
+  return (
+    <span
+      aria-hidden="true"
+      className="command-glyph"
+      data-direction={direction}
+    >
+      {brand ? (
+        <ProviderIcon
+          provider={provider}
+          onError={() => setUnavailable(provider.logo)}
+        />
+      ) : (
+        <Icon size={16} strokeWidth={1.4} absoluteStrokeWidth />
+      )}
+    </span>
+  )
+}
+
 interface SlashCommandMenuProps {
   query: string // the text after "/" or "$"
   trigger?: "/" | "$"
@@ -98,6 +149,30 @@ export function SlashCommandMenu({
   const [projectShareMode, setProjectShareMode] =
     useState<BetterC0deShareMode | null>(null)
   const menuRef = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    const menu = menuRef.current
+    const form = menu
+      ?.closest("[data-composer-thread]")
+      ?.querySelector<HTMLTextAreaElement>('textarea[name="message"]')?.form
+    if (!visible || !menu || !form) return
+    const measure = () => {
+      const box = form.getBoundingClientRect()
+      const { top, left, height, width } = composerMenuPosition(box)
+      menu.style.width = `${width}px`
+      menu.style.left = `${left}px`
+      menu.style.top = top ? "auto" : `${box.bottom + 6}px`
+      menu.style.bottom = top ? `${window.innerHeight - box.top + 6}px` : "auto"
+      menu.style.setProperty("--command-space", `${height}px`)
+    }
+    measure()
+    menu.showPopover?.()
+    const unobserve = observeComposerPosition(form, measure)
+    return () => {
+      unobserve()
+      menu.hidePopover?.()
+    }
+  }, [visible])
 
   useEffect(() => {
     if (!visible || trigger !== "/" || !projectPath) {
@@ -182,57 +257,99 @@ export function SlashCommandMenu({
     [onSelect, setInputText]
   )
 
-  const handleKeyDown = useCallback(
-    (e: KeyboardEvent) => {
-      if (!visible) return
+  useEffect(() => {
+    const menu = menuRef.current
+    const scope = menu?.closest<HTMLElement>("[data-composer-thread]")
+    const input = scope?.querySelector<HTMLTextAreaElement>(
+      'textarea[name="message"]'
+    )
+    if (!visible || !scope || !input || !menu) return
+
+    // Resolve the selection before the prompt handles Enter as a form
+    // submission. The listener only belongs to the originating split pane.
+    const handleKeyDown = (e: KeyboardEvent) => {
       if (
-        e.target instanceof Element &&
-        e.target.closest("[data-slash-command-filter]")
+        e.isComposing ||
+        e.defaultPrevented ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.altKey ||
+        e.shiftKey
       )
         return
-      if (e.key === "ArrowDown") {
-        e.preventDefault()
-        if (filtered.length > 0) {
-          setSelectedIndex(Math.min(activeIndex + 1, filtered.length - 1))
-        }
-      } else if (e.key === "ArrowUp") {
-        e.preventDefault()
-        if (filtered.length > 0) {
-          setSelectedIndex(Math.max(activeIndex - 1, 0))
-        }
+      if (
+        !(e.target instanceof Element) ||
+        (e.target !== input && !menu.contains(e.target))
+      )
+        return
+      if (e.key === "Escape") {
+        onClose()
+        input.focus({ preventScroll: true })
+      } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        menu.dataset.navigation = "keyboard"
+        const direction = e.key === "ArrowDown" ? 1 : -1
+        setSelectedIndex(
+          Math.max(0, Math.min(activeIndex + direction, filtered.length - 1))
+        )
+        input.focus({ preventScroll: true })
       } else if (
+        e.target === input &&
         (e.key === "Enter" || e.key === "Tab") &&
         filtered[activeIndex]
       ) {
-        e.preventDefault()
         handleSelect(filtered[activeIndex])
-      } else if (e.key === "Escape") {
-        onClose()
+      } else {
+        return
       }
-    },
-    [activeIndex, filtered, handleSelect, onClose, visible]
-  )
+      e.preventDefault()
+      e.stopPropagation()
+    }
+    const dismissOutside = (event: Event) => {
+      const target = event.target
+      if (target instanceof Node && target !== input && !menu.contains(target))
+        onClose()
+    }
+    scope.addEventListener("keydown", handleKeyDown, true)
+    document.addEventListener("pointerdown", dismissOutside, true)
+    document.addEventListener("focusin", dismissOutside, true)
+    return () => {
+      scope.removeEventListener("keydown", handleKeyDown, true)
+      document.removeEventListener("pointerdown", dismissOutside, true)
+      document.removeEventListener("focusin", dismissOutside, true)
+    }
+  }, [activeIndex, filtered, handleSelect, onClose, visible])
 
-  useEffect(() => {
-    window.addEventListener("keydown", handleKeyDown)
-    return () => window.removeEventListener("keydown", handleKeyDown)
-  }, [handleKeyDown])
-
-  useEffect(() => {
-    menuRef.current
-      ?.querySelector(`[data-command-index="${activeIndex}"]`)
-      ?.scrollIntoView({ block: "nearest" })
-  }, [activeIndex])
+  useLayoutEffect(() => {
+    const row = menuRef.current?.querySelector<HTMLElement>(
+      `[data-command-index="${activeIndex}"]`
+    )
+    const list = row?.parentElement
+    if (!row || !list) return
+    const item = row.getBoundingClientRect()
+    const box = list.getBoundingClientRect()
+    if (item.top < box.top) list.scrollTop -= box.top - item.top
+    else if (item.bottom > box.bottom)
+      list.scrollTop += item.bottom - box.bottom
+  }, [activeIndex, visible, query, categoryFilter])
 
   if (!visible) return null
 
   // Every row is a skill under "$" or the Skills filter; the label only
   // tells skills apart where both kinds share the list.
   const showSkillLabel = trigger === "/" && categoryFilter === "all"
+  const activeCommand = filtered[activeIndex]
 
   return (
-    <div ref={menuRef} className="z-50 mb-2 min-w-0" data-slash-command-menu>
+    <div ref={menuRef} popover="manual" data-slash-command-menu>
+      {/* Arrow navigation leaves focus and the insertion point in the editor. */}
+      {activeCommand && (
+        <span className="sr-only" role="status" aria-atomic="true">
+          {activeCommand.name}, {activeIndex + 1} of {filtered.length}.{" "}
+          {activeCommand.description}
+        </span>
+      )}
       <ComposerSuggestionPanel
+        className="preview-menu command-suggestions"
         title={trigger === "$" ? "Skills" : "Commands"}
         detail={`${filtered.length} ${filtered.length === 1 ? "result" : "results"}`}
         toolbar={
@@ -254,12 +371,7 @@ export function SlashCommandMenu({
                   key={value}
                   type="button"
                   aria-pressed={categoryFilter === value}
-                  className={cn(
-                    "h-6 rounded-md px-2.5 text-[11px] font-medium transition-colors duration-100 focus-visible:outline-2 focus-visible:outline-foreground/40",
-                    categoryFilter === value
-                      ? "bg-foreground/[0.08] text-foreground"
-                      : "text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground"
-                  )}
+                  className="rounded-lg transition-colors duration-100 focus-visible:outline-2"
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => setCategoryFilter(value)}
                 >
@@ -279,7 +391,6 @@ export function SlashCommandMenu({
           </div>
         ) : null}
         {filtered.map((cmd, i) => {
-          const Icon = slashCommandIcon(cmd)
           const { summary, usage } = splitSlashCommandDescription(
             cmd.description
           )
@@ -291,31 +402,29 @@ export function SlashCommandMenu({
               title={`${cmd.name}: ${cmd.description}`}
               onClick={() => handleSelect(cmd)}
               onMouseDown={(event) => event.preventDefault()}
-              onMouseEnter={() => setSelectedIndex(i)}
+              onPointerMove={(event) => {
+                if (event.pointerType === "touch") return
+                if (menuRef.current)
+                  menuRef.current.dataset.navigation = "pointer"
+                if (!active) setSelectedIndex(i)
+              }}
+              aria-current={active ? "true" : undefined}
               data-command-id={cmd.id}
               data-command-index={i}
               aria-label={`${cmd.name}${cmd.category === "skill" ? " skill" : ""}: ${cmd.description}`}
             >
-              <Icon
-                aria-hidden="true"
-                strokeWidth={1.75}
-                className="size-4 shrink-0 text-muted-foreground transition-colors duration-100 group-data-[selected]:text-foreground"
-              />
-              <span className="max-w-[60%] min-w-[min(11rem,40%)] shrink-0 truncate text-[13px] font-medium tracking-[-0.01em] text-foreground">
+              <CommandGlyph command={cmd} provider={selectedProvider} />
+              <span className="command-title max-w-[55%] shrink-0 truncate">
                 {cmd.name}
               </span>
-              <span className="min-w-0 flex-1 truncate text-[12.5px] text-muted-foreground">
+              <small className="command-summary min-w-0 flex-1 truncate">
                 {summary}
-              </span>
+              </small>
               {usage && active && (
-                <span className="shrink-0 font-mono text-[11px] text-muted-foreground/70">
-                  {usage}
-                </span>
+                <code className="shrink-0 truncate">{usage}</code>
               )}
               {showSkillLabel && cmd.category === "skill" && (
-                <span className="shrink-0 text-[11px] text-muted-foreground/70">
-                  Skill
-                </span>
+                <small className="command-kind shrink-0">Skill</small>
               )}
             </ComposerSuggestionItem>
           )
