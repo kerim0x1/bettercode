@@ -37,6 +37,7 @@ import {
 } from "@/lib/chat-images"
 import { inlineDataImageUrl, localImagePath } from "@/lib/rehype-local-links"
 import { LiveElapsedTime } from "./live-elapsed-time"
+import "./chat-image-gallery.css"
 
 interface CachedBinaryImage {
   readonly src: string
@@ -178,7 +179,8 @@ function useResolvedChatImage(
     "path" | "url" | "mimeType" | "bytes" | "generating"
   >,
   workspaceRoot?: string | null
-): ResolvedImageState {
+) {
+  const [attempt, setAttempt] = useState(0)
   const directUrl = item.url?.trim() || null
   const resolvedDisk = useMemo(
     () =>
@@ -249,9 +251,22 @@ function useResolvedChatImage(
     return () => {
       cancelled = true
     }
-  }, [directUrl, item.bytes, item.generating, mimeType, resolvedDisk])
+  }, [directUrl, item.bytes, item.generating, mimeType, resolvedDisk, attempt])
 
-  return state
+  function failed() {
+    // A successful binary read can still contain undecodable image data.
+    // Don't hand the same failed blob back to the next attempt.
+    if (resolvedDisk) {
+      const key = cacheKeyForPath(resolvedDisk)
+      const entry = resolvedImageCache.get(key)
+      if (entry && entry.src === state.src) {
+        resolvedImageCache.delete(key)
+        if (entry.objectUrl) URL.revokeObjectURL(entry.src)
+      }
+    }
+    setState({ status: "error", src: null })
+  }
+  return { ...state, failed, retry: () => setAttempt((n) => n + 1) }
 }
 
 const CHECKERBOARD_STYLE: CSSProperties = {
@@ -311,6 +326,34 @@ async function copyImageOrPath(
   return fallback ? copyText(fallback) : false
 }
 
+function ImageUnavailable({ retry }: { retry: () => void }) {
+  return (
+    <span className="flex min-h-28 w-full flex-col items-center justify-center gap-2 bg-card px-2 py-4 text-center text-xs text-muted-foreground">
+      <ImageOffIcon aria-hidden="true" className="size-4" />
+      Image unavailable
+      <button
+        type="button"
+        className="inline-flex items-center gap-1.5 rounded-md border bg-background px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+        onClick={retry}
+      >
+        <RotateCcwIcon aria-hidden="true" className="size-3" />
+        Retry
+      </button>
+    </span>
+  )
+}
+
+// Keep content hashes and CLI execution IDs for file operations only.
+function imageTitle(item: ChatImageItem) {
+  const file = imageFileName(item.path ?? item.url)
+  return item.role === "generated" &&
+    /^(?:[a-f0-9]{32,}|exec-[a-f0-9-]{12,}|generated-image)\.[a-z0-9]+$/i.test(
+      file
+    )
+    ? "Generated image"
+    : file
+}
+
 const GeneratingImageCard = memo(function GeneratingImageCard({
   item,
   compact,
@@ -321,41 +364,45 @@ const GeneratingImageCard = memo(function GeneratingImageCard({
   return (
     <div
       data-slot="chat-image-generating"
-      className={cn(
-        "relative flex flex-col justify-between overflow-hidden rounded-xl border border-border/60 bg-card/80 p-3 ring-1 ring-black/5 dark:ring-white/10",
-        compact ? "min-h-[120px] max-w-[320px]" : "min-h-[200px] max-w-[420px]"
-      )}
+      data-compact={compact || undefined}
+      className="image-render"
     >
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 animate-pulse bg-gradient-to-br from-muted/35 via-transparent to-muted/25 motion-reduce:animate-none"
-      />
-      <div className="relative flex items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-1.5 rounded-md bg-muted/70 px-2 py-0.5 text-[11px] font-medium text-foreground">
-          <SparklesIcon className="size-3 shrink-0 text-primary" />
-          Generating image…
+      <div className="image-render-art" aria-hidden="true">
+        <span className="image-render-sun" />
+        <svg viewBox="0 0 480 78" preserveAspectRatio="none" fill="none">
+          {Array.from({ length: 16 }, (_, i) => (
+            <path
+              key={i}
+              d={`M-12 ${24 + 3 * i} C84 ${-16 + 6 * i} 138 ${85 - 2 * i} 250 ${43 + 2 * i} S395 ${-4 + 5 * i} 498 ${28 + 4 * i}`}
+            />
+          ))}
+        </svg>
+      </div>
+      <div className="relative flex items-center gap-2 text-[13px] font-medium tracking-tight text-foreground">
+        <span className="image-render-mark" aria-hidden="true">
+          <SparklesIcon className="size-4" />
         </span>
+        <span role="status">Generating image…</span>
         {typeof item.startedAtMs === "number" && (
           <LiveElapsedTime
             startedAt={item.startedAtMs}
-            className="text-[10.5px] text-muted-foreground"
+            className="ml-auto text-[11px] font-normal text-muted-foreground"
           />
         )}
       </div>
-      <div className="relative my-4 flex flex-col items-center justify-center gap-2 text-center">
-        <div className="flex size-10 items-center justify-center rounded-xl border border-border/60 bg-background/70 text-muted-foreground">
-          <ImageIcon className="size-5" />
-        </div>
-        {item.prompt && (
-          <p className="line-clamp-2 max-w-[340px] text-[11.5px] leading-snug text-muted-foreground">
-            {item.prompt}
-          </p>
-        )}
-      </div>
+      {item.prompt && (
+        <span
+          className="relative mt-2 line-clamp-2 text-xs leading-[1.5] text-muted-foreground"
+          title={item.prompt}
+        >
+          {item.prompt}
+        </span>
+      )}
       {item.path && (
-        <div className="relative truncate font-mono text-[10px] text-muted-foreground/75">
-          {imageFileName(item.path)}
-        </div>
+        <span className="relative mt-1.5 flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+          <ImageIcon className="size-3 shrink-0" />
+          <span className="truncate">{imageTitle(item)}</span>
+        </span>
       )}
     </div>
   )
@@ -384,6 +431,11 @@ const ChatImageTile = memo(function ChatImageTile({
   const fileName = imageFileName(item.path ?? item.url)
   const sizeLabel = formatImageByteSize(resolved.bytes ?? item.bytes)
   const badge = roleBadgeLabel(item.role)
+  const title = imageTitle(item)
+  const automatic = title !== fileName
+  const format = (item.mimeType || imageMimeTypeForPath(fileName))
+    .split("/")[1]
+    ?.toUpperCase()
   const resolvedDisk = item.path
     ? resolveDiskPath(item.path, workspaceRoot)
     : ""
@@ -427,12 +479,13 @@ const ChatImageTile = memo(function ChatImageTile({
   return (
     <div
       data-slot="chat-image-card"
+      data-status={resolved.status}
       className={cn(
-        "group/img relative flex flex-col overflow-hidden rounded-xl border border-border/60 bg-card/60 ring-1 ring-black/10 transition-colors duration-150 hover:border-border dark:ring-white/10",
+        "group/img relative flex max-w-full min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-sm",
         gridMode
           ? "w-full"
           : compact
-            ? "w-fit max-w-[340px]"
+            ? "w-fit max-w-[min(100%,340px)]"
             : "w-fit max-w-[min(100%,460px)]"
       )}
     >
@@ -442,18 +495,19 @@ const ChatImageTile = memo(function ChatImageTile({
           "relative overflow-hidden bg-muted/20",
           gridMode && "aspect-[4/3] w-full"
         )}
-        style={CHECKERBOARD_STYLE}
+        style={resolved.status === "ready" ? CHECKERBOARD_STYLE : undefined}
       >
         {resolved.status === "ready" && resolved.src ? (
           <button
             type="button"
             onClick={onOpenLightbox}
-            aria-label={`Inspect ${fileName}`}
-            className="block w-full cursor-zoom-in text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset"
+            aria-label={`Inspect ${title}`}
+            className="block h-full w-full cursor-zoom-in text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset"
           >
             <img
               src={resolved.src}
-              alt={item.alt || fileName}
+              alt={item.alt === fileName ? title : item.alt || title}
+              onError={resolved.failed}
               loading="lazy"
               decoding="async"
               onLoad={(event) => {
@@ -468,7 +522,7 @@ const ChatImageTile = memo(function ChatImageTile({
               className={cn(
                 "block transition-transform duration-200 motion-reduce:transition-none",
                 gridMode
-                  ? "h-full w-full object-cover group-hover/img:scale-[1.015]"
+                  ? "h-full w-full object-cover motion-safe:group-hover/img:scale-[1.015]"
                   : compact
                     ? "max-h-[220px] max-w-full object-contain"
                     : "max-h-[380px] max-w-full object-contain"
@@ -489,16 +543,8 @@ const ChatImageTile = memo(function ChatImageTile({
             <ImageIcon className="size-5 opacity-50" />
           </div>
         ) : (
-          <div
-            className={cn(
-              "flex flex-col items-center justify-center gap-1.5 px-4 py-6 text-center text-muted-foreground",
-              gridMode ? "h-full w-full" : "min-w-[220px]"
-            )}
-          >
-            <ImageOffIcon className="size-4 opacity-70" />
-            <span className="max-w-[240px] truncate text-[11px]">
-              Could not load {fileName}
-            </span>
+          <div className={gridMode ? "grid h-full" : "w-64 max-w-full"}>
+            <ImageUnavailable retry={resolved.retry} />
           </div>
         )}
 
@@ -512,7 +558,7 @@ const ChatImageTile = memo(function ChatImageTile({
                 onOpenLightbox()
               }}
               title="Zoom image"
-              aria-label={`Zoom ${fileName}`}
+              aria-label={`Zoom ${title}`}
               className="flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors transition-transform hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none active:scale-[0.96]"
             >
               <Maximize2Icon className="size-3.5" />
@@ -522,7 +568,7 @@ const ChatImageTile = memo(function ChatImageTile({
                 type="button"
                 onClick={handleOpenEditor}
                 title={`Open ${item.path} in editor`}
-                aria-label={`Open ${fileName} in editor`}
+                aria-label={`Open ${title} in editor`}
                 className="flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors transition-transform hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none active:scale-[0.96]"
               >
                 <ExternalLinkIcon className="size-3.5" />
@@ -532,7 +578,7 @@ const ChatImageTile = memo(function ChatImageTile({
               type="button"
               onClick={handleCopy}
               title={copied ? "Copied" : "Copy image"}
-              aria-label={`Copy ${fileName}`}
+              aria-label={`Copy ${title}`}
               className="flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors transition-transform hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none active:scale-[0.96]"
             >
               {copied ? (
@@ -544,8 +590,8 @@ const ChatImageTile = memo(function ChatImageTile({
             <button
               type="button"
               onClick={handleDownload}
-              title={`Download ${fileName}`}
-              aria-label={`Download ${fileName}`}
+              title={`Download ${title}`}
+              aria-label={`Download ${title}`}
               className="flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors transition-transform hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none active:scale-[0.96]"
             >
               <DownloadIcon className="size-3.5" />
@@ -554,30 +600,37 @@ const ChatImageTile = memo(function ChatImageTile({
         )}
       </div>
 
-      {/* Compact metadata footer */}
-      <div className="flex min-w-0 items-center justify-between gap-2 border-t border-border/40 bg-card/80 px-2.5 py-1.5 text-[10.5px]">
-        <div className="flex min-w-0 items-center gap-1.5">
-          {badge && (
-            <span className="shrink-0 rounded bg-muted px-1.5 py-px text-[9.5px] font-medium text-muted-foreground">
-              {badge}
-            </span>
-          )}
-          <span
-            className="truncate font-mono text-[10.5px] text-foreground/85"
-            title={item.path ?? item.url}
-          >
-            {fileName}
-          </span>
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5 text-[10px] text-muted-foreground tabular-nums">
-          {dimensions && (
-            <span>
-              {dimensions.width}×{dimensions.height}
-            </span>
-          )}
-          {dimensions && sizeLabel && <span aria-hidden="true">·</span>}
-          {sizeLabel && <span>{sizeLabel}</span>}
-        </div>
+      <div className="image-caption">
+        {item.role === "generated" ? (
+          <SparklesIcon
+            className="size-3.5 shrink-0 text-primary"
+            aria-hidden="true"
+          />
+        ) : (
+          <ImageIcon className="size-3.5 shrink-0" aria-hidden="true" />
+        )}
+        <span
+          className="min-w-0 flex-1 truncate font-medium text-foreground"
+          title={item.path || title}
+        >
+          {automatic ? badge : title}
+        </span>
+        {!automatic && badge && (
+          <span className="image-caption-role">{badge}</span>
+        )}
+        {resolved.status === "ready" && (
+          <>
+            {automatic && format && (
+              <span className="image-caption-format">{format}</span>
+            )}
+            {dimensions && (
+              <span>
+                {dimensions.width} × {dimensions.height}
+              </span>
+            )}
+            {sizeLabel && <span>{sizeLabel}</span>}
+          </>
+        )}
       </div>
     </div>
   )
@@ -655,7 +708,7 @@ export function ChatImageLightbox({
         {/* Top bar */}
         <div className="flex shrink-0 items-center gap-3 border-b border-border/50 px-4 py-2.5 pr-12">
           <DialogTitle className="min-w-0 truncate font-mono text-xs font-medium text-foreground">
-            {fileName}
+            {imageTitle(activeItem)}
           </DialogTitle>
           {images.length > 1 && (
             <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[10.5px] text-muted-foreground tabular-nums">
@@ -795,6 +848,7 @@ export function ChatImageLightbox({
             <img
               src={resolved.src}
               alt={activeItem.alt || fileName}
+              onError={resolved.failed}
               onLoad={(event) => {
                 const img = event.currentTarget
                 if (img.naturalWidth > 0 && img.naturalHeight > 0) {
@@ -814,11 +868,12 @@ export function ChatImageLightbox({
               }
               className="max-h-full max-w-full rounded-lg object-contain shadow-lg ring-1 ring-black/10 transition-transform duration-150 motion-reduce:transition-none dark:ring-white/10"
             />
+          ) : resolved.status === "loading" ? (
+            <span className="text-xs text-muted-foreground" role="status">
+              Loading image…
+            </span>
           ) : (
-            <div className="flex flex-col items-center gap-2 text-muted-foreground">
-              <ImageOffIcon className="size-6" />
-              <span className="text-xs">Unable to preview image</span>
-            </div>
+            <ImageUnavailable retry={resolved.retry} />
           )}
         </div>
 
@@ -877,11 +932,11 @@ export const ChatImageGallery = memo(function ChatImageGallery({
                 "grid gap-2.5",
                 images.length === 2
                   ? compact
-                    ? "max-w-[440px] grid-cols-2"
-                    : "max-w-[560px] grid-cols-2"
+                    ? "max-w-[440px]"
+                    : "max-w-[560px]"
                   : compact
-                    ? "max-w-[520px] grid-cols-2 sm:grid-cols-3"
-                    : "max-w-[680px] grid-cols-2 sm:grid-cols-3"
+                    ? "max-w-[520px]"
+                    : "max-w-[680px]"
               )
             : "flex flex-col gap-2",
           compact ? "my-1.5" : "my-2.5",

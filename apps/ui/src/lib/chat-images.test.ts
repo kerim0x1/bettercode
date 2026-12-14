@@ -98,6 +98,44 @@ describe("chat-images", () => {
     })
   })
 
+  it.each(["image_generation", "imageGeneration"])(
+    "prefers the app copy over the CLI savedPath for %s",
+    (name) => {
+      const savedPath =
+        "C:/Users/test/.codex/generated_images/turn/exec-123.png"
+      const path = "C:/Users/test/BetterC0de/chat-images/hero.png"
+      const record = {
+        savedPath,
+        path,
+        bytes: 2944558,
+        images: [{ path, mimeType: "image/png" }],
+      }
+      for (const output of [record, JSON.stringify(record)]) {
+        const images = extractImagesFromTools([{ id: "call", name, output }])
+        expect(images).toHaveLength(1)
+        expect(images[0]).toMatchObject({
+          path,
+          role: "generated",
+          bytes: 2944558,
+        })
+      }
+      const multiple = extractImagesFromToolCall({
+        name,
+        output: { ...record, images: [{ path }, { path: "/repo/second.png" }] },
+      })
+      expect(multiple.map((image) => image.path)).toEqual([
+        path,
+        "/repo/second.png",
+      ])
+      expect(
+        extractImagesFromToolCall({
+          name,
+          output: { savedPath, images: [{}] },
+        })[0]?.path
+      ).toBe(savedPath)
+    }
+  )
+
   it("dedupes images across tools and suppresses images already embedded in Markdown", () => {
     const tools = [
       {

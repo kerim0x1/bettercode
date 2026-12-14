@@ -1,0 +1,149 @@
+/* A moving horizon signals work without inventing a completion percentage. */
+.image-render {
+  --render-ink: color-mix(
+    in srgb,
+    var(--ui-focus, var(--primary)) 76%,
+    var(--foreground)
+  );
+  position: relative;
+  isolation: isolate;
+  width: min(100%, 460px);
+  min-height: 9rem;
+  padding: 0.9rem 1rem 4.5rem;
+  overflow: hidden;
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--border);
+  background: linear-gradient(
+    155deg,
+    var(--card),
+    color-mix(in srgb, var(--render-ink) 4%, var(--card))
+  );
+}
+.image-render[data-compact] {
+  width: min(100%, 21rem);
+  min-height: 7rem;
+  padding: 0.65rem 0.75rem 3.3rem;
+}
+.image-render-mark {
+  display: grid;
+  place-items: center;
+  height: 1.65rem;
+  width: 1.65rem;
+  border-radius: var(--radius-md);
+  color: var(--render-ink);
+  background: color-mix(in srgb, var(--render-ink) 10%, transparent);
+}
+.image-render-art {
+  position: absolute;
+  pointer-events: none;
+  inset: auto 0 0;
+  height: 4.7rem;
+  overflow: hidden;
+  color: var(--render-ink);
+  background: radial-gradient(
+    ellipse 52% 99% at 75% 88%,
+    color-mix(in srgb, currentColor 16%, transparent),
+    transparent
+  );
+}
+.image-render[data-compact] .image-render-art {
+  height: 3.25rem;
+}
+.image-render-art::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: 0.23;
+  background: radial-gradient(currentColor 0.6px, transparent 0.95px) center /
+    8px 8px;
+  mask-image: linear-gradient(transparent, black 80%);
+}
+.image-render-sun {
+  position: absolute;
+  top: 11%;
+  left: 74%;
+  height: 49%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: linear-gradient(currentColor, transparent 93%);
+  opacity: 0.68;
+}
+.image-render-art svg {
+  position: absolute;
+  inset: 13% -6% 0;
+  width: 112%;
+  height: 87%;
+  stroke: currentColor;
+  stroke-width: 0.8;
+  opacity: 0.45;
+  mask-image: linear-gradient(black 42%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .image-render-art svg {
+    animation: image-render-drift 5s ease-in-out infinite alternate;
+  }
+  .image-render-mark svg {
+    animation: image-render-glow 2.4s ease-in-out infinite alternate;
+  }
+}
+@keyframes image-render-drift {
+  from {
+    transform: translate(-4%, 4%);
+  }
+  to {
+    transform: translate(4%, -6%);
+  }
+}
+@keyframes image-render-glow {
+  from {
+    opacity: 0.6;
+    transform: scale(0.9);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1.05);
+  }
+}
+.image-caption {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 0.5rem;
+  padding: 0.55rem 0.7rem;
+  color: var(--muted-foreground);
+  font-size: 0.69rem;
+  line-height: 1rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  border-top: 1px solid var(--border);
+}
+.image-caption-role,
+.image-caption-format {
+  border-radius: var(--radius-sm);
+  padding: 0.03rem 0.3rem;
+  background: var(--muted);
+  font-size: 0.625rem;
+}
+[data-slot="chat-image-gallery"].grid {
+  /* Base the column count on the chat pane, including in a split view. */
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(min(100%, max(30%, 10rem)), 1fr)
+  );
+  > [data-slot="chat-image-card"] {
+    container: image-tile / inline-size;
+  }
+}
+@container image-tile (width < 16.5rem) {
+  .image-caption {
+    flex-wrap: wrap;
+    gap: 0.18rem 0.36rem;
+  }
+  .image-caption > span:first-of-type {
+    flex-basis: calc(100% - 1.5rem);
+  }
+  .image-caption-format,
+  .image-caption-role {
+    display: none;
+  }
+}

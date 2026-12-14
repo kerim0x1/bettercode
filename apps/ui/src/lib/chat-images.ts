@@ -304,6 +304,7 @@ function collectStructuredImages(
 
   // 1. Explicit `images[]` array (Codex image_generation, Claude MCP image blocks, ACP images).
   if (Array.isArray(record.images)) {
+    const start = out.length
     for (let i = 0; i < record.images.length; i += 1) {
       const entry = asRecord(record.images[i])
       if (!entry) continue
@@ -322,7 +323,11 @@ function collectStructuredImages(
       const imgPrompt =
         readString(entry, ["prompt", "revisedPrompt", "alt"]) ?? prompt
       const mimeType = readString(entry, ["mimeType", "mime_type", "mediaType"])
-      const bytes = readNumber(entry, ["bytes", "byteLength", "size"])
+      const bytes =
+        readNumber(entry, ["bytes", "byteLength", "size"]) ??
+        (record.images.length === 1
+          ? readNumber(record, ["bytes", "byteLength", "size"])
+          : undefined)
       if (imgPath) {
         const normalized = normalizeImagePath(imgPath)
         out.push({
@@ -353,6 +358,11 @@ function collectStructuredImages(
         })
       }
     }
+    // Codex keeps the original CLI savedPath alongside the app-owned copy
+    // in images[]. They describe the same result, including in old chats.
+    // Only fall back to the single-image fields if the list yielded nothing.
+    if (out.length > start && /^image_?generation$/i.test(meta.toolName ?? ""))
+      return
   }
 
   // 2. ACP / MCP `content[]` blocks containing image entries.
