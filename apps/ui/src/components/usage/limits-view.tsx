@@ -9,7 +9,6 @@ import {
 import {
   ActivityIcon,
   BookOpenIcon,
-  CalendarClockIcon,
   CalendarDaysIcon,
   CircleCheckIcon,
   GaugeIcon,
@@ -29,6 +28,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { affectUI } from "@/lib/ui-preview"
 import { UsageDial } from "./usage-dashboard"
+import { ResetTimelineCard } from "./reset-timeline"
 import { ProviderIcon } from "@/components/provider-icon"
 import {
   CARD,
@@ -57,9 +57,7 @@ import {
   loadLimitReadings,
   remainingPercent,
   resetLabelText,
-  resetTimelineSpan,
   saveLimitReadings,
-  timelineLanes,
   type LimitPace,
   type LimitReading,
   type LimitReadings,
@@ -398,7 +396,8 @@ export function LimitsView() {
   const firstLoad = reports.length === 0 && loading
   const paced = windows.filter((item) => item.pace !== null)
   const upcoming = windows.filter(
-    (item) => item.resetAt !== null && item.resetAt > now
+    (item): item is LimitWindow & { resetAt: number } =>
+      item.resetAt !== null && item.resetAt > now
   )
 
   let section = 0
@@ -986,176 +985,6 @@ function WindowRow({
         </span>
       </div>
     </li>
-  )
-}
-
-/**
- * Every reset ahead on one axis from now: a dot per window in its provider's
- * color, its label lifted into the lowest free lane above the axis (so close
- * resets never overlap), and day (or 6-hour) gridlines with their labels
- * under the axis.
- */
-function ResetTimelineCard({
-  windows,
-  now,
-  style,
-}: {
-  windows: readonly LimitWindow[]
-  now: number
-  style: CSSProperties
-}) {
-  const items = [...windows].sort((a, b) => (a.resetAt ?? 0) - (b.resetAt ?? 0))
-  const last = (items.at(-1)?.resetAt ?? now) - now
-  const span = resetTimelineSpan(last)
-  // A little room after "Now" and before the end keeps edge markers apart.
-  const x = (at: number) => 3 + Math.max(0, Math.min(1, (at - now) / span)) * 94
-  const positions = items.map((item) => x(item.resetAt ?? now))
-  const lanes = timelineLanes(positions, 3, 17)
-  const laneCount = Math.max(1, ...lanes.map((lane) => lane + 1))
-  const LANE = 30
-  const axisY = 12 + laneCount * LANE + 14
-  const height = axisY + 26
-  const labelTop = (lane: number) => axisY - 36 - lane * LANE
-  const hourly = span <= 1.5 * 24 * 60 * 60_000
-  const ticks: Array<{ at: number; label: string }> = []
-  if (hourly) {
-    const first = new Date(now)
-    first.setMinutes(0, 0, 0)
-    first.setHours(first.getHours() + (6 - (first.getHours() % 6)))
-    for (let at = first.getTime(); at < now + span; at += 6 * 60 * 60_000) {
-      ticks.push({
-        at,
-        label: new Date(at).toLocaleTimeString(undefined, {
-          hour: "2-digit",
-          minute: "2-digit",
-        }),
-      })
-    }
-  } else {
-    const first = new Date(now)
-    first.setHours(24, 0, 0, 0)
-    for (
-      let day = first.getTime();
-      day < now + span;
-      day = new Date(day).setDate(new Date(day).getDate() + 1)
-    ) {
-      ticks.push({
-        at: day,
-        label: new Date(day).toLocaleDateString(undefined, {
-          weekday: "short",
-        }),
-      })
-    }
-  }
-
-  return (
-    <section
-      aria-label="Resets ahead"
-      style={style}
-      className={cn(ENTER, CARD, "p-5")}
-    >
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="flex items-center gap-2 text-[13px] font-semibold">
-          <CalendarClockIcon
-            aria-hidden="true"
-            className={DETAIL_ICON}
-            strokeWidth={1.5}
-          />
-          Resets ahead
-        </h2>
-        <span className="text-[10px] text-muted-foreground">
-          {hourly
-            ? "Next 24 hours"
-            : `Next ${Math.round(span / 86_400_000)} days`}
-        </span>
-      </div>
-      <ol className="sr-only">
-        {items.map((item) => (
-          <li key={`${item.provider}:${item.limit.id}`}>
-            {USAGE_PROVIDER_LABEL[item.provider]} {item.limit.label} resets in{" "}
-            {formatCountdown((item.resetAt ?? now) - now)}
-          </li>
-        ))}
-      </ol>
-      <div aria-hidden="true" className="relative mt-3" style={{ height }}>
-        {ticks.map((tick) => (
-          <div
-            key={tick.at}
-            className="absolute top-0 border-l border-dashed border-border/30"
-            style={{ left: `${x(tick.at)}%`, height: axisY + 6 }}
-          >
-            <span
-              className="absolute left-1.5 text-[9px] whitespace-nowrap text-muted-foreground/70"
-              style={{ top: axisY + 6 }}
-            >
-              {tick.label}
-            </span>
-          </div>
-        ))}
-        <div
-          className="absolute inset-x-0 h-px bg-gradient-to-r from-foreground/60 via-border to-border/40"
-          style={{ top: axisY }}
-        />
-        <span
-          className="absolute left-0 size-2.5 -translate-y-1/2 rounded-full bg-foreground ring-4 ring-foreground/10"
-          style={{ top: axisY }}
-        />
-        <span
-          className="absolute left-0 text-[9px] font-medium text-foreground"
-          style={{ top: axisY + 8 }}
-        >
-          Now
-        </span>
-        {items.map((item, index) => {
-          const left = positions[index]
-          const top = labelTop(lanes[index])
-          const color =
-            item.tone === "critical"
-              ? "var(--destructive)"
-              : item.tone === "low"
-                ? "var(--warning)"
-                : USAGE_PROVIDER_COLOR[item.provider]
-          const anchor =
-            left < 12
-              ? "-translate-x-2"
-              : left > 88
-                ? "-translate-x-[calc(100%_-_8px)]"
-                : "-translate-x-1/2"
-          const icon = usageProviderIcon(item.provider)
-          return (
-            <div key={`${item.provider}:${item.limit.id}`}>
-              <span
-                className="absolute w-px bg-foreground/25"
-                style={{
-                  left: `${left}%`,
-                  top: top + 22,
-                  height: axisY - top - 22,
-                }}
-              />
-              <span
-                className="absolute size-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-background"
-                style={{ left: `${left}%`, top: axisY, background: color }}
-              />
-              <span
-                className={cn(
-                  "absolute flex h-[22px] items-center gap-1.5 rounded-lg border border-border/50 bg-background px-2 text-[10px] whitespace-nowrap shadow-sm",
-                  anchor
-                )}
-                style={{ left: `${left}%`, top }}
-              >
-                {icon && (
-                  <ProviderIcon provider={icon} className="size-3 shrink-0" />
-                )}
-                <span className="font-medium">{item.limit.label}</span>
-                <span className="text-muted-foreground tabular-nums">
-                  {formatCountdown((item.resetAt ?? now) - now)}
-                </span>
-              </span>
-            </div>
-          )
-        })}
-      </div>
-    </section>
   )
 }
 

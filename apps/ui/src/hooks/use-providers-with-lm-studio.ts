@@ -13,6 +13,32 @@ import {
   openRouterCustomUiModels,
 } from "@/lib/openrouter-live-models"
 import type { OpenRouterLiveModel } from "@/services/backend/providersApi"
+import type { UiProvider } from "@/lib/provider-types"
+
+function needsSetup(provider: UiProvider, hint: string): UiProvider {
+  return {
+    ...provider,
+    configured: false,
+    status: "warning",
+    setupHint: hint,
+    statusMessage: hint,
+    modelsReady: true,
+    models: [],
+  }
+}
+
+// Keep a saved choice alive while discovery is pending. A hard "false" here
+// would make useSelectedProvider persist a different account during startup.
+function awaitingSetup(provider: UiProvider, hint: string): UiProvider {
+  return {
+    ...provider,
+    configured: undefined,
+    status: undefined,
+    statusMessage: undefined,
+    setupHint: hint,
+    modelsReady: false,
+  }
+}
 
 /**
  * Returns the app's provider list with the live model lists merged in.
@@ -34,25 +60,70 @@ import type { OpenRouterLiveModel } from "@/services/backend/providersApi"
 export function useProvidersWithLmStudio(active: boolean, cwd?: string | null) {
   const baseProviders = useProviders(cwd)
   const [lmModels, setLmModels] = useState<LmStudioModel[]>([])
-  useLmStudioModelsSync(active, setLmModels)
+  const lmRunning = useLmStudioModelsSync(active, setLmModels)
   const [orModels, setOrModels] = useState<OpenRouterLiveModel[] | null>(null)
   useOpenRouterModelsSync(active, setOrModels)
   const [orCustomModels, setOrCustomModels] = useState<string[]>([])
-  useOpenRouterCustomModelsSync(setOrCustomModels)
+  const orEnabled = useOpenRouterCustomModelsSync(setOrCustomModels)
   const providers = useMemo(() => {
     const orGroups =
       orModels && orModels.length > 0
         ? buildOpenRouterGroupModels(orModels)
         : null
     return baseProviders.map((p) => {
-      if (p.id === "lmstudio") return { ...p, models: lmModels }
+      // The keyless adapter is always configured. Only local discovery tells
+      // us whether it actually has a model to offer. Preserve a stored choice
+      // until the first probe completes.
+      if (p.id === "lmstudio") {
+        if (lmRunning === undefined)
+          return awaitingSetup(p, "Checking the local server in LM Studio…")
+        if (!lmRunning)
+          return needsSetup(
+            p,
+            "Start the local server in LM Studio under Developer → Start Server."
+          )
+        if (lmModels.length === 0)
+          return needsSetup(
+            p,
+            "The local server is running. Load a model in LM Studio."
+          )
+        return { ...p, models: lmModels, modelsReady: true }
+      }
+      if (
+        orEnabled === false &&
+        (p.id === "openrouter" || p.providerKind === "openrouter")
+      )
+        return needsSetup(p, "OpenRouter is disabled in Settings → Providers.")
       // The dedicated OpenRouter entry mirrors Settings → Custom models.
+      // A key alone still lets the separate vendor groups use their catalogs.
       if (p.id === "openrouter") {
-        return { ...p, models: openRouterCustomUiModels(orCustomModels) }
+        if (p.configured === false)
+          return needsSetup(
+            p,
+            p.setupHint ||
+              "Add an API key in Settings → Providers → OpenRouter."
+          )
+        if (orEnabled === "unavailable")
+          return awaitingSetup(
+            p,
+            "Couldn’t load the model list. Check Settings → Providers → OpenRouter."
+          )
+        if (orEnabled === undefined || p.configured === undefined)
+          return awaitingSetup(
+            p,
+            "Waiting for OpenRouter settings and API key status…"
+          )
+        const models = openRouterCustomUiModels(orCustomModels)
+        if (models.length === 0)
+          return needsSetup(
+            p,
+            "Add a model ID in Settings → Providers → OpenRouter → Custom Models."
+          )
+        return { ...p, models, modelsReady: true }
       }
       const live = orGroups?.get(p.id)
       return live && live.length > 0 ? { ...p, models: live } : p
     })
-  }, [baseProviders, lmModels, orModels, orCustomModels])
+  }, [baseProviders, lmModels, lmRunning, orModels, orCustomModels, orEnabled])
   return providers
 }

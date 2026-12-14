@@ -12,6 +12,11 @@ const DEFAULT_HINT_BY_AUTH_TYPE: Record<string, string> = {
 
 const GENERIC_HINT = "Not set up."
 
+type ProviderSetup = Pick<
+  UiProvider,
+  "configured" | "modelsReady" | "setupHint" | "authType"
+>
+
 /**
  * Resolves the on-hover tooltip text for an unconfigured provider entry
  * in the model picker. Priority:
@@ -23,9 +28,9 @@ const GENERIC_HINT = "Not set up."
  * can be rendered without a tooltip wrapper at all.
  */
 export function resolveProviderSetupHint(
-  provider: Pick<UiProvider, "configured" | "authType" | "setupHint">,
+  provider: ProviderSetup
 ): string | undefined {
-  if (provider.configured !== false) return undefined
+  if (!isProviderUnconfigured(provider)) return undefined
   if (provider.setupHint) return provider.setupHint
   if (provider.authType && DEFAULT_HINT_BY_AUTH_TYPE[provider.authType]) {
     return DEFAULT_HINT_BY_AUTH_TYPE[provider.authType]
@@ -33,12 +38,13 @@ export function resolveProviderSetupHint(
   return GENERIC_HINT
 }
 
-/** Convenience predicate: a provider entry should render disabled when
- *  the backend has explicitly reported `configured: false`. `undefined`
- *  status (= "not yet fetched") leaves the entry enabled to avoid a
- *  flash of disabled UI on first paint. */
-export function isProviderUnconfigured(
-  provider: Pick<UiProvider, "configured">,
-): boolean {
-  return provider.configured === false
+/** Keep ordinary unknown statuses enabled on first paint. Dynamic catalogs
+ * can explicitly supply a setup hint while their first check is pending. */
+export function isProviderUnconfigured(provider: ProviderSetup): boolean {
+  return (
+    provider.configured === false ||
+    (provider.configured === undefined &&
+      provider.modelsReady === false &&
+      !!provider.setupHint)
+  )
 }

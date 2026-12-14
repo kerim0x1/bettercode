@@ -15,7 +15,7 @@ import {
   remainingPercent,
   resetLabelText,
   resetTimelineSpan,
-  timelineLanes,
+  resetTimelineScale,
   TREND_WINDOW_MS,
 } from "./limits"
 
@@ -402,9 +402,29 @@ describe("reset timeline", () => {
     expect(resetTimelineSpan(30 * DAY)).toBe(7 * DAY)
   })
 
-  it("moves close labels to other lanes and reuses lanes once there is room", () => {
-    expect(timelineLanes([2, 5, 9, 40, 95], 4, 16)).toEqual([0, 1, 2, 0, 0])
-    // Every lane taken: the one whose label is furthest left.
-    expect(timelineLanes([1, 2, 3], 2, 16)).toEqual([0, 1, 0])
+  it.each([
+    [2 * HOUR, DAY, "Next 24 hours"],
+    [27 * HOUR, 30 * HOUR, "Next 30 hours"],
+    [5 * DAY, 6 * DAY, "Next 6 days"],
+    [8 * DAY, 7 * DAY, "Next 7 days"],
+  ])(
+    "aligns the caption with the plotted range for %i ms",
+    (remaining, span, label) => {
+      const now = new Date(2026, 11, 14, 14, 25).getTime()
+      expect(resetTimelineScale(now, now + remaining)).toMatchObject({
+        span,
+        label,
+      })
+    }
+  )
+
+  it("anchors tick marks at local midnight or six-hour boundaries", () => {
+    const now = new Date(2026, 11, 14, 14, 25).getTime()
+    const { ticks } = resetTimelineScale(now, now + 3 * HOUR)
+    expect(ticks.map((at) => new Date(at).getHours())).toEqual([18, 0, 6, 12])
+    expect(ticks.every((at) => new Date(at).getMinutes() === 0)).toBe(true)
+    const days = resetTimelineScale(now, now + 6 * DAY).ticks
+    expect(days).toHaveLength(7)
+    expect(days.every((at) => new Date(at).getHours() === 0)).toBe(true)
   })
 })

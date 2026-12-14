@@ -40,6 +40,9 @@ export function useLmStudioModelsSync(
   lmStudioContextActive: boolean,
   setLmModels: React.Dispatch<React.SetStateAction<LmStudioModel[]>>
 ) {
+  // An empty server responds successfully. It needs a different setup
+  // instruction from a server we could not reach.
+  const [running, setRunning] = useState<boolean>()
   // Track the latest "active" flag so an in-flight fetch that completes
   // after the user toggles LM Studio off doesn't stamp stale models back
   // onto state. Replaces the prior effect-scoped `cancelled` flag now that
@@ -55,6 +58,7 @@ export function useLmStudioModelsSync(
         const result = await listLmStudioModels()
         if (!activeRef.current) return
         if (result.error || !result.data) {
+          setRunning(false)
           setLmModels((prev) => (prev.length === 0 ? prev : []))
           return
         }
@@ -64,6 +68,7 @@ export function useLmStudioModelsSync(
           context: "Local",
           tier: "Local",
         }))
+        setRunning(true)
         setLmModels((prev) =>
           prev.length === next.length &&
           prev.every((entry, idx) => entry.id === next[idx]?.id)
@@ -72,6 +77,7 @@ export function useLmStudioModelsSync(
         )
       } catch {
         if (activeRef.current) {
+          setRunning(false)
           setLmModels((prev) => (prev.length === 0 ? prev : []))
         }
       }
@@ -79,4 +85,5 @@ export function useLmStudioModelsSync(
     120000,
     { enabled: lmStudioContextActive, runOnVisible: true }
   )
+  return running
 }

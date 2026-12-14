@@ -169,6 +169,8 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 
 ### Changed
 
+- Usage → Limits now shows each upcoming reset on its own timeline row with a countdown and local date and time. Simultaneous resets stay readable in narrow panes.
+- The model picker groups LM Studio and OpenRouter under **Not set up** when they have no usable models. Select the provider to see which setup step is missing.
 - The compact model picker has a lightning button for Fast mode with details on hover or keyboard focus. Models with three speed choices keep their speed selector.
 - Typing `/` or `$` opens suggestions next to the input without moving the conversation. Commands have distinct icons and retain keyboard navigation.
 - Context handoffs show the providers, models and a readable conversation when a summary is unavailable. Expand individual tool calls or inspect the original record.

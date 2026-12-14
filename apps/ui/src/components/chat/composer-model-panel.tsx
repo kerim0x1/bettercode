@@ -622,6 +622,7 @@ export function ComposerModelPanel({
           !searching &&
           flat.length === 0 &&
           activeProvider &&
+          !isProviderUnconfigured(activeProvider) &&
           activeProvider.id === currentProvider?.id &&
           currentModelName ? (
             <div className="flex items-center gap-2 rounded-md bg-accent px-2.5 py-2 text-xs">
@@ -1015,6 +1016,8 @@ function EmptyList({
     )
   }
   if (isProviderUnconfigured(provider)) {
+    if (provider.configured === undefined)
+      return <p className={note}>{resolveProviderSetupHint(provider)}</p>
     return (
       <div className={cn(note, "flex flex-col items-center gap-2")}>
         <LockIcon
