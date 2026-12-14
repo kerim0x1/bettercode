@@ -16,6 +16,7 @@ import {
 } from "@betterc0de/schema/activity-tools"
 import { isGenericToolName } from "@betterc0de/schema/tool-activity"
 import { useChatStore } from "@/lib/chat-store"
+import { workerPrefix } from "@/lib/worker-chats"
 import type { ChatState } from "@/lib/chat/types"
 import { isAbsoluteEditorPath, normalizeEditorPath } from "@/lib/editor-path"
 import { usePendingDeletesStore } from "@/lib/pending-thread-deletes"
@@ -285,7 +286,7 @@ function editor(
 function isWorker(t: ChatThread, settings: ChatState["settingsByThread"]) {
   return (
     settings[t.id]?.orchestrationWorker ||
-    (t.parentThreadId && t.title.startsWith("[Agent] "))
+    (t.parentThreadId && workerPrefix.test(t.title))
   )
 }
 
@@ -362,9 +363,7 @@ export function useRepoMapActivity(
       const member =
         job && session?.team.members.find((m) => m.id === job.memberId)
       const workerName = worker
-        ? job?.name ||
-          member?.name ||
-          thread?.title.replace(/^\[Agent\]\s*/, "")
+        ? job?.name || member?.name || thread?.title.replace(workerPrefix, "")
         : undefined
       const providerKind =
         member?.providerKind ??

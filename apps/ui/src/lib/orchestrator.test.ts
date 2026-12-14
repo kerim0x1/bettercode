@@ -2,11 +2,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { orchestratorSessionSchema } from "@betterc0de/schema"
 import {
   adoptOrchestratorChat,
+  syncWorkerChats,
   restoreOrchestrationSelection,
   openOrchestratorChat,
   teamModelChoices,
 } from "./orchestrator"
 import { useChatStore } from "./chat-store"
+import { workerChats, workerRows } from "./worker-chats"
 import { usePreferencesStore } from "./preferences-store"
 import { resolveComposerPreferences } from "./composer-settings"
 import { selectComposerModel } from "./composer-preferences"
@@ -93,6 +95,44 @@ beforeEach(() => {
 })
 
 describe("orchestrator chat navigation", () => {
+  it("adds a live worker once without moving focus, resetting the chat or carrying over full access", () => {
+    adoptOrchestratorChat(session, providers)
+    useChatStore.setState({ activeThreadId: "main" })
+    const first = session.jobs[0]!
+    const next = {
+      ...first,
+      id: "two",
+      task: "Follow up",
+      createdAt: "2026-09-20T00:02:00Z",
+    }
+    const state = {
+      ...session,
+      permissionLevel: "bypass" as const,
+      jobs: [{ ...first, status: "completed" as const }, next],
+    }
+    syncWorkerChats(state, providers)
+    const before = useChatStore.getState()
+    expect(before.activeThreadId).toBe("main")
+    expect(before.threads[0]).toMatchObject({
+      title: "[Sub Agent] Builder",
+      parentThreadId: "main",
+    })
+    expect(before.settingsByThread.worker).toMatchObject({
+      selectedProviderId: "codex-ui",
+      orchestrationWorker: true,
+      permissionLevel: "ask-on-edit",
+    })
+    syncWorkerChats(state, providers)
+    expect(useChatStore.getState().threads).toBe(before.threads)
+    expect(workerChats(state)).toEqual([next])
+    const older = { ...first, threadId: "old", status: "completed" as const }
+    const history = { ...state, jobs: [older, ...state.jobs] }
+    expect(workerRows(history, "main")).toEqual({
+      primary: [next],
+      earlier: [older],
+    })
+    expect(workerRows(history, "old").primary).toEqual([next, older])
+  })
   it.each([
     ["bypass", "ask-on-edit"],
     ["read-only", "read-only"],

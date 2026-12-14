@@ -496,9 +496,9 @@ function describeModel(
 
 /** Entries shown before the rest of the row collapses into a count. */
 const SUMMARY_LIMIT = 5
-/** Borderless entries that show a surface only while hovered, focused or open. */
+/** Keep the provider, model and its effort control in one focus target. */
 const SUMMARY_ENTRY_CLASS =
-  "flex h-8 items-center gap-1.5 rounded-md px-1.5 transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring data-[state=open]:bg-accent motion-reduce:transition-none"
+  "inline-flex h-7 min-w-0 items-center gap-1.5 rounded-lg border border-border/70 bg-background/50 px-2 text-xs font-medium text-foreground transition-colors hover:border-foreground/20 hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring data-[state=open]:bg-accent motion-reduce:transition-none"
 const SUMMARY_TOOLTIP_CLASS =
   "flex-col items-start gap-1.5 rounded-lg border border-border bg-popover px-3 py-2 text-popover-foreground shadow-md motion-reduce:animate-none [&>span>svg]:bg-popover [&>span>svg]:fill-popover"
 
@@ -607,7 +607,11 @@ function SummaryEntry({
                   <ProviderIcon provider={model.provider} className="size-4" />
                 </span>
               )}
-              <span aria-hidden="true" className="flex">
+              <span className="max-w-36 truncate">{model.name}</span>
+              <span
+                aria-hidden="true"
+                className="flex shrink-0 text-muted-foreground"
+              >
                 <ReasoningLevelIcon
                   options={model.options}
                   mode={model.effort}
@@ -752,8 +756,8 @@ function SummaryOverflow({
 }
 
 /**
- * Orchestration summary above the composer footer: a heading with the model
- * count over a row of the selected models, each a logo and its thinking level.
+ * The selected models and their thinking controls share a wrapping row
+ * above the composer footer.
  */
 export function ComposerOrchestrationBadge({
   threadId,
@@ -804,15 +808,14 @@ export function ComposerOrchestrationBadge({
     <div
       role="group"
       aria-label="Orchestration enabled"
-      className="flex w-full flex-col items-center gap-1.5 px-3 pb-2"
+      className="@container flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 px-4 pt-2.5 pb-1"
     >
-      <div className="flex items-center justify-center gap-1.5 text-xs leading-4">
-        <OrchestrationIcon className="size-4 text-primary" />
-        <span className="font-medium text-foreground">Orchestration</span>
-        <span aria-hidden="true" className="text-muted-foreground/60">
-          ·
+      <div className="flex items-center gap-1.5 text-xs leading-4">
+        <OrchestrationIcon className="size-4 text-muted-foreground" />
+        <span className="font-medium text-foreground @max-[26rem]:sr-only">
+          Orchestration
         </span>
-        <span className="text-muted-foreground tabular-nums">
+        <span className={models.length ? "sr-only" : "text-muted-foreground"}>
           {models.length
             ? `${models.length} ${models.length === 1 ? "model" : "models"}`
             : loading
@@ -824,10 +827,14 @@ export function ComposerOrchestrationBadge({
         <div
           role="list"
           aria-label="Selected agent models"
-          className="flex flex-wrap items-center justify-center gap-1"
+          className="flex min-w-0 flex-1 [flex-basis:min-content] flex-wrap items-center gap-1.5"
         >
           {visible.map((model) => (
-            <div role="listitem" key={model.key} className="flex">
+            <div
+              role="listitem"
+              key={model.key}
+              className="flex max-w-full min-w-0"
+            >
               <SummaryEntry model={model} editing={editing} />
             </div>
           ))}

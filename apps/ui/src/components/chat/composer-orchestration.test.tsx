@@ -247,6 +247,8 @@ describe("orchestration panel", () => {
     expect(named("Selected agent models").children).toHaveLength(2)
     const workBadge = named("Codex model, Codex")
     const personalBadge = named("Personal model, Personal account")
+    expect(workBadge.textContent).toContain("Codex model")
+    expect(personalBadge.textContent).toContain("Personal model")
     expect(host.textContent).toContain("Orchestration")
     expect(host.textContent).toContain("2 models")
     expect(host.textContent).not.toContain("High")

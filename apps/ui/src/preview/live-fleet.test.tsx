@@ -8,6 +8,8 @@ import {
   type ChatThread,
 } from "@betterc0de/schema"
 import { TooltipProvider } from "@/components/ui/tooltip"
+import { OrchestratorTeamStatus } from "@/components/chat/orchestrator-team-status"
+import { useThreadStatus } from "./status-ping"
 import { usePanes, type PaneLayout } from "@/hooks/use-panes"
 import { useChatStore } from "@/lib/chat-store"
 import { emptyStreamState } from "@/lib/chat/types"
@@ -230,6 +232,58 @@ describe("Live agent workspace", () => {
     expect(button, label).toBeTruthy()
     await act(async () => button!.click())
   }
+
+  it("discovers workers in the transcript, opens their chat and reconciles a reused worker's next task", async () => {
+    function Status() {
+      const thread = useChatStore((s) =>
+        s.threads.find((t) => t.id === "worker")
+      )
+      const { label } = useThreadStatus(thread ?? lead)
+      return <output>{label}</output>
+    }
+    vi.useFakeTimers()
+    try {
+      await act(async () =>
+        root.render(
+          <TooltipProvider>
+            <OrchestratorTeamStatus threadId={lead.id} />
+            <Status />
+          </TooltipProvider>
+        )
+      )
+      expect(useChatStore.getState().threads).toHaveLength(2)
+      expect(useChatStore.getState().activeThreadId).toBe("lead")
+      expect(host.querySelector("output")?.textContent).toBe("Needs you")
+      const opened = vi.fn()
+      window.addEventListener("betterc0de:open-thread", opened, { once: true })
+      await click('[data-agent-job="waiting"]')
+      expect(opened).toHaveBeenCalledWith(
+        expect.objectContaining({
+          detail: expect.objectContaining({ threadId: "worker" }),
+        })
+      )
+      expect(useChatStore.getState().activeThreadId).toBe("worker")
+      const first = team.jobs[0]!
+      vi.mocked(getOrchestratorStatus).mockResolvedValue({
+        ...team,
+        jobs: [
+          { ...first, status: "completed", finishedAt: createdAt },
+          { ...first, id: "again", status: "running", role: "Verify changes" },
+        ],
+      })
+      const before = vi.mocked(loadMessages).mock.calls.length
+      await act(async () => vi.advanceTimersByTimeAsync(1000))
+      expect(host.querySelectorAll("[data-agent-job]")).toHaveLength(1)
+      expect(
+        host.querySelector('[data-agent-job="running"]')?.textContent
+      ).toContain("Verify changes")
+      expect(host.querySelector("output")?.textContent).toBe("Running")
+      expect(vi.mocked(loadMessages).mock.calls.length).toBeGreaterThan(before)
+      expect(useChatStore.getState().threads).toHaveLength(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 
   it("shares live jobs and expansion, and opens separate worker panes without replacing the lead", async () => {
     await act(async () => root.render(<Workspace page="fleet" />))

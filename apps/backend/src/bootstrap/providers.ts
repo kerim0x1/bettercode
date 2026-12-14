@@ -153,7 +153,22 @@ export function wireProviders(
     name: "code search harness",
     run: () => codeSearch.close(),
   })
+  const workerThread = db.prepare(`
+    SELECT recovery_required FROM projection_threads
+    WHERE thread_id = ? AND parent_thread_id = ? AND project_path = ?
+      AND status = 'active' AND archived_at IS NULL
+  `)
   const orchestrator: OrchestratorService = new OrchestratorService({
+    workerState: (id, parent, project) => {
+      const row = workerThread.get(id, parent, project) as
+        | { recovery_required: number }
+        | undefined
+      if (!row || settings.get().archived_thread_ids?.includes(id))
+        return "missing"
+      return row.recovery_required || chatDispatches.getActiveForThread(id)
+        ? "busy"
+        : "available"
+    },
     modelCatalog: (cwd, providers) =>
       orchestrationModelCatalog(providerHub, cwd, providers),
     readContextSource: createContextSourceReader(db),

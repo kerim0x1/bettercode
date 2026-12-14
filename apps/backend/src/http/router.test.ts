@@ -165,6 +165,7 @@ describe("buildApp HTTP metrics", () => {
       settings: () => ({ orchestrator_enabled: true, orchestrator_team: null }),
       allowed: () => true,
       load: () => null,
+      workerState: () => "available",
       persist: () => {},
       createThread,
       modelCatalog: async () => [
@@ -312,6 +313,7 @@ describe("buildApp HTTP metrics", () => {
       }),
       allowed: () => true,
       load: () => null,
+      workerState: () => "available",
       persist: () => {},
       createThread: () => {},
       dispatch: async () => {},

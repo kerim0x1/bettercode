@@ -122,8 +122,8 @@ export default function LiveFleetSidebar(props: LiveFleetSidebarProps) {
       </div>
       {shown.map((branch) => {
         const folded = branch.id !== expanded
-        const label = branch.children.every((chat) => chat.role === "Sub-agent")
-          ? "sub-agents"
+        const label = branch.children.every((chat) => chat.role === "Sub Agent")
+          ? "Sub Agents"
           : "chats"
         return (
           <div

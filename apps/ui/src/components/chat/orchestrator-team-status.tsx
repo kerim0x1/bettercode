@@ -9,12 +9,19 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { ProviderIcon } from "@/components/provider-icon"
+import { builtinProviders } from "@/lib/builtin-providers"
+import { formatDuration } from "@/lib/format-duration"
+import { getModelInfo } from "@/lib/get-model-info"
+import { isLiveJob, workerRows } from "@/lib/worker-chats"
+import { publishTeam } from "@/preview/live-orchestration"
+import { LiveElapsedTime } from "./live-elapsed-time"
 import { OrchestratorContext } from "./orchestrator-context"
 import { useProviders } from "@/hooks/use-providers"
 import { useChatStore } from "@/lib/chat-store"
 import { HttpError } from "@/lib/errors"
 import {
   restoreOrchestrationSelection,
+  syncWorkerChats,
   openOrchestratorChat,
   teamModelChoices,
   teamModelKey,
@@ -79,7 +86,10 @@ export function OrchestratorTeamStatus({ threadId }: { threadId: string }) {
     setStopping(false)
   }, [threadId])
   useEffect(() => {
-    if (session) restoreOrchestrationSelection(session)
+    if (session) {
+      restoreOrchestrationSelection(session)
+      publishTeam(session)
+    }
     if (
       isWorker &&
       !useChatStore.getState().settingsByThread[threadId]?.orchestrationWorker
@@ -137,7 +147,9 @@ export function OrchestratorTeamStatus({ threadId }: { threadId: string }) {
             ["running", "waiting", "cancelling"].includes(job.status)
           )
         )
-          scheduleRefresh(2500)
+          scheduleRefresh(
+            pollWhileStreaming || next?.jobs.some(isLiveJob) ? 950 : 2500
+          )
       } catch (failure) {
         if (failure instanceof HttpError && failure.status === 403) return
         if (!controller.signal.aborted && current === revision.current) {
@@ -262,137 +274,186 @@ function OrchestratorTeamPanel({
   onContextChange: () => void
 }) {
   const providers = useProviders(session.projectPath)
+  useEffect(() => {
+    syncWorkerChats(session, providers)
+  }, [session, providers])
   const choices = teamModelChoices(providers)
   const main = choices.find(
     (choice) => teamModelKey(choice.value) === teamModelKey(session.team.main)
   )
-  const live = session.jobs.filter((job) =>
-    ["queued", "running", "waiting", "cancelling"].includes(job.status)
-  ).length
-  return (
-    <section
-      aria-label="Orchestration agents"
-      data-turn-panel="agents"
-      className="not-prose rounded-xl border border-border/60 bg-muted/10 text-sm"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-        <div className="flex items-center gap-2.5">
-          <UsersIcon className="size-4 text-muted-foreground" />
-          <span className="font-medium">Agents</span>
-          <span className="text-xs text-muted-foreground">
-            {live
-              ? `${live} active`
-              : session.status === "stopped"
-                ? "Stopped"
-                : "Ready"}{" "}
-            ·{" "}
-            {session.mode === "chat"
-              ? session.currentTaskCount
-              : session.jobs.length}
-            /{session.team.maxTasks} tasks
+  const { primary, earlier } = workerRows(session, threadId)
+  const live = primary.filter(isLiveJob).length
+  const mainProvider =
+    main?.provider ??
+    builtinProviders.find(
+      (p) => p.providerKind === session.team.main.providerKind
+    )
+  const lead = (
+    <>
+      {mainProvider && (
+        <ProviderIcon provider={mainProvider} className="size-3.5" />
+      )}
+      <span className="truncate">
+        {main?.label ??
+          getModelInfo(session.team.main.modelId)?.name ??
+          session.team.main.modelId}
+      </span>
+    </>
+  )
+  const row = (job: OrchestratorJob) => {
+    const member = session.team.members.find(
+      (candidate) => candidate.id === job.memberId
+    )
+    const model =
+      member &&
+      choices.find(
+        (choice) => teamModelKey(choice.value) === teamModelKey(member)
+      )
+    const provider =
+      model?.provider ??
+      builtinProviders.find((p) => p.providerKind === member?.providerKind)
+    const name = job.name || member?.name || "Sub Agent"
+    const modelLabel = model?.label ?? member?.name
+    const count = session.jobs.filter(
+      (other) => other.threadId === job.threadId
+    ).length
+    const here = threadId === job.threadId
+    const running = job.status === "running" || job.status === "cancelling"
+    const blocked = ["failed", "waiting", "interrupted"].includes(job.status)
+    const started = Date.parse(job.createdAt)
+    const detail = job.error || job.role || job.task
+    return (
+      <button
+        key={job.threadId}
+        data-agent-job={job.status}
+        type="button"
+        aria-current={here ? "page" : undefined}
+        onClick={() => openOrchestratorChat(session, providers, job.threadId)}
+        className="group flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left transition-colors hover:bg-muted/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-current:bg-muted/60 motion-reduce:transition-none"
+        title={job.error ?? job.task}
+      >
+        <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-border/50 bg-muted/50">
+          {provider ? (
+            <ProviderIcon provider={provider} className="size-4" />
+          ) : (
+            <UsersIcon className="size-4" />
+          )}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-2 text-xs">
+            <span className="truncate font-semibold">{name}</span>
+            {modelLabel && name.toLowerCase() !== modelLabel.toLowerCase() && (
+              <span className="truncate text-muted-foreground">
+                {modelLabel}
+              </span>
+            )}
+            {count > 1 && (
+              <span className="shrink-0 text-[11px] text-muted-foreground">
+                {count} tasks
+              </span>
+            )}
           </span>
-        </div>
-        {(session.status === "ready" || live > 0) && (
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={stopping}
-            onClick={onStop}
-          >
-            {stopping ? "Stopping…" : "Stop agents"}
-          </Button>
-        )}
-      </div>
-      <div className="flex flex-wrap items-center gap-2 border-t border-border/40 px-4 py-3 text-xs text-muted-foreground">
-        {main && <ProviderIcon provider={main.provider} className="size-3.5" />}
-        <span>
-          Main:{" "}
-          <span className="text-foreground">
-            {main?.label ?? session.team.main.modelId}
+          <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+            {detail}
           </span>
         </span>
-        <span>· Chooses models and tasks</span>
-        {threadId !== rootId && (
-          <Button
-            size="sm"
-            variant="ghost"
-            className="ml-auto"
-            onClick={() => openOrchestratorChat(session, providers)}
-          >
-            Main chat
-            <ArrowUpRightIcon className="size-3.5" />
-          </Button>
+        <span className="hidden text-[11px] text-muted-foreground tabular-nums @[26rem]:block">
+          {job.finishedAt ? (
+            formatDuration(Math.max(0, Date.parse(job.finishedAt) - started))
+          ) : (
+            <LiveElapsedTime startedAt={started} />
+          )}
+        </span>
+        <span
+          className={`flex shrink-0 items-center gap-1 rounded-md bg-current/5 px-1.5 py-1 text-[11px] font-medium ${blocked ? "text-warning" : "text-muted-foreground"}`}
+        >
+          {running ? (
+            <Loader2Icon className="size-3 motion-safe:animate-spin" />
+          ) : job.status === "completed" ? (
+            <CheckIcon className="size-3" />
+          ) : blocked ? (
+            <CircleAlertIcon className="size-3" />
+          ) : null}
+          {JOB_LABELS[job.status]}
+        </span>
+        {here ? (
+          <span className="sr-only">Current chat</span>
+        ) : (
+          <ArrowUpRightIcon className="size-3.5 shrink-0 text-muted-foreground group-hover:text-foreground" />
         )}
-      </div>
-      {!session.jobs.length ? (
-        <p className="px-4 pb-4 text-xs text-muted-foreground">
-          Your main model will delegate when useful. Change the allowed
-          providers in + → Orchestration.
-        </p>
-      ) : (
-        <div className="max-h-72 overflow-y-auto border-t border-border/40">
-          {session.jobs.map((job) => {
-            const member = session.team.members.find(
-              (candidate) => candidate.id === job.memberId
-            )
-            const model =
-              member &&
-              choices.find(
-                (choice) => teamModelKey(choice.value) === teamModelKey(member)
-              )
-            const running =
-              job.status === "running" || job.status === "cancelling"
-            const failed =
-              job.status === "failed" ||
-              job.status === "waiting" ||
-              job.status === "interrupted"
-            return (
-              <button
-                key={job.id}
-                data-agent-job={job.status}
-                type="button"
-                onClick={() =>
-                  openOrchestratorChat(session, providers, job.threadId)
-                }
-                className="flex w-full items-center gap-3 border-b border-border/30 px-4 py-3 text-left last:border-0 hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-ring"
-                title={job.error ?? job.task}
-              >
-                {model ? (
-                  <ProviderIcon
-                    provider={model.provider}
-                    className="size-4 shrink-0"
-                  />
-                ) : (
-                  <UsersIcon className="size-4 shrink-0" />
-                )}
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-xs font-medium">
-                    {job.name || member?.name || job.memberId}
-                    <span className="ml-2 font-normal text-muted-foreground">
-                      {model?.label ?? member?.modelId}
-                    </span>
-                  </span>
-                  <span className="mt-1 block truncate text-xs text-muted-foreground">
-                    {job.error ?? job.task}
-                  </span>
-                </span>
-                <span
-                  className={`flex shrink-0 items-center gap-1.5 text-xs ${failed ? "text-warning" : "text-muted-foreground"}`}
-                >
-                  {running ? (
-                    <Loader2Icon className="size-3.5 motion-safe:animate-spin" />
-                  ) : job.status === "completed" ? (
-                    <CheckIcon className="size-3.5" />
-                  ) : failed ? (
-                    <CircleAlertIcon className="size-3.5" />
-                  ) : null}
-                  {JOB_LABELS[job.status]}
-                </span>
-                <ArrowUpRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
-              </button>
-            )
-          })}
+      </button>
+    )
+  }
+  return (
+    <section
+      aria-label="Sub Agents"
+      data-turn-panel="agents"
+      className="not-prose @container rounded-xl border border-border/60 bg-muted/10 text-sm"
+    >
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
+        <span
+          role="heading"
+          aria-level={3}
+          className="flex items-center gap-2 text-[13px] font-semibold"
+        >
+          <UsersIcon className="size-4 text-muted-foreground" />
+          Sub Agents
+          <span className="rounded-md bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums">
+            {primary.length}
+          </span>
+        </span>
+        {live > 0 && (
+          <span className="text-xs text-muted-foreground">{live} active</span>
+        )}
+        <div className="ml-auto flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+          {threadId !== rootId ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => openOrchestratorChat(session, providers)}
+            >
+              Main chat <ArrowUpRightIcon className="size-3.5" />
+            </Button>
+          ) : (
+            <span
+              className="hidden min-w-0 items-center gap-1.5 @[26rem]:flex"
+              title="Orchestrator"
+            >
+              {lead}
+            </span>
+          )}
+          {session.status === "ready" || live > 0 ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-6 px-2 text-xs"
+              disabled={stopping}
+              onClick={onStop}
+              title="Stop orchestration and all active tasks"
+            >
+              {stopping ? "Stopping…" : live ? "Stop all" : "End session"}
+            </Button>
+          ) : (
+            <span>Stopped</span>
+          )}
         </div>
+      </div>
+      {primary.length ? (
+        <div className="mx-1 mb-1 max-h-72 overflow-y-auto rounded-lg border border-border/50 bg-background/40">
+          {primary.map(row)}
+          {earlier.length > 0 && (
+            <details className="border-t border-border/40">
+              <summary className="cursor-pointer rounded-md px-3 py-2 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-ring">
+                Earlier chats · {earlier.length}
+              </summary>
+              {earlier.map(row)}
+            </details>
+          )}
+        </div>
+      ) : (
+        <p className="px-3 pb-3 text-xs text-muted-foreground">
+          No tasks delegated yet.
+        </p>
       )}
       <OrchestratorContext
         key={session.threadId}

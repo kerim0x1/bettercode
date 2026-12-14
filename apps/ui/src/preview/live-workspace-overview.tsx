@@ -43,6 +43,7 @@ import {
 import { formatDuration } from "@/lib/format-duration"
 import { getModelInfo } from "@/lib/get-model-info"
 import { adoptOrchestratorChat } from "@/lib/orchestrator"
+import { workerChats, workerPrefix } from "@/lib/worker-chats"
 import type { WorkspaceTab } from "@/lib/preferences-store"
 import { useSettingsStore } from "@/lib/settings-store"
 import { toast } from "@/lib/toast"
@@ -356,7 +357,7 @@ function AgentSummary({
   expanded: boolean
 }) {
   const providers = useProviders(thread.worktreePath || thread.projectPath)
-  const jobs = session?.threadId === thread.id ? session.jobs : []
+  const jobs = session?.threadId === thread.id ? workerChats(session) : []
   const [now, setNow] = useState(() => Date.now())
   useVisibilityInterval(() => setNow(Date.now()), 1000, {
     enabled:
@@ -421,7 +422,7 @@ function AgentSummary({
     const duration = end - start
     rows.push({
       id: job.threadId,
-      title: job.name || member?.name || "Sub-agent",
+      title: job.name || member?.name || "Sub Agent",
       detail: [job.status, job.task || member?.modelId]
         .filter(Boolean)
         .join(" · "),
@@ -515,7 +516,7 @@ function AgentSummary({
           {jobs.length > 0 && (
             <div className="desk-heading">
               <h3>
-                Delegated tasks <small>{jobs.length}</small>
+                Sub Agents <small>{jobs.length}</small>
               </h3>
             </div>
           )}
@@ -588,7 +589,7 @@ export default function LiveWorkspaceOverview({
     [thread?.messages, events, stream]
   )
   const worker =
-    settings?.orchestrationWorker || thread?.title.startsWith("[Agent] ")
+    settings?.orchestrationWorker || (thread && workerPrefix.test(thread.title))
   const root =
     worker && thread?.parentThreadId ? thread.parentThreadId : threadId
   const showTeam =

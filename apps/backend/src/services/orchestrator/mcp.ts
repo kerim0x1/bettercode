@@ -352,7 +352,7 @@ export class OrchestratorMcpHarness {
       "spawn_agent",
       {
         description:
-          "Delegate to a model from available_models. You choose its name, role and bounded task. Reuse requestId only for identical retries. Returns a taskId (id) immediately; collect it with wait_task. Workers share the workspace: assign disjoint files and include relevant context.",
+          "Assign a bounded task. Keep the same modelKey and name to continue a finished worker's chat. Use distinct names for independent roles. Use a new requestId for each task and reuse it only for identical retries. Collect the returned taskId (id) with wait_task. Assign disjoint files and include relevant context.",
         inputSchema: z
           .object({
             modelKey: taskId,

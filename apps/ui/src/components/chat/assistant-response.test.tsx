@@ -22,6 +22,21 @@ const render = (text: string, streaming = false) => {
 }
 
 describe("reported dialogue", () => {
+  it("recognizes the speaker labels from orchestrated conversations", () => {
+    const host = render(
+      "🟠 **Opus 5.5** – Hallo!\n\n**Codex** · Morgen!\n\n**Grok** · **Ja**.\n\nUnd weiter."
+    )
+    expect(
+      Array.from(
+        host.querySelectorAll<HTMLElement>("[data-dialogue-speaker]"),
+        (n) => n.dataset.dialogueSpeaker
+      )
+    ).toEqual(["Claude", "OpenAI", "Grok"])
+    expect(host.querySelector('[data-streamdown="strong"]')?.textContent).toBe(
+      "Ja"
+    )
+    expect(host.textContent).toContain("Und weiter.")
+  })
   it.each([true, false])(
     "preserves Markdown around and inside the exchange, streaming %s",
     (streaming) => {

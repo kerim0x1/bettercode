@@ -11,7 +11,7 @@ type Part =
   | { type: "dialogue"; turns: DialogueTurn[]; claudeModel?: string }
 
 const provider =
-  /^(?:Claude(?: Code| (?:Opus|Sonnet|Haiku|Fable)(?: \d+(?:\.\d+)?)?)?|Codex|ChatGPT|OpenAI|Gemini|Grok|DeepSeek)$/i
+  /^(?:Claude(?: Code)?|(?:Claude )?(?:Opus|Sonnet|Haiku|Fable)(?: \d+(?:\.\d+)?)?|Codex|ChatGPT|OpenAI|Gemini(?: \d+(?:\.\d+)?(?: Pro| Flash| Neon)?)?|Grok(?: \d+(?:\.\d+)?(?: Fast| Build Fast)?)?|DeepSeek)$/i
 const self = /^(?:Ich|I|Me|Assistant|Assistent|Agent)$/i
 const person = /^(?:Du|You|User|Nutzer)$/i
 
@@ -19,7 +19,7 @@ function parseTurn(line: string): DialogueTurn | null {
   // Support **Claude:**, **Claude**: and plain labels, only at a paragraph
   // boundary. A list item, block quote or indented code cannot start a turn.
   const label =
-    /^ {0,3}(?:(\*\*|__)([^:*_\n]{1,48})(?::\1|\1:)|([^:*_\n]{1,48}):)[ \t]*/.exec(
+    /^ {0,3}(?:[🔵🟠🟡🟢🔴🟣⚪⚫🟤]\uFE0F?[ \t]+)?(?:(\*\*|__)([^:*_\n]{1,48}?)(?::\1|\1(?::|[ \t]+[·–—-][ \t]+))|([^:*_\n]{1,48}?)(?::|[ \t]+[·–—-][ \t]+))[ \t]*/u.exec(
       line
     )
   if (!label) return null
@@ -61,7 +61,7 @@ function mentionedClaudeModel(intro: string) {
 export function splitAssistantDialogue(source: string): Part[] | null {
   if (
     source.length > 200_000 ||
-    !/^ {0,3}(?:\*\*|__)?(?:Claude|Codex|ChatGPT|OpenAI|Gemini|Grok|DeepSeek)\b[^\n:]{0,40}:/im.test(
+    !/\b(?:Claude|Opus|Sonnet|Haiku|Fable|Codex|ChatGPT|OpenAI|Gemini|Grok|DeepSeek)\b[^\n:]{0,40}(?::|[ \t][·–—-][ \t])/im.test(
       source
     ) ||
     /^ {0,3}\[[^\]\n]+\]:/m.test(source)

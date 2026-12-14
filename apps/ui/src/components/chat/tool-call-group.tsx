@@ -9,6 +9,7 @@ import {
   WrenchIcon,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { teamTool } from "@/lib/team-tool"
 import { ToolCallGroup as ToolCardGroup } from "@/preview/affect/tool-call-card"
 import { AgentActivityOrb } from "@/components/ai-elements/agent-activity"
 import { toolActionIcon } from "@/lib/tool-step-icon"
@@ -716,6 +717,15 @@ function toolRowFoldKey(
   if (state === "failed" || (streaming && state === "pending"))
     return { signature: "" }
   const description = descriptions.get(tool.id)!
+  const team = teamTool(tool.name)
+  if (team?.group === "Sub Agents")
+    return {
+      signature: team.group,
+      detail:
+        team.key === "spawn_agent" && description.detail
+          ? description.detail
+          : team.label,
+    }
   const detail = foldDetail(description)
   return detail
     ? { signature: description.summary, detail }

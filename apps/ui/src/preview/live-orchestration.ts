@@ -5,6 +5,8 @@ import { getOrchestratorStatus } from "@/services/backend/orchestratorApi"
 import { isRemoteRuntime } from "@/services/backend/runtime"
 import { useVisibilityInterval } from "@/hooks/use-visibility-interval"
 import { jsonEqual } from "@/lib/shared-resource"
+import { useChatStore } from "@/lib/chat-store"
+import { isLiveJob, workerChats } from "@/lib/worker-chats"
 
 interface TeamStatus {
   session: OrchestratorSession | null
@@ -37,6 +39,32 @@ function update(id: string, value: TeamStatus) {
   useLiveTeams.setState({ teams })
 }
 
+/** Both the transcript and Fleet receive team snapshots. Publish the same
+ * revision to all tabs, including worker chats discovered while unfocused. */
+export function publishTeam(session: OrchestratorSession) {
+  const id = session.threadId
+  const previous = useLiveTeams.getState().teams.get(id)?.session
+  if (previous === session) return
+  checked.set(id, Date.now())
+  update(id, { ...empty, session })
+  const old = new Map(previous?.jobs.map((job) => [job.threadId, job]))
+  const state = useChatStore.getState()
+  for (const job of workerChats(session)) {
+    const prior = old.get(job.threadId)
+    if (!state.messagesLoadedByThread[job.threadId]) continue
+    // Reconcile loaded pages at task boundaries. An inactive chat may have
+    // missed the first deltas or the final message while it was off screen.
+    if (
+      !prior ||
+      prior.id !== job.id ||
+      (isLiveJob(prior) && !isLiveJob(job))
+    ) {
+      void state.hydrateThreadMessages(job.threadId, true)
+      void state.hydrateThreadActivities(job.threadId, true)
+    }
+  }
+}
+
 async function load(id: string, force = false) {
   if (pending.has(id) || !observers.has(id)) return
   const cached = useLiveTeams.getState().teams.get(id)
@@ -49,7 +77,13 @@ async function load(id: string, force = false) {
   if (!cached || previous.error) update(id, { ...previous, loading: true })
   try {
     const session = await getOrchestratorStatus(id, controller.signal)
-    if (!controller.signal.aborted) update(id, { ...empty, session })
+    if (
+      controller.signal.aborted ||
+      useLiveTeams.getState().teams.get(id)?.session !== previous.session
+    )
+      return
+    if (session) publishTeam(session)
+    else update(id, { ...empty, session })
   } catch {
     if (!controller.signal.aborted)
       update(id, {

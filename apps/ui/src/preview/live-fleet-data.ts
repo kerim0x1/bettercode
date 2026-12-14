@@ -26,6 +26,7 @@ import { clearSnoozeOnOpen } from "@/lib/chat-list-actions"
 import { openChatFromList } from "@/lib/chat-list-nav"
 import { resolveThreadRuntimePath } from "@/lib/thread-context"
 import { adoptOrchestratorChat } from "@/lib/orchestrator"
+import { workerPrefix } from "@/lib/worker-chats"
 import { toast } from "@/lib/toast"
 import { isRemoteRuntime } from "@/services/backend/runtime"
 import type { UiProvider } from "@/lib/provider-types"
@@ -33,6 +34,7 @@ import {
   compactStatus,
   lastTurnSignal,
   statusLabels,
+  workerSignal,
   type CompactStatus,
 } from "./compact-status"
 import { compactModel } from "./compact-info"
@@ -42,17 +44,6 @@ import {
   useLiveTeams,
 } from "./live-orchestration"
 
-const jobSignals = {
-  queued: ["idle", "Queued"],
-  running: ["working", "Running"],
-  waiting: ["approval", "Needs you"],
-  cancelling: ["working", "Stopping"],
-  completed: ["done", "Done"],
-  failed: ["error", "Failed"],
-  cancelled: ["paused", "Cancelled"],
-  interrupted: ["paused", "Interrupted"],
-} as const satisfies Record<OrchestratorJob["status"], [CompactStatus, string]>
-
 export interface LiveChat {
   id: string
   name: string
@@ -60,7 +51,7 @@ export interface LiveChat {
   path?: string
   branch?: string
   worktreePath?: string
-  role: "Chat" | "Fork" | "Sub-agent" | "Orchestrator"
+  role: "Chat" | "Fork" | "Sub Agent" | "Orchestrator"
   model: string
   icon: UiProvider
   signal: CompactStatus
@@ -107,7 +98,7 @@ export function groupFleet(rows: LiveChat[]) {
             : done + "/" + children.length + " done"
     return {
       ...root,
-      role: children.some((c) => c.role === "Sub-agent")
+      role: children.some((c) => c.role === "Sub Agent")
         ? "Orchestrator"
         : root.role,
       children,
@@ -263,13 +254,13 @@ export function useLiveChatBranches(providers: UiProvider[]) {
       const worker =
         !!job ||
         !!config?.orchestrationWorker ||
-        !!(parentThreadId && thread?.title?.startsWith("[Agent] "))
+        !!(parentThreadId && thread && workerPrefix.test(thread.title))
       const orchestrator =
         !!session ||
         !!config?.orchestration?.enabled ||
         !!thread?.settings?.orchestration?.enabled
       const role = worker
-        ? "Sub-agent"
+        ? "Sub Agent"
         : orchestrator
           ? "Orchestrator"
           : parentThreadId
@@ -317,23 +308,13 @@ export function useLiveChatBranches(providers: UiProvider[]) {
         running: streams[id] === "running",
         limited: isLimitedNow(resumes[id], now),
       })
-      // A worker can continue in its own chat after the original job ended.
-      const chatContinued =
-        job?.finishedAt &&
-        (signal === "working" ||
-          Date.parse(
-            thread?.messages.at(-1)?.createdAt ||
-              thread?.lastMessage?.createdAt ||
-              ""
-          ) > Date.parse(job.finishedAt))
-      const [ping, label] =
-        job &&
-        !chatContinued &&
-        signal !== "limited" &&
-        signal !== "approval" &&
-        !question
-          ? jobSignals[job.status]
-          : [signal, statusLabels[signal]]
+      const { chatContinued, indicator } = workerSignal(
+        job,
+        thread,
+        signal,
+        question
+      )
+      const [ping, label] = indicator ?? [signal, statusLabels[signal]]
       const worktreePath = thread?.worktreePath?.trim() || undefined
       const path =
         thread?.projectPath?.trim() ||
@@ -374,9 +355,7 @@ export function useLiveChatBranches(providers: UiProvider[]) {
         name:
           job?.name ||
           member?.name ||
-          (worker
-            ? thread?.title?.replace(/^\[Agent\]\s*/, "")
-            : thread?.title) ||
+          (worker ? thread?.title?.replace(workerPrefix, "") : thread?.title) ||
           "New chat",
         model:
           modelLabel ||

@@ -288,7 +288,7 @@ export function useSidebarThreads(
       }
       if (includeMessages) {
         const snapshot: SidebarThreadSnapshot = {
-          threads: s.threads,
+          threads: sidebarTitles(s.threads),
           messagesLoadedByThread: s.messagesLoadedByThread,
         }
         cacheRef.current = {
@@ -316,7 +316,7 @@ export function useSidebarThreads(
         return prev.snapshot
       }
       const snapshot: SidebarThreadSnapshot = {
-        threads: s.threads,
+        threads: sidebarTitles(s.threads),
         messagesLoadedByThread: s.messagesLoadedByThread,
       }
       cacheRef.current = {
@@ -331,4 +331,16 @@ export function useSidebarThreads(
     [includeMessages]
   )
   return useChatStore(select)
+}
+
+/** Present legacy worker titles consistently without renaming stored chats. */
+function sidebarTitles(threads: ChatThread[]) {
+  const legacy = (thread: ChatThread) =>
+    thread.parentThreadId && thread.title?.startsWith("[Agent] ")
+  if (!threads.some(legacy)) return threads
+  return threads.map((thread) =>
+    legacy(thread)
+      ? { ...thread, title: thread.title.replace(/^\[Agent\]/, "[Sub Agent]") }
+      : thread
+  )
 }

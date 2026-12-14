@@ -9,10 +9,12 @@ import { useChatStore } from "@/lib/chat-store"
 import { useThreadLimitLabel } from "@/lib/chat-resume-store"
 import { useThreadAttention } from "@/lib/attention-store"
 import { useSettingsStore } from "@/lib/settings-store"
+import { useLiveTeams } from "./live-orchestration"
 import {
   compactStatus,
   lastTurnSignal,
   statusLabels,
+  workerSignal,
   type CompactStatus,
 } from "./compact-status"
 
@@ -32,7 +34,14 @@ export function useThreadStatus(thread: ChatThread) {
   const start = useChatStore((s) => s.streamingByThread[id]?.turnStartedAt)
   const autonomy = useChatStore((s) => s.autonomyByThread[id])
   const limit = useThreadLimitLabel(id)
-  const status = compactStatus({
+  const job = useLiveTeams((s) =>
+    thread.parentThreadId
+      ? s.teams
+          .get(thread.parentThreadId)
+          ?.session?.jobs.findLast((j) => j.threadId === id)
+      : undefined
+  )
+  const signalStatus = compactStatus({
     thread: autonomy ? { ...thread, autonomy } : thread,
     signal,
     running,
@@ -40,12 +49,22 @@ export function useThreadStatus(thread: ChatThread) {
     attention: badges ? attention : null,
     question: badges && question,
   })
+  const { indicator: worker } = workerSignal(
+    job,
+    thread,
+    signalStatus,
+    question
+  )
+  const status = worker?.[0] ?? signalStatus
   return {
     status,
-    label: status === "limited" && limit ? limit : statusLabels[status],
+    label:
+      worker?.[1] ??
+      (status === "limited" && limit ? limit : statusLabels[status]),
     startedAt:
       status === "working"
         ? (start ??
+          (worker && job ? Date.parse(job.createdAt) : null) ??
           (signal?.kind === "turn.started"
             ? Date.parse(signal.createdAt)
             : null))

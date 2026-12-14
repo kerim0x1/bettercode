@@ -58,6 +58,7 @@ async function fixture(patch: Partial<OrchestratorDependencies> = {}) {
     settings: () => settings,
     allowed: () => true,
     load: (id) => stored.get(id),
+    workerState: () => "available",
     persist: (session) => {
       stored.set(session.threadId, structuredClone(session))
     },
@@ -693,6 +694,113 @@ describe("experimental orchestrator", () => {
     expect(f.service.canUseTools(body.thread_id, f.root)).toBe(false)
   })
 
+  it("continues a named worker after reload with independent task IDs, outputs and permissions", async () => {
+    const f = await fixture()
+    const body = {
+      ...f.message("bypass"),
+      thread_id: "conversation",
+      orchestration: {
+        enabled: true as const,
+        providers: ["grok_cli" as const],
+      },
+    }
+    await f.service.prepareForTurn(body)
+    const first = f.service.spawn(body.thread_id, "grok", "First", "one", {
+      name: "Grok Fast",
+      role: "Greetings",
+    })
+    await flush()
+    f.service.onEvent(
+      providerRuntimeEventSchema.parse({
+        type: "content.delta",
+        eventId: crypto.randomUUID(),
+        threadId: first.threadId,
+        at: Date.now(),
+        streamKind: "assistant_text",
+        delta: "Hello",
+      })
+    )
+    f.complete(first.threadId)
+    const resumed = new OrchestratorService(f.deps)
+    services.push(resumed)
+    const prepared = await resumed.prepareForTurn({
+      ...body,
+      permission_level: "read-only",
+    })
+    expect(prepared.message).toContain('"existingWorkerNames":["Grok Fast"]')
+    const followUp = () =>
+      resumed.spawn(body.thread_id, "grok", "Next", "two", {
+        name: "Grok fast",
+        role: "Conversation",
+      })
+    expect(followUp()).toMatchObject({
+      threadId: first.threadId,
+      id: "two",
+      output: "",
+    })
+    await flush()
+    expect(followUp().threadId).toBe(first.threadId)
+    expect(f.dispatch).toHaveBeenCalledTimes(2)
+    expect(f.dispatch.mock.calls[1]?.[0]).toMatchObject({
+      thread_id: first.threadId,
+      permission_level: "read-only",
+    })
+    expect(resumed.task(body.thread_id, "one").output).toBe("Hello")
+    expect(resumed.contextInbox(body.thread_id).agents).toMatchObject([
+      { role: "Conversation", status: "running" },
+    ])
+    expect(resumed.status(body.thread_id)?.currentTaskCount).toBe(1)
+    expect(
+      resumed.spawn(body.thread_id, "grok", "Parallel", "three", {
+        name: "Grok Fast",
+        role: "Conversation",
+      }).threadId
+    ).not.toBe(first.threadId)
+  })
+
+  it.each(["busy", "missing"] as const)(
+    "skips a %s child and preserves its task receipt",
+    async (state) => {
+      const f = await fixture({ workerState: () => state })
+      f.prepare()
+      const id = f.session.threadId
+      const first = f.service.spawn(id, "grok", "One", "one")
+      await flush()
+      f.complete(first.threadId)
+      expect(f.service.status(id, false)?.jobs).toHaveLength(
+        state === "missing" ? 0 : 1
+      )
+      expect(f.service.spawn(id, "grok", "Two", "two").threadId).not.toBe(
+        first.threadId
+      )
+      expect(f.service.task(id, "one").status).toBe("completed")
+    }
+  )
+
+  it("keeps independent names on the same model in separate chats", async () => {
+    const f = await fixture()
+    f.prepare()
+    const id = f.session.threadId
+    const first = f.service.spawn(id, "grok", "One", "one", {
+      name: "Writer",
+      role: "Copy",
+    })
+    await flush()
+    f.complete(first.threadId)
+    expect(
+      f.service.spawn(id, "grok", "Two", "two", {
+        name: "Reviewer",
+        role: "Copy",
+      }).threadId
+    ).not.toBe(first.threadId)
+    expect(
+      f.service.spawn(id, "grok", "Three", "three", {
+        name: "Writer",
+        role: "Revise",
+      }).threadId
+    ).toBe(first.threadId)
+  })
+
   it("resets the budget per message, retains bounded history, and returns to ordinary chat when disabled", async () => {
     const f = await fixture()
     const body = {
@@ -720,6 +828,9 @@ describe("experimental orchestrator", () => {
       ).toThrow("Task limit")
     }
     expect(f.service.status(body.thread_id)?.jobs).toHaveLength(32)
+    expect(
+      new Set(f.service.status(body.thread_id)?.jobs.map((job) => job.threadId))
+    ).toHaveLength(1)
     const disabled = { ...body, orchestration: { enabled: false as const } }
     expect(await f.service.prepareForTurn(disabled)).toEqual(disabled)
     expect(f.service.canUseTools(body.thread_id, f.root)).toBe(false)

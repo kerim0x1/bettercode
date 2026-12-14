@@ -20,6 +20,8 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 
 ### Fixed
 
+- **Sub Agents keep their conversation for follow-up tasks.** A completed worker can continue in the same chat when the coordinator uses its name and model again. The chat list updates during delegation, the composer shows the selected model names, and repeated team actions fold into a single expandable row.
+
 - **CLI chats keep text and tool results together.** Tool calls appear where they started in a reply. Parallel calls, approvals, interrupted commands and repeated tool IDs keep their own arguments, output and status across reloads. A subagent finishing its work leaves the main turn active.
 - Public Thinking summaries now keep distinct steps through corrections and reloads. Failed and interrupted replies keep their status, and long source lists expand within the chat.
 - Deepgram, provider and code search credentials survive a restart and unrelated settings edits. Failed saves leave the replacement available to retry. You can remove a saved Deepgram key from voice setup.

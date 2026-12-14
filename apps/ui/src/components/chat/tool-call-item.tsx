@@ -95,6 +95,8 @@ export type ToolCallData = {
   parentToolId?: string
 }
 
+import { teamTool } from "@/lib/team-tool"
+
 export { toolStepState }
 
 // Older Codex activity snapshots recorded the lifecycle item as the tool
@@ -119,7 +121,8 @@ function normalizedCall(tool: ToolCallData): ToolCallData {
 }
 
 export function describeTool(tool: ToolCallData) {
-  return describeProviderToolActivity({
+  const input = normalizedCall(tool).input
+  const description = describeProviderToolActivity({
     toolName: tool.name,
     itemType: FILE_CHANGE_ITEM.test(tool.name)
       ? "file_change"
@@ -128,10 +131,26 @@ export function describeTool(tool: ToolCallData) {
         : undefined,
     title: tool.title,
     kind: tool.kind,
-    input: normalizedCall(tool).input,
+    input,
     output: tool.output,
     fallbackSummary: tool.name,
   })
+  const team = teamTool(tool.name)
+  if (!team) return description
+  const agent = asRecordObj(input)?.name
+  const detail =
+    team.key === "spawn_agent" && typeof agent === "string"
+      ? agent
+      : team.group === "Chats"
+        ? description.detail
+        : undefined
+  return {
+    ...description,
+    action:
+      team.group === "Sub Agents" ? ("agent" as const) : description.action,
+    summary: team.label,
+    detail,
+  }
 }
 
 export function runningToolLabel({
@@ -324,20 +343,23 @@ export const ToolCallItem = memo(function ToolCallItem({
     toolImages.length > 0 && (action === "image" || expanded)
   const showDetails = hasCodePreview && expanded
   const detail = fileName || displayDetail || pattern
-  const summary = running
-    ? tc.progress || runningToolLabel(description)
-    : action === "web_fetch" && /^https?:\/\//i.test(detail)
-      ? "Read"
-      : displayName === tc.name
-        ? ""
-        : displayName
+  const team = teamTool(tc.name)
+  const summary = team
+    ? ""
+    : running
+      ? tc.progress || runningToolLabel(description)
+      : action === "web_fetch" && /^https?:\/\//i.test(detail)
+        ? "Read"
+        : displayName === tc.name
+          ? ""
+          : displayName
   const shortDetail =
     action === "web_fetch"
       ? detail.replace(/^https?:\/\/(?:www\.)?/i, "")
       : detail
   return (
     <ToolCallCard
-      name={tc.name}
+      name={team?.label ?? tc.name}
       title={[providerLabel, displayName, filePath || detail]
         .filter(Boolean)
         .join(" · ")}

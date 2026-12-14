@@ -219,7 +219,7 @@ export function LiveChatDetails({
             <WorkspaceDetails copyable {...fleetWorkspace(chat)} />
           )}
         </div>
-        {chat.role !== "Sub-agent" && !isRemoteRuntime() && (
+        {chat.role !== "Sub Agent" && !isRemoteRuntime() && (
           <AgentControls chat={chat} />
         )}
         {chat.job?.role && (
@@ -235,7 +235,7 @@ export function LiveChatDetails({
             onClick={() => open(parent)}
           >
             <span className="truncate">
-              {chat.role === "Sub-agent" ? "Orchestrator" : "Parent chat"} ·{" "}
+              {chat.role === "Sub Agent" ? "Orchestrator" : "Parent chat"} ·{" "}
               {parent.name}
             </span>
           </Button>
@@ -309,7 +309,7 @@ export function LiveFleet({
   const folders = groupChatFolders(filtered)
   const cost = reportedCost(rows)
   const selectedChat = rows.find((row) => row.id === selected)
-  const totalWorkers = rows.filter((item) => item.role === "Sub-agent").length
+  const totalWorkers = rows.filter((item) => item.role === "Sub Agent").length
   const open = (item: LiveChat, placement?: "right") =>
     openFleetThread(item, providers, onClose, placement)
   // Follow disclosure changes from the sidebar, without resetting pagination
@@ -422,7 +422,7 @@ export function LiveFleet({
           </h1>
           <span className="fleet-count">
             {rows.length} {rows.length === 1 ? "chat" : "chats"} /{" "}
-            {totalWorkers} {totalWorkers === 1 ? "sub-agent" : "sub-agents"}
+            {totalWorkers} {totalWorkers === 1 ? "Sub Agent" : "Sub Agents"}
           </span>
           <div className="fleet-stats" aria-live="polite">
             <span>

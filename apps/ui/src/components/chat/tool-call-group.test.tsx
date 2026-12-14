@@ -64,6 +64,21 @@ function foldMarkers(html: string): string[] {
   return html.match(/×\d+/g) ?? []
 }
 
+it("folds adjacent orchestration steps and keeps the worker name visible", () => {
+  const calls = ["spawn_agent", "task_status", "wait_task"].map((name, i) => ({
+    ...bash(String(i), ""),
+    name: "mcp__betterc0de_orchestrator__" + name,
+    input: { name: "Opus 5.5" },
+  }))
+  const html = render(calls)
+  expect(html).toContain("Sub Agents")
+  expect(html).toContain("Opus 5.5")
+  expect(html).not.toContain("mcp__betterc0de")
+  const single = render([calls[0]!])
+  expect(single).toContain("Assign task")
+  expect(single).not.toContain("mcp__betterc0de")
+})
+
 describe("ToolCallGroup folding", () => {
   it("shows Claude CLI in both collapsed summaries and keeps the Codex actor and native command text", () => {
     const tools = ["claude --version", "claude auth status", "git status"].map(

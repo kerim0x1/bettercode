@@ -43,6 +43,7 @@ async function fixture() {
     settings: () => settings,
     allowed: () => true,
     load: () => null,
+    workerState: () => "available",
     persist: () => {},
     createThread: () => {},
     modelCatalog: async () => settings.orchestrator_team.members,
@@ -353,6 +354,27 @@ describe("coordinator-scoped MCP harness", () => {
       status: "completed",
       output: "Config updated. Tests pass.",
     })
+    const next = orchestratorJobSchema.parse(
+      (
+        await f.client.callTool({
+          name: "spawn_agent",
+          arguments: {
+            modelKey: "builder",
+            name: job.name,
+            role: "Verify",
+            requestId: "follow-up",
+            task: "Check the resulting config",
+          },
+        })
+      ).structuredContent
+    )
+    expect(next).toMatchObject({
+      threadId: job.threadId,
+      id: "follow-up",
+      output: "",
+    })
+    expect(f.dispatch).toHaveBeenCalledTimes(2)
+    expect(await f.harness.resolveServer(f.cwd, next.threadId)).not.toBeNull()
     expect(
       (
         await f.client.callTool({

@@ -1,4 +1,8 @@
-import type { ChatThread, ThreadActivity } from "@betterc0de/schema"
+import type {
+  ChatThread,
+  ThreadActivity,
+  OrchestratorJob,
+} from "@betterc0de/schema"
 import type { ThreadAttention } from "@/lib/pending-attention"
 import { lastMessageSummary } from "@/lib/chat/pure-helpers"
 export { lastTurnSignal } from "@/lib/chat/pure-helpers"
@@ -13,6 +17,45 @@ export const statusLabels = {
   idle: "Idle",
 } as const
 export type CompactStatus = keyof typeof statusLabels
+
+const jobSignals = {
+  queued: ["idle", "Queued"],
+  running: ["working", "Running"],
+  waiting: ["approval", "Needs you"],
+  cancelling: ["working", "Stopping"],
+  completed: ["done", "Done"],
+  failed: ["error", "Failed"],
+  cancelled: ["paused", "Cancelled"],
+  interrupted: ["paused", "Interrupted"],
+} as const satisfies Record<OrchestratorJob["status"], [CompactStatus, string]>
+
+/** Worker metadata arrives before the first message and remains available
+ * when the transcript isn't loaded. Newer manual turns own their status. */
+export function workerSignal(
+  job: OrchestratorJob | undefined,
+  thread: ChatThread | undefined,
+  signal: CompactStatus,
+  question: boolean
+) {
+  const chatContinued = Boolean(
+    job?.finishedAt &&
+    (signal === "working" ||
+      Date.parse(
+        thread?.messages.at(-1)?.createdAt ||
+          thread?.lastMessage?.createdAt ||
+          ""
+      ) > Date.parse(job.finishedAt))
+  )
+  const indicator =
+    job &&
+    !chatContinued &&
+    signal !== "limited" &&
+    signal !== "approval" &&
+    !question
+      ? jobSignals[job.status]
+      : null
+  return { chatContinued, indicator }
+}
 
 type Signal = Pick<ThreadActivity, "kind" | "createdAt">
 
