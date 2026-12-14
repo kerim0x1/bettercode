@@ -39,6 +39,7 @@ import {
   CrossChatToolPreview,
   useCrossChatToolHeaderDetail,
 } from "./cross-chat-tool-preview"
+import { toolStepState } from "@/lib/tool-step-state"
 import { LiveElapsedTime } from "./live-elapsed-time"
 import {
   fullOutputText,
@@ -94,17 +95,7 @@ export type ToolCallData = {
   parentToolId?: string
 }
 
-/** A provider may stream output for minutes before reporting a result. Only
- * older recordings without a state need output as a completion signal. */
-export function toolStepState(tool: ToolCallData) {
-  if (tool.state === "output-error" || tool.error) return "failed"
-  if (
-    tool.state === "output-available" ||
-    (!tool.state && (tool.output !== undefined || tool.completedAt))
-  )
-    return "complete"
-  return "pending"
-}
+export { toolStepState }
 
 // Older Codex activity snapshots recorded the lifecycle item as the tool
 // name. Pass its type along so grouping, the live label and the row agree.

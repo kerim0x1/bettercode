@@ -372,7 +372,16 @@ type ClaudeCanUseTool = NonNullable<ClaudeAgentSdk.Options["canUseTool"]>
 interface ClaudeTextStream {
   /** Streamed blocks awaiting their assistant snapshots, in content order. */
   pending: string[]
+  /** Settled display text for this turn, needed only for snapshot correction. */
+  committed: string
   finalized: boolean
+}
+
+// Match the transcript's 4 MiB ceiling without reassembling the turn on each
+// delta. Only assistant display text and public summaries reach these streams.
+const MAX_DISPLAY_CHARS = 4 * 1024 * 1024
+function appendDisplayBlock(previous: string, block: string): string {
+  return previous + block.slice(0, MAX_DISPLAY_CHARS - previous.length)
 }
 
 interface ClaudeTurnSnapshot {
@@ -3192,8 +3201,8 @@ export class ClaudeAdapter implements ProviderAdapterShape {
       toolsByBlockIndex: new Map(),
       tools: new ClaudeToolBlocks(),
       assistantSnapshots: new Set(),
-      text: { pending: [], finalized: false },
-      thinking: { pending: [], finalized: false },
+      text: { pending: [], committed: "", finalized: false },
+      thinking: { pending: [], committed: "", finalized: false },
       capturedProposedPlanKeys: new Set(),
     }
     ctx.activeTurn = activeTurn
@@ -4247,13 +4256,17 @@ export class ClaudeAdapter implements ProviderAdapterShape {
     if (!pending && !text) return
     stream.finalized = true
     // Empty thinking snapshots can follow a non-empty display summary.
-    if (!text) return
+    if (!text) {
+      stream.committed = appendDisplayBlock(stream.committed, pending)
+      return
+    }
     const base = { ...eventBase(threadId), turnId }
     // Only an explicit proposal is a plan. Preliminary narration is ordinary
     // assistant content, even during a plan turn.
     const plan =
       kind === "text" && t.isPlanMode ? extractProposedPlanBlock(text) : null
     if (plan) {
+      stream.committed = appendDisplayBlock(stream.committed, pending)
       ctx.lastProposedPlanText = plan
       out.push({
         ...base,
@@ -4262,24 +4275,32 @@ export class ClaudeAdapter implements ProviderAdapterShape {
       })
       return
     }
+    stream.committed = appendDisplayBlock(stream.committed, text)
     if (text === pending) return
-    // Replacing a later block would erase earlier narration across tool calls.
-    // Append only the part that wasn't delivered by streaming.
-    if (finalized && text.startsWith(pending)) {
+    if (
+      finalized &&
+      text.startsWith(pending) &&
+      !stream.pending.some(Boolean)
+    ) {
       this.emitBlockDelta(t, kind, text.slice(pending.length))
-    } else if (kind === "text") {
+      return
+    }
+    // The SDK corrects a single block. Both transcript consumers replace the
+    // entire channel, including any subsequent blocks already shown live.
+    const snapshot = stream.pending.reduce(appendDisplayBlock, stream.committed)
+    if (kind === "text") {
       out.push({
         ...base,
         type: "content.replace",
         streamKind: "assistant_text",
-        text,
+        text: snapshot,
       })
     } else {
       out.push({
         ...base,
         type: "reasoning.replace",
         streamKind: "reasoning_text",
-        text,
+        text: snapshot,
       })
     }
   }
@@ -4362,6 +4383,10 @@ export class ClaudeAdapter implements ProviderAdapterShape {
     if (eventType === "message_start" && !parentToolId) {
       for (const stream of [active.text, active.thinking]) {
         if (stream.pending.some(Boolean)) stream.finalized = true
+        stream.committed = stream.pending.reduce(
+          appendDisplayBlock,
+          stream.committed
+        )
         stream.pending = []
       }
       return
@@ -4403,7 +4428,8 @@ export class ClaudeAdapter implements ProviderAdapterShape {
       if (start || stream.pending.length === 0) stream.pending.push("")
       const delta = readString(block, kind)
       if (!delta) return
-      stream.pending[stream.pending.length - 1] += delta
+      const last = stream.pending.length - 1
+      stream.pending[last] = appendDisplayBlock(stream.pending[last], delta)
       this.emitBlockDelta(t, kind, delta)
     }
   }

@@ -5,14 +5,17 @@
 
 import {
   asRecord,
+  assistantTurnStatus,
   readString,
   isAssistantMessageItem,
   isAssistantTextStream,
+  sessionExitTurnStatus,
 } from "@betterc0de/schema"
 import {
   useChatStore,
   emptyStreamState,
   observeStreamingTool,
+  type ThreadStreamState,
 } from "@/lib/chat-store"
 import { maybeMarkBetterC0deAutoShare } from "@/lib/betterc0de-auto-share"
 import {
@@ -42,7 +45,7 @@ import {
   backendOwnedFinalizeOptions,
   providerKindFromPayload,
   providerInstanceIdFromPayload,
-  terminalUsage,
+  terminalTiming,
   usagePayload,
 } from "./payload"
 import {
@@ -100,7 +103,92 @@ const replyEvents = new Set([
 // frame after the next turn has started. Keep the activity, but never let
 // that frame create a new live buffer or finalize the wrong answer. Bound
 // this history even when the chat list has not loaded during reconnect.
-const settledTurns = new Set<string>()
+type TurnSettlement = "local-stop" | "confirmed"
+const settledTurns = new Map<string, TurnSettlement>()
+
+function markTurnSettled(key: string, state: TurnSettlement = "confirmed") {
+  settledTurns.set(key, state)
+  if (settledTurns.size > 512) {
+    const oldest = settledTurns.keys().next().value
+    if (oldest !== undefined) settledTurns.delete(oldest)
+  }
+}
+
+/** Stop can finish locally before the provider acknowledges the interrupt. */
+export function finalizeLocalInterruption(
+  threadId: string,
+  expected: ThreadStreamState | undefined
+) {
+  const store = useChatStore.getState()
+  const current = store.streamingByThread[threadId]
+  // An asynchronous interrupt must never close a newer turn in this chat.
+  if (
+    !expected ||
+    !current ||
+    current.turnStartedAt !== expected.turnStartedAt ||
+    (expected.activeTurnId && current.activeTurnId !== expected.activeTurnId)
+  )
+    return
+  flushPendingDeltas(threadId)
+  const turnId = current.activeTurnId
+  if (turnId) markTurnSettled(JSON.stringify([threadId, turnId]), "local-stop")
+  store.finalizeStream(threadId, {
+    ...(turnId ? backendOwnedFinalizeOptions(threadId, turnId) : {}),
+    turnStatus: "interrupted",
+    interruption: "Tool interrupted",
+  })
+  clearContentPlanCapture(threadId)
+}
+
+// Stop removes the live buffer immediately. Its acknowledgement can arrive
+// after the next turn has started. Only correct the matching local message,
+// without replaying text, reopening the stream or saving a second copy.
+function confirmLocalStop(
+  threadId: string,
+  turnId: string,
+  type: string,
+  payload: Record<string, unknown>
+) {
+  const { messageId } = backendOwnedFinalizeOptions(threadId, turnId)
+  const { usage, reasoningDurationMs } = terminalTiming(payload)
+  const status =
+    type === "turn_error"
+      ? "failed"
+      : type === "session.exited"
+        ? sessionExitTurnStatus(payload)
+        : assistantTurnStatus(payload.status ?? payload.state)
+  useChatStore.setState((state) => {
+    const thread = state.threads.find((t) => t.id === threadId)
+    const message = thread?.messages.find((m) => m.id === messageId)
+    if (
+      !thread ||
+      message?.turnId !== turnId ||
+      message.turnStatus !== "interrupted"
+    )
+      return state
+    const total = usage?.durationMs ?? message.usage?.durationMs
+    const thought = reasoningDurationMs ?? message.reasoningDurationMs
+    const updated = {
+      ...message,
+      turnStatus: status ?? message.turnStatus,
+      usage: usage ? { ...message.usage, ...usage } : message.usage,
+      reasoningDurationMs:
+        message.reasoning && thought && (!total || thought <= total)
+          ? thought
+          : undefined,
+    }
+    return {
+      threads: state.threads.map((t) =>
+        t === thread
+          ? {
+              ...t,
+              messages: t.messages.map((m) => (m === message ? updated : m)),
+            }
+          : t
+      ),
+    }
+  })
+}
 
 function acceptReplyFrame(
   threadId: string,
@@ -118,23 +206,76 @@ function acceptReplyFrame(
   const store = useChatStore.getState()
   const stream = store.streamingByThread[threadId]
   const active = stream?.activeTurnId
+  if (type === "session.exited") {
+    const dispatchId = readString(payload, "dispatchTurnId", "dispatch_turn_id")
+    if (
+      dispatchId &&
+      stream?.dispatchTurnId &&
+      dispatchId !== stream.dispatchTurnId
+    )
+      return false
+  }
   const turnId = payloadTurnId(payload) ?? (terminal ? active : null)
   if (!turnId || (!terminal && turnId === active)) return true
-  if (active && turnId !== active && type !== "turn_started") return false
   const key = JSON.stringify([threadId, turnId])
-  if (settledTurns.has(key)) return false
+  const settled = settledTurns.get(key)
+  if (settled) {
+    if (terminal && settled === "local-stop" && payloadTurnId(payload)) {
+      markTurnSettled(key)
+      confirmLocalStop(threadId, turnId, type, payload)
+    }
+    return false
+  }
+  if (active && turnId !== active && type !== "turn_started") return false
   if (!active && stream?.isStreaming && type !== "turn_started") {
     // Some CLIs send the native ID for the first time on a tool or result.
     store.setActiveTurnId(threadId, turnId)
   }
-  if (terminal) {
-    settledTurns.add(key)
-    if (settledTurns.size > 512) {
-      const oldest = settledTurns.values().next().value
-      if (oldest !== undefined) settledTurns.delete(oldest)
-    }
-  }
+  if (terminal) markTurnSettled(key)
   return true
+}
+
+function replaceReasoningSnapshot(threadId: string, snapshot: string) {
+  useChatStore.setState((state) => {
+    const cur = state.streamingByThread[threadId] ?? emptyStreamState
+    // A replacement covers the whole public summary. Reuse sealed
+    // sections only at complete boundaries: a shared word prefix
+    // can be a correction, not the beginning of a new paragraph.
+    let current = snapshot
+    let matched = 0
+    for (const { text } of cur.reasoningSegments) {
+      if (current !== text && !current.startsWith(text + "\n\n")) break
+      current = current.slice(text.length + 2)
+      matched++
+    }
+    const segments = cur.reasoningSegments
+    if (matched === segments.length && current === cur.reasoningText)
+      return state
+    const retained = segments.slice(0, matched)
+    // A correction to closed work should not restart its timer.
+    if (!cur.isReasoning && matched < segments.length && current) {
+      retained.push({ ...segments[matched], text: current })
+      current = ""
+    }
+    const now = Date.now()
+    return {
+      streamingByThread: {
+        ...state.streamingByThread,
+        [threadId]: {
+          ...cur,
+          isStreaming: true,
+          turnStartedAt: cur.turnStartedAt ?? now,
+          reasoningSegments: retained,
+          reasoningText: current,
+          reasoningStartedAt: current
+            ? (cur.reasoningStartedAt ?? cur.lastBoundaryAt ?? now)
+            : null,
+          reasoningEndedAt: current ? now : null,
+          isReasoning: !!current,
+        },
+      },
+    }
+  })
 }
 
 export function handleProviderEvent(
@@ -264,39 +405,18 @@ export function handleProviderEvent(
       break
 
     case "reasoning_delta":
-      if (payload.delta)
-        queueDelta(threadId, "reasoning", payload.delta as string)
+      if (typeof payload.delta === "string" && payload.delta) {
+        const turnId = payloadTurnId(payload)
+        if (turnId) store.setActiveTurnId(threadId, turnId)
+        queueDelta(threadId, "reasoning", payload.delta)
+      }
       break
 
     case "reasoning_replace":
       if (typeof payload.text === "string") {
-        useChatStore.setState((state) => {
-          const cur = state.streamingByThread[threadId] ?? emptyStreamState
-          const now = Date.now()
-          const previous = cur.reasoningSegments
-            .map((segment) => segment.text)
-            .join("\n\n")
-          const snapshot = payload.text as string
-          const current =
-            previous && snapshot.startsWith(previous)
-              ? snapshot.slice(previous.length).replace(/^\n+/, "")
-              : snapshot
-          return {
-            streamingByThread: {
-              ...state.streamingByThread,
-              [threadId]: {
-                ...cur,
-                isStreaming: true,
-                turnStartedAt: cur.turnStartedAt ?? now,
-                reasoningText: current,
-                reasoningStartedAt:
-                  cur.reasoningStartedAt ?? cur.lastBoundaryAt ?? now,
-                reasoningEndedAt: now,
-                isReasoning: true,
-              },
-            },
-          }
-        })
+        const turnId = payloadTurnId(payload)
+        if (turnId) store.setActiveTurnId(threadId, turnId)
+        replaceReasoningSnapshot(threadId, payload.text)
       }
       break
 
@@ -532,6 +652,7 @@ export function handleProviderEvent(
           stream?.isStreaming &&
           !stream.streamingText &&
           !stream.reasoningText &&
+          stream.reasoningSegments.length === 0 &&
           stream.streamingTools.length === 0 &&
           !store.threads
             .find((thread) => thread.id === threadId)
@@ -560,7 +681,8 @@ export function handleProviderEvent(
             threadId,
             payloadTurnId(payload) ?? finalStream?.activeTurnId
           ),
-          usage: terminalUsage(payload),
+          turnStatus: "completed",
+          ...terminalTiming(payload),
         })
         store.setActiveTurnId(threadId, null)
         clearContentPlanCapture(threadId)
@@ -599,11 +721,13 @@ export function handleProviderEvent(
         stream &&
         (stream.streamingText ||
           stream.streamingTools.length ||
-          stream.reasoningText)
+          stream.reasoningText ||
+          stream.reasoningSegments.length)
       ) {
         store.finalizeStream(threadId, {
           ...backendOwnedFinalizeOptions(threadId, turnId),
-          usage: terminalUsage(payload),
+          turnStatus: "failed",
+          ...terminalTiming(payload),
           interruption: "Turn failed before a tool result arrived",
         })
       }
@@ -629,6 +753,8 @@ export function handleProviderEvent(
         break
       store.finalizeStream(threadId, {
         ...backendOwnedFinalizeOptions(threadId, stream.activeTurnId),
+        turnStatus: sessionExitTurnStatus(payload),
+        ...terminalTiming(payload),
         interruption: "Provider session ended before a tool result arrived",
       })
       clearContentPlanCapture(threadId)
@@ -646,7 +772,9 @@ export function handleProviderEvent(
           payloadTurnId(payload) ??
             useChatStore.getState().streamingByThread[threadId]?.activeTurnId
         ),
-        usage: terminalUsage(payload),
+        turnStatus:
+          assistantTurnStatus(payload.status ?? payload.state) ?? "interrupted",
+        ...terminalTiming(payload),
         interruption: "Tool interrupted",
       })
       store.setActiveTurnId(threadId, null)
@@ -661,6 +789,11 @@ export function handleProviderEvent(
         store.setActiveTurnId(threadId, turnId, {
           modelId: readString(payload, "model", "modelId", "model_id"),
           providerKind: providerKindFromPayload(payload),
+          dispatchTurnId: readString(
+            payload,
+            "dispatchTurnId",
+            "dispatch_turn_id"
+          ),
         })
       }
       break

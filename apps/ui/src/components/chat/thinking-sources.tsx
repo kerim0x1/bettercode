@@ -1,5 +1,5 @@
-import { useState } from "react"
-import { Globe } from "lucide-react"
+import { useId, useState } from "react"
+import { Globe, Search } from "lucide-react"
 import {
   Popover,
   PopoverContent,
@@ -21,20 +21,37 @@ import { resolveAppMark } from "@/preview/app-mark"
 export type SourceChip = ThinkingSource & { excerpt?: string }
 
 function SourceMark({ name }: { name: string }) {
-  return resolveAppMark(name) ? (
-    <AppMark name={name} size={14} />
-  ) : (
-    <Mark name={name} />
-  )
+  if (resolveAppMark(name)) return <AppMark name={name} size={14} />
+  if (name.includes(".") && name !== "Booking.com") {
+    return <Globe aria-hidden="true" />
+  }
+  return <Mark name={name} />
 }
 
 function SearchChip({ source }: { source: SourceChip }) {
   const { brand, label, href, excerpt } = source
-  const text = brand && brand !== label ? brand + " – " + label : label
+  const prefix = brand && brand !== label ? brand : null
+  const text = prefix ? prefix + " – " + label : label
   const children = (
     <>
-      {brand ? <SourceMark name={brand} /> : <Globe aria-hidden="true" />}
-      <span>{text}</span>
+      {brand ? (
+        <SourceMark name={brand} />
+      ) : href ? (
+        <Globe aria-hidden="true" />
+      ) : (
+        <Search aria-hidden="true" />
+      )}
+      {prefix && (
+        <span
+          className="thought-domain"
+          dir={href && prefix.includes(".") ? "rtl" : "auto"}
+        >
+          {prefix}
+        </span>
+      )}
+      <span className="thought-label" dir="auto">
+        {label}
+      </span>
     </>
   )
   if (href) {
@@ -43,6 +60,7 @@ function SearchChip({ source }: { source: SourceChip }) {
         <TooltipTrigger asChild>
           <a
             className="thought-source"
+            aria-label={text}
             href={href}
             target="_blank"
             rel="noopener noreferrer"
@@ -82,7 +100,7 @@ function SearchChip({ source }: { source: SourceChip }) {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <button type="button" className="thought-source">
+        <button type="button" className="thought-source" aria-label={text}>
           {children}
         </button>
       </PopoverTrigger>
@@ -107,20 +125,24 @@ export function ThinkingSources({
   sources: readonly SourceChip[]
 }) {
   const [all, setAll] = useState(false)
+  const listId = useId()
   const provided = useHasTooltipProvider()
   const extra = sources.length - VISIBLE_SOURCES
   const chips = (
-    <div className="thought-sources">
-      {(all ? sources : sources.slice(0, VISIBLE_SOURCES)).map((source) => (
-        <SearchChip
-          key={source.href ?? [source.brand, source.label].join("/")}
-          source={source}
-        />
-      ))}
+    <div className="thought-sources" data-expanded={all || undefined}>
+      <div className="thought-source-list" id={listId}>
+        {(all ? sources : sources.slice(0, VISIBLE_SOURCES)).map((source) => (
+          <SearchChip
+            key={source.href ?? [source.brand, source.label].join("/")}
+            source={source}
+          />
+        ))}
+      </div>
       {extra > 0 && (
         <button
           type="button"
           aria-expanded={all}
+          aria-controls={listId}
           className="thought-more"
           onClick={() => setAll((show) => !show)}
         >

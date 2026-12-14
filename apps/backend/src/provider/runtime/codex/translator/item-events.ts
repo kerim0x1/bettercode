@@ -161,7 +161,8 @@ export function translateItemEvents(
       // requested, but some Codex CLI builds park the reasoning text in
       // `text`/`content`/`aggregatedText` instead — falling back through
       // `readItemText` keeps the final replace from being silently dropped.
-      const text = readReasoningSummary(item.summary) || readItemText(item)
+      const text =
+        readReasoningSummary(item.summary, "\n\n") || readItemText(item)
       if (text)
         out.push({
           ...base(threadId),

@@ -28,6 +28,10 @@ class Sections {
     return this.items.has(id)
   }
 
+  reserve(id: string) {
+    if (!this.items.has(id)) this.items.set(id, "")
+  }
+
   bind(unidentified: string, id: string) {
     const text = this.items.get(unidentified)
     if (text !== undefined && !this.items.has(id)) {
@@ -59,6 +63,7 @@ class Sections {
 export class CodexTurnText {
   private readonly messages = new Sections()
   private readonly reasoning = new Sections()
+  private readonly summaryParts = new Map<string, number>()
   private readonly stable = new Set<string>()
   private readonly superseded = new Set<string>()
   private readonly finalAnswers = new Set<string>()
@@ -73,9 +78,17 @@ export class CodexTurnText {
     if (phase === "final_answer") this.finalAnswers.add(id)
   }
 
+  reserveSummary(id: string) {
+    // An empty completion can precede a later item's full summary. Keep its
+    // place so a terminal snapshot can still fill it in native order.
+    this.reasoning.bind("", id)
+    this.reasoning.reserve(id)
+  }
+
   apply(
     event: ProviderRuntimeEvent,
-    realtime: boolean
+    realtime: boolean,
+    summaryIndex?: number
   ): ProviderRuntimeEvent[] {
     if (event.type === "runtime.warning" && event.willRetry) {
       this.retriedAnswer = this.streamingAnswer
@@ -92,8 +105,25 @@ export class CodexTurnText {
     ) {
       const id = event.itemId ?? ""
       if (event.type === "reasoning.delta") {
-        this.reasoning.write(id, event.delta ?? "", false)
+        let delta = event.delta ?? ""
+        if (
+          event.streamKind === "reasoning_summary_text" &&
+          summaryIndex !== undefined &&
+          Number.isSafeInteger(summaryIndex) &&
+          summaryIndex >= 0 &&
+          delta
+        ) {
+          // On completion each summary array entry is a distinct step.
+          // Keep the live stream readable even if no snapshot follows.
+          const previous = this.summaryParts.get(id)
+          if (previous !== undefined && summaryIndex > previous)
+            delta = "\n\n" + delta
+          this.summaryParts.set(id, summaryIndex)
+        }
+        this.reasoning.write(id, delta, false)
+        if (delta !== event.delta) return [{ ...event, delta }]
       } else {
+        this.summaryParts.delete(id)
         if (id) this.reasoning.bind("", id)
         this.reasoning.write(id, event.text ?? "", true)
         return [{ ...event, text: this.reasoning.joined() }]

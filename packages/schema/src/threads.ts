@@ -3,6 +3,50 @@ import { chatAttachmentSchema } from "./chat"
 import { providerOptionSelectionSchema } from "./model-selection"
 import { chatOrchestrationSchema } from "./orchestrator"
 
+export const assistantTurnStatusSchema = z.enum([
+  "completed",
+  "interrupted",
+  "cancelled",
+  "failed",
+])
+export type AssistantTurnStatus = z.infer<typeof assistantTurnStatusSchema>
+
+export function isAssistantTurnStatus(
+  value: unknown
+): value is AssistantTurnStatus {
+  return assistantTurnStatusSchema.options.some((status) => status === value)
+}
+
+/** Older providers and the turn watchdog also report these terminal states. */
+export function assistantTurnStatus(
+  value: unknown
+): AssistantTurnStatus | undefined {
+  switch (value) {
+    case "timed_out":
+    case "error":
+      return "failed"
+    case "aborted":
+      return "interrupted"
+    case "canceled":
+    case "stopped":
+      return "cancelled"
+    default:
+      return isAssistantTurnStatus(value) ? value : undefined
+  }
+}
+
+/** An idle, gracefully closed or recoverable session alone says nothing
+ * about the outcome of its last turn. The hub tags explicit interrupts. */
+export function sessionExitTurnStatus(
+  payload: Record<string, unknown>
+): AssistantTurnStatus | undefined {
+  const status = assistantTurnStatus(payload.status)
+  if (status && status !== "completed") return status
+  return payload.exitKind === "error" && payload.recoverable === false
+    ? "failed"
+    : undefined
+}
+
 export const threadSaveMessageSchema = z.object({
   id: z.string().trim().min(1, "message.id is required").max(256),
   role: z.enum(["user", "assistant", "system", "tool"]),
@@ -19,6 +63,7 @@ export const threadSaveMessageSchema = z.object({
       "Invalid message timestamp"
     ),
   turnId: z.string().trim().min(1).max(256).nullish(),
+  turnStatus: assistantTurnStatusSchema.optional(),
   reasoning: z.unknown().optional(),
   reasoningDurationMs: z.number().nonnegative().optional(),
   toolCalls: z.unknown().optional(),

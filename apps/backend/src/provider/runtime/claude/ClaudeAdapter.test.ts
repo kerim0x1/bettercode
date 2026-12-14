@@ -2291,6 +2291,96 @@ describe("ClaudeAdapter stream event tools", () => {
     }
   }
 
+  it("preserves earlier public summaries and narration when a later block is corrected", async () => {
+    const snapshot = (uuid: string, thinking: string, text: string) => ({
+      type: "assistant",
+      uuid,
+      message: {
+        content: [
+          { type: "thinking", thinking },
+          { type: "text", text },
+        ],
+      },
+    })
+    const start = (index: number, content_block: unknown) => ({
+      type: "stream_event",
+      event: { type: "content_block_start", index, content_block },
+    })
+    const final = snapshot("answer", "Checked.", "Done.")
+    const events = await collectClaudeEvents([
+      start(0, { type: "thinking", thinking: "Searching. " }),
+      start(1, { type: "text", text: "Looking. " }),
+      snapshot("first", "", "Looking. "),
+      {
+        type: "assistant",
+        uuid: "tool",
+        message: {
+          content: [
+            {
+              type: "tool_use",
+              id: "reader",
+              name: "Read",
+              input: { file_path: "file.ts" },
+            },
+          ],
+        },
+      },
+      {
+        type: "user",
+        message: {
+          content: [
+            { type: "tool_result", tool_use_id: "reader", content: "ok" },
+          ],
+        },
+      },
+      { type: "stream_event", event: { type: "message_start" } },
+      start(0, { type: "thinking", thinking: "Checking..." }),
+      start(1, { type: "text", text: "Finishing..." }),
+      final,
+      final,
+      { type: "result", subtype: "success", result: "Done." },
+    ])
+    expect(
+      events.filter((event) => event.type.endsWith(".replace"))
+    ).toMatchObject([
+      { type: "reasoning.replace", text: "Searching. Checked." },
+      { type: "content.replace", text: "Looking. Done." },
+    ])
+    expect(
+      events.filter((event) => event.type.startsWith("tool."))
+    ).toMatchObject([
+      { type: "tool.started", toolId: "reader" },
+      { type: "tool.completed", toolId: "reader", output: "ok" },
+    ])
+  })
+
+  it("settles a corrected grouped block in order with siblings already streamed", async () => {
+    const events = await collectClaudeEvents([
+      ...["First", " second."].map((text, index) => ({
+        type: "stream_event",
+        event: {
+          type: "content_block_start",
+          index,
+          content_block: { type: "text", text },
+        },
+      })),
+      {
+        type: "assistant",
+        uuid: "grouped",
+        message: {
+          content: [
+            { type: "text", text: "First," },
+            { type: "text", text: " second." },
+          ],
+        },
+      },
+      { type: "result", subtype: "success" },
+    ])
+    expect(
+      events.filter((event) => event.type === "content.replace")
+    ).toMatchObject([{ text: "First, second." }])
+  })
+
   it("settles partial text and thinking once, preserving narration across tools", async () => {
     const snapshot = {
       type: "assistant",
@@ -2578,6 +2668,74 @@ describe("ClaudeAdapter stream event tools", () => {
       },
     ])
     expect(JSON.stringify(events)).not.toContain("opaque-token")
+  })
+
+  it("settles Claude server commands by return code once across partial and full results", async () => {
+    const result = {
+      type: "bash_code_execution_tool_result",
+      tool_use_id: "cmd",
+      content: {
+        type: "bash_code_execution_result",
+        stdout: "partial\n",
+        stderr: "failed\n",
+        return_code: 3,
+      },
+    }
+    const events = await collectClaudeEvents([
+      {
+        type: "assistant",
+        message: {
+          content: [
+            {
+              type: "server_tool_use",
+              id: "cmd",
+              name: "bash_code_execution",
+              input: { command: "example" },
+            },
+          ],
+        },
+      },
+      {
+        type: "stream_event",
+        event: { type: "content_block_start", index: 1, content_block: result },
+      },
+      {
+        type: "assistant",
+        message: {
+          content: [
+            result,
+            { type: "server_tool_use", id: "ok", name: "code_execution" },
+            {
+              type: "code_execution_tool_result",
+              tool_use_id: "ok",
+              content: {
+                type: "code_execution_result",
+                stdout: "ok",
+                return_code: 0,
+              },
+            },
+          ],
+        },
+      },
+      { type: "result", subtype: "success" },
+    ])
+    expect(
+      events.filter((event) => event.type.startsWith("tool."))
+    ).toMatchObject([
+      { type: "tool.started", toolId: "cmd" },
+      {
+        type: "tool.failed",
+        toolId: "cmd",
+        error: "Process exited with code 3",
+        output: { stdout: "partial\n", stderr: "failed\n", return_code: 3 },
+      },
+      { type: "tool.started", toolId: "ok" },
+      {
+        type: "tool.completed",
+        toolId: "ok",
+        output: { stdout: "ok", return_code: 0 },
+      },
+    ])
   })
 
   it("uses only unambiguous command output when a result has no text", async () => {

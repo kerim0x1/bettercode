@@ -1,5 +1,6 @@
 import { memo, useMemo } from "react"
 import { buildReasoningSummary } from "@/lib/reasoning-summary"
+import { toolStepState } from "@/lib/tool-step-state"
 import { thinkingSearch } from "@/lib/thinking-sources"
 import type { ToolCallData } from "./tool-call-item"
 import type { ToolCallGroupWorkEntry } from "./tool-call-group"
@@ -48,6 +49,7 @@ type TurnThinkingProps = {
   reasoning?: boolean
   answering?: boolean
   stopped?: boolean
+  failed?: boolean
 }
 
 export const TurnThinking = memo(function TurnThinking({
@@ -63,12 +65,21 @@ export const TurnThinking = memo(function TurnThinking({
   reasoning,
   answering,
   stopped,
+  failed,
 }: TurnThinkingProps) {
   const { status, sources } = useMemo(() => thinkingSearch(tools), [tools])
   const steps = useMemo(() => thinkingSteps(text, work), [text, work])
   if (!reasoning && !waiting && !status && !steps.length) return null
+  // A short introduction may arrive before the first tool call. That
+  // narration alone does not mean the provider has finished working.
   const active = Boolean(
-    streaming && (reasoning || status === "searching" || !answering)
+    streaming &&
+    !stopped &&
+    !failed &&
+    (reasoning ||
+      status === "searching" ||
+      !answering ||
+      tools.some((tool) => toolStepState(tool) === "pending"))
   )
   const search = !active && status === "searching" ? "failed" : status
   // The turn clock already includes completed reasoning segments. Only add
@@ -79,10 +90,13 @@ export const TurnThinking = memo(function TurnThinking({
       active={active}
       startedAt={wholeTurn ? turnStartedAt : startedAt}
       durationMs={wholeTurn ? 0 : durationMs}
-      summary={showSummary ? steps[0]?.label : null}
+      summary={
+        showSummary ? (active ? steps.at(-1)?.label : steps[0]?.label) : null
+      }
       search={search}
       sources={sources}
       steps={steps}
+      failed={failed}
       stopped={
         !active &&
         (stopped || (search === "failed" && !steps.length && !answering))

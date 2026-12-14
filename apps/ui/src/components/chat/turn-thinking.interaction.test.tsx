@@ -217,7 +217,9 @@ describe("Thinking in the redesigned transcript", () => {
     )
     expect(trail().textContent).toContain("Searched")
     expect(trail().textContent).toContain(first)
-    expect(trail().querySelector("[data-current]")?.textContent).toBe(second)
+    expect(trail().querySelector('[aria-current="step"]')?.textContent).toBe(
+      second
+    )
     act(() =>
       root.render(
         saved({
@@ -230,7 +232,7 @@ describe("Thinking in the redesigned transcript", () => {
     expect(trail().querySelector(".thought-heading")?.textContent).toBe(
       "Worked for 7s"
     )
-    expect(trail().querySelector("[data-current]")).toBeNull()
+    expect(trail().querySelector('[aria-current="step"]')).toBeNull()
     expect(trail().textContent).toContain("Finished thinking")
     expect(trail().querySelectorAll(".thought-row")).toHaveLength(4)
     expect(host.querySelector("[data-turn-steps]")).toBeTruthy()
@@ -279,6 +281,87 @@ describe("Thinking in the redesigned transcript", () => {
     )
     expect(host.querySelector("[data-turn-steps]")).toBeTruthy()
   })
+
+  it("counts linked results, keeps queries distinct and exposes the source toggle to keyboards", () => {
+    const queryOnly = {
+      ...tool,
+      id: "q",
+      input: { query: "Connecting trains" },
+      output: undefined,
+    }
+    act(() => root.render(saved({ toolCalls: [queryOnly] })))
+    expect(trail().querySelector(".thought-count")).toBeNull()
+    expect(trail().textContent).toContain("Connecting trains")
+    expect(trail().querySelector("a")).toBeNull()
+    act(() => root.render(saved({ toolCalls: [tool, queryOnly] })))
+    expect(trail().querySelector(".thought-count")?.textContent).toBe(
+      "7 sources"
+    )
+    const toggle = button(".thought-more")
+    const list = document.getElementById(toggle.getAttribute("aria-controls")!)!
+    expect(list.querySelectorAll("a")).toHaveLength(4)
+    expect(list.querySelector("a")?.getAttribute("aria-label")).toBe(
+      "example.com – Guide 0"
+    )
+    expect(toggle.textContent).toBe("+4 more")
+    act(() => toggle.click())
+    expect(toggle.getAttribute("aria-expanded")).toBe("true")
+    expect(list.querySelectorAll("a")).toHaveLength(7)
+    expect(list.querySelectorAll("img")).toHaveLength(0)
+  })
+
+  it("does not mark a streamed introduction as the end of work during a running tool", () => {
+    const props = {
+      ...base,
+      streamingText: "I’ll verify the release notes.",
+      reasoningText: "Comparing versions",
+      streamingTools: [
+        {
+          id: "run",
+          name: "shell",
+          state: "input-available",
+          input: {},
+          output: "partial",
+        },
+      ],
+    }
+    act(() => root.render(<StreamingMessage {...props} />))
+    expect(trail().dataset.thinkingState).toBe("active")
+    expect(trail().querySelector(".thought-finish")).toBeNull()
+    expect(host.querySelector("[data-step-list]")).toBeNull()
+    act(() =>
+      root.render(
+        <StreamingMessage
+          {...props}
+          streamingTools={[
+            { ...props.streamingTools[0], state: "output-available" },
+          ]}
+        />
+      )
+    )
+    expect(trail().dataset.thinkingState).toBe("finished")
+  })
+
+  it.each(["interrupted", "cancelled", "failed"] as const)(
+    "restores a %s summary without showing a successful ending",
+    (turnStatus) => {
+      const msg = {
+        content: "",
+        reasoning: "Checked the files",
+        reasoningDurationMs: 2000,
+        turnStatus,
+      }
+      act(() => root.render(saved(msg)))
+      const failed = turnStatus === "failed"
+      expect(trail().dataset.thinkingState).toBe(failed ? "failed" : "stopped")
+      expect(trail().textContent).toContain("2s")
+      expect(trail().textContent).not.toContain("Finished thinking")
+      act(() => root.render(saved(msg, false)))
+      expect(trail()).toBeNull()
+      expect(host.textContent).not.toContain(msg.reasoning)
+      expect(host.textContent?.toLowerCase()).toContain("stopped before")
+    }
+  )
 
   it("respects the thinking preference for active and saved turns", () => {
     act(() =>

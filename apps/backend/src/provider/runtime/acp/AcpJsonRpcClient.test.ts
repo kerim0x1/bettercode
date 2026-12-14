@@ -338,7 +338,10 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
         pid: 8_303,
         exitCode: null as number | null,
         signalCode: null as string | null,
-        stdin: Object.assign(new EventEmitter(), { write: vi.fn(() => true) }),
+        stdin: Object.assign(new EventEmitter(), {
+          write: vi.fn(() => true),
+          end: vi.fn(),
+        }),
         stdout: new PassThrough(),
         stderr: new PassThrough(),
       })
@@ -349,6 +352,151 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       ).attachChild(child as unknown as ChildProcessWithoutNullStreams)
       return child
     }
+
+    describe.skipIf(process.platform !== "win32")(
+      "idle Windows model probes",
+      () => {
+        function probe() {
+          const terminate = vi.fn(async () => {})
+          const client = new AcpJsonRpcClient({
+            command: "test-agent",
+            terminateChildProcess: terminate,
+          })
+          const child = attachFakeChild(client)
+          const untrack = vi.fn()
+          ;(client as unknown as { untrackChild: () => void }).untrackChild =
+            untrack
+          return { client, child, terminate, untrack }
+        }
+
+        it("waits for the pipes to close after exit, sharing the same EOF across concurrent closes", async () => {
+          const { client, child, terminate, untrack } = probe()
+          client.setServerRequestHandler((_method, _params, respond) =>
+            respond({})
+          )
+          child.stdout.write('{"id":1,"method":"example"}\n')
+          const closing = client.close({ idle: true })
+          const alsoClosing = client.close()
+          expect(child.stdin.end).toHaveBeenCalledOnce()
+          child.exitCode = 0
+          child.emit("exit", 0, null)
+          await Promise.resolve()
+          expect(untrack).not.toHaveBeenCalled()
+          child.emit("close", 0, null)
+          await Promise.all([closing, alsoClosing])
+          expect(untrack).toHaveBeenCalledOnce()
+          expect(terminate).not.toHaveBeenCalled()
+        })
+
+        it("immediately falls back to tree cleanup if stdin cannot be ended", async () => {
+          const { client, child, terminate, untrack } = probe()
+          child.stdin.end.mockImplementationOnce(() => {
+            throw new Error("pipe refused EOF")
+          })
+          await client.close({ idle: true })
+          expect(child.listenerCount("close")).toBe(0)
+          expect(terminate).toHaveBeenCalledOnce()
+          expect(untrack).toHaveBeenCalledOnce()
+        })
+
+        it("forces termination on a live timeout and never offers EOF again on retry", async () => {
+          vi.useFakeTimers()
+          try {
+            const { client, child, terminate, untrack } = probe()
+            terminate.mockRejectedValueOnce(new Error("tree still alive"))
+            const closing = expect(
+              client.close({ idle: true })
+            ).rejects.toThrow("tree still alive")
+            await vi.advanceTimersByTimeAsync(3999)
+            expect(terminate).not.toHaveBeenCalled()
+            await vi.advanceTimersByTimeAsync(1)
+            await closing
+            expect(untrack).not.toHaveBeenCalled()
+            expect(child.listenerCount("close")).toBe(0)
+            await client.close({ idle: true })
+            expect(terminate).toHaveBeenCalledTimes(2)
+            expect(child.stdin.end).toHaveBeenCalledOnce()
+            expect(untrack).toHaveBeenCalledOnce()
+          } finally {
+            vi.useRealTimers()
+          }
+        })
+
+        it("retains an exited shim until a late clean close without ever targeting its PID", async () => {
+          vi.useFakeTimers()
+          try {
+            const { client, child, terminate, untrack } = probe()
+            const failure = { code: "ACP_PROCESS_TREE_UNCONFIRMED" }
+            const closing = expect(
+              client.close({ idle: true })
+            ).rejects.toMatchObject(failure)
+            child.exitCode = 0
+            child.emit("exit", 0, null)
+            await vi.advanceTimersByTimeAsync(4001)
+            await closing
+            await expect(client.close()).rejects.toMatchObject(failure)
+            expect(untrack).not.toHaveBeenCalled()
+            child.emit("close", 0, null)
+            await client.close()
+            expect(untrack).toHaveBeenCalledOnce()
+            expect(terminate).not.toHaveBeenCalled()
+          } finally {
+            vi.useRealTimers()
+          }
+        })
+
+        it("retains an abnormal EOF exit on every retry without targeting a reused PID", async () => {
+          const { client, child, terminate, untrack } = probe()
+          const closing = client.close({ idle: true })
+          child.exitCode = 1
+          child.emit("exit", 1, null)
+          child.emit("close", 1, null)
+          await expect(closing).rejects.toMatchObject({
+            code: "ACP_PROCESS_TREE_UNCONFIRMED",
+          })
+          await expect(client.close()).rejects.toMatchObject({
+            code: "ACP_PROCESS_TREE_UNCONFIRMED",
+          })
+          expect(terminate).not.toHaveBeenCalled()
+          expect(untrack).not.toHaveBeenCalled()
+        })
+
+        it.each([
+          "ordinary close",
+          "call",
+          "server request",
+          "idle hold",
+          "queued writes",
+          "dead pipe",
+        ])("does not wait for EOF with %s", async (busy) => {
+          const { client, child, terminate } = probe()
+          const failedCall =
+            busy === "call"
+              ? expect(client.call("session/prompt", {})).rejects.toThrow(
+                  "closed"
+                )
+              : undefined
+          if (busy === "server request") {
+            client.setServerRequestHandler(() => {})
+            child.stdout.write(
+              '{"id":1,"method":"session/request_permission"}\n'
+            )
+          }
+          if (busy === "idle hold") client.holdIdleTimeouts()
+          if (busy === "queued writes") {
+            child.stdin.write.mockReturnValueOnce(false)
+            client.notify("first")
+            client.notify("second")
+          }
+          if (busy === "dead pipe")
+            child.stdin.emit("error", new Error("broken"))
+          await client.close({ idle: busy !== "ordinary close" })
+          await failedCall
+          expect(terminate).toHaveBeenCalledOnce()
+          expect(child.stdin.end).not.toHaveBeenCalled()
+        })
+      }
+    )
 
     it("answers an oversized server request and drops an oversized notification", async () => {
       const warn = vi.spyOn(logger, "warn").mockImplementation(() => {})

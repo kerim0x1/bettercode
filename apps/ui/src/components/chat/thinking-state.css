@@ -6,7 +6,7 @@
     var(--muted-foreground)
   );
   --thought-line: color-mix(in srgb, var(--muted-foreground) 23%, transparent);
-  --thought-gap: 0.75rem;
+  --thought-gap: 0.68rem;
   --thought-indent: 1.56rem;
   --thought-line-height: 1.5em;
 
@@ -49,10 +49,18 @@
     }
   }
   .thought-time,
+  .thought-count,
   .thought-summary {
     color: var(--muted-foreground);
     font-weight: 450;
     font-variant-numeric: tabular-nums;
+  }
+  .thought-count {
+    font-size: 0.91em;
+    &::before {
+      content: "·";
+      margin-inline: 0.33rem;
+    }
   }
   .thought-summary {
     overflow: hidden;
@@ -90,7 +98,7 @@
     opacity: 1;
   }
   .thought-body {
-    padding-block: 0.8rem 0.3rem;
+    padding-block: 0.75rem 0.3rem;
   }
   .thought-list {
     display: grid;
@@ -117,12 +125,18 @@
       margin-top: 0.22rem;
       height: calc(100% + var(--thought-gap) - 1.22rem);
     }
-    &[data-current] {
+    &[aria-current="step"] {
       color: var(--foreground);
     }
-    &[data-current] .thought-marker::before {
-      border-radius: 0;
-      background: var(--thought-accent);
+    &[aria-current="step"] .thought-marker {
+      color: var(--thought-accent);
+      &:empty::before {
+        width: 0.36rem;
+        height: 0.36rem;
+        border-radius: 0.07rem;
+        background: currentColor;
+        box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 12%, transparent);
+      }
     }
   }
   .thought-marker {
@@ -167,8 +181,14 @@
       border-radius: 50%;
     }
   }
-  &[data-thinking-state="stopped"] .thought-finish .thought-marker svg {
+  &[data-thinking-state="failed"] {
+    --thought-accent: var(--destructive);
+  }
+  [data-search="failed"] .thought-marker {
     color: var(--destructive);
+  }
+  &:is([data-thinking-state="stopped"],[data-thinking-state="failed"]) .thought-finish .thought-marker svg {
+    color: var(--thought-accent);
     background: transparent;
     padding: 0;
     stroke-width: 2;
@@ -197,12 +217,34 @@
     line-height: 1.62;
   }
   .thought-sources {
+    --source-gap: 0.3rem;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.29rem;
-    max-width: 23rem;
+    gap: var(--source-gap);
+    container-type: inline-size;
+    max-width: 32rem;
     margin-block: 0.46rem 0.12rem;
+
+    .thought-source-list { display: contents; }
+    &[data-expanded] .thought-source-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 12.5rem), 1fr));
+      gap: var(--source-gap);
+      width: 100%;
+      max-height: min(10rem, 30vh);
+      overflow-y: auto;
+      overflow-x: hidden;
+      overscroll-behavior: contain;
+      scrollbar-width: thin;
+      scrollbar-color: var(--thought-line) transparent;
+      padding: 0.15rem;
+      margin: -0.15rem;
+      .thought-source {
+        max-width: 100%;
+        &:focus-visible { outline-offset: -2px; }
+      }
+    }
   }
   .thought-source,
   .thought-more {
@@ -223,12 +265,27 @@
     color: var(--foreground);
     text-decoration: none;
     letter-spacing: -0.014em;
-    > span:last-child {
+    .thought-domain, .thought-label {
       overflow: hidden;
       white-space: nowrap;
       text-overflow: ellipsis;
     }
+    .thought-domain {
+      flex-shrink: 0;
+      max-width: 53%;
+      color: var(--thought-ink);
+      text-align: left;
+      & + .thought-label::before {
+        content: "– ";
+        color: var(--thought-ink);
+      }
+    }
+    > svg {
+      stroke-width: 1.65;
+      color: var(--thought-ink);
+    }
     > svg,
+    > .app-mark,
     > .source-mark {
       flex: none;
       height: 0.93rem;
@@ -237,6 +294,11 @@
     }
     > .source-mark[data-mark="X"] {
       background: var(--demo-face, var(--background));
+    }
+  }
+  @container (width >= 25rem) {
+    .thought-source {
+      max-width: calc((100% - var(--source-gap)) / 2);
     }
   }
   .thought-more {
@@ -259,21 +321,26 @@
       color: var(--foreground);
     }
   }
+  @media (pointer: coarse) {
+    .thought-source, .thought-more, .thought-earlier, .thought-heading, .thought-detail > button {
+      min-height: 2rem;
+    }
+  }
   @media (prefers-reduced-motion: no-preference) {
+    :is(button, a):is(.thought-source, .thought-more) {
+      transition: background-color 140ms ease, border-color 140ms ease, transform 140ms ease;
+      &:active { transform: scale(0.98); }
+    }
     &[data-thinking-state="active"] {
       .thought-grid rect,
-      .thought-row[data-current] .thought-marker::before {
+      .thought-row[aria-current="step"] .thought-marker::before {
         animation: thought-pulse 1.48s ease-in-out infinite;
       }
-      .thought-grid rect:nth-child(2n) {
-        animation-delay: -1.18s;
-      }
-      .thought-grid rect:nth-child(3n) {
-        animation-delay: -0.84s;
-      }
-      .thought-grid rect:nth-child(4n) {
-        animation-delay: -0.42s;
-      }
+      /* Sweep along the grid's diagonals while the provider is working. */
+      .thought-grid rect:is(:nth-child(2), :nth-child(4)) { animation-delay: -1.32s; }
+      .thought-grid rect:is(:nth-child(3), :nth-child(5), :nth-child(7)) { animation-delay: -1.16s; }
+      .thought-grid rect:is(:nth-child(6), :nth-child(8)) { animation-delay: -1s; }
+      .thought-grid rect:last-child { animation-delay: -0.84s; }
       .thought-row,
       .thought-source {
         animation: thought-appear 180ms ease-out;

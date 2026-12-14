@@ -37,6 +37,18 @@ export class AcpTurnText {
     }
     if (segment && messageId) segment.messageId = messageId
     if (snapshot && segment?.text === text) return
+    // Refilling a cleared segment must rebuild its boundary with earlier text.
+    const refilling = segment?.text === ""
+    // The renderer opens a new assistant bubble on assistant.started and
+    // seals reasoning at tool/answer boundaries. Adjacent thought messages
+    // have no such marker, so their first delta needs the paragraph break.
+    const prefix =
+      !segment &&
+      channel === "reasoning" &&
+      this.current?.channel === channel &&
+      this.current.text
+        ? assistantParagraphSeparator(this.current.text, text)
+        : ""
     if (!segment) {
       // Suppress empty leading assistant bubbles, never spaces inside a chunk.
       if (!text || (channel === "content" && !text.trim())) return
@@ -51,17 +63,26 @@ export class AcpTurnText {
     const previous = segment.text
     segment.text = snapshot ? text : previous + text
     const itemId = segment.itemId
-    if (segment === this.current && (!snapshot || text.startsWith(previous))) {
+    if (
+      !refilling &&
+      segment === this.current &&
+      (!snapshot || text.startsWith(previous))
+    ) {
       const delta = snapshot ? text.slice(previous.length) : text
       if (delta)
-        this.emit({ type: `${channel}.delta`, itemId, text: delta, raw })
+        this.emit({
+          type: `${channel}.delta`,
+          itemId,
+          text: prefix + delta,
+          raw,
+        })
       return
     }
     // A correction, or a late update to a message before another item.
     let replacement = ""
     for (const part of this.segments) {
       if (part.channel !== channel || !part.text) continue
-      if (replacement && channel === "content") {
+      if (replacement) {
         replacement += assistantParagraphSeparator(replacement, part.text)
       }
       replacement += part.text

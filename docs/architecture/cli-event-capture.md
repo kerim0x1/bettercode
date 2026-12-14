@@ -70,6 +70,25 @@ process and its pipes to close. This avoids racing short-lived helpers. Active
 turns, child agents and outstanding requests keep their existing process-tree
 cancellation path. A failed cleanup stays tracked.
 
+## Public progress and terminal state
+
+Codex public summaries can arrive in indexed fragments. Keep the indexes in
+order, separate distinct points with a blank line and reconcile the final item
+or turn snapshot. Claude can correct an earlier displayed block after another
+has started. Rebuild that block in place and preserve adjacent blocks. For
+ACP, honour the content audience and discard hidden or diagnostic content.
+An empty final update can change the tool's status without erasing its output.
+
+The renderer applies a replacement to the current turn. It keeps earlier
+steps across a tool boundary and does not append an already displayed prefix
+after a reconnect. The assistant message carries an optional `turnStatus`
+through SQLite, history reads and thread copies. The terminal outcomes are
+`completed`, `interrupted`, `cancelled` and `failed`. Older messages can
+omit this field. A stopped turn keeps the partial answer and public steps
+that were available before cancellation. Stop immediately closes the local
+stream. The first matching server acknowledgement reconciles the original
+message's status and timings by turn ID, even if another turn has started.
+
 ## Usage and elapsed time
 
 The context gauge and a single reply measure different things.
@@ -82,8 +101,13 @@ Without a request breakdown a cumulative snapshot stays on the thread.
 [Claude results](../../apps/backend/src/provider/runtime/claude/claudeResultUsage.ts)
 already summarize the turn. Each reply retains its own provider and model,
 including when a later turn uses a different provider. The desktop and
-transcript use the provider's elapsed time if present. The usage projection records reported USD amounts
-without inferring a price from a model name or a subscription.
+transcript use the provider's elapsed time if present. Ingestion uses event
+times for public progress. It projects the final measurements onto the
+outgoing terminal frame so replay and the saved message agree. If the
+measured thinking time exceeds the total duration, the live client clears
+its estimate and the saved reply omits that measurement. The usage
+projection records reported USD amounts without inferring a price from a
+model name or a subscription.
 
 ## Limits and checks
 

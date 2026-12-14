@@ -147,7 +147,10 @@ export function readItemText(item: Record<string, unknown>): string {
   return ""
 }
 
-export function readReasoningSummary(summary: unknown): string {
+export function readReasoningSummary(
+  summary: unknown,
+  separator = "\n"
+): string {
   if (typeof summary === "string") return summary.trim()
   if (!Array.isArray(summary)) return ""
   return summary
@@ -162,7 +165,7 @@ export function readReasoningSummary(summary: unknown): string {
       }
       return ""
     })
-    .join("\n")
+    .join(separator)
     .trim()
 }
 

@@ -12,6 +12,67 @@ function events() {
 }
 
 describe("Codex app-server chat events", () => {
+  it("keeps live public summary parts separate and recovers a missing terminal summary once", () => {
+    const emit = events()
+    const turnId = "turn"
+    const itemId = "first"
+    emit("turn/started", { turn: { id: turnId } })
+    const stream = (summaryIndex: number, delta: string) =>
+      emit("item/reasoning/summaryTextDelta", {
+        turnId,
+        itemId,
+        summaryIndex,
+        delta,
+      })[0]
+    expect(stream(0, "One")).toMatchObject({
+      type: "reasoning.delta",
+      delta: "One",
+    })
+    expect(stream(0, ".")).toMatchObject({ delta: "." })
+    expect(stream(1, "Tw")).toMatchObject({ delta: "\n\nTw" })
+    const item = { id: itemId, type: "reasoning", summary: [] }
+    emit("item/completed", { turnId, item })
+    const completed = { ...item, summary: ["One.", "Two."] }
+    const terminal = emit("turn/completed", {
+      turn: { id: turnId, status: "completed", items: [completed, completed] },
+    })
+    expect(terminal).toMatchObject([
+      {
+        type: "reasoning.replace",
+        streamKind: "reasoning_summary_text",
+        itemId,
+        text: "One.\n\nTwo.",
+      },
+      { type: "turn.completed" },
+    ])
+    expect(emit("item/completed", { turnId, item: completed })).toEqual([])
+  })
+
+  it("keeps the original position of an earlier public summary recovered at turn completion", () => {
+    const emit = events()
+    const turnId = "turn"
+    const first = { id: "first", type: "reasoning", summary: [] }
+    const second = { id: "second", type: "reasoning", summary: ["Second."] }
+    emit("turn/started", { turn: { id: turnId } })
+    emit("item/completed", { turnId, item: first })
+    emit("item/completed", { turnId, item: second })
+    const terminal = emit("turn/completed", {
+      turn: {
+        id: turnId,
+        status: "completed",
+        items: [{ ...first, summary: ["First."] }, second],
+      },
+    })
+    expect(terminal).toMatchObject([
+      {
+        type: "reasoning.replace",
+        itemId: first.id,
+        text: "First.\n\nSecond.",
+      },
+      { type: "turn.completed" },
+    ])
+  })
+
   it("counts a resumed turn's requests once and keeps them separate from context usage", () => {
     const emit = events()
     const begin = (id: string) => emit("turn/started", { turn: { id } })
@@ -103,7 +164,7 @@ describe("Codex app-server chat events", () => {
       type: "reasoning.replace",
       itemId: "thinking",
       turnId,
-      text: "One\nTwo",
+      text: "One\n\nTwo",
     })
     expect(
       emit("item/output/textDelta", {

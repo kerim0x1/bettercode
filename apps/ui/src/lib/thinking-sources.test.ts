@@ -186,6 +186,25 @@ describe("thinkingSearch", () => {
     })
   })
 
+  it("honors the native states used by older CLI recordings", () => {
+    const search = tool("WebSearch", {}, { output: "https://example.com" })
+    for (const state of [
+      "failed",
+      "cancelled",
+      "interrupted",
+      "output-denied",
+    ]) {
+      expect(thinkingSearch([{ ...search, state }])).toEqual({
+        status: "failed",
+        sources: [],
+      })
+    }
+    expect(thinkingSearch([{ ...search, state: "completed" }])).toEqual({
+      status: "searched",
+      sources: [{ href: "https://example.com/", label: "example.com" }],
+    })
+  })
+
   it("keeps a failed search's error and output out of the sources", () => {
     const failed = tool(
       "WebSearch",

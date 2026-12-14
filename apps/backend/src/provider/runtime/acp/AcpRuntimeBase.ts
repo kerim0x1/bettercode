@@ -1,4 +1,4 @@
-import { asRecord, readString, readTrimmed } from "@betterc0de/schema"
+import { asRecord, isRecord, readString, readTrimmed } from "@betterc0de/schema"
 import { EventEmitter } from "node:events"
 import { randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
@@ -10,6 +10,7 @@ import {
 import {
   ACP_PROMPT_IDLE_TIMEOUT_MS,
   AcpJsonRpcClient,
+  acpTurnFailureMessage,
 } from "./AcpJsonRpcClient"
 import type { AcpMcpServer } from "./AcpMcpServers"
 import { AcpTurnText } from "./AcpTurnText"
@@ -20,6 +21,42 @@ import { errorMessage } from "../errorMessage"
 
 /** The ACP protocol version this client implements. */
 export const ACP_PROTOCOL_VERSION = 1
+
+/** Project the same public outcome for the turn and any unfinished tools. */
+export function acpTurnOutcome(
+  stopReason: string | null | undefined,
+  label: string
+): {
+  state: "completed" | "cancelled" | "failed"
+  errorMessage?: string
+} {
+  switch (stopReason) {
+    case "cancelled":
+      return { state: "cancelled" }
+    case "refusal":
+      return {
+        state: "failed",
+        errorMessage: `${label} declined the request.`,
+      }
+    case "max_tokens":
+      return {
+        state: "failed",
+        errorMessage: `${label} reached its output token limit before finishing the reply.`,
+      }
+    case "max_turn_requests":
+      return {
+        state: "failed",
+        errorMessage: `${label} reached its request limit for this turn.`,
+      }
+    case "error":
+      return {
+        state: "failed",
+        errorMessage: acpTurnFailureMessage(null, label),
+      }
+    default:
+      return { state: "completed" }
+  }
+}
 
 /**
  * After a `session/cancel` notification the agent ends the pending
@@ -242,7 +279,7 @@ export interface AcpRuntime {
     prompt: ReadonlyArray<Record<string, unknown>>
   }): Promise<Record<string, unknown>>
   cancel(): Promise<void>
-  close(): Promise<void>
+  close(options?: { readonly idleModelProbe?: boolean }): Promise<void>
   /** Redacted tail of the agent's stderr, for failure details. */
   diagnostics?(): string
   onEvent(listener: (event: AcpEvent) => void): () => void
@@ -694,12 +731,10 @@ export class AcpRuntimeImpl<
     let status: "completed" | "failed" | "cancelled" = "failed"
     try {
       const result = await pending
-      status =
-        result?.stopReason === "cancelled"
-          ? "cancelled"
-          : result?.stopReason === "error"
-            ? "failed"
-            : "completed"
+      status = acpTurnOutcome(
+        readTrimmed(asRecord(result), "stopReason"),
+        this.profile.label
+      ).state
       return result
     } finally {
       if (this.promptInFlight === pending) this.finishPrompt(status)
@@ -795,7 +830,9 @@ export class AcpRuntimeImpl<
     }
   }
 
-  async close(): Promise<void> {
+  async close(
+    options: { readonly idleModelProbe?: boolean } = {}
+  ): Promise<void> {
     if (this.closePromise) return this.closePromise
     const client = this.client
     if (!client) {
@@ -803,7 +840,16 @@ export class AcpRuntimeImpl<
       return
     }
     const operation = (async () => {
-      await client.close()
+      if (
+        options.idleModelProbe &&
+        this.started &&
+        !this.started.resumed &&
+        !this.promptInFlight
+      ) {
+        await client.close({ idle: true })
+      } else {
+        await client.close()
+      }
       if (this.client === client) this.client = null
       this.resetRuntimeState()
     })()
@@ -858,6 +904,9 @@ export class AcpRuntimeImpl<
     )
       return
     const messageId = readTrimmed(update, "messageId")
+    // Text and tool frames can contain private annotations or extra blocks
+    // outside the user audience. Only retain the source type for tracing.
+    const source = { update: { sessionUpdate } }
     switch (sessionUpdate) {
       case "config_option_update": {
         if (Array.isArray(update.configOptions)) {
@@ -920,7 +969,7 @@ export class AcpRuntimeImpl<
               ? "tool.started"
               : "tool.updated",
           toolCall: this.terminals.project(toolCall) ?? toolCall,
-          raw: params,
+          raw: source,
         })
         break
       }
@@ -940,9 +989,9 @@ export class AcpRuntimeImpl<
         if (update.content === undefined) break
         const channel =
           sessionUpdate === "agent_message" ? "content" : "reasoning"
-        const blocks = Array.isArray(update.content)
-          ? update.content
-          : [update.content]
+        const blocks = (
+          Array.isArray(update.content) ? update.content : [update.content]
+        ).filter(isUserVisible)
         const text = blocks.flatMap((block) => {
           const content = asRecord(block)
           if (content.type === "text" && typeof content.text === "string")
@@ -952,31 +1001,30 @@ export class AcpRuntimeImpl<
           return []
         })
         if (text.length || !blocks.length || update.content === null) {
-          this.text.update(channel, text.join("\n"), messageId, true, params)
+          this.text.update(channel, text.join("\n"), messageId, true, source)
         }
         break
       }
-      // The agent's thinking. Part of the ACP spec but previously unhandled,
-      // so ACP agents appeared to do no reasoning at all — their thought
-      // stream was dropped rather than shown as a thinking block.
       case "agent_thought_chunk": {
         const content = asRecord(update.content)
+        if (!isUserVisible(content)) break
         if (content.type === "text") {
           const text = readString(content, "text")
           if (text)
-            this.text.update("reasoning", text, messageId, false, params)
+            this.text.update("reasoning", text, messageId, false, source)
         }
         break
       }
       case "agent_message_chunk": {
         const content = asRecord(update.content)
+        if (!isUserVisible(content)) break
         if (content.type === "text") {
           const text = readString(content, "text")
-          if (text) this.text.update("content", text, messageId, false, params)
+          if (text) this.text.update("content", text, messageId, false, source)
         } else if (content.type === "image") {
           const image = assistantImage(content)
           if (image)
-            this.text.update("content", image, messageId, false, params)
+            this.text.update("content", image, messageId, false, source)
         }
         break
       }
@@ -1024,6 +1072,15 @@ export class AcpRuntimeImpl<
     }
     return this.client
   }
+}
+
+function isUserVisible(value: unknown): boolean {
+  const block = asRecord(value)
+  const content = block.type === "content" ? asRecord(block.content) : block
+  const audience = asRecord(content.annotations).audience
+  return (
+    audience == null || (Array.isArray(audience) && audience.includes("user"))
+  )
 }
 
 function assistantImage(content: Record<string, unknown>): string | undefined {
@@ -1137,17 +1194,17 @@ function parseToolCallState(
   if (name) data.toolName = name
   else if (input.name === null) delete data.toolName
   // Sparse updates are patches. An empty object is commonly sent again on
-  // completion, even if an earlier notification had the full arguments.
+  // completion, even if an earlier notification carried the real arguments
+  // or streamed result. An explicit null still clears the field.
   for (const key of ["rawInput", "rawOutput", "locations"]) {
     const value = input[key]
     if (value === undefined) continue
     if (value === null) delete data[key]
     else if (
-      key === "rawInput" &&
-      data.rawInput !== undefined &&
-      typeof value === "object" &&
-      !Array.isArray(value) &&
-      !Object.keys(value).length
+      (key === "rawInput" || key === "rawOutput") &&
+      data[key] !== undefined &&
+      ((key === "rawOutput" && value === "") ||
+        (isRecord(value) && !Object.keys(value).length))
     )
       continue
     else data[key] = value
@@ -1157,6 +1214,7 @@ function parseToolCallState(
       chunk ? [input.content] : input.content
     )
     if (chunk) {
+      if (!processed.content.length) return
       const block = asRecord(processed.content[0])
       data.content = appendToolContent(arrayField(data, "content"), block)
       // Some peers seed their output in rawOutput before switching to chunks.
@@ -1229,7 +1287,8 @@ function extractToolCallContentArtifacts(rawContent: unknown): {
     readonly oldText: string
     readonly newText: string
   }> = []
-  const content = rawContent.map((entry) => {
+  const blocks = rawContent.filter(isUserVisible)
+  const content = blocks.map((entry) => {
     const record = asRecord(entry)
     if (record.type === "diff") {
       const filePath = readTrimmed(record, "path") ?? ""

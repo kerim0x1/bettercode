@@ -19,6 +19,10 @@ interface Turn {
 
 /** Drive the real stdio client and adapter with a local, scripted JSON-RPC peer. */
 async function play(...turns: Turn[]) {
+  return (await playSession(...turns)).events
+}
+
+async function playSession(...turns: Turn[]) {
   const peer = `
     const turns = ${JSON.stringify(turns)}
     const send = frame => console.log(JSON.stringify({ jsonrpc: "2.0", ...frame }))
@@ -41,7 +45,15 @@ async function play(...turns: Turn[]) {
       send({ id, result: { stopReason: turn.stopReason ?? "end_turn" } })
     })
   `
+  const native: unknown[] = []
   const adapter = new GrokAcpAdapter({
+    nativeEventLogger: {
+      filePath: "memory",
+      write: (event) => native.push(event),
+      flush: async () => {},
+      removeThread: async () => {},
+      close: () => {},
+    },
     runtimeFactory: (options) =>
       createAcpRuntime(
         {
@@ -77,13 +89,161 @@ async function play(...turns: Turn[]) {
       if (turn.fail) await expect(sent).rejects.toThrow()
       else await sent
     }
-    return events.slice()
+    return { events: events.slice(), native }
   } finally {
     await adapter.stopAll()
   }
 }
 
 describe("ACP chat and tool notifications", () => {
+  it("keeps public thought messages distinct in deltas and corrected snapshots", async () => {
+    const thought = { sessionUpdate: "agent_thought_chunk", messageId: "first" }
+    const next = { ...thought, messageId: "second" }
+    const snapshot = {
+      ...next,
+      sessionUpdate: "agent_thought",
+      content: [text("Checked 3 files.")],
+    }
+    const events = await play({
+      updates: [
+        { ...thought, content: text("Reading") },
+        { ...thought, content: text(" files.\n") },
+        { ...next, content: text("Checked 2") },
+        snapshot,
+        snapshot,
+        { ...next, content: text(" Done.") },
+        { ...snapshot, content: null },
+        { ...next, content: text("Checked again.") },
+      ],
+    })
+    const reasoning = events.filter((event) =>
+      event.type.startsWith("reasoning.")
+    )
+    expect(
+      reasoning.map((event) =>
+        canonicalToLegacy(providerRuntimeEventSchema.parse(event))
+      )
+    ).toMatchObject([
+      { event_type: "reasoning_delta", payload: { delta: "Reading" } },
+      { event_type: "reasoning_delta", payload: { delta: " files.\n" } },
+      { event_type: "reasoning_delta", payload: { delta: "\nChecked 2" } },
+      {
+        event_type: "reasoning_replace",
+        payload: { text: "Reading files.\n\nChecked 3 files." },
+      },
+      { event_type: "reasoning_delta", payload: { delta: " Done." } },
+      {
+        event_type: "reasoning_replace",
+        payload: { text: "Reading files.\n" },
+      },
+      {
+        event_type: "reasoning_replace",
+        payload: { text: "Reading files.\n\nChecked again." },
+      },
+    ])
+    expect(reasoning[0]?.itemId).not.toBe(reasoning[2]?.itemId)
+    expect(reasoning[2]?.itemId).toBe(reasoning[3]?.itemId)
+  })
+
+  it("keeps assistant-only blocks and opaque thought metadata out of the transcript and trace", async () => {
+    const thought = {
+      sessionUpdate: "agent_thought_chunk",
+      messageId: "summary",
+    }
+    const hidden = {
+      ...text("private-marker"),
+      annotations: { audience: ["assistant"] },
+    }
+    const { events, native } = await playSession({
+      updates: [
+        { ...thought, content: hidden },
+        {
+          ...thought,
+          content: text("Checking"),
+          _meta: { extra: "private-marker" },
+        },
+        {
+          ...thought,
+          sessionUpdate: "agent_thought",
+          content: [
+            hidden,
+            { ...text("Checked"), annotations: { audience: ["user"] } },
+          ],
+        },
+        { ...assistant, content: hidden },
+        { ...assistant, content: text("Done") },
+        {
+          ...tool,
+          content: [{ type: "content", content: hidden }, output("Public")],
+        },
+        { ...chunk, content: { type: "content", content: hidden } },
+        { ...chunk, content: output(" report") },
+        { ...tool, status: "completed", rawOutput: "" },
+      ],
+    })
+    expect(JSON.stringify({ events, native })).not.toContain("private-marker")
+    expect(
+      events.filter((event) => event.type.startsWith("reasoning."))
+    ).toMatchObject([
+      { type: "reasoning.delta", payload: { delta: "Checking" } },
+      { type: "reasoning.replace", payload: { text: "Checked" } },
+    ])
+    expect(
+      events.filter((event) => event.type === "content.delta")
+    ).toMatchObject([{ payload: { delta: "Done" } }])
+    expect(
+      events.find(
+        (event) => event.type === "item.completed" && event.itemId === "t"
+      )
+    ).toMatchObject({
+      payload: { data: { rawOutput: "Public report" } },
+    })
+  })
+
+  it("keeps streamed error output through empty completion placeholders without emitting a second result", async () => {
+    const events = await play({
+      updates: [
+        { ...tool, kind: "execute", rawOutput: { text: "Build" } },
+        { ...chunk, content: output(" failed") },
+        { ...tool, status: "failed", rawOutput: {} },
+        { ...tool, status: "failed", rawOutput: "" },
+      ],
+    })
+    const results = events.filter((event) => event.type === "item.completed")
+    expect(results).toHaveLength(1)
+    expect(
+      canonicalToLegacy(providerRuntimeEventSchema.parse(results[0]))
+    ).toMatchObject({
+      event_type: "tool_result",
+      payload: {
+        tool_id: "t",
+        status: "failed",
+        output: { text: "Build failed" },
+      },
+    })
+  })
+
+  it("reports incomplete turns and settles their unfinished tools as failed", async () => {
+    const reasons = ["refusal", "max_tokens", "max_turn_requests"]
+    const events = await play(
+      ...reasons.map((stopReason) => ({ stopReason, updates: [tool] }))
+    )
+    expect(
+      events.filter((event) => event.type === "item.completed")
+    ).toMatchObject(reasons.map(() => ({ payload: { status: "failed" } })))
+    expect(
+      events.filter((event) => event.type === "turn.completed")
+    ).toMatchObject(
+      reasons.map((stopReason) => ({
+        payload: {
+          state: "failed",
+          stopReason,
+          errorMessage: expect.any(String),
+        },
+      }))
+    )
+  })
+
   it("keeps whitespace and repeated tokens, applies named snapshots once and preserves earlier messages", async () => {
     const snapshot = {
       ...assistant,

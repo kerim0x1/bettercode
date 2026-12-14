@@ -25,6 +25,7 @@ type ThinkingStateProps = {
   sources?: readonly SourceChip[]
   steps: readonly ThinkingStep[]
   stopped?: boolean
+  failed?: boolean
 }
 
 function ThinkingTime({
@@ -91,6 +92,7 @@ export const ThinkingState = memo(function ThinkingState({
   sources = [],
   steps,
   stopped = false,
+  failed = false,
 }: ThinkingStateProps) {
   const [open, setOpen] = useState(true)
   const [allSteps, showAllSteps] = useState(false)
@@ -101,13 +103,16 @@ export const ThinkingState = memo(function ThinkingState({
     ? formatDuration(durationMs).replace(/\.0s$/, "s")
     : null
   const pending = active && !search && !steps.length
+  const sourceCount = sources.filter((s) => s.href).length
   const title = active
     ? "Thinking"
-    : stopped
-      ? "Stopped"
-      : duration
-        ? "Worked for " + duration
-        : "Worked"
+    : failed
+      ? "Failed"
+      : stopped
+        ? "Stopped"
+        : duration
+          ? "Worked for " + duration
+          : "Worked"
   const header = (
     <>
       <ThinkingGrid />
@@ -116,6 +121,9 @@ export const ThinkingState = memo(function ThinkingState({
         {active && (
           <ThinkingTime startedAt={startedAt} elapsed={durationMs ?? 0} />
         )}
+        {(stopped || failed) && duration && (
+          <span className="thought-time">{duration}</span>
+        )}
         {summary && !open && <span className="thought-summary">{summary}</span>}
       </span>
     </>
@@ -123,7 +131,9 @@ export const ThinkingState = memo(function ThinkingState({
   return (
     <Collapsible
       data-slot="turn-reasoning"
-      data-thinking-state={active ? "active" : stopped ? "stopped" : "finished"}
+      data-thinking-state={
+        active ? "active" : failed ? "failed" : stopped ? "stopped" : "finished"
+      }
       className="not-prose thought-trail"
       open={open}
       onOpenChange={setOpen}
@@ -151,6 +161,7 @@ export const ThinkingState = memo(function ThinkingState({
                 role="listitem"
                 className="thought-row thought-search"
                 data-search={search}
+                aria-current={search === "searching" ? "step" : undefined}
               >
                 <span className="thought-marker" aria-hidden="true">
                   <Globe />
@@ -162,6 +173,11 @@ export const ThinkingState = memo(function ThinkingState({
                     : search === "failed"
                       ? "Search failed"
                       : "Searched"}
+                  {sourceCount > 0 && (
+                    <span className="thought-count">
+                      {sourceCount} {sourceCount === 1 ? "source" : "sources"}
+                    </span>
+                  )}
                   {sources.length > 0 && <ThinkingSources sources={sources} />}
                 </div>
               </div>
@@ -189,11 +205,12 @@ export const ThinkingState = memo(function ThinkingState({
                 role="listitem"
                 key={first + index}
                 className="thought-row"
-                data-current={
-                  (active &&
-                    search !== "searching" &&
-                    first + index === steps.length - 1) ||
-                  undefined
+                aria-current={
+                  active &&
+                  search !== "searching" &&
+                  first + index === steps.length - 1
+                    ? "step"
+                    : undefined
                 }
               >
                 <span className="thought-marker" aria-hidden="true" />
@@ -203,9 +220,13 @@ export const ThinkingState = memo(function ThinkingState({
             {!active && (
               <div role="listitem" className="thought-row thought-finish">
                 <span className="thought-marker" aria-hidden="true">
-                  {stopped ? <CircleAlert /> : <Check />}
+                  {stopped || failed ? <CircleAlert /> : <Check />}
                 </span>
-                {stopped ? "Thinking stopped" : "Finished thinking"}
+                {failed
+                  ? "Turn failed"
+                  : stopped
+                    ? "Thinking stopped"
+                    : "Finished thinking"}
               </div>
             )}
           </div>

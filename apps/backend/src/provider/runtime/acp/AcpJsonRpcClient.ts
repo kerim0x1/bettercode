@@ -82,6 +82,7 @@ export interface AcpJsonRpcClientOptions {
 }
 
 const DEFAULT_CALL_TIMEOUT_MS = 60_000
+const IDLE_PROBE_CLOSE_GRACE_MS = 4_000
 
 /**
  * `session/prompt` resolves only when the whole turn is finished, so it must
@@ -546,6 +547,7 @@ export class AcpJsonRpcClient extends EventEmitter {
   /** The child `stdin` was built for; guards against a second writer per pipe. */
   private stdinChild: ChildProcessWithoutNullStreams | null = null
   private readonly pending = new Map<number | string, PendingRequest>()
+  private readonly pendingServerRequests = new Set<number | string>()
   private readonly notificationHandlers = new Map<
     string,
     Set<NotificationHandler>
@@ -559,6 +561,12 @@ export class AcpJsonRpcClient extends EventEmitter {
    * proving its tree did — so the next close() can retry on it.
    */
   private unconfirmedChild: ChildProcessWithoutNullStreams | null = null
+  // When the root exits before its pipes close, keep the close observation
+  // across retries. A root PID alone is no longer safe to target.
+  private probeClose: {
+    clean?: boolean
+    onClose: (code: number | null, signal: NodeJS.Signals | null) => void
+  } | null = null
   private serverRequestHandler: ServerRequestHandler | null = null
   private readonly callTimeoutMs: number
   private readonly stdoutLineCap: number
@@ -814,6 +822,7 @@ export class AcpJsonRpcClient extends EventEmitter {
 
   /** Writes a response to a server-initiated request, or logs why it can't. */
   private writeServerResponse(response: JsonRpcResponse, method: string): void {
+    this.pendingServerRequests.delete(response.id)
     this.options.protocolLogger?.({ direction: "outgoing", payload: response })
     const stdin = this.stdinWriter()
     if (!stdin) {
@@ -879,9 +888,9 @@ export class AcpJsonRpcClient extends EventEmitter {
     return this.stdin
   }
 
-  async close(): Promise<void> {
+  async close(options: { readonly idle?: boolean } = {}): Promise<void> {
     if (this.closePromise) return this.closePromise
-    const operation = this.closeInternal()
+    const operation = this.closeInternal(options.idle === true)
     this.closePromise = operation
     try {
       await operation
@@ -890,13 +899,31 @@ export class AcpJsonRpcClient extends EventEmitter {
     }
   }
 
-  private async closeInternal(): Promise<void> {
+  private async closeInternal(idle: boolean): Promise<void> {
     if (this.closed && !this.child && !this.unconfirmedChild) return
     this.closed = true
     // A child whose termination threw is retried even after its exit event
     // dropped `this.child`: on Windows that exit may be our own kill of the
     // cmd.exe shim, which proves nothing about the agent under it.
     const child = this.child ?? this.unconfirmedChild
+    const tryEof =
+      idle &&
+      process.platform === "win32" &&
+      child?.pid != null &&
+      child.exitCode === null &&
+      child.signalCode === null &&
+      !this.unconfirmedChild &&
+      this.pending.size === 0 &&
+      this.pendingServerRequests.size === 0 &&
+      this.idleHolds === 0 &&
+      this.stdinChild === child &&
+      this.stdin &&
+      !this.stdin.isDead &&
+      this.stdin.pendingBytes === 0 &&
+      !child.stdin.writableLength &&
+      !child.stdin.writableNeedDrain &&
+      !child.stdin.writableEnded &&
+      !child.stdin.destroyed
     for (const [id, entry] of this.pending) {
       clearTimeout(entry.timer)
       entry.reject(new Error(`acp rpc closed while waiting on ${entry.method}`))
@@ -904,16 +931,59 @@ export class AcpJsonRpcClient extends EventEmitter {
     }
     if (!child) return
     try {
-      await (this.options.terminateChildProcess ?? terminateAcpChildProcess)(
-        child
-      )
+      if (tryEof) await this.endIdleProbe(child)
+      const probe = this.probeClose
+      if (
+        probe &&
+        probe.clean === undefined &&
+        child.exitCode === null &&
+        child.signalCode === null
+      ) {
+        // The grace expired (or end threw) with the root still running.
+        // Hand the live child to the same tree cleanup as any active agent.
+        child.off("close", probe.onClose)
+        this.probeClose = null
+      }
+      if (!this.probeClose) {
+        await (this.options.terminateChildProcess ?? terminateAcpChildProcess)(
+          child
+        )
+      } else if (!this.probeClose.clean) {
+        throw unconfirmedTreeError(
+          "the idle probe exited without confirming a clean close.",
+          child.pid!
+        )
+      }
     } catch (error) {
       this.unconfirmedChild = child
       throw error
     }
     this.unconfirmedChild = null
+    this.probeClose = null
     this.releaseTracking()
     if (this.child === child) this.child = null
+  }
+
+  /** A disposable probe can release its helpers on EOF. Confirm the whole
+   * pipe lifecycle: a Windows shim can exit while a helper still owns stdout. */
+  private endIdleProbe(child: ChildProcessWithoutNullStreams): Promise<void> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, IDLE_PROBE_CLOSE_GRACE_MS)
+      const onClose = (code: number | null, signal: NodeJS.Signals | null) => {
+        clearTimeout(timer)
+        if (this.probeClose)
+          this.probeClose.clean = code === 0 && signal === null
+        resolve()
+      }
+      this.probeClose = { onClose }
+      child.once("close", onClose)
+      try {
+        child.stdin.end()
+      } catch {
+        clearTimeout(timer)
+        resolve()
+      }
+    })
   }
 
   private releaseTracking(): void {
@@ -1027,6 +1097,7 @@ export class AcpJsonRpcClient extends EventEmitter {
         respondError(-32601, `No handler registered for ${method}`)
         return
       }
+      this.pendingServerRequests.add(id)
       this.serverRequestHandler(
         method,
         message.params ?? {},

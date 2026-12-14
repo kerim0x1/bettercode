@@ -6,6 +6,7 @@ import {
   readString,
 } from "@betterc0de/schema"
 import type { ToolCallData } from "@/components/chat/tool-call-item"
+import { toolStepState } from "./tool-step-state"
 import { isLocalHost } from "./canvas-paste"
 import { resolveSourceTarget } from "./source-target"
 
@@ -219,15 +220,12 @@ export function thinkingSearch(tools: readonly ToolCallData[]): {
     const input = asRecord(tool.input)
     const search = searchTool(tool, input)
     if (!search) continue
-    if (tool.error || tool.state === "output-error") {
+    const state = toolStepState(tool)
+    if (state === "failed") {
       status ??= "failed"
       continue
     }
-    // Streaming tools may already have output before the provider finishes.
-    const done =
-      tool.state === "output-available" ||
-      (!tool.state && (tool.output !== undefined || tool.completedAt))
-    if (!done) status = "searching"
+    if (state === "pending") status = "searching"
     else if (status !== "searching") status = "searched"
     if (sources.size >= MAX_SOURCES) continue
 

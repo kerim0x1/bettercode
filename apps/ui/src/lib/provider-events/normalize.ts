@@ -4,6 +4,7 @@
  * vocabulary `handleProviderEvent` switches on.
  */
 
+import { assistantTurnStatus } from "@betterc0de/schema"
 import {
   providerToolId,
   toolCompletionError,
@@ -63,14 +64,11 @@ export function normalizeProviderEvent(
       }
     case "turn.started":
       return { type: "turn_started", payload: flattenCanonicalPayload(payload) }
+    case "turn_completed":
     case "turn.completed": {
       const flat = flattenCanonicalPayload(payload)
       const status =
-        typeof flat.status === "string"
-          ? flat.status
-          : typeof flat.state === "string"
-            ? flat.state
-            : "completed"
+        assistantTurnStatus(flat.status ?? flat.state) ?? "completed"
       if (status === "failed") {
         return {
           type: "turn_error",
@@ -230,6 +228,11 @@ export function normalizeProviderEvent(
     case "session.state.changed":
     case "session.exited":
       return { type, payload: flattenCanonicalPayload(payload) }
+    case "session_exited":
+      return {
+        type: "session.exited",
+        payload: flattenCanonicalPayload(payload),
+      }
     case "task.started":
     case "task.progress":
     case "task.completed":

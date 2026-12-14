@@ -1,4 +1,4 @@
-import { isRecord } from "@betterc0de/schema"
+import { assistantTurnStatus, isRecord } from "@betterc0de/schema"
 import type { ThreadSaveMessage } from "./types"
 
 export function serializeMessage(message: ThreadSaveMessage): string {
@@ -30,6 +30,10 @@ export function hydrateMessageRow(row: {
 
   if (typeof row.turn_id === "string" && row.turn_id)
     message.turnId = row.turn_id
+  // Runtime transcripts own status. A fork can retain the displayed outcome
+  // without impersonating a terminal event in its new thread.
+  const turnStatus = assistantTurnStatus(extra.status ?? extra.turnStatus)
+  if (row.role === "assistant" && turnStatus) message.turnStatus = turnStatus
   if (typeof extra.reasoning === "string" && extra.reasoning)
     message.reasoning = extra.reasoning
   if (

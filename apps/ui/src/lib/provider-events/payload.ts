@@ -268,6 +268,16 @@ export function terminalUsage(
   return Object.keys(usage).length > 0 ? usage : undefined
 }
 
+/** A zero on the wire means the server has no reliable Thinking duration.
+ * Only clients connected to older backends need a local fallback. */
+export function terminalTiming(payload: Record<string, unknown>) {
+  const ms = payloadNumber(payload, "reasoningDurationMs")
+  return {
+    usage: terminalUsage(payload),
+    ...(ms !== undefined && ms >= 0 ? { reasoningDurationMs: ms } : {}),
+  }
+}
+
 export function usagePayload(
   payload: Record<string, unknown>
 ): Record<string, unknown> | null {

@@ -29,6 +29,9 @@ export type AutonomousTask = AutonomyTask
 
 export interface FinalizeStreamOptions {
   readonly messageId?: string
+  readonly turnStatus?: ChatMessage["turnStatus"]
+  /** Projected duration. Zero explicitly suppresses an unreliable estimate. */
+  readonly reasoningDurationMs?: number
   readonly usage?: TokenUsage
   readonly persist?: boolean
   readonly keepTurnActive?: boolean
@@ -89,6 +92,7 @@ export interface ThreadStreamState {
   }[]
   pendingQuestions: ChatQuestion[]
   activeTurnId: string | null
+  dispatchTurnId?: string
 }
 
 export const emptyStreamState: ThreadStreamState = {
@@ -332,7 +336,9 @@ export interface ChatState {
   setActiveTurnId: (
     threadId: string,
     turnId: string | null,
-    source?: Pick<ChatMessage, "modelId" | "providerKind">
+    source?: Pick<ChatMessage, "modelId" | "providerKind"> & {
+      dispatchTurnId?: string
+    }
   ) => void
   setThreadActivities: (threadId: string, activities: ThreadActivity[]) => void
   upsertThreadActivity: (threadId: string, activity: ThreadActivity) => void

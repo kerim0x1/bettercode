@@ -27,6 +27,7 @@ import {
 } from "./AcpSessionConfig"
 import {
   acpPromptCapabilities,
+  acpTurnOutcome,
   createAcpRuntime,
   extractTextContentFromToolCallContent,
   isTerminalTool,
@@ -418,24 +419,25 @@ export class AcpAdapterBase<
         null,
         this.profile.modelProbeThreadId
       )
+      let completedProbe = false
       try {
         const started = await runtime.start()
         const live = this.profile.models.fromStarted(started)
-        const models =
-          live.length > 0 || this.profile.models.isEmptyAuthoritative?.(started)
-            ? mergeAcpCustomModels(live, this.options.customModels ?? [])
-            : fallback
+        const authoritative =
+          live.length > 0 ||
+          this.profile.models.isEmptyAuthoritative?.(started) === true
+        const models = authoritative
+          ? mergeAcpCustomModels(live, this.options.customModels ?? [])
+          : fallback
         if (identity === this.modelsCacheIdentity) {
           this.modelsCache = { checkedAt: Date.now(), value: models }
-          if (
-            live.length > 0 ||
-            this.profile.models.isEmptyAuthoritative?.(started)
-          )
+          if (authoritative)
             this.profile.models.onLiveModels?.(this.options, live, identity)
         }
+        completedProbe = authoritative
         return models
       } finally {
-        await this.closeTrackedRuntime(runtime)
+        await this.closeTrackedRuntime(runtime, completedProbe)
       }
     } catch {
       if (identity === this.modelsCacheIdentity)
@@ -1000,15 +1002,7 @@ export class AcpAdapterBase<
         turnId,
         type: "turn.completed",
         payload: {
-          state:
-            stopReason === "cancelled"
-              ? "cancelled"
-              : stopReason === "error"
-                ? "failed"
-                : "completed",
-          ...(stopReason === "error"
-            ? { errorMessage: acpTurnFailureMessage(null, this.profile.label) }
-            : {}),
+          ...acpTurnOutcome(stopReason, this.profile.label),
           stopReason,
           ...(turnUsage ? { usage: turnUsage } : {}),
           ...(input.dispatchTurnId
@@ -1266,11 +1260,12 @@ export class AcpAdapterBase<
           type === "item.completed" &&
           !outputText &&
           content &&
-          (isRecord(output) || output === undefined)
+          (isRecord(output) || output === undefined || output === "")
             ? {
                 ...tool.data,
-                rawOutput:
-                  output === undefined ? content : { ...output, text: content },
+                rawOutput: isRecord(output)
+                  ? { ...output, text: content }
+                  : content,
               }
             : tool.data
         if (event.raw !== undefined)
@@ -1459,14 +1454,20 @@ export class AcpAdapterBase<
       })
   }
 
-  private async closeTrackedRuntime(runtime: AcpRuntime): Promise<void> {
+  private async closeTrackedRuntime(
+    runtime: AcpRuntime,
+    completedProbe = false
+  ): Promise<void> {
     let context = this.runtimeCleanupQuarantines.get(runtime)
     if (!context) {
       context = { runtime, ...newCleanupQuarantineState() }
       this.runtimeCleanupQuarantines.set(runtime, context)
     }
     if (context.closePromise) return await context.closePromise
-    const closePromise = runtime.close()
+    const closePromise =
+      completedProbe && !context.attempts
+        ? runtime.close({ idleModelProbe: true })
+        : runtime.close()
     context.closePromise = closePromise
     try {
       await closePromise
@@ -1594,6 +1595,15 @@ export class AcpAdapterBase<
         version: "0.0.0",
       },
       protocolLogger: (event) => {
+        // Text and tool updates already have a structural trace after audience
+        // filtering. Never log the unsanitized frame a second time.
+        const frame = asRecord(event.payload)
+        if (frame.method === "session/update") {
+          const update = asRecord(asRecord(frame.params).update)
+          const type = readTrimmed(update, "sessionUpdate")
+          if (type?.startsWith("agent_") || type?.startsWith("tool_call"))
+            return
+        }
         this.logNative(
           threadIdForLogs,
           "acp.protocol",

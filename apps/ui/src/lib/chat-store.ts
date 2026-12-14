@@ -625,6 +625,7 @@ function cloneMessageForFork(message: ChatMessage): ChatMessage {
     turnId: null,
   }
 
+  if (message.turnStatus !== undefined) cloned.turnStatus = message.turnStatus
   if (message.reasoning !== undefined) cloned.reasoning = message.reasoning
   if (message.reasoningDurationMs !== undefined) {
     cloned.reasoningDurationMs = message.reasoningDurationMs
@@ -1740,9 +1741,6 @@ export const useChatStore = create<ChatState>((set, get) => ({
                   endedAt: cur.reasoningEndedAt,
                 },
               ],
-              reasoningText: "",
-              reasoningStartedAt: null,
-              reasoningEndedAt: null,
             }
           : {}
       return {
@@ -1751,6 +1749,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
           [threadId]: {
             ...cur,
             ...sealed,
+            reasoningText: "",
+            reasoningStartedAt: null,
+            reasoningEndedAt: null,
             isStreaming: true,
             isReasoning: false,
             turnStartedAt: cur.turnStartedAt ?? Date.now(),
@@ -1911,6 +1912,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
             ...cur,
             isStreaming: turnId !== null || cur.isStreaming,
             activeTurnId: turnId,
+            dispatchTurnId:
+              source?.dispatchTurnId ??
+              (cur.activeTurnId === turnId ? cur.dispatchTurnId : undefined),
             ...(source?.modelId ? { streamingModelId: source.modelId } : {}),
             ...(source?.providerKind
               ? { streamingProviderKind: source.providerKind }
@@ -2153,15 +2157,20 @@ export const useChatStore = create<ChatState>((set, get) => ({
     ]
       .filter((text) => text.trim().length > 0)
       .join("\n\n")
-    const reasoningMs =
+    const observedReasoningMs =
       threadStream.reasoningSegments.reduce((total, segment) => {
         if (segment.startedAt === null || segment.endedAt === null) return total
         return total + Math.max(0, segment.endedAt - segment.startedAt)
       }, 0) +
-      (reasoningStartedAt !== null && reasoningEndedAt !== null
+      (threadStream.reasoningText.trim() &&
+      reasoningStartedAt !== null &&
+      reasoningEndedAt !== null
         ? Math.max(0, reasoningEndedAt - reasoningStartedAt)
         : 0)
 
+    // A replay can deliver the whole turn at once. The server measured the
+    // summary at the time of projection, before network and rendering delays.
+    const reasoningMs = options?.reasoningDurationMs ?? observedReasoningMs
     const workingDurationMs =
       options?.usage?.durationMs ??
       (threadStream.turnStartedAt !== null
@@ -2175,11 +2184,17 @@ export const useChatStore = create<ChatState>((set, get) => ({
       const assistantMessage: ChatMessage = {
         id: options?.messageId ?? generateId(),
         role: "assistant",
-        content: streamingText || (reasoningText ? "(reasoning only)" : ""),
+        content: streamingText,
         turnId: activeTurnId,
+        ...(options?.turnStatus ? { turnStatus: options.turnStatus } : {}),
         reasoning: reasoningText || undefined,
         reasoningDurationMs:
-          reasoningText && reasoningMs > 0 ? reasoningMs : undefined,
+          reasoningText &&
+          reasoningMs > 0 &&
+          (!options?.usage?.durationMs ||
+            reasoningMs <= options.usage.durationMs)
+            ? reasoningMs
+            : undefined,
         toolCalls: streamingTools.length > 0 ? [...streamingTools] : undefined,
         diffs: streamingDiffs.length > 0 ? [...streamingDiffs] : undefined,
         modelId: streamingModelId || undefined,
@@ -2248,6 +2263,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
           ...emptyStreamState,
           isStreaming: true,
           activeTurnId,
+          dispatchTurnId: threadStream.dispatchTurnId,
           streamingModelId,
           streamingProviderKind: threadStream.streamingProviderKind,
           turnStartedAt: threadStream.turnStartedAt ?? Date.now(),

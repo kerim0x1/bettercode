@@ -114,6 +114,16 @@ function toolError(
   }
   const error =
     readString(block, "error") ?? readString(asRecord(block.error), "message")
+  // Server execution results carry the process status inside the display
+  // result. A successful tool transport can still report a failed command.
+  if (
+    block.type === "bash_code_execution_tool_result" ||
+    block.type === "code_execution_tool_result"
+  ) {
+    const code = asRecord(output).return_code
+    if (typeof code === "number" && Number.isInteger(code) && code !== 0)
+      return error ?? `Process exited with code ${code}`
+  }
   if (block.is_error === true || block.isError === true) {
     return (
       (typeof output === "string" && output) ||

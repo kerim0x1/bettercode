@@ -9,6 +9,8 @@ import {
   notificationThreadId,
   normalizeCodexItemType,
   readItemId,
+  readOptionalNumber,
+  readReasoningSummary,
   readTurnId,
 } from "./shared"
 
@@ -70,6 +72,7 @@ export class CodexEventStream {
   private readonly children = new Map<string, Child>()
   private readonly started = new Set<string>()
   private readonly completed = new Set<string>()
+  private readonly missingSummaries = new Set<string>()
   private root: string | null = null
   private turnId?: string
   private text = new CodexTurnText()
@@ -92,6 +95,7 @@ export class CodexEventStream {
       this.children.clear()
       this.started.clear()
       this.completed.clear()
+      this.missingSummaries.clear()
       this.text = new CodexTurnText()
       if (this.root !== root) this.usage = new CodexTurnUsage()
       else this.usage.startTurn()
@@ -141,6 +145,7 @@ export class CodexEventStream {
         }
       }
       if (!child) {
+        this.missingSummaries.clear()
         const duration = codexRecord(params.turn)?.durationMs
         const terminal = translateCodexEvent(this.threadId, native).map(
           (event) => this.usage.finish(event, duration)
@@ -164,13 +169,46 @@ export class CodexEventStream {
       const id = readItemId(item) ?? readItemId(params)
       if (id) {
         const key = JSON.stringify([sender, turnId, id])
-        if (this.completed.has(key)) return []
+        if (this.completed.has(key)) {
+          // The terminal turn can fill a summary omitted at item completion.
+          // Recover only the public summary, never a second item lifecycle.
+          if (
+            native.method === "item/completed" &&
+            type === "reasoning" &&
+            this.missingSummaries.has(key)
+          ) {
+            const text = readReasoningSummary(item.summary, "\n\n")
+            if (text) {
+              this.missingSummaries.delete(key)
+              return this.text.apply(
+                {
+                  ...base(this.threadId),
+                  type: "reasoning.replace",
+                  streamKind: "reasoning_summary_text",
+                  itemId: id,
+                  turnId,
+                  text,
+                },
+                false
+              )
+            }
+          }
+          return []
+        }
         if (native.method === "item/started") {
           if (this.started.has(key)) return []
           this.started.add(key)
         } else {
           this.completed.add(key)
           this.started.delete(key)
+          if (
+            !child &&
+            type === "reasoning" &&
+            !readReasoningSummary(item.summary, "\n\n")
+          ) {
+            this.missingSummaries.add(key)
+            this.text.reserveSummary(id)
+          }
         }
       }
 
@@ -224,6 +262,7 @@ export class CodexEventStream {
       ) {
         this.text = new CodexTurnText()
         this.turnId = undefined
+        this.missingSummaries.clear()
       }
       return translateCodexEvent(this.threadId, native).flatMap((event) => {
         if (
@@ -232,7 +271,13 @@ export class CodexEventStream {
           event.turnId === this.turnId
         )
           this.usage.observe(event.payload.usage)
-        return this.text.apply(event, realtime)
+        return this.text.apply(
+          event,
+          realtime,
+          event.type === "reasoning.delta"
+            ? readOptionalNumber(params, ["summaryIndex", "summary_index"])
+            : undefined
+        )
       })
     }
     if (!native.method?.startsWith("item/")) return []

@@ -88,6 +88,8 @@ export interface ChatMessage {
   role: "user" | "assistant" | "system" | "tool"
   content: string
   turnId?: string | null
+  /** Terminal provider outcome for an assistant reply, when known. */
+  turnStatus?: import("./threads").AssistantTurnStatus
   reasoning?: string
   /** Wall-clock thinking time in ms, measured from the live reasoning stream. */
   reasoningDurationMs?: number

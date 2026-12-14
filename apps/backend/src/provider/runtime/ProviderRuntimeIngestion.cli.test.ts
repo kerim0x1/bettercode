@@ -100,6 +100,45 @@ function cli() {
 }
 
 describe("CLI turns in the saved transcript and activity replay", () => {
+  it("reports the saved duration for an interrupted reply without a summary", () => {
+    const { send, reopen, broadcast } = cli()
+    send("turn.started")
+    send("content.delta", { delta: "Checking the workspace." })
+    send("turn.aborted", { payload: { reason: "Stop", status: "interrupted" } })
+    const frame = broadcast.mock.calls
+      .map(([frame]) => frame)
+      .filter((frame) => frame.channel === "provider.runtimeEvent")
+      .at(-1)
+    expect(frame.data.payload).toMatchObject({ durationMs: 200 })
+    expect(reopen().page()).toMatchObject([
+      { usage: { durationMs: 200 }, turnStatus: "interrupted" },
+    ])
+  })
+
+  it("reopens only the visible public summary segments of a stopped turn", () => {
+    const { send, reopen } = cli()
+    send("turn.started")
+    send("reasoning.delta", { delta: "  " })
+    send("content.delta", { delta: "Checking." })
+    send("reasoning.delta", { delta: "Read files." })
+    send("tool.started", { toolId: "first", toolName: "Read" })
+    send("reasoning.delta", { delta: "  " })
+    send("tool.started", { toolId: "second", toolName: "Read" })
+    send("reasoning.delta", { delta: "Found" })
+    send("reasoning.delta", { delta: " " })
+    send("reasoning.delta", { delta: "tests." })
+    send("content.delta", { delta: "Test suite located." })
+    send("reasoning.delta", { delta: "  " })
+    send("turn.aborted", { payload: { reason: "Stop", status: "interrupted" } })
+    expect(reopen().page()).toMatchObject([
+      {
+        reasoning: "Read files.\n\nFound tests.",
+        reasoningDurationMs: 400,
+        turnStatus: "interrupted",
+      },
+    ])
+  })
+
   it("replays native subagent calls and a retried final answer as one parent reply", () => {
     const { send, reopen, broadcast } = cli()
     const stream = new CodexEventStream("chat")

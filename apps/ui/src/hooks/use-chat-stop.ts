@@ -1,6 +1,7 @@
 import { useCallback } from "react"
 import { useChatStore } from "@/lib/chat-store"
 import { interruptTurn } from "@/lib/chat/send-message"
+import { finalizeLocalInterruption } from "@/lib/provider-events"
 import type { UiProvider } from "@/lib/provider-types"
 
 /**
@@ -30,6 +31,9 @@ export function useChatStop(
     ).catch(() => {
       console.warn("Failed to interrupt AI turn")
     })
-    store.finalizeStream(targetThreadId)
+    finalizeLocalInterruption(
+      targetThreadId,
+      store.streamingByThread[targetThreadId]
+    )
   }, [selectedProvider, threadId])
 }

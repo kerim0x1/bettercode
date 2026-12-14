@@ -282,6 +282,15 @@ function ChatMessageItemInner({
       : msg.role === "assistant"
         ? turnDurationMs(messages, idx)
         : null
+  // Older chats can include launch time in the local Thinking estimate even
+  // though the CLI reports a shorter turn. Only show comparable durations.
+  const thinkMs =
+    typeof msg.reasoningDurationMs === "number" &&
+    Number.isFinite(msg.reasoningDurationMs) &&
+    msg.reasoningDurationMs > 0 &&
+    (!msg.usage?.durationMs || msg.reasoningDurationMs <= msg.usage.durationMs)
+      ? msg.reasoningDurationMs
+      : null
   const surfacedImages = React.useMemo(() => {
     if (msg.role !== "assistant" || allTurnTools.length === 0) return []
     const candidates = extractImagesFromTools(allTurnTools, workspaceRoot, {
@@ -426,11 +435,39 @@ function ChatMessageItemInner({
                 text={msg.reasoning ?? ""}
                 tools={renderedTools}
                 work={renderedWork}
-                durationMs={msg.reasoningDurationMs || workedMs}
+                durationMs={workedMs ?? thinkMs}
                 showSummary={showReasoningSummaries}
                 answering={!!msg.content}
-                stopped={msg.dispatchFailed || msg.dispatchStatus === "failed"}
+                stopped={
+                  msg.turnStatus === "interrupted" ||
+                  msg.turnStatus === "cancelled"
+                }
+                failed={
+                  msg.turnStatus === "failed" ||
+                  msg.dispatchFailed ||
+                  msg.dispatchStatus === "failed"
+                }
               />
+            )}
+          {msg.role === "assistant" &&
+            !showThinking &&
+            !hidePlanCard &&
+            msg.reasoning?.trim() &&
+            !msg.content.trim() &&
+            !msg.questions?.length &&
+            !msg.diffs?.length &&
+            !surfacedImages.length &&
+            !visibleAttachments?.length &&
+            !renderedTools.length &&
+            !renderedWork.length && (
+              <span className="text-sm text-muted-foreground" role="status">
+                {msg.turnStatus === "interrupted" ||
+                msg.turnStatus === "cancelled"
+                  ? "Stopped before answering."
+                  : msg.turnStatus === "failed"
+                    ? "The provider stopped before sending a reply."
+                    : "Thinking is hidden. No answer was returned."}
+              </span>
             )}
           {!affectUI &&
             msg.role === "assistant" &&
@@ -447,10 +484,7 @@ function ChatMessageItemInner({
                     // messages (saved before the field existed) fall back to
                     // the vague "a few seconds" label.
                     const duration =
-                      typeof msg.reasoningDurationMs === "number" &&
-                      msg.reasoningDurationMs > 0
-                        ? formatDuration(msg.reasoningDurationMs)
-                        : null
+                      thinkMs !== null ? formatDuration(thinkMs) : null
                     const summary = showReasoningSummaries
                       ? buildReasoningSummary(msg.reasoning ?? "")
                       : null
@@ -605,12 +639,6 @@ function ChatMessageItemInner({
           >
             {(() => {
               const ms = workedMs
-              const thinkMs =
-                typeof msg.reasoningDurationMs === "number" &&
-                Number.isFinite(msg.reasoningDurationMs) &&
-                msg.reasoningDurationMs > 0
-                  ? msg.reasoningDurationMs
-                  : null
               if (ms === null && thinkMs === null) return null
               const tooltipParts = ["Total time for this turn"]
               if (ms !== null) tooltipParts.push(`Worked ${formatDuration(ms)}`)

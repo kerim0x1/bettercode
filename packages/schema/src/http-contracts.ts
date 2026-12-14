@@ -322,6 +322,7 @@ export type {
   WorkspaceSearchEntry,
 } from "./workspace-records"
 import {
+  assistantTurnStatusSchema,
   threadCheckpointRevertSchema,
   threadMessageSchema,
   threadRenameSchema,
@@ -418,6 +419,7 @@ export const chatMessageResponseSchema: z.ZodType<ChatMessage> = z
     content: text,
     createdAt: text,
     turnId: text.nullish(),
+    turnStatus: assistantTurnStatusSchema.optional(),
     reasoning: text.optional(),
     reasoningDurationMs: count.optional(),
     toolCalls: z.array(toolCallSchema).optional(),

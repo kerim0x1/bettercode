@@ -163,6 +163,30 @@ describe("ACP adapter parity (Cursor vs Grok)", () => {
     vi.useRealTimers()
   })
 
+  it("offers idle shutdown only for a successful disposable model probe, never a retry or chat session", async () => {
+    const runtime: AcpRuntime = new FakeAcpRuntime()
+    const close = vi.spyOn(runtime, "close")
+    const adapter = PROFILES[0].make(() => runtime)
+    await expect(adapter.availableModels()).resolves.toContainEqual(
+      expect.objectContaining({ slug: "fast-1" })
+    )
+    expect(close.mock.calls).toEqual([[{ idleModelProbe: true }]])
+
+    vi.spyOn(runtime, "start").mockRejectedValueOnce(new Error("not available"))
+    await adapter.availableModels({ force: true })
+    expect(close.mock.calls.at(-1)).toEqual([])
+
+    close.mockRejectedValueOnce(new Error("unconfirmed tree"))
+    await adapter.availableModels({ force: true })
+    expect(close.mock.calls.at(-1)).toEqual([{ idleModelProbe: true }])
+    await adapter.stopAll()
+    expect(close.mock.calls.at(-1)).toEqual([])
+
+    await adapter.startSession({ threadId: "ordinary-session" as ThreadId })
+    await adapter.stopAll()
+    expect(close.mock.calls.at(-1)).toEqual([])
+  })
+
   it.each(PROFILES)(
     "$name: applies a stricter per-turn approval policy to an existing full-access session",
     async (profile) => {

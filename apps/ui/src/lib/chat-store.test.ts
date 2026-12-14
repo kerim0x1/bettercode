@@ -351,6 +351,7 @@ describe("chat-store", () => {
           role: "assistant",
           content: "world",
           turnId: "turn-1",
+          turnStatus: "interrupted",
         })
       )
 
@@ -377,6 +378,7 @@ describe("chat-store", () => {
       expect(fork.messages.every((message) => message.turnId === null)).toBe(
         true
       )
+      expect(fork.messages[1].turnStatus).toBe("interrupted")
       expect(state.settingsByThread[forkId!]?.selectedModel).toBe("gpt-5.5")
       expect(saveThreadDb).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -1070,7 +1072,7 @@ describe("chat-store", () => {
       expect(thread!.messages).toHaveLength(0)
     })
 
-    it("creates message with reasoning-only content when no text", () => {
+    it("retains a summary without inventing answer text", () => {
       const id = useChatStore.getState().createThread("T", "p")
 
       useChatStore.getState().appendReasoningDelta(id, "deep thought")
@@ -1079,7 +1081,7 @@ describe("chat-store", () => {
 
       const thread = useChatStore.getState().threads.find((t) => t.id === id)
       expect(thread!.messages).toHaveLength(1)
-      expect(thread!.messages[0].content).toBe("(reasoning only)")
+      expect(thread!.messages[0].content).toBe("")
       expect(thread!.messages[0].reasoning).toBe("deep thought")
     })
 

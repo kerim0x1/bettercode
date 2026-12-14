@@ -38,6 +38,7 @@ import {
   isAssistantMessageItem,
   isAssistantTextStream,
   missingAssistantItemText,
+  sessionExitTurnStatus,
 } from "@betterc0de/schema"
 import {
   activityCorrelationFields,
@@ -489,6 +490,7 @@ interface BufferedAssistantTranscript {
   reasoningDurationMs: number
   reasoningSegmentStartedAtMs: number | null
   reasoningSegmentEndedAtMs: number | null
+  pendingReasoningWhitespace?: string
   /** Timestamp (ms) of the last non-thinking boundary (turn start, tool, text). */
   lastBoundaryAtMs: number | null
   usage?: Record<string, unknown>
@@ -547,7 +549,7 @@ export class ProviderRuntimeIngestion {
   /** Wall-clock start timestamps of active turns, keyed by `threadId:turnId`. */
   private readonly turnStartsByKey = new Map<
     string,
-    { at: number; modelId?: string }
+    { at: number; modelId?: string; dispatchTurnId?: string }
   >()
   private readonly assistantTranscriptMaxBytes: number
   private readonly bufferedAssistantTranscriptsMaxBytes: number
@@ -941,6 +943,9 @@ export class ProviderRuntimeIngestion {
     if (journaled.shape === "canonical" && truncation) {
       event = decorateLegacyViewWithTruncation(event, truncation)
     }
+    // The WebSocket replay queue receives the same projected timing as the
+    // saved message. Keep the provider's original event and journal intact.
+    let wireEvent = event
     let projectionsSucceeded = true
     let bufferedPlanCompletion: BufferedProposedPlanCompletion = {
       activity: null,
@@ -1042,7 +1047,14 @@ export class ProviderRuntimeIngestion {
             event,
             journalSequence !== undefined || options.strictProjection === true,
             sequence,
-            options.forcePersistConversations === true
+            options.forcePersistConversations === true,
+            journaled.shape === "canonical" ? journaled.event.at : undefined,
+            (timing) => {
+              wireEvent = {
+                ...event,
+                payload: { ...asRecord(event.payload), ...timing },
+              }
+            }
           ) && projectionsSucceeded
       } catch (err) {
         this.options.logger.warn(
@@ -1117,7 +1129,7 @@ export class ProviderRuntimeIngestion {
         // keep the event whole.
         this.options.broadcaster.broadcast({
           channel: "provider.runtimeEvent",
-          data: boundProviderRuntimeEventForBroadcast(event),
+          data: boundProviderRuntimeEventForBroadcast(wireEvent),
         })
       } catch (err) {
         this.options.logger.error(
@@ -1503,12 +1515,21 @@ export class ProviderRuntimeIngestion {
     event: LegacyProviderEvent,
     flushImmediately = false,
     projectionSequence = this.sequence,
-    recoverySnapshot = false
+    recoverySnapshot = false,
+    providerAt?: number,
+    onTerminalTiming?: (timing: {
+      reasoningDurationMs?: number
+      durationMs?: number
+    }) => void
   ): boolean {
     if (!this.options.transcriptStore) return true
 
     const payload = asRecord(event.payload)
     const payloadTurnId = readString(payload, "turn_id", "turnId")
+    // The legacy bridge omits the canonical envelope's timestamp. A replay
+    // can deliver a minute of public summaries in a single millisecond.
+    const nowMs =
+      readFinitePositiveNumber(providerAt) ?? eventTimestampMs(payload)
     if (
       (event.event_type === "turn_started" ||
         event.event_type === "turn.started") &&
@@ -1517,8 +1538,13 @@ export class ProviderRuntimeIngestion {
       this.activeTurnByThread.set(event.thread_id, payloadTurnId)
       const startedKey = assistantTranscriptKey(event.thread_id, payloadTurnId)
       this.turnStartsByKey.set(startedKey, {
-        at: eventTimestampMs(payload),
+        at: nowMs,
         modelId: readString(payload, "model", "modelId", "model_id"),
+        dispatchTurnId: readString(
+          payload,
+          "dispatchTurnId",
+          "dispatch_turn_id"
+        ),
       })
       if (this.turnStartsByKey.size > 512) {
         const oldest = this.turnStartsByKey.keys().next().value
@@ -1527,15 +1553,38 @@ export class ProviderRuntimeIngestion {
       return true
     }
 
-    const turnId = payloadTurnId ?? this.activeTurnByThread.get(event.thread_id)
+    const activeTurnId = this.activeTurnByThread.get(event.thread_id)
+    const turnId = payloadTurnId ?? activeTurnId
+    let exitStatus: string | undefined
     if (
       event.event_type === "session.exited" ||
       event.event_type === "session_exited"
     ) {
-      const persisted = this.flushAssistantTranscriptsForThread(event.thread_id)
-      this.activeTurnByThread.delete(event.thread_id)
-      this.evictedAssistantTurnByThread.delete(event.thread_id)
-      return persisted
+      // The hub can settle a pending interrupt with session.exited alone.
+      // Only a correlated exit with a definite outcome may seal the reply.
+      if (activeTurnId && payloadTurnId && payloadTurnId !== activeTurnId)
+        return true
+      const dispatchId = readString(
+        payload,
+        "dispatchTurnId",
+        "dispatch_turn_id"
+      )
+      const expectedId = turnId
+        ? this.turnStartsByKey.get(
+            assistantTranscriptKey(event.thread_id, turnId)
+          )?.dispatchTurnId
+        : undefined
+      if (dispatchId && expectedId && dispatchId !== expectedId) return true
+      if (payloadTurnId || (dispatchId && dispatchId === expectedId))
+        exitStatus = sessionExitTurnStatus(payload)
+      if (!exitStatus || !turnId) {
+        const persisted = this.flushAssistantTranscriptsForThread(
+          event.thread_id
+        )
+        this.activeTurnByThread.delete(event.thread_id)
+        this.evictedAssistantTurnByThread.delete(event.thread_id)
+        return persisted
+      }
     }
     if (!turnId) return true
     const key = assistantTranscriptKey(event.thread_id, turnId)
@@ -1564,7 +1613,6 @@ export class ProviderRuntimeIngestion {
           flushImmediately
         )
       }
-      const nowMs = eventTimestampMs(payload)
       sealTranscriptReasoningSegment(transcript, nowMs)
       transcript.lastBoundaryAtMs = nowMs
       const itemId = readString(payload, "itemId", "item_id")
@@ -1622,18 +1670,33 @@ export class ProviderRuntimeIngestion {
           flushImmediately
         )
       }
-      const nowMs = eventTimestampMs(payload)
-      if (transcript.reasoningSegmentStartedAtMs === null) {
-        transcript.reasoningSegmentStartedAtMs =
-          transcript.lastBoundaryAtMs ?? nowMs
+      const replace = isReplaceEvent(event.event_type)
+      const startsSegment = transcript.reasoningSegmentStartedAtMs === null
+      // The renderer joins visible stretches with a blank line. Delay that
+      // separator until the first visible delta, preserving indentation while
+      // keeping a whitespace-only stretch out of the saved text and clock.
+      if (startsSegment && !replace && !text.trim()) {
+        transcript.pendingReasoningWhitespace = (
+          (transcript.pendingReasoningWhitespace ?? "") + text
+        ).slice(0, 4096)
+      } else {
+        const prefix =
+          startsSegment && !replace
+            ? (transcript.reasoning ? "\n\n" : "") +
+              (transcript.pendingReasoningWhitespace ?? "")
+            : ""
+        transcript.pendingReasoningWhitespace = undefined
+        if (startsSegment)
+          transcript.reasoningSegmentStartedAtMs =
+            transcript.lastBoundaryAtMs ?? nowMs
+        transcript.reasoningSegmentEndedAtMs = nowMs
+        this.updateAssistantTranscriptText(
+          transcript,
+          "reasoning",
+          prefix + text,
+          replace
+        )
       }
-      transcript.reasoningSegmentEndedAtMs = nowMs
-      this.updateAssistantTranscriptText(
-        transcript,
-        "reasoning",
-        text,
-        isReplaceEvent(event.event_type)
-      )
       this.markAssistantTranscriptEventApplied(transcript, projectionSequence)
       if (
         flushImmediately ||
@@ -1670,7 +1733,7 @@ export class ProviderRuntimeIngestion {
         event.event_type,
         payload
       )
-      transcript.lastBoundaryAtMs = eventTimestampMs(payload)
+      transcript.lastBoundaryAtMs = nowMs
       if (newCall) {
         sealTranscriptReasoningSegment(transcript, transcript.lastBoundaryAtMs)
         transcript.assistantTextBoundaryPending = true
@@ -1751,8 +1814,10 @@ export class ProviderRuntimeIngestion {
     )
     let persisted = true
     if (transcript) {
-      if (projectionSequence > transcript.lastAppliedProjectionSequence) {
-        const nowMs = eventTimestampMs(payload)
+      if (
+        projectionSequence > transcript.lastAppliedProjectionSequence &&
+        !(exitStatus && transcript.status)
+      ) {
         sealTranscriptReasoningSegment(transcript, nowMs)
         const wallDurationMs = Math.max(0, nowMs - transcript.turnStartedAtMs)
         const payloadUsage = asRecord(payload.usage)
@@ -1778,19 +1843,34 @@ export class ProviderRuntimeIngestion {
           transcript.usage = mergedUsage
         }
         transcript.status =
+          exitStatus ??
           readString(payload, "status", "state") ??
           terminalTurnStatus(event.event_type)
         if (transcript.status !== "completed") {
           this.interruptTranscriptTools(
             transcript,
             nowMs,
-            event.event_type === "turn_error"
-              ? "Turn failed before a tool result arrived"
-              : "Tool interrupted"
+            exitStatus
+              ? "Provider session ended before a tool result arrived"
+              : event.event_type === "turn_error"
+                ? "Turn failed before a tool result arrived"
+                : "Tool interrupted"
           )
         }
         transcript.terminal = true
         this.markAssistantTranscriptEventApplied(transcript, projectionSequence)
+      }
+      const durationMs = readFinitePositiveNumber(transcript.usage?.durationMs)
+      if (durationMs !== undefined || transcript.reasoning) {
+        onTerminalTiming?.({
+          ...(transcript.reasoning
+            ? {
+                reasoningDurationMs:
+                  totalTranscriptReasoningDurationMs(transcript),
+              }
+            : {}),
+          ...(durationMs === undefined ? {} : { durationMs }),
+        })
       }
       persisted = this.flushAssistantTranscript(key, true)
     }
@@ -3188,6 +3268,7 @@ function sealTranscriptReasoningSegment(
   transcript: BufferedAssistantTranscript,
   boundaryMs: number
 ): void {
+  transcript.pendingReasoningWhitespace = undefined
   if (transcript.reasoningSegmentStartedAtMs === null) return
   const end = transcript.reasoningSegmentEndedAtMs ?? boundaryMs
   transcript.reasoningDurationMs += Math.max(
@@ -3210,7 +3291,12 @@ function totalTranscriptReasoningDurationMs(
             transcript.reasoningSegmentStartedAtMs
         )
       : 0
-  return Math.round(transcript.reasoningDurationMs + openMs)
+  const ms = Math.round(transcript.reasoningDurationMs + openMs)
+  // Startup can precede a provider's first measured request. In that case
+  // the local estimate and the provider clock can be incompatible. Keep the
+  // reported total and omit a contradictory estimate from the reply.
+  const total = readFinitePositiveNumber(transcript.usage?.durationMs)
+  return transcript.terminal && total !== undefined && ms > total ? 0 : ms
 }
 
 function positiveInteger(value: number | undefined, fallback: number): number {
