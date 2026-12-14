@@ -1,4 +1,5 @@
 import {
+  isOrchestratorWorkerProvider,
   orchestratorModelKey,
   orchestratorReasoningDescriptor,
   withoutExcludedOrchestratorEffort,
@@ -31,7 +32,7 @@ export function subagentModelChoices(
     // Mirrors the backend worker catalog, which skips disabled instances; a
     // disabled provider offered here would fail the next orchestrated send.
     if (
-      (kind !== "claude" && kind !== "codex" && kind !== "grok_cli") ||
+      !isOrchestratorWorkerProvider(kind) ||
       kind === mainProvider ||
       !instance ||
       provider.configured === false ||

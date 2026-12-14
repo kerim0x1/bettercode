@@ -98,6 +98,54 @@ async function fixture() {
 }
 
 describe("coordinator-scoped MCP harness", () => {
+  it("exposes delegation tools to an Antigravity chat and dispatches the selected Codex worker", async () => {
+    const f = await fixture()
+    const body = chatSendSchema.parse({
+      threadId: "gemini-chat",
+      providerKind: "antigravity",
+      providerInstanceId: "antigravity",
+      modelId: "gemini-4-neon",
+      projectPath: f.cwd,
+      chatMode: "agent",
+      permissionLevel: "bypass",
+      message: "Review my changes",
+      orchestration: { enabled: true, providers: ["codex"] },
+    })
+    const turn = await f.service.prepareForTurn(body)
+    expect(turn.message).toContain("spawn_agent")
+    const server = await f.harness.resolveServer(f.cwd, body.thread_id)
+    if (!server) throw new Error("Missing Gemini coordinator tools")
+    const client = new Client({ name: "antigravity-test", version: "1.0" })
+    cleanups.push(() => client.close())
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(server.url), {
+        requestInit: { headers: server.headers },
+      })
+    )
+    const job = orchestratorJobSchema.parse(
+      (
+        await client.callTool({
+          name: "spawn_agent",
+          arguments: {
+            modelKey: "builder",
+            name: "Reviewer",
+            role: "Code review",
+            task: "Review the diff",
+            requestId: "review",
+          },
+        })
+      ).structuredContent
+    )
+    expect(f.dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        thread_id: job.threadId,
+        provider_kind: "codex",
+        model_id: "gpt-6-astra",
+        permission_level: "bypass",
+      })
+    )
+  })
+
   it("requires a fresh Full Access credential and honors a live reduction on the same connection", async () => {
     const f = await fixture()
     const threadId = f.session.threadId

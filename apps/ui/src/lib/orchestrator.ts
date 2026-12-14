@@ -1,13 +1,14 @@
 import {
+  isOrchestratorMainProvider,
   orchestratorModelKey,
-  type OrchestratorModel,
+  type OrchestratorMainModel,
   type OrchestratorSession,
 } from "@betterc0de/schema"
 import type { UiProvider } from "./provider-types"
 import { useChatStore } from "./chat-store"
 
 export interface TeamModelChoice {
-  value: OrchestratorModel
+  value: OrchestratorMainModel
   provider: UiProvider
   label: string
 }
@@ -17,11 +18,7 @@ export function teamModelChoices(
   return providers.flatMap((provider) => {
     const kind = provider.providerKind
     const instance = provider.providerInstanceId
-    if (
-      (kind !== "claude" && kind !== "codex" && kind !== "grok_cli") ||
-      !instance
-    )
-      return []
+    if (!isOrchestratorMainProvider(kind) || !instance) return []
     return provider.models.map((model) => ({
       value: {
         providerKind: kind,

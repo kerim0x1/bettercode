@@ -517,6 +517,47 @@ describe("orchestration panel", () => {
     expect(document.activeElement).toBe(trigger)
   })
 
+  it("lets Gemini 4 Neon delegate to Codex through Antigravity", async () => {
+    const main: UiProvider = {
+      ...claude,
+      id: "antigravity",
+      providerKind: "antigravity",
+      providerInstanceId: "antigravity",
+      name: "Antigravity",
+      models: [
+        {
+          id: "gemini-4-neon",
+          name: "Gemini 4 Neon",
+          context: "1m",
+          tier: "Main",
+        },
+      ],
+    }
+    await render({
+      currentProvider: main,
+      currentModelName: "Gemini 4 Neon",
+      providers: [main, claude, codex, grok],
+    })
+    await open()
+    expect(document.querySelector('[role="menu"]')?.textContent).toContain(
+      "Gemini 4 Neon"
+    )
+    const toggle = named("Enable orchestration")
+    await click(toggle)
+    expect(toggle.getAttribute("aria-checked")).toBe("true")
+    expect(useOrchestrationDraft.getState().selection).toMatchObject({
+      enabled: true,
+      providers: ["codex"],
+      models: [
+        {
+          providerKind: "codex",
+          providerInstanceId: "work",
+          modelId: "test-codex",
+        },
+      ],
+    })
+  })
+
   it("toggles off a ready thread session through the existing stop flow", async () => {
     state.threads.chat = {
       orchestration: {

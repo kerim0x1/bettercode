@@ -8,6 +8,7 @@ import {
   orchestratorModelKey,
   orchestratorProviderSchema,
   isOrchestratorExcludedEffort,
+  isOrchestratorMainProvider,
   type ChatOrchestration,
   type OrchestratorProvider,
   type OrchestratorSelectedModel,
@@ -244,8 +245,7 @@ export function ComposerOrchestrationMenu({
     isStreaming
   )
   const mainKind = currentProvider?.providerKind
-  const supported =
-    mainKind === "claude" || mainKind === "codex" || mainKind === "grok_cli"
+  const supported = isOrchestratorMainProvider(mainKind)
   const workers = PROVIDERS.filter(({ kind }) => kind !== mainKind)
   const choices = subagentModelChoices(providers, mainKind)
   const selectedModels = selectedSubagentModels(selection, choices)
@@ -259,7 +259,7 @@ export function ComposerOrchestrationMenu({
     : worker
       ? "Workers cannot delegate further."
       : !supported
-        ? "Choose Claude, Codex or Grok CLI as the main model."
+        ? "Choose Claude Code, Codex, Grok CLI or Antigravity in the model picker."
         : isStreaming
           ? "You can edit the selection after this turn finishes."
           : !available.length

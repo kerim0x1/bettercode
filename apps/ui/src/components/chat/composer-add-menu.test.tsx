@@ -150,17 +150,34 @@ describe.each([true, false])("Add menu (minimal=%s)", (minimalChat) => {
     expect(submit).not.toHaveBeenCalled()
   })
 
-  it("opens the available delegate's models without changing or sending the draft", async () => {
-    await render({ minimalChat })
-    await open()
-    expect(item("skill")).toBeUndefined()
-    await select("Attach Claude")
-    expect(document.querySelector("[role=menu]")?.textContent).toContain(
-      "Sonnet"
-    )
-    expect(useOrchestrationDraft.getState().selection.enabled).toBe(false)
-    expect(submit).not.toHaveBeenCalled()
-  })
+  it.each([
+    main,
+    {
+      ...main,
+      id: "antigravity",
+      name: "Antigravity",
+      providerKind: "antigravity",
+    },
+  ])(
+    "opens Claude's models from $name without changing or sending the draft",
+    async (provider) => {
+      await render({
+        minimalChat,
+        currentProvider: provider,
+        selectedProvider: provider,
+        selectedProviderId: provider.id,
+        providers: [provider, delegate],
+      })
+      await open()
+      expect(item("skill")).toBeUndefined()
+      await select("Attach Claude")
+      expect(document.querySelector("[role=menu]")?.textContent).toContain(
+        "Sonnet"
+      )
+      expect(useOrchestrationDraft.getState().selection.enabled).toBe(false)
+      expect(submit).not.toHaveBeenCalled()
+    }
+  )
 
   it("preserves text when setting a goal, focuses the draft and toggles plan mode", async () => {
     await render({ minimalChat })

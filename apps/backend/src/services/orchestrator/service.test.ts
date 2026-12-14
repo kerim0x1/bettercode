@@ -3,6 +3,7 @@ import fs from "node:fs/promises"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   chatSendSchema,
+  orchestratorSessionSchema,
   orchestratorTeamSchema,
   providerRuntimeEventSchema,
   type OrchestratorSession,
@@ -118,7 +119,51 @@ async function fixture(patch: Partial<OrchestratorDependencies> = {}) {
 }
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve))
 
+const claudeWorker = {
+  id: "claude",
+  name: "Claude",
+  role: "Review",
+  providerKind: "claude",
+  providerInstanceId: "claude",
+  modelId: "fable-test",
+} as const
+
 describe("experimental orchestrator", () => {
+  it("restores a Gemini-led chat with all three worker providers after reload", async () => {
+    const f = await fixture()
+    f.settings.orchestrator_team.members.push(claudeWorker)
+    const main = {
+      providerKind: "antigravity",
+      providerInstanceId: "personal",
+      modelId: "gemini-4-neon",
+    }
+    const providers = ["claude", "codex", "grok_cli"]
+    const body = chatSendSchema.parse({
+      threadId: "neon-chat",
+      projectPath: f.root,
+      ...main,
+      chatMode: "agent",
+      message: "Review the changes",
+      orchestration: { enabled: true, providers },
+    })
+    await f.service.prepareForTurn(body)
+    const reloaded = new OrchestratorService({
+      ...f.deps,
+      load: (id) => orchestratorSessionSchema.parse(f.stored.get(id)),
+    })
+    services.push(reloaded)
+    expect(reloaded.status(body.thread_id)).toMatchObject({
+      team: { main },
+      allowedProviders: providers,
+    })
+    expect(
+      reloaded
+        .availableModels(body.thread_id)
+        .models.map((model) => model.providerKind)
+        .sort()
+    ).toEqual(providers)
+  })
+
   it.each([
     { kind: "claude", optionId: "effort" },
     { kind: "codex", optionId: "reasoningEffort" },
@@ -526,12 +571,7 @@ describe("experimental orchestrator", () => {
     )
     f.complete(reviewer.threadId)
     f.complete(builder.threadId)
-    f.settings.orchestrator_team.members.push({
-      ...f.settings.orchestrator_team.main,
-      id: "claude",
-      name: "Claude",
-      role: "Review",
-    })
+    f.settings.orchestrator_team.members.push(claudeWorker)
     await f.service.prepareForTurn({
       ...body,
       provider_kind: "grok_cli",
@@ -556,12 +596,7 @@ describe("experimental orchestrator", () => {
 
   it("keeps the dropdown model as main, delegates to Claude/OpenAI, and excludes the main provider after a switch", async () => {
     const f = await fixture()
-    f.settings.orchestrator_team.members.push({
-      ...f.settings.orchestrator_team.main,
-      id: "claude",
-      name: "Claude",
-      role: "Review",
-    })
+    f.settings.orchestrator_team.members.push(claudeWorker)
     const modelCatalog = vi.fn(f.deps.modelCatalog)
     f.deps.modelCatalog = modelCatalog
     const body = chatSendSchema.parse({

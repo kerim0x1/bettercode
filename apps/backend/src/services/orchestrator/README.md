@@ -1,6 +1,6 @@
 # Experimental chat orchestration
 
-The model selected in the normal chat dropdown is always the main model. Open **+ → Orchestration** to enable other providers for its agents. Available worker providers are **Claude**, **OpenAI** and **Grok**, excluding the selected main provider: with Grok 4.6 as main, the menu offers Claude and OpenAI. This also enables the experimental feature in Settings. No team creation or preassigned roles are required. Selection belongs to that chat; an unsent selection belongs to the composer draft. No provider call starts until the user sends a message.
+Choose a main model from Claude Code, Codex, Grok CLI or Antigravity in the chat model picker. Open **Orchestration** beside permissions to select subagents. A Gemini 4 Neon chat on Antigravity can use **Claude**, **OpenAI** and **Grok** together. With Grok 4.6 as the main model, the menu offers Claude and OpenAI. Enabling orchestration also turns on the experimental feature in Settings. No team creation or preassigned roles are required. The selection belongs to the chat or to the unsent draft. Provider calls begin when the user sends a message.
 
 Changing the main provider immediately changes the visible worker choices. The same shared rule filters the composer indicator, outgoing request and backend catalog so a hidden main provider cannot remain an executable worker choice. If filtering leaves no selected workers, the next message uses ordinary chat; no other provider is enabled implicitly. Saved provider preferences remain intact for a later switch back.
 
@@ -25,7 +25,7 @@ Lowering the coordinator's permission limits new and queued workers immediately.
 
 Only requests that need a response put a worker in `waiting`. The user can answer questions and review approvals in the worker chat. Automatic policy decisions do not pause a worker or clear another unanswered request.
 
-Provider selection changes apply on the next message. Existing Codex/Grok native sessions are restarted under provider admission with their resume cursor when the orchestration MCP configuration changes; unchanged sessions are reused. Claude resolves the MCP configuration per query. The selected main model remains changeable between turns. Finish or stop outstanding workers before beginning another orchestrated turn. Disabling orchestration stops workers and restores ordinary chat; it does not permanently lock the chat. The global setting revokes capabilities immediately and cancels workers asynchronously. Failed interruption retains occupied slots and a retryable error.
+Provider selection changes apply on the next message. When the orchestration MCP configuration changes, Codex, Grok CLI and Antigravity restart existing sessions with their resume cursor under provider admission. Unchanged sessions are reused. Claude resolves the MCP configuration per query. The selected main model remains changeable between turns. Finish or stop outstanding workers before beginning another orchestrated turn. Disabling orchestration stops workers and restores ordinary chat. The user can enable it again. The global setting revokes capabilities immediately and cancels workers asynchronously. Failed interruption retains occupied slots and a retryable error.
 
 ## Shared threads, plans and information
 
@@ -47,4 +47,4 @@ Snapshots use the indexed reserved activity ID `orchestrator:<threadId>`. Restar
 
 Workers share the project. The main model is instructed to assign disjoint files, supply context, collect results and review combined changes. There is no file-level write isolation or automatic Git merge; provider-native agent tools remain available. Real CLI availability and the model's decision to delegate require an account-backed end-to-end run. Deterministic tests cover scheduling, scoped MCP calls, context access and native adapter start/resume configuration without paid model calls.
 
-Run `npm test -w @betterc0de/backend -- src/services/orchestrator`. Provider bridge tests additionally cover Claude SDK options, Codex start/resume overrides, Grok ACP scoping and ProviderHub capability refresh.
+Run `npm test -w @betterc0de/backend -- src/services/orchestrator`. Provider bridge tests additionally cover Claude SDK options, Codex start/resume overrides, Grok and Antigravity ACP scoping and ProviderHub capability refresh.

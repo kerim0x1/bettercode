@@ -10,6 +10,29 @@ export const orchestratorProviderSchema = z.enum([
   "codex",
   "grok_cli",
 ])
+export type OrchestratorProvider = z.infer<typeof orchestratorProviderSchema>
+
+/** The worker pool is persisted in thread settings shared with paired devices. */
+export function isOrchestratorWorkerProvider(
+  kind: string | null | undefined
+): kind is OrchestratorProvider {
+  return orchestratorProviderSchema.options.some(
+    (provider) => provider === kind
+  )
+}
+
+// A coordinator is selected through the ordinary chat picker. It need not
+// appear in the separately persisted set of allowed workers.
+const mainProviderSchema = z.enum([
+  ...orchestratorProviderSchema.options,
+  "antigravity",
+])
+export function isOrchestratorMainProvider(
+  kind: string | null | undefined
+): kind is z.infer<typeof mainProviderSchema> {
+  return mainProviderSchema.options.some((provider) => provider === kind)
+}
+
 export const orchestratorModelSchema = z
   .object({
     providerKind: orchestratorProviderSchema,
@@ -19,7 +42,12 @@ export const orchestratorModelSchema = z
   .strict()
 export type OrchestratorModel = z.infer<typeof orchestratorModelSchema>
 
-export const orchestratorModelKey = (model: OrchestratorModel): string =>
+export const orchestratorMainModelSchema = orchestratorModelSchema.extend({
+  providerKind: mainProviderSchema,
+})
+export type OrchestratorMainModel = z.infer<typeof orchestratorMainModelSchema>
+
+export const orchestratorModelKey = (model: OrchestratorMainModel): string =>
   JSON.stringify([model.providerKind, model.providerInstanceId, model.modelId])
 
 export const orchestratorSelectedModelSchema = orchestratorModelSchema.extend({
@@ -93,7 +121,7 @@ export const chatOrchestrationSchema = z.discriminatedUnion("enabled", [
       providers: z
         .array(orchestratorProviderSchema)
         .min(1)
-        .max(3)
+        .max(orchestratorProviderSchema.options.length)
         .refine(
           (values) => new Set(values).size === values.length,
           "Duplicate provider"
@@ -132,8 +160,6 @@ export const chatOrchestrationSchema = z.discriminatedUnion("enabled", [
     }),
 ])
 export type ChatOrchestration = z.infer<typeof chatOrchestrationSchema>
-export type OrchestratorProvider = z.infer<typeof orchestratorProviderSchema>
-
 export const ORCHESTRATOR_PROVIDER_LABELS = {
   claude: "Claude",
   codex: "OpenAI",
@@ -273,7 +299,7 @@ export const orchestratorMemberSchema = orchestratorSelectedModelSchema.extend({
 })
 export const orchestratorTeamSchema = z
   .object({
-    main: orchestratorModelSchema,
+    main: orchestratorMainModelSchema,
     members: z.array(orchestratorMemberSchema).min(1).max(160),
     maxConcurrent: z.number().int().min(1).max(4).default(2),
     maxTasks: z.number().int().min(1).max(32).default(12),
@@ -313,7 +339,10 @@ export const orchestratorSessionSchema = z.object({
   projectPath: z.string(),
   team: orchestratorTeamSchema,
   mode: z.enum(["team", "chat"]).default("team"),
-  allowedProviders: z.array(orchestratorProviderSchema).max(2).default([]),
+  allowedProviders: z
+    .array(orchestratorProviderSchema)
+    .max(orchestratorProviderSchema.options.length)
+    .default([]),
   availableMemberIds: z.array(z.string()).max(128).default([]),
   selectedModels: selectedModelsSchema.optional(),
   currentTaskCount: z.number().int().nonnegative().max(32).default(0),

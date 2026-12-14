@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
 import {
+  isOrchestratorWorkerProvider,
   ORCHESTRATOR_PROVIDER_LABELS,
   type OrchestratorMember,
   type OrchestratorProvider,
@@ -52,7 +53,7 @@ export function selectOrchestrationModels(
     // addressed by provider kind (`grok_cli`).
     const kind = canonicalProviderKindAlias(instance.driver)
     if (
-      (kind !== "claude" && kind !== "codex" && kind !== "grok_cli") ||
+      !isOrchestratorWorkerProvider(kind) ||
       !allowed.includes(kind) ||
       !instance.enabled ||
       !instance.configured ||

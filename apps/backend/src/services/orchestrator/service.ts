@@ -6,7 +6,7 @@ import {
   orchestratorSessionSchema,
   orchestratorContextGrantSchema,
   orchestratorContextShareSchema,
-  orchestratorModelSchema,
+  orchestratorMainModelSchema,
   orchestratorMemberSchema,
   orchestratorModelKey,
   orchestratorReasoningDescriptor,
@@ -262,7 +262,7 @@ export class OrchestratorService {
         409,
         "Wait for the current workers or stop them before sending another orchestrated turn."
       )
-    const main = orchestratorModelSchema.safeParse({
+    const main = orchestratorMainModelSchema.safeParse({
       providerKind: body.provider_kind,
       providerInstanceId:
         body.provider_instance_id ?? body.model_selection?.instanceId,
@@ -271,7 +271,7 @@ export class OrchestratorService {
     if (!main.success)
       throw new HttpError(
         400,
-        "Orchestration requires Claude, Codex or Grok CLI as the main provider."
+        "Orchestration requires Claude Code, Codex, Grok CLI or Antigravity as the main provider."
       )
     if (!body.project_path)
       throw new HttpError(403, "Orchestration needs a trusted project.")

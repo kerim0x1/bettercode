@@ -17,6 +17,7 @@ import {
   Target,
 } from "lucide-react"
 import {
+  isOrchestratorMainProvider,
   ORCHESTRATOR_PROVIDER_LABELS,
   type OrchestratorProvider,
 } from "@betterc0de/schema"
@@ -120,12 +121,7 @@ function AttachDelegate({
     (s) => threadId && s.settingsByThread[threadId]?.orchestrationWorker
   )
   const main = currentProvider?.providerKind
-  if (
-    worker ||
-    !onDelegate ||
-    !(main === "claude" || main === "codex" || main === "grok_cli")
-  )
-    return null
+  if (worker || !onDelegate || !isOrchestratorMainProvider(main)) return null
   const choices = subagentModelChoices(providers, main)
   const choice =
     choices.find((item) => item.value.providerKind === "claude") ?? choices[0]

@@ -49,8 +49,9 @@ export function SettingsOrchestratorSection() {
         icon={<HugeiconsIcon icon={MoleculesIcon} strokeWidth={2} />}
         description={
           <>
-            The model you chat with leads and can hand tasks to Claude Code,
-            Codex or Grok CLI. Choose them under + → Orchestration.
+            Claude Code, Codex, Grok CLI and Antigravity can lead a chat. Open
+            Orchestration in the composer to choose which other providers can
+            run subagents.
             <span className="mt-1.5 flex">
               <BrandMarks ids={WORKER_BRANDS} />
             </span>
