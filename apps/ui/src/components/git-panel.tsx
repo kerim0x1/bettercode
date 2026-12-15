@@ -153,7 +153,6 @@ export function GitPanel({
     refreshBranches,
     refreshLog,
     syncActiveThreadBranch,
-    applyFetchedStatus,
   } = useGitRepoState(cwd)
   const {
     commitMsg,
@@ -191,7 +190,6 @@ export function GitPanel({
     refreshBranches,
     syncActiveThreadBranch,
     setCurrentBranch,
-    applyFetchedStatus,
   })
   const [fileFilter, setFileFilter] = useState("")
   const [stagedOpen, setStagedOpen] = useState(true)

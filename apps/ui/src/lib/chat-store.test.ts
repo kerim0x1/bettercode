@@ -1585,6 +1585,52 @@ describe("chat-store", () => {
       ).toEqual([recovered])
     })
 
+    it("keeps a forced reload requested during a queued chat refresh", async () => {
+      const id = useChatStore.getState().createThread("T", "p")
+      let messages!: (rows: ChatMessage[]) => void
+      let activities!: (rows: ThreadActivity[]) => void
+      vi.mocked(loadMessages)
+        .mockResolvedValueOnce([])
+        .mockImplementationOnce(
+          () =>
+            new Promise<ChatMessage[]>((resolve) => {
+              messages = resolve
+            })
+        )
+        .mockResolvedValueOnce([makeMessage({ id: "latest" })])
+      vi.mocked(loadThreadActivities)
+        .mockResolvedValueOnce([])
+        .mockImplementationOnce(
+          () =>
+            new Promise<ThreadActivity[]>((resolve) => {
+              activities = resolve
+            })
+        )
+        .mockResolvedValueOnce([makeActivity({ id: "latest-event" })])
+      const refresh = () =>
+        Promise.all([
+          useChatStore.getState().hydrateThreadMessages(id, true),
+          useChatStore.getState().hydrateThreadActivities(id, true),
+        ])
+      const first = refresh()
+      const second = refresh()
+      const duplicate = refresh()
+      await first
+      expect(loadMessages).toHaveBeenCalledTimes(2)
+      expect(loadThreadActivities).toHaveBeenCalledTimes(2)
+      const third = refresh()
+      messages([])
+      activities([])
+      await Promise.all([second, duplicate, third])
+      expect(loadMessages).toHaveBeenCalledTimes(3)
+      expect(loadThreadActivities).toHaveBeenCalledTimes(3)
+      const state = useChatStore.getState()
+      expect(
+        state.threads.find((thread) => thread.id === id)?.messages[0]?.id
+      ).toBe("latest")
+      expect(state.activitiesByThread[id]?.[0]?.id).toBe("latest-event")
+    })
+
     it("queues a forced reload behind stale in-flight message hydration", async () => {
       const id = useChatStore.getState().createThread("T", "p")
       useChatStore.setState((state) => ({

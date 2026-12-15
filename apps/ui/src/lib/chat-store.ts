@@ -693,6 +693,25 @@ const activityHydrationInFlight = new Map<string, Promise<void>>()
 const forcedMessageHydrationQueued = new Map<string, Promise<void>>()
 const forcedActivityHydrationQueued = new Map<string, Promise<void>>()
 
+// Coalesce invalidations only while waiting for the current read. Once the
+// next read starts, another invalidation must be able to queue behind it.
+function queueHydration(
+  queue: Map<string, Promise<void>>,
+  id: string,
+  current: Promise<void>,
+  refresh: () => Promise<void>
+) {
+  const pending = queue.get(id)
+  if (pending) return pending
+  const start = () => {
+    queue.delete(id)
+    return refresh()
+  }
+  const queued = current.then(start, start)
+  queue.set(id, queued)
+  return queued
+}
+
 /**
  * Writes the store's per-thread settings to the localStorage cache, after
  * the backend's copies were merged in (use-persisted-threads).
@@ -1014,13 +1033,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
     const existing = hydrationInFlight.get(threadId)
     if (existing) {
       if (!force) return existing
-      const alreadyQueued = forcedMessageHydrationQueued.get(threadId)
-      if (alreadyQueued) return alreadyQueued
-      const queued = existing
-        .then(() => get().hydrateThreadMessages(threadId, true))
-        .finally(() => forcedMessageHydrationQueued.delete(threadId))
-      forcedMessageHydrationQueued.set(threadId, queued)
-      return queued
+      return queueHydration(
+        forcedMessageHydrationQueued,
+        threadId,
+        existing,
+        () => get().hydrateThreadMessages(threadId, true)
+      )
     }
 
     const promise = (async () => {
@@ -1286,13 +1304,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
     const existing = activityHydrationInFlight.get(threadId)
     if (existing) {
       if (!force) return existing
-      const alreadyQueued = forcedActivityHydrationQueued.get(threadId)
-      if (alreadyQueued) return alreadyQueued
-      const queued = existing
-        .then(() => get().hydrateThreadActivities(threadId, true))
-        .finally(() => forcedActivityHydrationQueued.delete(threadId))
-      forcedActivityHydrationQueued.set(threadId, queued)
-      return queued
+      return queueHydration(
+        forcedActivityHydrationQueued,
+        threadId,
+        existing,
+        () => get().hydrateThreadActivities(threadId, true)
+      )
     }
 
     const promise = (async () => {

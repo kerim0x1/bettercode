@@ -217,28 +217,48 @@ function lookup(
   return files
 }
 
-export function listT3SessionFiles(root?: string): {
-  found: boolean
-  files: T3File[]
-  skipped?: number
-} {
-  if (!root) return { found: false, files: [] }
-  for (const folder of [path.join(root, "userdata"), root]) {
-    for (const name of ["statev2.sqlite", "state.sqlite"]) {
-      const file = path.join(folder, name)
-      if (!fs.existsSync(file)) continue
-      try {
-        return {
-          found: true,
-          files: readSnapshot(file, (db, schema) => lookup(db, schema, file)),
+async function signature(file: string) {
+  try {
+    const stat = await fs.promises.stat(file, { bigint: true })
+    return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":")
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
+    throw error
+  }
+}
+
+// One metadata snapshot per import service. WAL commits need not touch the
+// database file. Never cache an error, a transcript or an open connection.
+export function createT3Listing() {
+  let cached: { key: string; files: T3File[] } | undefined
+  return async (root?: string, refresh = false) => {
+    if (refresh) cached = undefined
+    if (!root) return { found: false, files: [] }
+    for (const folder of [path.join(root, "userdata"), root]) {
+      for (const name of ["statev2.sqlite", "state.sqlite"]) {
+        const file = path.join(folder, name)
+        try {
+          const dbStamp = await signature(file)
+          if (dbStamp === null) continue
+          const walStamp = await signature(file + "-wal")
+          const key = JSON.stringify([file, dbStamp, walStamp])
+          if (cached?.key !== key) {
+            const files = readSnapshot(file, (db, schema) =>
+              lookup(db, schema, file)
+            )
+            cached = { key, files }
+          }
+          return { found: true, files: cached.files }
+        } catch {
+          cached = undefined
+          // Don't fall back to an obsolete copy if the current DB is busy or damaged.
+          return { found: true, files: [], skipped: 1 }
         }
-      } catch {
-        // Don't fall back to an obsolete copy if the current DB is busy or damaged.
-        return { found: true, files: [], skipped: 1 }
       }
     }
+    cached = undefined
+    return { found: false, files: [] }
   }
-  return { found: false, files: [] }
 }
 
 export function readT3Transcript(file: T3File): ImportedTranscript | null {

@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react"
 import { create } from "zustand"
-import { useShallow } from "zustand/react/shallow"
+import { shallow } from "zustand/shallow"
 import type {
   ChatThread,
   OrchestratorJob,
@@ -9,6 +9,7 @@ import type {
 import { useVisibilityInterval } from "@/hooks/use-visibility-interval"
 import { useAttentionStore } from "@/lib/attention-store"
 import { useChatStore, useSidebarThreads } from "@/lib/chat-store"
+import type { ChatState } from "@/lib/chat/types"
 import {
   latestContextActivity,
   readContextUsage,
@@ -105,9 +106,9 @@ export function groupFleet(rows: LiveChat[]) {
       summary,
     }
   })
-  const latest = (row: LiveBranch) =>
-    Date.parse(tree.latestUpdate.get(row.id) ?? row.updatedAt)
-  branches.sort((a, b) => latest(b) - latest(a))
+  const latest = new Map<string, number>()
+  for (const [id, value] of tree.latestUpdate) latest.set(id, Date.parse(value))
+  branches.sort((a, b) => latest.get(b.id)! - latest.get(a.id)!)
   return branches
 }
 
@@ -164,42 +165,83 @@ export function openFleetThread(
   return true
 }
 
+// Track only fields rendered in the directory. Reuse unchanged threads'
+// summaries while one worker streams output, and drop evicted entries.
+function directoryFields<T, R>(
+  read: (state: ChatState) => Record<string, T>,
+  project: (value: T) => R
+) {
+  let source: Record<string, T> | undefined
+  let snapshot = new Map<string, R>()
+  return (state: ChatState) => {
+    const records = read(state)
+    if (source === records) return snapshot
+    const next = new Map<string, R>()
+    let changed = false
+    for (const id of Object.keys(records)) {
+      const previous = snapshot.get(id)
+      const value = records[id]!
+      if (previous !== undefined && source?.[id] === value) {
+        next.set(id, previous)
+        continue
+      }
+      const fields = project(value)
+      if (previous !== undefined && shallow(fields, previous)) {
+        next.set(id, previous)
+      } else {
+        changed = true
+        next.set(id, fields)
+      }
+    }
+    source = records
+    if (changed || snapshot.size !== next.size) snapshot = next
+    return snapshot
+  }
+}
+
+function createDirectorySelectors() {
+  return {
+    drafts: directoryFields(
+      (s) => s.draftsByThread,
+      (draft) => !!draft?.trim()
+    ),
+    streams: directoryFields(
+      (s) => s.streamingByThread,
+      (stream) => ({
+        waiting: stream.pendingQuestions.length > 0,
+        running: stream.isStreaming && !stream.pendingQuestions.length,
+        model: stream.isStreaming ? stream.streamingModelId : null,
+      })
+    ),
+    activities: directoryFields(
+      (s) => s.activitiesByThread,
+      (events) => {
+        const last = events.at(-1)
+        const turn = lastTurnSignal(events)
+        return {
+          kind: turn?.kind,
+          createdAt: turn?.createdAt,
+          context: latestContextActivity(events)?.payload,
+          summary:
+            last?.tone !== "error" && !last?.kind?.startsWith("turn.")
+              ? last?.summary
+              : undefined,
+        }
+      }
+    ),
+  }
+}
+
 /** Read the chat hierarchy without attaching any team status watchers. */
 export function useLiveChatBranches(providers: UiProvider[]) {
+  const [select] = useState(createDirectorySelectors)
   const { threads, messagesLoadedByThread } = useSidebarThreads(true)
   const settings = useChatStore((s) => s.settingsByThread)
-  const activities = useChatStore((s) => s.activitiesByThread)
+  const activities = useChatStore(select.activities)
   const autonomy = useChatStore((s) => s.autonomyByThread)
-  const drafts = useChatStore(
-    useShallow((s) =>
-      Object.keys(s.draftsByThread).filter((id) => s.draftsByThread[id]?.trim())
-    )
-  )
-  // A stream delta shouldn't rebuild the directory on each token.
-  const streams = useChatStore(
-    useShallow((s) =>
-      Object.fromEntries(
-        Object.entries(s.streamingByThread).map(([id, stream]) => [
-          id,
-          stream.pendingQuestions.length
-            ? "waiting"
-            : stream.isStreaming
-              ? "running"
-              : "idle",
-        ])
-      )
-    )
-  )
+  const drafts = useChatStore(select.drafts)
+  const streams = useChatStore(select.streams)
   const attention = useAttentionStore((s) => s.byThread)
-  const streamModels = useChatStore(
-    useShallow((s) =>
-      Object.fromEntries(
-        Object.entries(s.streamingByThread)
-          .filter(([, stream]) => stream.isStreaming && stream.streamingModelId)
-          .map(([id, stream]) => [id, stream.streamingModelId])
-      )
-    )
-  )
   const archived = useSettingsStore((s) => s.archivedThreadIds)
   const deleted = usePendingDeletesStore((s) => s.hidden)
   const resumes = useChatResumeStore((s) => s.byThread)
@@ -219,9 +261,9 @@ export function useLiveChatBranches(providers: UiProvider[]) {
         !t.title?.startsWith("__inline-edit-") &&
         !t.title?.startsWith("[Swarm:") &&
         (shouldShowThreadInSidebar(t, !!messagesLoadedByThread[t.id]) ||
-          drafts.includes(t.id) ||
+          drafts.get(t.id) ||
           !!t.session?.activeTurnId ||
-          streams[t.id] === "running")
+          streams.get(t.id)?.running)
     )
     const jobs = new Map<
       string,
@@ -278,8 +320,9 @@ export function useLiveChatBranches(providers: UiProvider[]) {
           providerId &&
           (p.id === providerId || p.providerInstanceId === providerId)
       )
+      const stream = streams.get(id)
       const modelId =
-        streamModels[id] ||
+        stream?.model ||
         (thread && lastRecordedModelId(thread)) ||
         memberModel?.modelId ||
         config?.selectedModel ||
@@ -290,10 +333,16 @@ export function useLiveChatBranches(providers: UiProvider[]) {
         provider?.id || kind || providerId,
         modelLabel
       )
-      const latest = activities[id]
+      const activity = activities.get(id)
       const run = autonomy[id] ?? thread?.autonomy
-      const turn = lastTurnSignal(latest, thread?.lastTurn)
-      const question = streams[id] === "waiting" || !!attention[id]?.questions
+      const turn =
+        activity?.kind && activity.createdAt
+          ? lastTurnSignal(
+              [{ kind: activity.kind, createdAt: activity.createdAt }],
+              thread?.lastTurn
+            )
+          : (thread?.lastTurn ?? undefined)
+      const question = !!stream?.waiting || !!attention[id]?.questions
       const signal = compactStatus({
         thread: {
           messages: thread?.messages ?? [],
@@ -305,7 +354,7 @@ export function useLiveChatBranches(providers: UiProvider[]) {
         signal: turn,
         attention: attention[id],
         question,
-        running: streams[id] === "running",
+        running: !!stream?.running,
         limited: isLimitedNow(resumes[id], now),
       })
       const { chatContinued, indicator } = workerSignal(
@@ -340,7 +389,6 @@ export function useLiveChatBranches(providers: UiProvider[]) {
         thread?.projectName?.trim() ||
         path?.split(/[/\\]/).filter(Boolean).at(-1) ||
         ""
-      const activity = latest?.at(-1)
       rows.push({
         id,
         parentThreadId,
@@ -373,9 +421,7 @@ export function useLiveChatBranches(providers: UiProvider[]) {
           (!chatContinued && job?.task) ||
           config?.goal?.objective ||
           thread?.goal?.objective ||
-          (activity?.tone !== "error" &&
-            !activity?.kind?.startsWith("turn.") &&
-            activity?.summary) ||
+          activity?.summary ||
           project ||
           role,
         createdAt: thread?.createdAt ?? job!.createdAt,
@@ -395,7 +441,7 @@ export function useLiveChatBranches(providers: UiProvider[]) {
                   ? Date.parse(job.createdAt)
                   : undefined,
         usage:
-          readContextUsage(latestContextActivity(latest)?.payload) ??
+          readContextUsage(activity?.context) ??
           readContextUsage(thread?.usage),
         cost: thread?.usage?.totalCostUsd,
       })
@@ -409,7 +455,6 @@ export function useLiveChatBranches(providers: UiProvider[]) {
     activities,
     autonomy,
     streams,
-    streamModels,
     attention,
     archived,
     deleted,

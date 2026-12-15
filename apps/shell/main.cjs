@@ -744,6 +744,7 @@ app.whenReady().then(async () => {
     // plugins wait for it. Never rejects.
     void startPlugins()
     await getBackendProcess().startBackend()
+    if (isAppQuitting) return
     getBackendProcess().startBackendDevReloader()
 
     setPluginWindow(getMainWindow())

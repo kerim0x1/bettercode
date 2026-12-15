@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import type { ProviderUsageReport } from "@/services/backend/coreApi"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { dayRows, localDayKey, rangeDays } from "@/lib/usage-overview"
+import * as usageReports from "@/lib/usage-report"
 import { pricingCoverage, usagePeriod, usageReport } from "@/lib/usage-report"
 import { HistoryCard } from "./usage/usage-dashboard"
 import { UsageBudget } from "./usage/usage-budget"
@@ -201,6 +202,20 @@ describe("usage page", () => {
     state.loading = false
     state.refreshing = false
     state.error = null
+  })
+
+  it("skips cost and period calculations while checking limits", () => {
+    const history = vi.spyOn(usageReports, "usageReport")
+    const period = vi.spyOn(usageReports, "usagePeriod")
+    try {
+      state.reports = [report({ provider: "claude" })]
+      render("limits")
+      expect(history).not.toHaveBeenCalled()
+      expect(period).not.toHaveBeenCalled()
+    } finally {
+      history.mockRestore()
+      period.mockRestore()
+    }
   })
 
   it("offers Cost, Tokens and Limits and shows both providers' logos while loading", () => {

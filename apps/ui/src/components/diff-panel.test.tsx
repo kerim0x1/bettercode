@@ -203,6 +203,43 @@ describe("diff panel surfaces", () => {
     }
   })
 
+  it("requests only the selected Git comparison in an editor tab", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+    const root = createRoot(document.createElement("div"))
+    const empty = {
+      diff: "",
+      diff_text: "",
+      diffText: "",
+      totalBytes: 0,
+      truncated: false,
+    }
+    const unstaged = vi.spyOn(git, "gitDiff").mockResolvedValue(empty)
+    const staged = vi.spyOn(git, "gitDiffStaged").mockResolvedValue(empty)
+    const render = (source: "staged" | "unstaged") =>
+      act(async () =>
+        root.render(
+          <DiffPanel
+            open
+            cwd="/repo"
+            onClose={() => {}}
+            fileTarget={{ cwd: "/repo", path: "example.ts", source }}
+          />
+        )
+      )
+    try {
+      await render("staged")
+      expect(staged).toHaveBeenCalledOnce()
+      expect(unstaged).not.toHaveBeenCalled()
+      await render("unstaged")
+      expect(unstaged).toHaveBeenCalledOnce()
+      expect(staged).toHaveBeenCalledOnce()
+    } finally {
+      act(() => root.unmount())
+      vi.restoreAllMocks()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it("fixes an editor comparison to its source and file without a second file list", () => {
     const html = renderToStaticMarkup(
       <DiffPanel

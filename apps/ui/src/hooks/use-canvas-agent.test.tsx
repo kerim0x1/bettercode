@@ -24,7 +24,7 @@ let cancel: () => void
 let writeNote: () => void
 let answer: string
 
-function Board() {
+function Board({ rects = cards } = {}) {
   const [present, apply] = useState(initial)
   const threadId = useChatStore((state) => state.activeThreadId)
   board = present
@@ -35,7 +35,7 @@ function Board() {
     threadId,
     board: present,
     selection,
-    cards,
+    cards: rects,
     fitBounds,
     apply: history.applyBatch,
   })
@@ -125,6 +125,21 @@ afterEach(() => {
 })
 
 describe("live Canvas chat binding", () => {
+  it("keeps the composer connected when card coordinates change during a drag", () => {
+    const changed = vi.fn()
+    const unsubscribe = useCanvasAgentBridge.subscribe(changed)
+    try {
+      act(() => root.render(<Board rects={new Map()} />))
+      act(() => root.render(<Board rects={new Map()} />))
+      expect(changed).not.toHaveBeenCalled()
+      act(() => writeNote())
+      expect(changed).toHaveBeenCalledTimes(1)
+      expect(changed.mock.calls[0]?.[0]).not.toBeNull()
+    } finally {
+      unsubscribe()
+    }
+  })
+
   it("shows a static result with animations off and clears it immediately on undo", () => {
     document.documentElement.classList.add("animations-disabled")
     try {

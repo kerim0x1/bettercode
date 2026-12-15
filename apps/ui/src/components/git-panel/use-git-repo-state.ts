@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import type { GitStatus } from "@betterc0de/schema"
 import { gitLog } from "@/services/backend/gitApi"
 import { useChatStore } from "@/lib/chat-store"
 import { resolveLiveThreadBranchUpdate } from "@/lib/git-thread-branch"
@@ -125,22 +124,6 @@ export function useGitRepoState(cwd: string) {
     }
   }, [loadWorkspaceBranches])
 
-  /**
-   * Publish the status a remote fetch returned to the shared workspace git store.
-   */
-  const applyFetchedStatus = useCallback(
-    (next: GitStatus) => {
-      if (typeof window !== "undefined" && cwd) {
-        window.dispatchEvent(
-          new CustomEvent("betterc0de:git-mutated", {
-            detail: { cwd, kind: "fetch", status: next },
-          })
-        )
-      }
-    },
-    [cwd]
-  )
-
   useEffect(() => {
     syncActiveThreadBranch(status?.branch)
   }, [status?.branch, syncActiveThreadBranch])
@@ -159,6 +142,5 @@ export function useGitRepoState(cwd: string) {
     refreshBranches,
     refreshLog,
     syncActiveThreadBranch,
-    applyFetchedStatus,
   }
 }

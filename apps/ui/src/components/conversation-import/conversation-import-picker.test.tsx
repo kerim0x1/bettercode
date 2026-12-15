@@ -282,6 +282,48 @@ it("keeps earlier choices, skips active pairs and archives, and never restores d
   expect(readAutoImport()).toBeNull()
 })
 
+it("retries transport and per-chat failures without reimporting successful copies", async () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(start)
+  setAutoImport(true, [])
+  vi.setSystemTime(start + 10 * 60_000)
+  const visibility = vi.spyOn(document, "hidden", "get").mockReturnValue(false)
+  const retry = chat("retry")
+  const success = chat("success")
+  vi.mocked(listConversationImports).mockResolvedValue(list([retry, success]))
+  vi.mocked(importConversations)
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce({
+      results: [
+        {
+          provider: "codex",
+          sessionId: "retry",
+          status: "failed",
+          threadId: null,
+          error: "busy",
+        },
+        {
+          provider: "codex",
+          sessionId: "success",
+          status: "imported",
+          threadId: "copy",
+        },
+      ],
+    })
+  try {
+    await act(async () => root.render(<Startup />))
+    expect(readAutoImport()?.seen).toEqual([])
+    await act(async () => vi.advanceTimersByTimeAsync(300000))
+    expect(readAutoImport()?.seen).toEqual(["codex:success"])
+    await act(async () => vi.advanceTimersByTimeAsync(300000))
+    expect(importConversations).toHaveBeenLastCalledWith([retry])
+    await act(async () => vi.advanceTimersByTimeAsync(300000))
+    expect(importConversations).toHaveBeenCalledTimes(3)
+  } finally {
+    visibility.mockRestore()
+  }
+})
+
 it("still lets people turn automatic import off when a scan fails", async () => {
   setAutoImport(true, [])
   vi.mocked(listConversationImports).mockRejectedValueOnce(

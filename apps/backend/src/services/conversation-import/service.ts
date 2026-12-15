@@ -32,7 +32,7 @@ import {
   type SessionFile,
   type SessionRoots,
 } from "./sources"
-import { listT3SessionFiles, readT3Transcript, type T3File } from "./t3-source"
+import { createT3Listing, readT3Transcript, type T3File } from "./t3-source"
 import { ConversationImportStore, sessionKey } from "./store"
 import {
   IMPORT_LIMITS,
@@ -141,6 +141,7 @@ async function isDirectory(target: string): Promise<boolean> {
 export class ConversationImportService {
   private readonly store: ConversationImportStore
   private readonly roots: SessionRoots
+  private readonly listT3 = createT3Listing()
   private readonly summaries = new Map<
     string,
     { size: number; mtimeMs: number; summary: SessionSummary }
@@ -178,7 +179,7 @@ export class ConversationImportService {
     let complete = true
 
     for (const provider of providers) {
-      const listing = await this.listFiles(provider)
+      const listing = await this.listFiles(provider, filter.refresh)
       let accepted = 0
       let skipped = listing.skipped ?? 0
       for (const [position, file] of listing.files.entries()) {
@@ -621,9 +622,10 @@ export class ConversationImportService {
   }
 
   private async listFiles(
-    provider: ConversationImportProvider
+    provider: ConversationImportProvider,
+    refresh = false
   ): Promise<{ found: boolean; files: SourceFile[]; skipped?: number }> {
-    if (provider === "t3code") return listT3SessionFiles(this.roots.t3code)
+    if (provider === "t3code") return this.listT3(this.roots.t3code, refresh)
     return provider === "claude"
       ? listClaudeSessionFiles(this.roots.claude)
       : listCodexSessionFiles(this.roots.codex)

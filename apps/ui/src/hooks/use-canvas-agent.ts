@@ -6,10 +6,15 @@ import {
   type CanvasBoard,
   type CanvasStep,
 } from "@/lib/canvas-agent"
-import { useCanvasAgentBridge } from "@/lib/canvas-agent-bridge"
+import {
+  useCanvasAgentBridge,
+  type CanvasAgentBridge,
+} from "@/lib/canvas-agent-bridge"
 import { useChatStore } from "@/lib/chat-store"
 import { canvasBounds, type CanvasRect } from "@/lib/project-canvas"
 import { toast } from "@/lib/toast"
+
+const noCards = new Map<string, CanvasRect>()
 
 export interface CanvasAgentActivity {
   token: string
@@ -32,11 +37,14 @@ interface CanvasAgentOptions {
  * a remount nor a transcript import can play a saved answer into the board.
  */
 export function useCanvasAgent(options: CanvasAgentOptions) {
-  const { threadId, board, cards, selection, fitBounds, apply } = options
-  const selected = useMemo(
-    () => canvasAgentSelection(board, selection, cards),
-    [board, selection, cards]
+  const { threadId, board, selection, fitBounds, apply } = options
+  // Only pinned-note geometry depends on the drag preview. Resolve that
+  // geometry at send time, without republishing the composer on every frame.
+  const selectedCount = useMemo(
+    () => canvasAgentSelection(board, selection, noCards).size,
+    [board, selection]
   )
+  const published = useRef<CanvasAgentBridge | null>(null)
   const [activity, setActivity] = useState<CanvasAgentActivity | null>(null)
   const stop = useRef<(() => void) | null>(null)
   const current = useRef(options)
@@ -76,16 +84,18 @@ export function useCanvasAgent(options: CanvasAgentOptions) {
     return () => {
       mounted.current = false
       stop.current?.()
+      if (useCanvasAgentBridge.getState() === published.current)
+        useCanvasAgentBridge.setState(null, true)
     }
   }, [])
   useLayoutEffect(() => {
     const bridge = {
       threadId,
-      selected: selected.size,
+      selected: selectedCount,
       issue:
-        selected.size > MAX_CANVAS_SELECTION
+        selectedCount > MAX_CANVAS_SELECTION
           ? `Select at most ${MAX_CANVAS_SELECTION} items for the agent.`
-          : selected.size !== selection.size
+          : selectedCount !== selection.size
             ? "Deselect locked items, images and embedded pages before sending."
             : null,
       start(owner: string, messageId: string) {
@@ -104,7 +114,9 @@ export function useCanvasAgent(options: CanvasAgentOptions) {
           )
         }
         cancel()
-        const batch = createCanvasBatch(board, selected, current.current.cards)
+        const { cards } = current.current
+        const selected = canvasAgentSelection(board, selection, cards)
+        const batch = createCanvasBatch(board, selected, cards)
         const token = batch.token
         setActivity({ token, steps: [], complete: false })
         boardAtStart.current = board
@@ -159,11 +171,8 @@ export function useCanvasAgent(options: CanvasAgentOptions) {
         return batch.prompt
       },
     }
+    published.current = bridge
     useCanvasAgentBridge.setState(bridge, true)
-    return () => {
-      if (useCanvasAgentBridge.getState() === bridge)
-        useCanvasAgentBridge.setState(null, true)
-    }
-  }, [threadId, board, selection, selected, fitBounds, apply, cancel])
+  }, [threadId, board, selection, selectedCount, fitBounds, apply, cancel])
   return { activity, cancel }
 }

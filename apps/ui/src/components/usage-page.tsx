@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import {
   DownloadIcon,
   ChevronDownIcon,
@@ -21,7 +21,10 @@ import {
   usageProviderIcon,
   USAGE_PROVIDER_LABEL,
 } from "@/components/usage/usage-surface"
-import type { UsageProviderId } from "@/services/backend/coreApi"
+import type {
+  UsageProviderId,
+  ProviderUsageReport,
+} from "@/services/backend/coreApi"
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -38,6 +41,7 @@ import { UsageBudget } from "@/components/usage/usage-budget"
 import { UsageOverview, UsageInsights } from "@/components/usage/usage-overview"
 import { useUsageStore } from "@/lib/usage-store"
 import {
+  addLocalDays,
   dayRows,
   rangeDays,
   USAGE_RANGES,
@@ -92,6 +96,47 @@ function formatAge(iso: string): string {
   return hours < 24 ? `${hours} h ago` : `${Math.round(hours / 24)} d ago`
 }
 
+function useUsageData(
+  reports: ProviderUsageReport[],
+  provider: UsageProviderId | "all",
+  active: UsageView,
+  range: UsageRangeId
+) {
+  const days = USAGE_RANGES.find((option) => option.id === range)?.days ?? null
+  const today = addLocalDays(Date.now(), 0)
+  const scope = reports.some((r) => r.provider === provider) ? provider : "all"
+  const selected = useMemo(
+    () =>
+      scope === "all" ? reports : reports.filter((r) => r.provider === scope),
+    [reports, scope]
+  )
+  const newest = (active === "limits" ? reports : selected).reduce(
+    (best, report) => (report.fetchedAt > best ? report.fetchedAt : best),
+    ""
+  )
+  // The chart limits its drawing area. CSV keeps every available day.
+  const limits = active === "limits"
+  const metric: "cost" | "tokens" = active === "cost" ? "cost" : "tokens"
+  const rows = useMemo(() => {
+    if (limits) return []
+    const exportDates =
+      days === null
+        ? selected.flatMap((r) => r.daily.map((p) => p.date))
+        : rangeDays(selected, days, today)
+    return dayRows(selected, exportDates, "tokens")
+  }, [limits, selected, days, today])
+  const report = useMemo(
+    () =>
+      affectUI && !limits ? usageReport(selected, metric, range, today) : null,
+    [limits, selected, metric, range, today]
+  )
+  const period = useMemo(
+    () => (affectUI && !limits ? usagePeriod(selected, today) : null),
+    [limits, selected, today]
+  )
+  return { days, scope, selected, newest, metric, rows, report, period }
+}
+
 /**
  * Usage as a page in the main area: Cost and Tokens show what Claude Code
  * and Codex used, side by side, over a day range; Limits shows their live
@@ -119,29 +164,14 @@ export function UsagePage({
     void load()
   }, [load])
 
-  const days = USAGE_RANGES.find((option) => option.id === range)?.days ?? null
-  const now = Date.now()
-  const scope = reports.some((r) => r.provider === provider) ? provider : "all"
-  const selected =
-    scope === "all" ? reports : reports.filter((r) => r.provider === scope)
-  const newest = (active === "limits" ? reports : selected).reduce(
-    (best, report) => (report.fetchedAt > best ? report.fetchedAt : best),
-    ""
-  )
-  // The chart limits its drawing area. CSV keeps every available day.
-  const exportDates =
-    days === null
-      ? selected.flatMap((r) => r.daily.map((p) => p.date))
-      : rangeDays(selected, days, now)
-  const rows = dayRows(selected, exportDates, "tokens")
+  const { days, scope, selected, newest, metric, rows, report, period } =
+    useUsageData(reports, provider, active, range)
 
   if (affectUI) {
     const remote = isRemoteRuntime()
     const label =
       scope === "all" ? "All providers" : USAGE_PROVIDER_LABEL[scope]
     const icon = scope === "all" ? null : usageProviderIcon(scope)
-    const metric = active === "cost" ? "cost" : "tokens"
-    const report = usageReport(selected, metric, range, now)
     const errors = (active === "limits" ? [] : selected).filter(
       (item) => item.status === "error"
     )
@@ -251,13 +281,13 @@ export function UsagePage({
           )
         }
         caption={
-          active !== "limits" &&
+          report &&
           (report.partialCost
             ? "Some prices are missing. API costs include only known prices and may be incomplete."
             : "API costs are estimates from local provider history. Your invoice may differ.")
         }
       >
-        {active === "limits" ? (
+        {!report || !period ? (
           <LimitsView />
         ) : (
           <>
@@ -273,7 +303,7 @@ export function UsagePage({
                 metric={metric}
                 scope={scope}
                 scopeLabel={label}
-                period={usagePeriod(selected, now)}
+                period={period}
                 coverage={{ ...pricingCoverage(rows), days }}
                 onLimits={() => setView("limits")}
               />

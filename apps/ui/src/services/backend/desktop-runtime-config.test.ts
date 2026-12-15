@@ -53,6 +53,23 @@ describe("desktop runtime config", () => {
     })
   })
 
+  it.each([0, 3773])(
+    "keeps a ready port over an older config reply with port %i",
+    async (port) => {
+      const shell = desktopApi({ port, previewPartition: "preview" })
+      window.electronAPI = shell.api as unknown as NonNullable<
+        Window["electronAPI"]
+      >
+      const initializing = initDesktopRuntimeConfig()
+      shell.emit({ status: "ready", port: 43210 })
+      await initializing
+      expect(window.__BETTERC0DE__).toMatchObject({
+        port: 43210,
+        previewPartition: "preview",
+      })
+    }
+  )
+
   it("publishes the port from a later ready event and keeps the other fields", async () => {
     const shell = desktopApi({
       port: 0,

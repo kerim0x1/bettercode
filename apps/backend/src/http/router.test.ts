@@ -2241,7 +2241,7 @@ describe("buildApp HTTP metrics", () => {
       providerSessionBindings: {
         getThreadGeneration: vi.fn(() => 0),
         getLatestForThreadProvider: vi.fn(() => null),
-        list: vi.fn(() => [
+        listForThread: vi.fn(() => [
           {
             threadId: "thread-1",
             providerKind: "codex",

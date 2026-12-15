@@ -2473,7 +2473,7 @@ function serializableProviderToolInput(
     if (serialized === undefined) return null
     return serialized.length > maxContentChars
       ? `${serialized.slice(0, maxContentChars)}\n\n[…truncated tool input for transport…]`
-      : JSON.parse(serialized)
+      : input
   } catch {
     const fallback = safeString(input)
     return fallback.length > maxContentChars

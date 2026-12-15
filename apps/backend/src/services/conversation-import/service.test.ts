@@ -9,6 +9,7 @@ import { ThreadActivityProjectionQuery } from "../../persistence/projections"
 import { ProviderSessionBindingStore } from "../../provider/runtime/ProviderSessionBindingStore"
 import { ThreadService } from "../threads"
 import { ConversationImportService } from "./service"
+import { createT3Listing } from "./t3-source"
 import {
   claudeContinuationKeyFor,
   claudeProjectDirectoryName,
@@ -467,6 +468,30 @@ function writeT3(modern = true) {
 }
 
 describe("T3 Code history", () => {
+  it("reuses unchanged metadata, detects new WAL commits and lets a manual scan bypass the cache", async () => {
+    const file = writeT3()
+    const writer = new Database(file)
+    const list = createT3Listing()
+    try {
+      writer.pragma("journal_mode = WAL")
+      writer.pragma("wal_autocheckpoint = 0")
+      writer.exec(
+        "UPDATE orchestration_v2_projection_threads SET title='First'"
+      )
+      const first = await list(roots.t3code)
+      expect(first.files[0]?.summary.title).toBe("First")
+      expect((await list(roots.t3code)).files).toBe(first.files)
+      writer.exec(
+        "UPDATE orchestration_v2_projection_threads SET title='Second'"
+      )
+      const second = await list(roots.t3code)
+      expect(second.files[0]?.summary.title).toBe("Second")
+      expect((await list(roots.t3code, true)).files).not.toBe(second.files)
+    } finally {
+      writer.close()
+    }
+  })
+
   it("copies only user conversations from the active database and preserves rich replies without a CLI binding", async () => {
     writeT3(false)
     const file = writeT3()

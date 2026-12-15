@@ -1397,6 +1397,29 @@ describe("experimental orchestrator", () => {
     expect(f.dispatch).toHaveBeenCalledTimes(2)
   })
 
+  it("keeps a cancellation during admission out of the failed worker list", async () => {
+    let admit!: () => void
+    const admission = new Promise<void>((resolve) => {
+      admit = resolve
+    })
+    const f = await fixture()
+    f.prepare()
+    f.dispatch.mockImplementation(async (body) => {
+      await admission
+      f.service.assertDispatchAllowed(body.thread_id)
+    })
+    const job = f.service.spawn(f.session.threadId, "grok", "One", "one")
+    await flush()
+    expect(f.dispatch).toHaveBeenCalledOnce()
+    const cancellation = f.service.cancelTask(f.session.threadId, job.id)
+    admit()
+    await expect(cancellation).resolves.toMatchObject({
+      status: "cancelled",
+      error: null,
+    })
+    expect(f.interrupt).not.toHaveBeenCalled()
+  })
+
   it("waits for admission before cancelling and never dispatches the queue after stop", async () => {
     let admit = () => {}
     const admission = new Promise<void>((resolve) => {

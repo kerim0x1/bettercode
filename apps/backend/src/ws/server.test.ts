@@ -452,6 +452,86 @@ describe("WsHub upgrade boundary", () => {
     await expect(closed).resolves.toBe(1001)
   })
 
+  it("paces large replays and catches live events without repeating the gap or closing", () => {
+    vi.useFakeTimers()
+    try {
+      const hub = new WsHub("secret", { maxBufferedAmountBytes: 512 })
+      const frames: Array<{ sequence?: number; type?: string }> = []
+      const client = {
+        socket: {
+          readyState: WebSocket.OPEN,
+          bufferedAmount: 0,
+          send(serialized: string) {
+            frames.push(JSON.parse(serialized))
+            this.bufferedAmount += Buffer.byteLength(serialized)
+          },
+        },
+        principal: { kind: "local" as const },
+        providerEventsReady: false,
+        lastDeliveredProviderSequence: 0,
+        replayTimer: null,
+        close: vi.fn(),
+        send: (frame: { type: string }) => frames.push(frame),
+      }
+      const replay = hub as unknown as {
+        clients: Set<typeof client>
+        replayProviderEvents: (
+          peer: typeof client,
+          request: {
+            type: "provider_replay"
+            journalId: string
+            afterSequence: number
+          }
+        ) => void
+      }
+      replay.clients.add(client)
+      const emit = () =>
+        hub.broadcast({
+          channel: "provider.runtimeEvent",
+          data: {
+            event_type: "content_delta",
+            payload: { delta: "x".repeat(400) },
+          },
+        })
+      emit()
+      emit()
+      replay.replayProviderEvents(client, {
+        type: "provider_replay",
+        journalId: "previous",
+        afterSequence: 0,
+      })
+      expect(client.close).not.toHaveBeenCalled()
+      expect(client.providerEventsReady).toBe(false)
+      emit()
+      for (let i = 0; i < 3; i++) {
+        client.socket.bufferedAmount = 0
+        vi.advanceTimersByTime(100)
+      }
+      expect(frames.map((frame) => frame.sequence ?? frame.type)).toEqual([
+        "provider_replay_gap",
+        1,
+        2,
+        3,
+        "provider_replay_complete",
+      ])
+      expect(client.providerEventsReady).toBe(true)
+      expect(client.close).not.toHaveBeenCalled()
+      client.socket.bufferedAmount = 0
+      emit()
+      expect(frames.at(-1)?.sequence).toBe(4)
+      // A receiver that never drains still hits the slow-client limit.
+      replay.replayProviderEvents(client, {
+        type: "provider_replay",
+        journalId: "previous",
+        afterSequence: 0,
+      })
+      vi.advanceTimersByTime(10_000)
+      expect(client.close).toHaveBeenCalledWith(1013, expect.any(String))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("applies backpressure limits to non-provider broadcasts", () => {
     const hub = new WsHub("secret", { maxBufferedAmountBytes: 10 })
     const send = vi.fn()

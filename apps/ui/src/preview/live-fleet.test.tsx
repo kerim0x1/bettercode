@@ -27,6 +27,7 @@ import { ipcApi } from "@/services/ipc-facade"
 import { listProjectAgents } from "@/services/backend/workspaceApi"
 import {
   useFleetSelection,
+  useLiveChatBranches,
   useLiveFleet,
   type LiveBranch,
 } from "./live-fleet-data"
@@ -545,6 +546,60 @@ describe("Live agent workspace", () => {
     expect(document.activeElement).toBe(buttons[2])
     await click('[aria-label="Previous chats"]')
     expect(select(".fleet-child").textContent).toContain("Check migration")
+  })
+
+  it("keeps the directory stable on token and tool payload changes but updates visible activity", async () => {
+    const stream = {
+      ...emptyStreamState,
+      isStreaming: true,
+      streamingModelId: "gpt-6",
+    }
+    const activity = {
+      id: "tool",
+      threadId: lead.id,
+      createdAt,
+      kind: "tool.updated",
+      tone: "tool" as const,
+      summary: "Check changes",
+      payload: { output: "first" },
+    }
+    useChatStore.setState({
+      threads: [
+        lead,
+        ...Array.from({ length: 300 }, (_, index) => ({
+          ...lead,
+          id: "other-" + index,
+        })),
+      ],
+      streamingByThread: { lead: stream },
+      activitiesByThread: { lead: [activity] },
+    })
+    let rows: LiveBranch[] = []
+    const providers: never[] = []
+    function Probe() {
+      rows = useLiveChatBranches(providers)
+      return null
+    }
+    await act(async () => root.render(<Probe />))
+    const initial = rows
+    expect(initial[0]?.work).toBe("Check changes")
+    await act(async () => {
+      useChatStore.setState({
+        streamingByThread: { lead: { ...stream, streamingText: "more" } },
+        activitiesByThread: {
+          lead: [{ ...activity, payload: { output: "second" } }],
+        },
+      })
+    })
+    expect(rows).toBe(initial)
+    await act(async () => {
+      useChatStore.setState({
+        activitiesByThread: { lead: [{ ...activity, summary: "Run tests" }] },
+        streamingByThread: {},
+      })
+    })
+    expect(rows[0]?.work).toBe("Run tests")
+    expect(rows[0]?.signal).not.toBe("working")
   })
 
   it("uses saved chat status and workspace metadata without fetching transcripts", async () => {

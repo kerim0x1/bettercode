@@ -1063,11 +1063,45 @@ export class WsHub {
 
   private replayProviderEvents(
     client: ReplayClient,
-    request: ProviderReplayRequest
+    request: ProviderReplayRequest,
+    retry?: { stalledAt: number; notifiedThrough: number }
   ): void {
-    this.toolSnapshots.flush()
+    if (!retry) this.toolSnapshots.flush()
     if (client.replayTimer) clearTimeout(client.replayTimer)
     client.replayTimer = null
+    if (client.socket.readyState !== WebSocket.OPEN) return
+    client.providerEventsReady = false
+
+    // The retained journal can exceed the socket's buffer budget. Resume from
+    // the cursor, not a copied queue, so events arriving during a pause stay
+    // ordered and a journal eviction is reported by the normal gap check.
+    let notifiedThrough = retry?.notifiedThrough ?? 0
+    const initialSequence = client.lastDeliveredProviderSequence
+    const pauseForDrain = (resume: ProviderReplayRequest) => {
+      if (client.socket.bufferedAmount <= this.maxBufferedAmountBytes / 2)
+        return false
+      const now = Date.now()
+      const stalledAt =
+        retry && client.lastDeliveredProviderSequence === initialSequence
+          ? retry.stalledAt
+          : now
+      if (now - stalledAt >= 5000) {
+        client.close(1013, "client backpressure limit exceeded")
+        return true
+      }
+      client.replayTimer = setTimeout(() => {
+        if (!this.isPrincipalValid(client.principal)) {
+          client.close(WS_CLOSE_UNAUTHORIZED, "session expired or revoked")
+          return
+        }
+        this.replayProviderEvents(client, resume, {
+          stalledAt,
+          notifiedThrough,
+        })
+      }, 25)
+      return true
+    }
+    if (pauseForDrain(request)) return
 
     const journalChanged = request.journalId !== this.providerReplayJournalId
     const requestedAfter = !journalChanged ? request.afterSequence : 0
@@ -1076,8 +1110,10 @@ export class WsHub {
       this.providerSequence + 1
     const retainedPrefixMissing = requestedAfter < earliestAvailable - 1
     const unavailableFrameMissing =
-      this.lastUnavailableProviderSequence > requestedAfter
+      this.lastUnavailableProviderSequence >
+      Math.max(requestedAfter, notifiedThrough)
     if (journalChanged || retainedPrefixMissing || unavailableFrameMissing) {
+      notifiedThrough = this.providerSequence
       client.send({
         type: "provider_replay_gap",
         journalId: this.providerReplayJournalId,
@@ -1092,18 +1128,26 @@ export class WsHub {
       })
     }
 
-    const afterSequence = Math.max(
-      requestedAfter,
-      client.lastDeliveredProviderSequence
-    )
+    const cursor: ProviderReplayRequest = {
+      type: "provider_replay",
+      journalId: this.providerReplayJournalId,
+      afterSequence: Math.max(
+        requestedAfter,
+        earliestAvailable - 1,
+        client.lastDeliveredProviderSequence
+      ),
+    }
+    if (pauseForDrain(cursor)) return
     for (
       let i = this.providerReplayHead;
       i < this.providerReplayJournal.length;
       i += 1
     ) {
       const entry = this.providerReplayJournal[i]!
-      if (entry.sequence > afterSequence) {
+      if (entry.sequence > cursor.afterSequence) {
         this.sendProviderFrame(client, entry.sequence, entry.serialized)
+        cursor.afterSequence = client.lastDeliveredProviderSequence
+        if (pauseForDrain(cursor)) return
       }
     }
     client.providerEventsReady = true

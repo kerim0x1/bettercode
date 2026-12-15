@@ -31,6 +31,14 @@ import {
   resetProjectsCache,
 } from "./projects-store"
 
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((done) => {
+    resolve = done
+  })
+  return { promise, resolve }
+}
+
 function makeStatus(overrides: Partial<GitStatus> = {}): GitStatus {
   return {
     branch: "main",
@@ -138,6 +146,61 @@ describe("workspace-git-store", () => {
     })
   })
 
+  it("does not restore dirty totals after a newer clean checkout", async () => {
+    const diff = deferred<{ diffText: string }>()
+    gitApiMocks.isGitRepo.mockResolvedValue(true)
+    gitApiMocks.gitStatus
+      .mockResolvedValueOnce(
+        makeStatus({ modified: ["a.ts"], is_clean: false })
+      )
+      .mockResolvedValueOnce(makeStatus())
+    gitApiMocks.gitDiff.mockReturnValueOnce(diff.promise)
+    const first = refreshWorkspaceGit("/repo", { includeDiffStats: true })
+    await vi.waitFor(() => expect(gitApiMocks.gitDiff).toHaveBeenCalledOnce())
+    await refreshWorkspaceGit("/repo", { force: true, includeDiffStats: true })
+    diff.resolve({ diffText: "@@ -1 +1,2 @@\n-old\n+one\n+two" })
+    await first
+    expect(getWorkspaceGitSnapshot("/repo").diffStats?.additions).toBe(0)
+  })
+
+  it("upgrades a pending status prefetch to include one requested diff", async () => {
+    const repo = deferred<boolean>()
+    gitApiMocks.isGitRepo.mockReturnValueOnce(repo.promise)
+    gitApiMocks.gitStatus.mockResolvedValueOnce(
+      makeStatus({ modified: ["a.ts"], is_clean: false })
+    )
+    gitApiMocks.gitDiff.mockResolvedValueOnce({ diffText: "" })
+    const pending = refreshWorkspaceGit("/repo")
+    const totals = refreshWorkspaceGit("/repo", { includeDiffStats: true })
+    const second = refreshWorkspaceGit("/repo", { includeDiffStats: true })
+    repo.resolve(true)
+    await Promise.all([pending, totals, second])
+    expect(gitApiMocks.gitStatus).toHaveBeenCalledOnce()
+    expect(gitApiMocks.gitDiff).toHaveBeenCalledOnce()
+  })
+
+  it.each(["force", "invalidate"])(
+    "keeps the newest branch listing after %s",
+    async (mode) => {
+      const old = deferred<{ branches: string[]; current: string }>()
+      const fresh = { branches: ["main", "next"], current: "next" }
+      gitApiMocks.gitListBranches
+        .mockReturnValueOnce(old.promise)
+        .mockResolvedValueOnce(fresh)
+      const first = loadWorkspaceBranches("/repo")
+      if (mode === "invalidate")
+        invalidateWorkspaceGit("/repo", { branches: true })
+      const next = loadWorkspaceBranches("/repo", { force: mode === "force" })
+      expect(gitApiMocks.gitListBranches).toHaveBeenCalledTimes(2)
+      await next
+      old.resolve({ branches: ["main"], current: "main" })
+      await first
+      expect(getWorkspaceGitSnapshot("/repo").branches).toEqual(fresh)
+      expect(await loadWorkspaceBranches("/repo")).toEqual(fresh)
+      expect(gitApiMocks.gitListBranches).toHaveBeenCalledTimes(2)
+    }
+  )
+
   it("caches and deduplicates branch listings and reloads after invalidation", async () => {
     gitApiMocks.gitListBranches.mockResolvedValue({
       branches: ["main", "feat/a"],
@@ -177,6 +240,27 @@ describe("projects-store", () => {
   afterEach(() => {
     resetProjectsCache()
   })
+
+  it.each(["force", "invalidate"])(
+    "keeps the newest project list after %s",
+    async (mode) => {
+      const old = deferred<unknown[]>()
+      const fresh = [{ name: "new", path: "/work/new" }]
+      coreApiMocks.listProjects
+        .mockReturnValueOnce(old.promise)
+        .mockResolvedValueOnce(fresh)
+      const first = loadProjectsCached()
+      if (mode === "invalidate") invalidateProjectsCache()
+      const next = loadProjectsCached({ force: mode === "force" })
+      expect(coreApiMocks.listProjects).toHaveBeenCalledTimes(2)
+      await next
+      old.resolve([])
+      await first
+      expect(getCachedProjects()).toEqual(fresh)
+      expect(await loadProjectsCached()).toEqual(fresh)
+      expect(coreApiMocks.listProjects).toHaveBeenCalledTimes(2)
+    }
+  )
 
   it("caches and deduplicates listProjects reads and reloads after invalidation", async () => {
     coreApiMocks.listProjects.mockResolvedValue([

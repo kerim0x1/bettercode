@@ -136,7 +136,10 @@ export interface AutoCompactionDecisionState {
     ThreadActivityProjectionQuery,
     "latestByThreadKind"
   >
-  readonly providerSessionBindings: Pick<ProviderSessionBindingStore, "list">
+  readonly providerSessionBindings: Pick<
+    ProviderSessionBindingStore,
+    "listForThread"
+  >
   readonly threadTurnCoordinator: Pick<ThreadTurnCoordinator, "activeOwner">
 }
 
@@ -181,14 +184,13 @@ export async function resolveAutoCompactionDecisionForThread(
   }
 
   const activeBinding = state.providerSessionBindings
-    .list()
+    .listForThread(input.threadId)
     .some(
       (binding) =>
-        binding.threadId === input.threadId &&
-        (Boolean(binding.activeTurnId) ||
-          binding.status === "starting" ||
-          binding.status === "running" ||
-          binding.status === "closing")
+        Boolean(binding.activeTurnId) ||
+        binding.status === "starting" ||
+        binding.status === "running" ||
+        binding.status === "closing"
     )
   const coordinatorActive =
     !input.ignoreCoordinatorOwner &&

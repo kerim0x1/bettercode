@@ -283,6 +283,7 @@ export function DiffPanel({
     [cwd, fileTarget, onOpenFile, onClose, reviewMode]
   )
   const lastStagedTextRef = useRef("")
+  const targetSource = fileTarget?.source
 
   const refresh = useCallback(
     async function refreshDiff(silent = false): Promise<void> {
@@ -301,17 +302,17 @@ export function DiffPanel({
       if (!silent) setLoading(true)
       try {
         const [unstaged, staged] = await Promise.all([
-          gitDiff(cwd),
-          gitDiffStaged(cwd),
+          targetSource === "staged" ? null : gitDiff(cwd),
+          targetSource === "unstaged" ? null : gitDiffStaged(cwd),
         ])
         if (inFlightRef.current !== request || request.repeat) return
         setLoadError(null)
-        const text = (unstaged.diff_text as string) || ""
-        const stagedText = (staged.diff_text as string) || ""
+        const text = (unstaged?.diff_text as string) || ""
+        const stagedText = (staged?.diff_text as string) || ""
         // The server bounds the payload (see DISPLAY_DIFF_MAX_BYTES). Say so
         // rather than rendering a prefix that looks like the complete diff.
-        setUnstagedTruncated(unstaged.truncated === true)
-        setStagedTruncated(staged.truncated === true)
+        setUnstagedTruncated(unstaged?.truncated === true)
+        setStagedTruncated(staged?.truncated === true)
         if (text !== lastDiffTextRef.current) {
           lastDiffTextRef.current = text
           const parsed = parseGitDiff(text)
@@ -337,7 +338,7 @@ export function DiffPanel({
         }
       }
     },
-    [cwd, reconcile]
+    [cwd, reconcile, targetSource]
   )
 
   useEffect(() => {

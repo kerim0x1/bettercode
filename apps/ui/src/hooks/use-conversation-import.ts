@@ -119,8 +119,12 @@ async function copyConversations(
   ) {
     const batch = candidates.slice(start, start + CONVERSATION_IMPORT_UI_BATCH)
     try {
-      rememberImportedChats(batch)
       const { results } = await importConversations(batch)
+      const confirmed = batch.filter((_, index) => {
+        const status = results[index]?.status
+        return status === "imported" || status === "skipped"
+      })
+      if (confirmed.length) rememberImportedChats(confirmed)
       const threads: ChatThread[] = []
       for (const [index, item] of results.entries()) {
         const candidate = batch[index]

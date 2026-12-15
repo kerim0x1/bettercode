@@ -55,7 +55,7 @@ export function setAutoImport(
   else localStorage.removeItem(STORAGE_KEY)
 }
 
-/** Reserve the ids before copying so even a deleted chat stays deleted. */
+/** Remember only confirmed copies so deleted chats stay deleted and failures can retry. */
 export function rememberImportedChats(
   candidates: readonly ConversationImportCandidate[]
 ) {

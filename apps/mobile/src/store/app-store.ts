@@ -168,7 +168,10 @@ interface AppStore {
   loadingProjects: boolean
   loadingMessages: Record<string, boolean>
   error: string | null
-  refreshThreads: (api: RemoteApi) => Promise<void>
+  refreshThreads: (
+    api: RemoteApi,
+    options?: { reconcileStreams: boolean }
+  ) => Promise<void>
   loadMoreThreads: (api: RemoteApi) => Promise<void>
   /** Fetches one chat that is not in the loaded pages (a deep link, a notification). */
   ensureThread: (api: RemoteApi, threadId: string) => Promise<ChatThread | null>
@@ -302,8 +305,11 @@ let generation = 0
 export const useAppStore = create<AppStore>((set, get) => ({
   ...initialState,
 
-  refreshThreads: async (api) => {
+  refreshThreads: async (api, options) => {
     const owner = generation
+    const beforeStreams = options?.reconcileStreams
+      ? get().streamsByThread
+      : null
     set({ loadingThreads: true, threadsError: null, error: null })
     try {
       const beforeLoad = new Map(
@@ -329,7 +335,26 @@ export const useAppStore = create<AppStore>((set, get) => ({
         const beyond = page.nextCursor
           ? state.threads.filter((thread) => !firstIds.has(thread.id))
           : []
+        // A replay gap may hide a terminal event. Retire only streams that
+        // were idle on the host's fresh page and have not received live data
+        // since this request started. Later pages are cached, not evidence.
+        let streamsByThread = state.streamsByThread
+        if (beforeStreams) {
+          for (const thread of first) {
+            const stream = beforeStreams[thread.id]
+            if (
+              !stream?.running ||
+              stream !== streamsByThread[thread.id] ||
+              thread.session?.activeTurnId
+            )
+              continue
+            if (streamsByThread === state.streamsByThread)
+              streamsByThread = { ...streamsByThread }
+            delete streamsByThread[thread.id]
+          }
+        }
         return {
+          streamsByThread,
           threads: sortByUpdated([...first, ...beyond]),
           nextThreadsCursor:
             beyond.length > 0

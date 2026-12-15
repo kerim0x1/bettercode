@@ -39,11 +39,16 @@ function cancelFollowUp(): void {
 export const useUsageStore = create<UsageState>((set, get) => {
   const request = (refresh: boolean): Promise<void> => {
     cancelFollowUp()
-    set({ loading: true, error: null })
+    // Background polls already have a busy indicator. Publish one snapshot
+    // per result, without flipping loading twice on every tick.
+    if (!get().refreshing) set({ loading: true, error: null })
     pending = loadProviderUsage({ refresh })
       .then((reports) => {
-        const refreshing = reports.some((report) => report.refreshing === true)
+        const refreshing =
+          followUps < MAX_FOLLOW_UPS &&
+          reports.some((report) => report.refreshing === true)
         set({
+          loading: false,
           reports,
           refreshing,
           loadedAt: reports.some((report) => report.status === "error")
@@ -51,9 +56,8 @@ export const useUsageStore = create<UsageState>((set, get) => {
             : Date.now(),
           error: null,
         })
-        if (!refreshing || followUps >= MAX_FOLLOW_UPS) {
+        if (!refreshing) {
           followUps = 0
-          if (refreshing) set({ refreshing: false })
           return
         }
         followUps += 1
@@ -66,13 +70,13 @@ export const useUsageStore = create<UsageState>((set, get) => {
         followUps = 0
         set({
           loadedAt: 0,
+          loading: false,
           refreshing: false,
           error: "Could not update usage. Try refreshing again.",
         })
       })
       .finally(() => {
         pending = null
-        set({ loading: false })
       })
     return pending
   }

@@ -169,20 +169,11 @@ async function reconcileHydratedState(api: RemoteApi): Promise<void> {
     ...Object.keys(store.requestsByThread),
   ])
   await Promise.allSettled([
-    store.refreshThreads(api),
+    store.refreshThreads(api, { reconcileStreams: true }),
     store.refreshProjects(api),
     ...[...hydratedThreadIds].flatMap((threadId) => [
       store.loadMessages(api, threadId, true),
       store.loadActivities(api, threadId),
     ]),
   ])
-  // The gap may have swallowed a turn's terminal event. The thread list is
-  // the host's view of what still runs; a stream it does not know about
-  // would otherwise spin forever.
-  const after = useAppStore.getState()
-  for (const [threadId, stream] of Object.entries(after.streamsByThread)) {
-    if (!stream.running) continue
-    const thread = after.threads.find((item) => item.id === threadId)
-    if (thread && !thread.session?.activeTurnId) after.clearStream(threadId)
-  }
 }

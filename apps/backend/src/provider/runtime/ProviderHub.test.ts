@@ -3922,6 +3922,50 @@ describe("ProviderHub", () => {
     expect(snapshot?.models.map((model) => model.slug)).toEqual(["gpt-live"])
   })
 
+  it("keeps project restrictions out of the shared model cache and applies them to cached models", async () => {
+    const statusCacheDir = tempDir()
+    const createHub = (models: string[]) =>
+      new ProviderHub({
+        statusCacheDir,
+        projectProviderPolicyLoader: async (cwd) => ({
+          enabledProviders: [],
+          disabledProviders: [],
+          providers: [
+            {
+              id: "codex",
+              blacklist: cwd === "/blocked" ? ["first", "second"] : ["second"],
+            },
+          ],
+        }),
+        instances: [
+          {
+            instanceId: "codex",
+            driver: "codex",
+            provider: "codex",
+            displayName: "Codex",
+            enabled: true,
+            adapter: makeAdapter(true, {
+              availableModels: async () =>
+                models.map((slug) => ({ slug, name: slug })),
+            }),
+          },
+        ],
+      })
+    const live = createHub(["first", "second"])
+    expect(
+      (await live.listInstances({ cwd: "/limited" }))[0]?.models.map(
+        (m) => m.slug
+      )
+    ).toEqual(["first"])
+    const offline = createHub([])
+    expect(
+      (await offline.listInstances())[0]?.models.map((m) => m.slug)
+    ).toEqual(["first", "second"])
+    expect(
+      (await offline.listInstances({ cwd: "/blocked" }))[0]?.models
+    ).toEqual([])
+  })
+
   it("uses provider status probes as authoritative snapshot auth state", async () => {
     const availableModels = vi
       .fn<ProviderAdapterShape["availableModels"]>()

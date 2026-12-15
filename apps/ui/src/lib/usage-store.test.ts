@@ -80,7 +80,11 @@ describe("usage page report loading", () => {
     })
     expect(loadProviderUsage).toHaveBeenLastCalledWith({ refresh: true })
 
+    const changed = vi.fn()
+    const unsubscribe = useUsageStore.subscribe(changed)
     await vi.advanceTimersByTimeAsync(1_000)
+    unsubscribe()
+    expect(changed).toHaveBeenCalledTimes(1)
     expect(loadProviderUsage).toHaveBeenCalledTimes(2)
     // Follow-ups pick up the running read; they never start another one.
     expect(loadProviderUsage).toHaveBeenLastCalledWith({ refresh: false })

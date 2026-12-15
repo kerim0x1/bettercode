@@ -56,6 +56,32 @@ type StreamingTask = {
   completed: boolean
 }
 
+function useStreamingToolLayout(
+  streamingText: string,
+  streamingTools: ToolCallData[],
+  streamingWork: ToolCallGroupWorkEntry[],
+  allowSplit: boolean
+) {
+  // Only the prefix through the last tool boundary (and four characters
+  // of paragraph lookahead) can change the layout of interleaved calls.
+  const prefixLength = useMemo(() => {
+    if (!allowSplit) return 0
+    let end = 0
+    for (const tool of streamingTools) {
+      const offset = tool.assistantTextOffset
+      if (offset && Number.isSafeInteger(offset)) end = Math.max(end, offset)
+    }
+    return end > 0 ? end + 4 : 0
+  }, [allowSplit, streamingTools])
+  const prefix = streamingText.slice(0, prefixLength)
+  const { sections, remaining: tail } = useMemo(
+    () => layoutTurnTools(prefix, streamingTools, streamingWork, allowSplit),
+    [prefix, streamingTools, streamingWork, allowSplit]
+  )
+  const remaining = streamingText.slice(prefix.length - tail.length)
+  return { sections, remaining }
+}
+
 /**
  * The assistant "bubble" shown while a streaming turn is in progress.
  *
@@ -127,21 +153,25 @@ function StreamingMessageInner({
     () => combineStreamingReasoning(reasoningSegments, reasoningText),
     [reasoningSegments, reasoningText]
   )
+  const candidates = useMemo(
+    () =>
+      extractImagesFromTools(streamingTools, workspaceRoot, {
+        streaming: true,
+        onlyCreatedOrEdited: true,
+      }),
+    [streamingTools, workspaceRoot]
+  )
   const streamingImages = useMemo(() => {
-    const candidates = extractImagesFromTools(streamingTools, workspaceRoot, {
-      streaming: true,
-      onlyCreatedOrEdited: true,
-    })
     if (candidates.length === 0) return candidates
     const mdKeys = extractMarkdownImageKeys(streamingText, workspaceRoot)
     return mdKeys.size > 0
       ? candidates.filter((img) => !mdKeys.has(img.id))
       : candidates
-  }, [streamingTools, streamingText, workspaceRoot])
+  }, [candidates, streamingText, workspaceRoot])
   const hasReasoning = showThinking && Boolean(reasoning.text || isReasoning)
   const providerKind =
     turnProviderKind ?? turnProvider(streamingTools, streamingWork)
-  const { sections, remaining } = layoutTurnTools(
+  const { sections, remaining } = useStreamingToolLayout(
     streamingText,
     streamingTools,
     streamingWork,

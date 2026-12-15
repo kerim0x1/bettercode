@@ -1028,29 +1028,32 @@ export class OrchestratorService {
   }
 
   private drain(): void {
+    if (this.closed || !this.deps.settings().orchestrator_enabled) return
     const inFlight = (job: OrchestratorJob) =>
       active(job) ||
       (this.admissions.has(job.threadId) &&
         this.owners.get(job.threadId)?.job === job)
+    // Admission runs in a microtask. Reserve slots synchronously during this
+    // pass instead of recounting the whole ledger for every historical job.
+    let remaining = MAX_ACTIVE_WORKERS
+    const occupied = new Map<string, number>()
     for (const session of this.sessions.values()) {
-      if (
-        this.closed ||
-        !this.deps.settings().orchestrator_enabled ||
-        session.status !== "ready" ||
-        this.interrupting.has(session.threadId)
-      )
+      const count = session.jobs.filter(inFlight).length
+      occupied.set(session.threadId, count)
+      remaining -= count
+      if (remaining <= 0) return
+    }
+    for (const session of this.sessions.values()) {
+      if (session.status !== "ready" || this.interrupting.has(session.threadId))
         continue
+      let slots =
+        session.team.maxConcurrent - (occupied.get(session.threadId) ?? 0)
       for (const job of session.jobs) {
-        if (session.jobs.filter(inFlight).length >= session.team.maxConcurrent)
-          break
-        if (
-          [...this.sessions.values()].reduce(
-            (count, team) => count + team.jobs.filter(inFlight).length,
-            0
-          ) >= MAX_ACTIVE_WORKERS
-        )
-          return
+        if (remaining <= 0) return
+        if (slots <= 0) break
         if (job.status !== "queued") continue
+        slots--
+        remaining--
         job.status = "running"
         const admission = Promise.resolve()
           .then(async () => {
@@ -1117,7 +1120,9 @@ export class OrchestratorService {
                 })
               )
             } catch (error) {
-              if (!terminal(job))
+              if (job.status === "cancelling") {
+                this.finish(session, job, "cancelled")
+              } else if (!terminal(job))
                 this.finish(
                   session,
                   job,
