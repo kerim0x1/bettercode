@@ -25,13 +25,12 @@ export function ConversationImportDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>Import from Claude Code and Codex</DialogTitle>
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] flex-col gap-4 overflow-y-auto p-4 sm:max-w-2xl sm:p-5">
+        <DialogHeader className="shrink-0 pr-8">
+          <DialogTitle>Import chats</DialogTitle>
           <DialogDescription>
-            Bring earlier conversations from this computer into BetterC0de. Each
-            joins the project of the folder it ran in; continuing it resumes the
-            original session where the CLI allows.
+            Resume the original session where available. Copies use the chat as
+            context.
           </DialogDescription>
         </DialogHeader>
         {open ? <ImportDialogBody onClose={() => onOpenChange(false)} /> : null}
@@ -47,27 +46,29 @@ function ImportDialogBody({ onClose }: { onClose: () => void }) {
     <>
       <ConversationImportPicker
         state={state}
-        listClassName="max-h-[min(50vh,440px)]"
+        listClassName="max-h-[min(45dvh,420px)]"
       />
-      <DialogFooter>
+      <DialogFooter className="shrink-0 flex-row flex-wrap justify-end border-t border-border/60 pt-3">
         <Button variant="ghost" size="sm" onClick={onClose}>
-          {finished ? "Done" : "Cancel"}
+          {finished ? "Done" : state.importing ? "Stop after batch" : "Close"}
         </Button>
         <Button
           size="sm"
           className="gap-1.5"
-          disabled={state.importing || state.selectedCount === 0}
+          disabled={
+            state.importing || state.loading || state.selectedCount === 0
+          }
           aria-busy={state.importing || undefined}
           onClick={() => void state.runImport()}
         >
           {state.importing ? (
-            <Spinner className="size-3.5" />
+            <Spinner className="size-3.5 motion-reduce:animate-none" />
           ) : (
             <ImportIcon className="size-3.5" aria-hidden="true" />
           )}
           {state.selectedCount > 0
             ? `Import ${state.selectedCount} ${state.selectedCount === 1 ? "chat" : "chats"}`
-            : "Import"}
+            : "Import chats"}
         </Button>
       </DialogFooter>
     </>

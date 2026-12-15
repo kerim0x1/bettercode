@@ -3,13 +3,7 @@ import type { GitStatus } from "@betterc0de/schema"
 import { cn } from "@/lib/utils"
 import { useEditorStore } from "@/lib/editor-store"
 import { resolveWorkspaceFilePath } from "@/lib/editor-path"
-import {
-  ArrowRightIcon,
-  ChevronRight,
-  GitPullRequest,
-  SearchIcon,
-} from "lucide-react"
-import { Button } from "@/components/ui/button"
+import { ChevronRight, GitPullRequest, SearchIcon } from "lucide-react"
 import { Tabs, TabsContent } from "@/components/ui/tabs"
 import { ChangedFilesFilter } from "./diff-panel-sidebar"
 import { BranchesSection } from "./git-panel/branches-section"
@@ -19,7 +13,6 @@ import {
   filterChangedFiles,
   summarizeGitChanges,
   type GitFileSource,
-  type GitLogEntry,
   type GitPanelTab,
 } from "./git-panel/git-panel-utils"
 import {
@@ -28,7 +21,7 @@ import {
   GitLoadingState,
   GitNotRepositoryState,
 } from "./git-panel/git-panel-states"
-import { HistorySection } from "./git-panel/history-section"
+import { HistorySection, RecentCommits } from "./git-panel/history-section"
 import {
   RemoteErrorAlert,
   RemoteSyncSection,
@@ -124,28 +117,6 @@ function GitChangesFilter({
   )
 }
 
-function RecentCommits({
-  logEntries,
-  onViewLog,
-}: {
-  logEntries: GitLogEntry[] | null | undefined
-  onViewLog: () => void
-}) {
-  return (
-    <section aria-label="Recent commits" className="git-recent">
-      <div className="flex items-center justify-between gap-1">
-        <h3 className="font-medium">Recent commits</h3>
-        <Button type="button" variant="ghost" size="xs" onClick={onViewLog}>
-          View log <ArrowRightIcon className="size-3" />
-        </Button>
-      </div>
-      <HistorySection
-        logEntries={logEntries ? logEntries.slice(0, 3) : logEntries}
-      />
-    </section>
-  )
-}
-
 /**
  * Source control for one folder. Data comes from `useGitRepoState` (status,
  * diff stats, branches, log), actions from `useGitActions`; the sections in
@@ -156,11 +127,13 @@ export function GitPanel({
   cwd,
   appMode,
   diffTabs = appMode === "editor",
+  editorTab,
   onOpenChange,
 }: {
   cwd: string
   appMode: "agent" | "editor" | "design"
   diffTabs?: boolean
+  editorTab?: { value: GitPanelTab; onChange: (tab: GitPanelTab) => void }
   onOpenChange?: (path: string, source: GitFileSource) => void
 }) {
   const isAgent = appMode === "agent"
@@ -225,7 +198,9 @@ export function GitPanel({
   const [changesOpen, setChangesOpen] = useState(true)
   const [untrackedOpen, setUntrackedOpen] = useState(true)
 
-  const [activeTab, setActiveTab] = useState<GitPanelTab>("changes")
+  const [localTab, setLocalTab] = useState<GitPanelTab>("changes")
+  const activeTab = editorTab?.value ?? localTab
+  const setActiveTab = editorTab?.onChange ?? setLocalTab
   const showRecent =
     isEditorSidebar && activeTab === "changes" && status?.is_clean
 
@@ -267,6 +242,13 @@ export function GitPanel({
     diffStats
   )
   const totalChanges = paths.size
+  const totals = {
+    status,
+    totalChanges,
+    totalAdditions,
+    totalDeletions,
+    truncated: diffStatsTruncated,
+  }
 
   const filterEnabled = appMode === "editor" || isAgent
   const visibleFiles = (files: string[]) =>
@@ -285,11 +267,7 @@ export function GitPanel({
           ? () => setActiveTab("branches")
           : undefined
       }
-      status={status}
-      totalChanges={totalChanges}
-      totalAdditions={totalAdditions}
-      totalDeletions={totalDeletions}
-      truncated={diffStatsTruncated}
+      {...totals}
     />
   )
   const tabs = (
@@ -319,11 +297,7 @@ export function GitPanel({
       )}
       {appMode === "editor" && !isEditorSidebar && (
         <EditorGitHeader
-          status={status}
-          totalChanges={totalChanges}
-          totalAdditions={totalAdditions}
-          totalDeletions={totalDeletions}
-          truncated={diffStatsTruncated}
+          {...totals}
           onManageBranches={() => setActiveTab("branches")}
           onRefresh={refreshView}
         />
@@ -331,9 +305,7 @@ export function GitPanel({
       <div
         className={cn(
           "git-commit-form px-3 pt-2.5 pb-2.5",
-          (appMode === "editor" || isAgent) &&
-            activeTab !== "changes" &&
-            "hidden"
+          appMode !== "design" && activeTab !== "changes" && "hidden"
         )}
       >
         <CommitBox
@@ -350,6 +322,7 @@ export function GitPanel({
           onCommit={handleCommit}
           onGenerateCommitMessage={handleGenerateCommitMessage}
           onStash={handleStash}
+          onStashPop={handleStashPop}
         />
         <RemoteTools compact={isEditorSidebar} status={status}>
           <RemoteSyncSection
@@ -419,9 +392,7 @@ export function GitPanel({
             visibleCount={visibleCount}
             diffStats={diffStats}
             editorMode={appMode === "editor"}
-            showFilterEmptyState={
-              (appMode === "editor" || isAgent) && Boolean(fileFilter)
-            }
+            showFilterEmptyState={filterEnabled && Boolean(fileFilter)}
             stagedOpen={stagedOpen}
             onStagedOpenChange={setStagedOpen}
             changesOpen={changesOpen}

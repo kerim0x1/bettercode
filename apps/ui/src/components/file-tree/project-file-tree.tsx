@@ -162,6 +162,7 @@ function splitTreeEntryPath(
  */
 export function ProjectFileTree({
   projectPath,
+  sectionTitle,
   open,
   onOpenChange,
   defaultOpen = false,
@@ -171,6 +172,7 @@ export function ProjectFileTree({
   completeRootListing = false,
 }: {
   projectPath: string
+  sectionTitle?: string
   completeRootListing?: boolean
   open?: boolean
   onOpenChange?: (open: boolean) => void
@@ -733,6 +735,7 @@ export function ProjectFileTree({
     >
       <ProjectTreeHeader
         projectPath={projectPath}
+        sectionTitle={sectionTitle}
         open={isOpen}
         count={loaded && !loadError ? totalCount : undefined}
         dropTarget={dragState.targetDirectory === "" && !dragState.insertion}

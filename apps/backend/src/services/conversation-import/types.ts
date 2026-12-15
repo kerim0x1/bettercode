@@ -1,5 +1,7 @@
 import type { ConversationImportProvider } from "@betterc0de/schema"
 
+export type NativeProvider = Exclude<ConversationImportProvider, "t3code">
+
 /**
  * Bounds for reading the CLIs' session stores. A store holds years of
  * sessions and single files reach tens of megabytes, so a listing reads the
@@ -52,6 +54,10 @@ export interface ImportedMessage {
 /** What a session file holds, read by one of the parsers. */
 export interface ImportedTranscript {
   provider: ConversationImportProvider
+  model?: string
+  branch?: string
+  originProvider?: NativeProvider
+  nativeSessionId?: string
   /** The CLI's session id from inside the file, when it names one. */
   sessionId: string | null
   /** The folder the session ran in. */

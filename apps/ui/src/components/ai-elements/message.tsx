@@ -595,6 +595,21 @@ const KiboCodeBlockComponent = ({
     return <MermaidBlock code={codeStr} />
   }
 
+  // Only the live Canvas listener can apply edits. A transcript, including
+  // a restored or quoted block, is always a read-only record of the request.
+  if (/(?:^|\s)language-canvas-edit(?:\s|$)/.test(className ?? "")) {
+    return (
+      <details className="my-2 rounded-lg border border-border/60 bg-muted/20 text-xs">
+        <summary className="cursor-pointer rounded-lg px-3 py-2 font-medium text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring">
+          Canvas instructions
+        </summary>
+        <pre className="max-h-60 overflow-auto border-t border-border/60 p-3 font-mono text-[11px]">
+          {codeStr}
+        </pre>
+      </details>
+    )
+  }
+
   const isVisualReply = isVisualReplyClassName(className)
   const isHtml = isVisualReply || ["html", "htm"].includes(lang.toLowerCase())
   // While the answer streams, a page renders only once its fence is closed;

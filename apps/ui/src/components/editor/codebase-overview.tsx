@@ -3,7 +3,9 @@ import { Files, Folders, GitBranch, Globe, Search } from "lucide-react"
 import { formatByteSize } from "@betterc0de/schema/output-bounds"
 import { Button } from "@/components/ui/button"
 import { ProjectFolderIcon } from "@/components/file-tree/project-tree-header"
+import { GitCopyButton } from "@/components/git-panel/git-copy-button"
 import { useChatStore } from "@/lib/chat-store"
+import { usePreferencesStore } from "@/lib/preferences-store"
 import { buildCodebaseOverview } from "@/lib/codebase-overview"
 import type { EditorDiffTarget } from "@/lib/editor-diff"
 import type { WorkspaceMapFile } from "@/services/backend/workspaceApi"
@@ -88,21 +90,34 @@ export function CodebaseOverview({
                 {folderName}
               </h2>
               {panel?.branch && (
-                <span
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
                   className="workspace-overview-branch"
                   title={panel.branch}
+                  aria-label={`Open Git for ${panel.branch}`}
+                  onClick={() =>
+                    usePreferencesStore.getState().setMultiple({
+                      sidebarOpen: true,
+                      editorSidebarView: "source-control",
+                    })
+                  }
                 >
-                  <GitBranch size={13} />
+                  <GitBranch className="size-3.5" aria-hidden />
                   <span className="truncate">{panel.branch}</span>
-                </span>
+                </Button>
               )}
             </div>
-            <p
-              className="mt-1 truncate font-mono text-[11px] select-text"
-              title={projectPath}
-            >
-              {projectPath}
-            </p>
+            <div className="workspace-overview-path">
+              <p
+                className="truncate font-mono text-[11px] select-text"
+                title={projectPath}
+              >
+                {projectPath}
+              </p>
+              <GitCopyButton value={projectPath} label="Copy workspace path" />
+            </div>
           </div>
           <Button
             type="button"

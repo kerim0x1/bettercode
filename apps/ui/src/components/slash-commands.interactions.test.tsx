@@ -3,6 +3,8 @@ import { act, useState } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { SlashCommandMenu } from "./slash-commands"
+import { useCanvasAgentBridge } from "@/lib/canvas-agent-bridge"
+import { detectSlashCommandTrigger } from "@/lib/slash-command-query"
 
 vi.mock("@/services/backend/workspaceApi", () => ({
   listProjectCommands: vi.fn(),
@@ -36,6 +38,7 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => root.unmount())
+  useCanvasAgentBridge.setState(null, true)
   host.remove()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -134,6 +137,27 @@ function filter(label: string) {
 }
 
 describe("slash menu in the composer", () => {
+  it("offers /canvas only while the board is mounted and leaves the completed request to the composer", () => {
+    const { input, insert, submit } = openMenu()
+    act(() => {
+      input.value = "/canv"
+      input.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+    expect(host.querySelector('[data-command-id="canvas"]')).toBeNull()
+    act(() =>
+      useCanvasAgentBridge.setState(
+        { threadId: "active", selected: 0, issue: null, start: vi.fn() },
+        true
+      )
+    )
+    expect(activeCommand()).toBe("canvas")
+    expect(key(input, "Tab")).toBe(true)
+    expect(insert).toHaveBeenCalledWith("/canvas ")
+    for (const text of ["/canvas ", "/canvas Map the login flow"])
+      expect(detectSlashCommandTrigger(text)).toBeNull()
+    expect(key(input, "Enter")).toBe(false)
+    expect(submit).toHaveBeenCalledOnce()
+  })
   it("uses a distinct icon for each navigation direction and restores the fallback when a provider mark fails", () => {
     const { input } = openMenu({
       ...provider,

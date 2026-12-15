@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useChatSubmit } from "@/hooks/use-chat-submit"
 import { useMessageQueueStore } from "@/lib/message-queue-store"
 import { useChatStore } from "@/lib/chat-store"
+import { useCanvasAgentBridge } from "@/lib/canvas-agent-bridge"
 import { usePreferencesStore } from "@/lib/preferences-store"
 import { useSettingsStore } from "@/lib/settings-store"
 import { sendChatMessage, sendGoalControl } from "@/lib/chat/send-message"
@@ -103,12 +104,15 @@ const threads = ["a", "b"].map((id) => ({
   updatedAt: "2026-09-05T00:00:00.000Z",
 }))
 
-function handler(providers: UiProvider[] = [codex]) {
+function handler(
+  providers: UiProvider[] = [codex],
+  appMode: "agent" | "design" = "agent"
+) {
   let submit!: ReturnType<typeof useChatSubmit>
   function Probe() {
     submit = useChatSubmit({
       providers,
-      appMode: "agent",
+      appMode,
       closeSlash: vi.fn(),
       closeMention: vi.fn(),
     })
@@ -156,8 +160,75 @@ describe("chat submission ownership", () => {
     expect(sendChatMessage).not.toHaveBeenCalled()
   })
   afterEach(() => {
+    useCanvasAgentBridge.setState(null, true)
     vi.clearAllTimers()
     vi.useRealTimers()
+  })
+
+  it("opts into the board only for /canvas in its active design chat and keeps the original transcript", async () => {
+    const start = vi.fn(() => "Canvas instructions")
+    useCanvasAgentBridge.setState(
+      { threadId: "a", start, selected: 1, issue: null },
+      true
+    )
+    const request = { text: "/canvas Add a shape", files: [] }
+    const submit = handler([codex], "design")
+    expect(await submit(request)).toBe(false)
+    usePreferencesStore.setState({
+      permissionLevel: "ask-on-edit",
+      chatMode: "plan",
+    })
+    expect(await submit(request)).toBe(false)
+    usePreferencesStore.setState({ chatMode: "agent" })
+    expect(await submit({ ...request, threadId: "b" })).toBe(false)
+    expect(await submit({ ...request, text: "/canvas" })).toBe(false)
+    expect(sendChatMessage).not.toHaveBeenCalled()
+    expect(start).not.toHaveBeenCalled()
+    await submit(request)
+    const user = useChatStore.getState().threads[0].messages[0]
+    expect(user.content).toBe(request.text)
+    expect(start).toHaveBeenCalledExactlyOnceWith("a", user.id)
+    expect(vi.mocked(sendChatMessage).mock.calls[0][1]).toBe(
+      "Canvas instructions\n\nBoard request:\nAdd a shape"
+    )
+    expect(await submit(request)).toBe(false)
+    expect(useMessageQueueStore.getState().messages).toHaveLength(0)
+  })
+
+  it("never adds board context to ordinary messages or a different app mode", async () => {
+    const start = vi.fn(() => "Canvas instructions")
+    useCanvasAgentBridge.setState(
+      { threadId: "a", start, selected: 1, issue: null },
+      true
+    )
+    await handler([codex], "design")({ text: "Explain /canvas", files: [] })
+    await handler()({ threadId: "b", text: "/canvas Add a shape", files: [] })
+    expect(start).not.toHaveBeenCalled()
+    expect(
+      vi.mocked(sendChatMessage).mock.calls.map((call) => call[1])
+    ).toEqual(["Explain /canvas", "/canvas Add a shape"])
+  })
+
+  it("binds the first /canvas request to the chat created on submit", async () => {
+    const start = vi.fn(() => "Board context")
+    usePreferencesStore.setState({ permissionLevel: "ask-on-edit" })
+    useChatStore.setState({ activeThreadId: null })
+    useCanvasAgentBridge.setState(
+      { threadId: null, start, selected: 0, issue: null },
+      true
+    )
+    await handler([codex], "design")({ text: "/canvas Draw a flow", files: [] })
+    const { activeThreadId, threads } = useChatStore.getState()
+    expect(activeThreadId).toBeTruthy()
+    const created = threads.find((thread) => thread.id === activeThreadId)!
+    expect(start).toHaveBeenCalledExactlyOnceWith(
+      created.id,
+      created.messages[0].id
+    )
+    expect(vi.mocked(sendChatMessage).mock.calls[0].slice(0, 2)).toEqual([
+      created.id,
+      "Board context\n\nBoard request:\nDraw a flow",
+    ])
   })
 
   it.each(["/goal pause", "/goal status", "/goal clear"])(

@@ -1,3 +1,4 @@
+import Database from "better-sqlite3"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -75,6 +76,7 @@ function writeClaudeSession(cwd: string, id = CLAUDE_ID): string {
     { type: "permission-mode", permissionMode: "default", sessionId: id },
     {
       ...common,
+      gitBranch: "feature/dark",
       type: "user",
       uuid: "u1",
       parentUuid: null,
@@ -145,6 +147,7 @@ beforeEach(() => {
   fs.mkdirSync(project, { recursive: true })
   dataDir = path.join(root, "data")
   roots = {
+    t3code: path.join(root, "home", ".t3"),
     claude: path.join(root, "home", ".claude"),
     codex: path.join(root, "home", ".codex"),
   }
@@ -169,6 +172,7 @@ describe("ConversationImportService.list", () => {
 
     expect(list.complete).toBe(true)
     expect(list.sources).toEqual([
+      { provider: "t3code", found: false, sessions: 0, skipped: 0 },
       { provider: "claude", found: true, sessions: 1, skipped: 0 },
       { provider: "codex", found: true, sessions: 1, skipped: 0 },
     ])
@@ -185,6 +189,8 @@ describe("ConversationImportService.list", () => {
       projectName: "demo-app",
       folderExists: true,
       title: "Add a dark mode toggle",
+      model: "claude-test",
+      branch: "feature/dark",
       startedAt: "2026-03-01T10:00:00.000Z",
       updatedAt: "2026-03-01T10:00:05.000Z",
       messageCount: 2,
@@ -227,6 +233,31 @@ describe("ConversationImportService.list", () => {
 })
 
 describe("ConversationImportService.import", () => {
+  it("uses the last saved CLI titles in the picker and in the imported threads", async () => {
+    const file = writeClaudeSession(project)
+    fs.appendFileSync(
+      file,
+      JSON.stringify({ type: "custom-title", customTitle: "Theme controls" }) +
+        "\n"
+    )
+    writeCodexSession(project)
+    writeJsonl(path.join(roots.codex, "session_index.jsonl"), [
+      { id: CODEX_ID, thread_name: "Earlier title" },
+      { id: CODEX_ID, thread_name: "Vite setup" },
+    ])
+    const importer = service()
+    const { candidates } = await importer.list()
+    expect(candidates.map((c) => c.title)).toEqual([
+      "Vite setup",
+      "Theme controls",
+    ])
+    const { results } = await importer.import(candidates)
+    expect(results.map((r) => r.thread)).toMatchObject([
+      { title: "Vite setup" },
+      { title: "Theme controls" },
+    ])
+  })
+
   it("imports a session into a chat that resumes the native session", async () => {
     writeClaudeSession(project)
     const importer = service()
@@ -337,5 +368,224 @@ describe("ConversationImportService.import", () => {
     expect(results.every((result) => typeof result.error === "string")).toBe(
       true
     )
+  })
+})
+
+function writeT3(modern = true) {
+  const folder = path.join(roots.t3code!, "userdata")
+  fs.mkdirSync(folder, { recursive: true })
+  const file = path.join(folder, modern ? "statev2.sqlite" : "state.sqlite")
+  const t3 = new Database(file)
+  try {
+    t3.exec(
+      "CREATE TABLE projection_projects (project_id TEXT,workspace_root TEXT,deleted_at TEXT)"
+    )
+    t3.prepare("INSERT INTO projection_projects VALUES('project',?,NULL)").run(
+      project
+    )
+    if (modern) {
+      t3.exec(`
+   CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT,project_id TEXT,title TEXT,default_provider TEXT,created_at TEXT,updated_at TEXT,archived_at TEXT,deleted_at TEXT,payload_json TEXT);
+   CREATE TABLE orchestration_v2_projection_messages (thread_id TEXT,role TEXT,created_at TEXT,payload_json TEXT);
+   CREATE TABLE orchestration_v2_projection_turn_items (thread_id TEXT,turn_item_id TEXT,ordinal INTEGER,type TEXT,status TEXT,payload_json TEXT);
+   CREATE TABLE orchestration_v2_projection_provider_threads (thread_id TEXT,payload_json TEXT);
+  `)
+      for (const id of ["root", "sub", "deleted", "other"]) {
+        t3.prepare(
+          "INSERT INTO orchestration_v2_projection_threads VALUES(?,'project','Chat title',?,'2026-03-01','2026-03-04',NULL,?,?)"
+        ).run(
+          id,
+          id === "other" ? "antigravity" : "codex",
+          id === "deleted" ? "2026-03-04" : null,
+          JSON.stringify({
+            branch: "work/task",
+            modelSelection: { model: "gpt-test" },
+            ...(id === "sub" && {
+              lineage: { relationshipToParent: "subagent" },
+            }),
+          })
+        )
+        t3.prepare(
+          "INSERT INTO orchestration_v2_projection_messages VALUES(?,'user','2026-03-01',?)"
+        ).run(
+          id,
+          JSON.stringify({
+            text: "Review this",
+            attachments: [{ name: "notes.md" }],
+          })
+        )
+      }
+      t3.prepare(
+        "INSERT INTO orchestration_v2_projection_provider_threads VALUES('root',?)"
+      ).run(
+        JSON.stringify({
+          nativeThreadRef: { nativeId: CODEX_ID, driver: "codex" },
+        })
+      )
+      t3.prepare(
+        "INSERT INTO orchestration_v2_projection_messages VALUES('root','assistant','2026-03-04',?)"
+      ).run(JSON.stringify({ text: "## Done" }))
+      const item = t3.prepare(
+        "INSERT INTO orchestration_v2_projection_turn_items VALUES('root',?,?,?,'completed',?)"
+      )
+      item.run(
+        "r",
+        1,
+        "reasoning",
+        JSON.stringify({ startedAt: "2026-03-02", text: "Read the diff" })
+      )
+      item.run(
+        "t",
+        2,
+        "command_execution",
+        JSON.stringify({
+          startedAt: "2026-03-03",
+          input: "git diff",
+          output: "No changes",
+        })
+      )
+      item.run(
+        "a",
+        3,
+        "assistant_message",
+        JSON.stringify({ startedAt: "2026-03-04", text: "## Done" })
+      )
+    } else {
+      t3.exec(`
+   CREATE TABLE projection_threads (thread_id TEXT,project_id TEXT,title TEXT,model_selection_json TEXT,created_at TEXT,updated_at TEXT,archived_at TEXT,branch TEXT);
+   INSERT INTO projection_threads VALUES('old','project','Old chat','{"provider":"claudeAgent","model":"claude-test"}','2026-03-01','2026-03-04','2026-03-05','main');
+   CREATE TABLE projection_thread_messages (thread_id TEXT,role TEXT,created_at TEXT,text TEXT);
+   INSERT INTO projection_thread_messages VALUES('old','user','2026-03-01','Hello'),('old','reasoning','2026-03-02','Looking up'),('old','assistant','2026-03-04','OK');
+   CREATE TABLE projection_thread_activities (thread_id TEXT,activity_id TEXT,kind TEXT,created_at TEXT,payload_json TEXT);
+   INSERT INTO projection_thread_activities VALUES('old','a','tool.completed','2026-03-03','{"itemType":"dynamic_tool_call","data":{"toolName":"read","result":"Example"}}');
+  `)
+    }
+  } finally {
+    t3.close()
+  }
+  return file
+}
+
+describe("T3 Code history", () => {
+  it("copies only user conversations from the active database and preserves rich replies without a CLI binding", async () => {
+    writeT3(false)
+    const file = writeT3()
+    const original = fs.readFileSync(file)
+    const importer = service()
+    const list = await importer.list()
+    expect(list.candidates).toMatchObject([
+      {
+        provider: "t3code",
+        originProvider: "codex",
+        sessionId: "root",
+        nativeSessionId: CODEX_ID,
+        branch: "work/task",
+        model: "gpt-test",
+        resumable: false,
+        projectPath: project,
+        messageCount: 2,
+      },
+    ])
+    const [result] = (
+      await importer.import([{ provider: "t3code", sessionId: "root" }])
+    ).results
+    expect(result?.status).toBe("imported")
+    const id = result!.threadId!
+    expect(threads.getThreadSummary(id)).toMatchObject({
+      title: "Chat title",
+      branch: "work/task",
+      settings: { selectedProviderId: "codex", selectedModel: "gpt-test" },
+      importedFrom: { source: "t3code", provider: "codex", resumable: false },
+    })
+    expect(bindings.get(id, "codex")).toBeFalsy()
+    expect(threads.listMessages(id)).toMatchObject([
+      { role: "user", content: "Review this\n\nAttachment · notes.md" },
+      {
+        role: "assistant",
+        content: "## Done",
+        reasoning: "Read the diff",
+        modelId: "gpt-test",
+        toolCalls: [
+          {
+            name: "shell",
+            input: { command: "git diff" },
+            output: "No changes",
+            providerKind: "codex",
+          },
+        ],
+      },
+    ])
+    expect(fs.readFileSync(file).equals(original)).toBe(true)
+    writeCodexSession(project)
+    expect((await importer.list()).candidates.map((c) => c.threadId)).toEqual([
+      id,
+      id,
+    ])
+    expect(
+      (await importer.import([{ provider: "codex", sessionId: CODEX_ID }]))
+        .results[0]?.status
+    ).toBe("skipped")
+  })
+  it("deduplicates in either order even when importing before opening the picker", async () => {
+    writeT3()
+    writeCodexSession(project)
+    const { results } = await service().import([
+      { provider: "codex", sessionId: CODEX_ID },
+      { provider: "t3code", sessionId: "root" },
+    ])
+    expect(results.map((r) => r.status)).toEqual(["imported", "skipped"])
+    expect(results[1]?.threadId).toBe(results[0]?.threadId)
+  })
+  it("reads legacy Claude sessions with public reasoning and completed tools", async () => {
+    writeT3(false)
+    const importer = service()
+    expect(
+      (await importer.list({ provider: "t3code" })).candidates
+    ).toMatchObject([
+      {
+        originProvider: "claude",
+        model: "claude-test",
+        archived: true,
+        branch: "main",
+      },
+    ])
+    const { results } = await importer.import([
+      { provider: "t3code", sessionId: "old" },
+    ])
+    expect(results[0]?.status).toBe("imported")
+    expect(threads.listMessages(results[0]!.threadId!)).toMatchObject([
+      { content: "Hello" },
+      {
+        content: "OK",
+        reasoning: "Looking up",
+        toolCalls: [{ name: "read", output: "Example" }],
+      },
+    ])
+  })
+  it("fails closed if a selected thread was deleted, or the database cannot be read", async () => {
+    const file = writeT3()
+    const importer = service()
+    await importer.list()
+    const t3 = new Database(file)
+    try {
+      t3.exec(
+        "UPDATE orchestration_v2_projection_threads SET deleted_at='2026-03-05'"
+      )
+    } finally {
+      t3.close()
+    }
+    expect(
+      (await importer.import([{ provider: "t3code", sessionId: "root" }]))
+        .results[0]?.status
+    ).toBe("failed")
+    fs.writeFileSync(file, "unreadable database")
+    writeClaudeSession(project)
+    const list = await importer.list()
+    expect(list.sources[0]).toMatchObject({
+      provider: "t3code",
+      found: true,
+      skipped: 1,
+    })
+    expect(list.candidates).toMatchObject([{ provider: "claude" }])
   })
 })

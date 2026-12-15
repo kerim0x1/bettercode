@@ -5,7 +5,7 @@ import type {
 import type { ConversationImportRunResult } from "@betterc0de/schema/http-contracts"
 import { invokeContract } from "./contracts"
 
-// Importing earlier Claude Code and Codex conversations (desktop-only),
+// Importing earlier T3 Code, Codex and Claude Code conversations (desktop-only),
 // through the shared `conversationImport*` contracts.
 
 export type { ConversationImportRunResult }

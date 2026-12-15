@@ -49,7 +49,8 @@ export function ToolButton({
       onClick={onClick}
       className={cn(
         "flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-40",
-        active && "bg-primary/15 text-primary hover:bg-primary/20"
+        active &&
+          "bg-accent text-accent-foreground shadow-sm ring-1 ring-border hover:bg-accent"
       )}
     >
       {children}
@@ -68,11 +69,11 @@ export function ServerStatusPill({
 }) {
   const dot =
     dev.status === "running"
-      ? "bg-emerald-500"
+      ? "bg-success"
       : dev.status === "starting" || dev.status === "detecting"
-        ? "bg-amber-500"
+        ? "bg-warning"
         : dev.status === "error"
-          ? "bg-red-500"
+          ? "bg-destructive"
           : "bg-muted-foreground/40"
   const label =
     dev.status === "running"
@@ -124,7 +125,7 @@ export function ServerStatusPill({
                   <Button
                     variant="outline"
                     size="xs"
-                    className="h-6 gap-1 px-2 text-[11px] text-red-500 hover:text-red-400"
+                    className="h-6 gap-1 px-2 text-[11px] text-destructive hover:text-destructive"
                     onClick={() => void dev.stop()}
                   >
                     <SquareIcon className="size-3" />
@@ -218,7 +219,7 @@ export function ArtboardEmptyState({
             {dev.packageManager} run {dev.scriptName}
           </p>
           {dev.slowStart && (
-            <p className="mt-2 text-[11px] text-amber-500">
+            <p className="mt-2 text-[11px] text-warning">
               Taking longer than usual — check the logs or enter a URL manually.
             </p>
           )}
@@ -235,7 +236,9 @@ export function ArtboardEmptyState({
   if (dev.status === "error") {
     return (
       <EmptyStateCard
-        icon={<SquareIcon className="size-5 text-red-500" strokeWidth={1.5} />}
+        icon={
+          <SquareIcon className="size-5 text-destructive" strokeWidth={1.5} />
+        }
         title="Dev server failed"
         body={
           dev.error ??

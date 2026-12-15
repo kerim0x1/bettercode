@@ -25,7 +25,7 @@ const PAGE_SIZE = 24
 
 type PanelProps = Omit<
   ComponentProps<typeof RepoMap>,
-  "presentation" | "hideSummary"
+  "presentation" | "surface"
 > & {
   /** Editor scrolls the whole workspace. The Agent panel scrolls only its tiles. */
   editorViewport?: RefObject<HTMLElement | null>
@@ -188,7 +188,7 @@ export function RepoMapPanel({
           <RepoMap
             {...map}
             presentation={presentation}
-            hideSummary={editor}
+            surface={editor ? "editor" : "panel"}
             files={visible}
             totalFiles={map.totalFiles ?? files.length}
           />

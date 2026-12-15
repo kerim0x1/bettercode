@@ -43,7 +43,7 @@ export const settingsTabs = [
     icon: Settings01Icon,
     description: "Updates, chat history and reset",
     keywords:
-      "updates version autosave save archive archived restore delete confirm reset import conversations claude code codex sessions",
+      "updates version autosave save archive archived restore delete confirm reset import auto-import automatic chats conversations t3 code t3code claude code codex sessions",
   },
   {
     id: "appearance",

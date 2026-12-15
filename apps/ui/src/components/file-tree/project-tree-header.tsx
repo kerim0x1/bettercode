@@ -53,6 +53,7 @@ export function fileTreeCountLabel(totalCount: number) {
 
 interface ProjectTreeHeaderProps {
   projectPath: string
+  sectionTitle?: string
   open: boolean
   dropTarget: boolean
   count?: number
@@ -62,6 +63,7 @@ interface ProjectTreeHeaderProps {
 
 export function ProjectTreeHeader({
   projectPath,
+  sectionTitle,
   open,
   dropTarget,
   count,
@@ -101,7 +103,9 @@ export function ProjectTreeHeader({
         <CollapsibleTrigger asChild>
           <TooltipTrigger
             type="button"
-            aria-label={`Workspace: ${name}`}
+            aria-label={
+              sectionTitle ? `${sectionTitle}: ${name}` : `Workspace: ${name}`
+            }
             aria-description={
               label
                 ? `${projectPath}. ${label.text}. ${label.title}`
@@ -112,7 +116,7 @@ export function ProjectTreeHeader({
             <ChevronRight className="project-tree-arrow" aria-hidden="true" />
             <ProjectFolderIcon path={projectPath} open={open} />
             <span className="truncate" dir="auto">
-              {name}
+              {sectionTitle ?? name}
             </span>
             {count !== undefined && (
               <span

@@ -30,21 +30,22 @@ import {
   listClaudeSessionFiles,
   listCodexSessionFiles,
   type SessionFile,
-  type SessionFileListing,
   type SessionRoots,
 } from "./sources"
+import { listT3SessionFiles, readT3Transcript, type T3File } from "./t3-source"
 import { ConversationImportStore, sessionKey } from "./store"
 import {
   IMPORT_LIMITS,
   type ImportedMessage,
   type ImportedToolCall,
   type ImportedTranscript,
+  type NativeProvider,
   type ParserOptions,
   type TranscriptParser,
 } from "./types"
 
 /**
- * Imports earlier Claude Code and Codex conversations into BetterC0de chats.
+ * Imports earlier T3 Code, Claude Code and Codex conversations into BetterC0de chats.
  *
  * `list` offers the newest sessions of each CLI, read within a time budget
  * and remembered per file, so opening the picker again is quick. `import`
@@ -99,7 +100,12 @@ export interface ConversationImportItemResult {
   thread?: unknown
 }
 
-interface SessionSummary {
+type SourceFile = SessionFile | T3File
+
+interface SessionSummary extends Pick<
+  ImportedTranscript,
+  "originProvider" | "nativeSessionId" | "model" | "branch"
+> {
   sessionId: string | null
   cwd: string | null
   title: string | null
@@ -116,7 +122,7 @@ interface ProjectRef {
 }
 
 function createParser(
-  provider: ConversationImportProvider,
+  provider: NativeProvider,
   options: ParserOptions
 ): TranscriptParser {
   return provider === "claude"
@@ -140,7 +146,7 @@ export class ConversationImportService {
     { size: number; mtimeMs: number; summary: SessionSummary }
   >()
   /** The listed files by `sessionKey`: an import names a session, never a path. */
-  private index = new Map<string, SessionFile>()
+  private index = new Map<string, SourceFile>()
   /** Imports run one at a time, so a session is never imported twice. */
   private queue: Promise<unknown> = Promise.resolve()
 
@@ -159,41 +165,56 @@ export class ConversationImportService {
     if (filter.refresh) this.summaries.clear()
     const providers: ConversationImportProvider[] = filter.provider
       ? [filter.provider]
-      : ["claude", "codex"]
+      : ["t3code", "claude", "codex"]
     const projectFilter = filter.project?.trim()
     const projectKey = projectFilter ? comparablePath(projectFilter) : null
     const deadline = Date.now() + IMPORT_LIMITS.scanBudgetMs
     const known = this.store.knownSessions()
     const projects = this.knownProjects()
     const folders = new Map<string, boolean>()
-    const index = new Map<string, SessionFile>()
+    const index = new Map<string, SourceFile>()
     const candidates: ConversationImportCandidate[] = []
     const sources: ConversationImportSourceStatus[] = []
     let complete = true
 
     for (const provider of providers) {
       const listing = await this.listFiles(provider)
-      const picked = listing.files
-        .filter((file) => file.size <= IMPORT_LIMITS.maxFileBytes)
-        .slice(0, IMPORT_LIMITS.sessionsPerProvider)
-      let skipped = listing.files.length - picked.length
-      for (const file of picked) {
+      let accepted = 0
+      let skipped = listing.skipped ?? 0
+      for (const [position, file] of listing.files.entries()) {
+        // Internal rollouts (especially Codex subagents) shouldn't crowd the
+        // user's recent chats out of the scan. Bound the extra reads by time.
+        if (
+          accepted >= IMPORT_LIMITS.sessionsPerProvider ||
+          (position >= IMPORT_LIMITS.sessionsPerProvider &&
+            Date.now() >= deadline)
+        ) {
+          skipped += listing.files.length - position
+          break
+        }
+        if (file.size > IMPORT_LIMITS.maxFileBytes) {
+          skipped += 1
+          continue
+        }
         const summary = await this.summarize(file, deadline)
         if (!summary) {
           skipped += 1
           continue
         }
-        if (summary.messageCount === null) complete = false
         const sessionId = this.sessionIdOf(file, summary.sessionId)
         if (!sessionId || summary.internal || summary.messageCount === 0)
           continue
+        if (summary.messageCount === null) complete = false
         if (
           summary.cwd &&
           isAppOwnedFolder(summary.cwd, this.deps.dataDir, this.deps.tmpDir)
         ) {
           continue
         }
-        index.set(sessionKey(provider, sessionId), file)
+        const key = sessionKey(provider, sessionId)
+        if (index.has(key)) continue
+        index.set(key, file)
+        accepted += 1
         if (
           projectKey &&
           (!summary.cwd || comparablePath(summary.cwd) !== projectKey)
@@ -207,10 +228,21 @@ export class ConversationImportService {
         candidates.push({
           provider,
           sessionId,
+          ...(summary.model && { model: summary.model }),
+          ...(summary.branch && { branch: summary.branch }),
+          ...(summary.originProvider && {
+            originProvider: summary.originProvider,
+          }),
+          ...(summary.nativeSessionId && {
+            nativeSessionId: summary.nativeSessionId,
+          }),
           projectPath: project.path,
           projectName: project.name,
           folderExists,
-          title: summary.title ?? "Untitled session",
+          title:
+            (file.provider === "codex" ? file.title : null) ??
+            summary.title ??
+            "Untitled session",
           startedAt: summary.startedAt,
           // Read only in part, the file's time is the better "last active".
           updatedAt:
@@ -218,7 +250,14 @@ export class ConversationImportService {
               ? summary.endedAt
               : new Date(file.mtimeMs).toISOString(),
           messageCount: summary.messageCount,
-          threadId: known.get(sessionKey(provider, sessionId)) ?? null,
+          threadId:
+            known.get(sessionKey(provider, sessionId)) ??
+            (summary.originProvider && summary.nativeSessionId
+              ? known.get(
+                  sessionKey(summary.originProvider, summary.nativeSessionId)
+                )
+              : null) ??
+            null,
           resumable: this.resumable(
             provider,
             file,
@@ -289,7 +328,8 @@ export class ConversationImportService {
       error,
     })
     try {
-      const existing = this.store.knownSessions().get(key)
+      const known = this.store.knownSessions()
+      const existing = known.get(key)
       if (existing) {
         return { provider, sessionId, status: "skipped", threadId: existing }
       }
@@ -308,6 +348,14 @@ export class ConversationImportService {
       ) {
         return failed("This session was not one of your conversations.")
       }
+      const runner =
+        provider === "t3code" ? transcript.originProvider : provider
+      if (!runner) return failed("This conversation has no supported provider.")
+      if (transcript.nativeSessionId) {
+        const alias = known.get(sessionKey(runner, transcript.nativeSessionId))
+        if (alias)
+          return { provider, sessionId, status: "skipped", threadId: alias }
+      }
       const first = transcript.messages[0]
       const last = transcript.messages[transcript.messages.length - 1]
       if (!first || !last) {
@@ -325,8 +373,12 @@ export class ConversationImportService {
       const threadId = randomUUID()
       const importedAt = (this.deps.now?.() ?? new Date()).toISOString()
       const source: ThreadImportSource = {
-        provider,
+        provider: runner,
         sessionId,
+        ...(provider === "t3code" && { source: provider }),
+        ...(transcript.nativeSessionId && {
+          nativeSessionId: transcript.nativeSessionId,
+        }),
         filePath: file.path,
         importedAt,
         resumable,
@@ -341,22 +393,27 @@ export class ConversationImportService {
           this.deps.db.transaction(() => {
             this.deps.threads.save({
               thread_id: threadId,
-              title: transcript.title ?? "Imported conversation",
+              title:
+                (file.provider === "codex" ? file.title : null) ??
+                transcript.title ??
+                "Imported conversation",
               project_name: projectName,
               project_path: projectPath,
+              branch: transcript.branch ?? null,
               created_at: transcript.startedAt ?? first.createdAt,
               updated_at: transcript.endedAt ?? last.createdAt,
               codex_thread_id: null,
               messages: transcript.messages.map((message) =>
-                toSaveMessage(message, provider)
+                toSaveMessage(message, runner)
               ),
             })
             this.store.setSource(threadId, source)
             // Continuing the chat picks the CLI it came from.
             this.deps.threads.updateThreadSettings(threadId, {
-              selectedProviderId: provider,
+              selectedProviderId: runner,
+              ...(transcript.model && { selectedModel: transcript.model }),
             } as ThreadSettingsPatch)
-            if (resumable) {
+            if (resumable && provider !== "t3code") {
               this.bindNativeSession({
                 threadId,
                 provider,
@@ -407,7 +464,7 @@ export class ConversationImportService {
    */
   private bindNativeSession(input: {
     threadId: string
-    provider: ConversationImportProvider
+    provider: NativeProvider
     sessionId: string
     projectPath: string
     importedAt: string
@@ -466,9 +523,10 @@ export class ConversationImportService {
    */
   private resumable(
     provider: ConversationImportProvider,
-    file: SessionFile,
+    file: SourceFile,
     projectPath: string | null
   ): boolean {
+    if (provider === "t3code") return false
     if (provider === "claude") {
       if (!projectPath) return false
       const key = this.deps.continuationKey("claude")
@@ -485,9 +543,10 @@ export class ConversationImportService {
   }
 
   private async summarize(
-    file: SessionFile,
+    file: SourceFile,
     deadline: number
   ): Promise<SessionSummary | null> {
+    if (file.provider === "t3code") return file.summary
     const cached = this.summaries.get(file.path)
     if (cached && cached.size === file.size && cached.mtimeMs === file.mtimeMs)
       return cached.summary
@@ -502,12 +561,18 @@ export class ConversationImportService {
       (line) => parser.pushLine(line),
       Date.now() >= deadline
         ? { limitBytes: IMPORT_LIMITS.headBytes }
-        : { shouldStop: () => Date.now() >= deadline }
+        : {
+            shouldStop: () =>
+              Date.now() >= deadline ||
+              (parser instanceof CodexTranscriptParser && parser.isInternal),
+          }
     )
     if (!read) return null
     const transcript = parser.finish()
     const summary: SessionSummary = {
       sessionId: transcript.sessionId,
+      ...(transcript.model && { model: transcript.model }),
+      ...(transcript.branch && { branch: transcript.branch }),
       cwd: transcript.cwd,
       title: transcript.title,
       startedAt: transcript.startedAt,
@@ -515,7 +580,7 @@ export class ConversationImportService {
       messageCount: read.complete ? transcript.messageCount : null,
       internal: transcript.internal,
     }
-    if (read.complete) {
+    if (read.complete || transcript.internal) {
       if (this.summaries.size >= IMPORT_LIMITS.summaryCacheEntries)
         this.summaries.clear()
       this.summaries.set(file.path, {
@@ -528,8 +593,9 @@ export class ConversationImportService {
   }
 
   private async readTranscript(
-    file: SessionFile
+    file: SourceFile
   ): Promise<ImportedTranscript | null> {
+    if (file.provider === "t3code") return readT3Transcript(file)
     const parser = createParser(file.provider, {
       keepMessages: true,
       fallbackAt: new Date(file.mtimeMs).toISOString(),
@@ -546,7 +612,7 @@ export class ConversationImportService {
    * Claude Code resumes a session by its file name; Codex by the id in the
    * rollout's `session_meta`, which its file name repeats.
    */
-  private sessionIdOf(file: SessionFile, inFile: string | null): string | null {
+  private sessionIdOf(file: SourceFile, inFile: string | null): string | null {
     const id =
       file.provider === "claude"
         ? (file.idHint ?? inFile)
@@ -554,9 +620,10 @@ export class ConversationImportService {
     return id && SESSION_ID.test(id) ? id : null
   }
 
-  private listFiles(
+  private async listFiles(
     provider: ConversationImportProvider
-  ): Promise<SessionFileListing> {
+  ): Promise<{ found: boolean; files: SourceFile[]; skipped?: number }> {
+    if (provider === "t3code") return listT3SessionFiles(this.roots.t3code)
     return provider === "claude"
       ? listClaudeSessionFiles(this.roots.claude)
       : listCodexSessionFiles(this.roots.codex)
@@ -568,10 +635,7 @@ export class ConversationImportService {
   ): Promise<void> {
     for (const provider of providers) {
       const listing = await this.listFiles(provider)
-      for (const file of listing.files.slice(
-        0,
-        IMPORT_LIMITS.sessionsPerProvider
-      )) {
+      for (const file of listing.files) {
         const sessionId = this.sessionIdOf(file, null)
         const key = sessionId ? sessionKey(provider, sessionId) : null
         if (key && !this.index.has(key)) this.index.set(key, file)
@@ -624,7 +688,7 @@ export class ConversationImportService {
 /** One imported message in the form the thread store saves (`parseThreadSaveMessage`). */
 function toSaveMessage(
   message: ImportedMessage,
-  provider: ConversationImportProvider
+  provider: NativeProvider
 ): ThreadSaveMessage {
   return {
     message_id: randomUUID(),
@@ -653,7 +717,7 @@ function toSaveMessage(
 /** A `ToolCall` (packages/schema domain.ts) with the imported, shortened values. */
 function toToolCall(
   call: ImportedToolCall,
-  provider: ConversationImportProvider
+  provider: NativeProvider
 ): Record<string, unknown> {
   const hasOutput = call.output !== undefined
   return {

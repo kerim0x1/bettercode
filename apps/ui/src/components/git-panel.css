@@ -539,7 +539,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Editor rail. Keep navigation fixed while scrolling a long change set. */
+/* Editor sidebar. Keep navigation fixed while scrolling a long change set. */
 .live-git.editor-git-panel.editor-source-control {
   --git-gutter: 0.65rem;
   .git-view-toolbar {
@@ -578,6 +578,16 @@
   }
   .git-commit-form {
     padding: 0 var(--git-gutter) 0.72rem;
+  }
+  .git-clean-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.38rem;
+  }
+  .git-clean-actions + .git-commit-card {
+    margin-top: 0.44rem;
   }
   .git-remote-tools {
     margin-top: 0.5rem;
@@ -666,13 +676,16 @@
   }
   .git-editor-file {
     min-height: 2rem;
-    gap: 0.2rem;
+    gap: 0.3rem;
     padding: 0.25rem 0.1rem 0.25rem 0.32rem;
     border-radius: 0.42rem;
     border-top: 0;
     > button:first-child {
       align-items: center;
       gap: 0.4rem;
+    }
+    .git-editor-file-detail {
+      font-size: 0.685rem;
     }
   }
   .git-quick-stage {
@@ -692,7 +705,18 @@
   .git-recent {
     border-top: 1px solid var(--git-edge);
     padding-block: 0.56rem;
+    h3 {
+      font-size: 0.78rem;
+    }
+    .git-log-entry {
+      padding-inline: 0.14rem;
+      gap: 0.44rem;
+      &::before {
+        left: calc(0.64rem - 0.5px);
+      }
+    }
     .git-log-entry p {
+      font-size: 0.78rem;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
@@ -713,6 +737,30 @@
   button:focus-visible {
     outline: 2px solid var(--ui-focus, var(--ring));
     outline-offset: -2px;
+  }
+}
+@container git-panel (width >= 17rem) {
+  .editor-source-control .git-editor-file-info {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 0.34rem;
+    .git-editor-file-detail {
+      display: contents;
+    }
+    .git-editor-file-totals {
+      grid-area: 1 / 2 / 3;
+    }
+  }
+}
+@container git-panel (width >= 24rem) {
+  .editor-source-control .git-editor-file-info {
+    display: flex;
+    align-items: baseline;
+    gap: 0.4rem;
+    .git-editor-file-detail > span:first-child {
+      flex: 1 4 auto;
+    }
   }
 }
 @container git-panel (width < 16rem) {

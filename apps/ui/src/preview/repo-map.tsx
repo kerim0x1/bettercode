@@ -42,7 +42,7 @@ type RepoMapProps = {
   changedFiles?: number
   className?: string
   presentation?: "map" | "list"
-  hideSummary?: boolean
+  surface?: "panel" | "editor"
 }
 
 const statuses = {
@@ -267,7 +267,7 @@ export function RepoMap({
   changedFiles,
   className,
   presentation = "map",
-  hideSummary,
+  surface = "panel",
 }: RepoMapProps) {
   const ref = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(420)
@@ -285,7 +285,10 @@ export function RepoMap({
     return () => observer.disconnect()
   }, [])
 
-  const layout = useMemo(() => repoMapLayout(files, width), [files, width])
+  const layout = useMemo(
+    () => repoMapLayout(files, width, surface),
+    [files, width, surface]
+  )
   const visible = layout.folders.flatMap((folder) =>
     folder.tiles.map((tile) => tile.value)
   )
@@ -334,7 +337,7 @@ export function RepoMap({
         }
       }}
     >
-      {!hideSummary && (
+      {surface !== "editor" && (
         <div className="repo-map-summary">
           <span className="repo-map-project">
             <ProjectFolderIcon path={title} open />
@@ -413,6 +416,11 @@ export function RepoMap({
                   <span dir="rtl">
                     <bdi>{folder.path}</bdi>
                   </span>
+                  {surface === "editor" && (
+                    <small title="Files shown in this folder">
+                      {folder.tiles.length}
+                    </small>
+                  )}
                 </span>
                 {folder.tiles.map(({ box, value: file }) => (
                   <div

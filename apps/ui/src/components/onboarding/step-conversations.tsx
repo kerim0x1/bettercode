@@ -7,8 +7,8 @@ import { useOnboardingStore } from "@/lib/onboarding-store"
 import { StepHeader } from "./shared"
 
 /**
- * "Bring your conversations": after the CLI check, offers the Claude Code
- * and Codex sessions on this computer for import. Nothing is selected at
+ * "Bring your conversations": after the CLI check, offers the local
+ * chats on this computer for import. Nothing is selected at
  * first; Next or Skip moves on without importing.
  */
 export function ConversationsStep() {
@@ -17,18 +17,18 @@ export function ConversationsStep() {
   const count = state.selectedCount
 
   return (
-    <div className="w-full max-w-2xl">
+    <div className="my-auto w-full max-w-2xl">
       <StepHeader
         title="Bring your conversations"
-        description="Import earlier Claude Code and Codex chats from this computer. Each joins the project it ran in, and continuing one picks up where you left off."
+        description="Copy local chats from T3 Code, Codex and Claude Code into their original projects. Your history stays in place."
       />
 
       <ConversationImportPicker
         state={state}
-        listClassName="max-h-[min(46vh,420px)]"
+        listClassName="max-h-[min(40dvh,400px)]"
       />
 
-      <div className="mt-5 flex items-center gap-2">
+      <div className="mt-5 flex flex-wrap items-center gap-2">
         <Button
           variant="outline"
           size="sm"
@@ -52,12 +52,12 @@ export function ConversationsStep() {
             <Button
               size="sm"
               className="gap-1.5"
-              disabled={state.importing}
+              disabled={state.importing || state.loading}
               aria-busy={state.importing || undefined}
               onClick={() => void state.runImport()}
             >
               {state.importing ? (
-                <Spinner className="size-3.5" />
+                <Spinner className="size-3.5 motion-reduce:animate-none" />
               ) : (
                 <ImportIcon className="size-3.5" aria-hidden="true" />
               )}

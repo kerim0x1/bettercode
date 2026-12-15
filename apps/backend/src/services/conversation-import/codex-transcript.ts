@@ -138,6 +138,7 @@ export class CodexTranscriptParser implements TranscriptParser {
   private sessionId: string | null = null
   private cwd: string | null = null
   private model: string | null = null
+  private branch: string | null = null
   private internal = false
   private lines = 0
 
@@ -145,7 +146,12 @@ export class CodexTranscriptParser implements TranscriptParser {
     this.builder = new TranscriptBuilder(options)
   }
 
+  get isInternal() {
+    return this.internal
+  }
+
   pushLine(line: string): void {
+    if (this.internal && !this.options.keepMessages) return
     this.lines += 1
     // A listing only counts: tool output, terminal events and encrypted
     // reasoning never change the count, and they are the long lines.
@@ -166,6 +172,8 @@ export class CodexTranscriptParser implements TranscriptParser {
     const built = this.builder.finish()
     return {
       provider: "codex",
+      ...(this.model && { model: this.model.slice(0, 256) }),
+      ...(this.branch && { branch: this.branch.slice(0, 1024) }),
       sessionId: this.sessionId,
       cwd: this.cwd,
       title: built.title,
@@ -201,6 +209,7 @@ export class CodexTranscriptParser implements TranscriptParser {
   }
 
   private readMeta(meta: Record<string, unknown>): void {
+    this.branch ??= stringOf(record(meta.git)?.branch)
     this.sessionId ??= stringOf(meta.id) ?? stringOf(meta.session_id)
     this.cwd ??= stringOf(meta.cwd)
     this.builder.stamp(meta.timestamp)

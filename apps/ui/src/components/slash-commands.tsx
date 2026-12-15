@@ -25,7 +25,8 @@ import {
   slashCommandIcon,
   splitSlashCommandDescription,
 } from "@/lib/slash-command-display"
-import { SquareSlashIcon } from "lucide-react"
+import { FrameIcon, SquareSlashIcon } from "lucide-react"
+import { useCanvasAgentBridge } from "@/lib/canvas-agent-bridge"
 import { ProviderIcon } from "@/components/provider-icon"
 import type { UiProvider } from "@/lib/provider-types"
 import { searchProviderSkills } from "@/lib/provider-skill-search"
@@ -87,7 +88,7 @@ function CommandGlyph({
   provider?: UiProvider
 }) {
   const [unavailable, setUnavailable] = useState<string>()
-  const Icon = slashCommandIcon(command)
+  const Icon = command.id === "canvas" ? FrameIcon : slashCommandIcon(command)
   const direction =
     command.category === "builtin"
       ? /^(?:favorite|model)-(previous|next)$/.exec(command.id)?.[1]
@@ -113,6 +114,14 @@ function CommandGlyph({
       )}
     </span>
   )
+}
+
+const canvasCommand: SlashCommand = {
+  id: "canvas",
+  name: "/canvas",
+  description: "Draw on the canvas or edit selected items · /canvas <request>",
+  category: "builtin",
+  action: "insert",
 }
 
 interface SlashCommandMenuProps {
@@ -149,6 +158,7 @@ export function SlashCommandMenu({
   const [projectShareMode, setProjectShareMode] =
     useState<BetterC0deShareMode | null>(null)
   const menuRef = useRef<HTMLDivElement>(null)
+  const hasCanvas = useCanvasAgentBridge((state) => state !== null)
 
   useLayoutEffect(() => {
     const menu = menuRef.current
@@ -208,7 +218,7 @@ export function SlashCommandMenu({
 
   const allCommands = useMemo(() => {
     if (trigger === "$") return []
-    return [
+    const commands = [
       ...filterBuiltinCommandsForBetterC0deShareMode(
         BUILTIN_COMMANDS,
         projectShareMode
@@ -218,7 +228,18 @@ export function SlashCommandMenu({
       ...providerSlashCommands(selectedProvider?.slashCommands ?? []),
       ...providerSkillCommands(selectedProvider?.skills ?? [], "/"),
     ]
+    return hasCanvas
+      ? [
+          canvasCommand,
+          ...commands.filter(
+            (command) =>
+              (command.insertText ?? command.name).toLowerCase() !==
+              canvasCommand.name
+          ),
+        ]
+      : commands
   }, [
+    hasCanvas,
     projectCommands,
     projectShareMode,
     projectSkills,

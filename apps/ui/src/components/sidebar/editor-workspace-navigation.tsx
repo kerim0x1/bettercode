@@ -3,9 +3,10 @@ import { ProjectFolderIcon } from "@/components/file-tree/project-tree-header"
 import "./editor-workspace-navigation.css"
 import {
   CheckIcon,
-  ChevronsUpDownIcon,
+  ChevronDownIcon,
   FilesIcon,
   FileDiffIcon,
+  FileSearchIcon,
   FolderOpenIcon,
   GitBranchIcon,
   LayoutGridIcon,
@@ -14,6 +15,7 @@ import {
   SearchCodeIcon,
   SearchIcon,
 } from "lucide-react"
+import { Button } from "@/components/ui/button"
 import { useChatStore } from "@/lib/chat-store"
 import { resolveThreadRuntimePath } from "@/lib/thread-context"
 import type { EditorSidebarView } from "@/lib/preferences-store"
@@ -67,7 +69,7 @@ function moveViewFocus(event: KeyboardEvent<HTMLElement>) {
 }
 
 export function EditorWorkspaceNavigation({
-  activityBar = true,
+  editorMode = true,
   children,
   projectPath,
   projectName,
@@ -75,7 +77,7 @@ export function EditorWorkspaceNavigation({
   onViewChange,
   onOpenFolder,
 }: {
-  activityBar?: boolean
+  editorMode?: boolean
   children?: ReactNode
   projectPath: string | null
   projectName?: string | null
@@ -113,149 +115,177 @@ export function EditorWorkspaceNavigation({
   const selected = view === "agents" ? "files" : view
   const nested = secondaryViews.find(({ id }) => id === selected)
   const MoreIcon = nested?.icon ?? MoreHorizontalIcon
-  // The explorer and map each render the workspace name with their own tools.
-  const heading =
-    projectPath &&
-    (selected === "files"
-      ? "Explorer"
-      : selected === "map"
-        ? "Code Map"
-        : selected === "search"
-          ? "Search"
-          : nested?.label)
-  const showSwitcher = selected === "files" || selected === "map"
+  const views = (
+    <nav
+      aria-label="Editor views"
+      className="editor-view-nav"
+      onKeyDown={moveViewFocus}
+    >
+      {primaryViews.map(({ id, label, icon: Icon }) => (
+        <Button
+          variant="ghost"
+          size="sm"
+          key={id}
+          type="button"
+          aria-current={selected === id ? "page" : undefined}
+          title={label}
+          aria-label={label}
+          onClick={() => onViewChange(id)}
+        >
+          <Icon strokeWidth={1.7} aria-hidden />
+          <span>
+            {id === "map" ? (
+              <>
+                <span className="editor-map-prefix">Code </span>Map
+              </>
+            ) : (
+              label
+            )}
+          </span>
+        </Button>
+      ))}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            type="button"
+            aria-label="More editor views"
+            aria-current={nested ? "page" : undefined}
+            title={
+              nested
+                ? nested.label + " · More editor views"
+                : "More editor views"
+            }
+          >
+            <MoreIcon strokeWidth={1.7} aria-hidden />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" side="bottom">
+          {secondaryViews.map(({ id, label, icon: Icon }) => (
+            <DropdownMenuItem key={id} onSelect={() => onViewChange(id)}>
+              <Icon />
+              {label}
+              {selected === id && <CheckIcon className="ml-auto" />}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </nav>
+  )
   return (
     <div className="@container/editor-sidebar flex min-h-0 flex-1 flex-col">
       <div
         className="editor-workspace-shell"
-        data-rail={activityBar || undefined}
+        data-editor={editorMode || undefined}
       >
-        <nav
-          aria-label="Editor views"
-          className="editor-view-nav"
-          onKeyDown={moveViewFocus}
-        >
-          {primaryViews.map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              type="button"
-              aria-current={selected === id ? "page" : undefined}
-              title={label}
-              aria-label={label}
-              onClick={() => onViewChange(id)}
-            >
-              <Icon strokeWidth={1.7} aria-hidden />
-              <span>{label}</span>
-            </button>
-          ))}
+        <div className="editor-project-bar flex h-10 shrink-0 items-center">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <button
+              <Button
+                variant="ghost"
+                size="sm"
                 type="button"
-                aria-label="More editor views"
-                aria-current={nested ? "page" : undefined}
-                title={
-                  nested
-                    ? nested.label + " · More editor views"
-                    : "More editor views"
-                }
+                aria-label={`Workspace: ${name}. Switch workspace`}
+                title={projectPath || "Choose a project to start"}
+                className="min-w-0 flex-1 justify-start gap-1.5 rounded-lg px-1.5 text-left text-[13px] font-semibold"
               >
-                <MoreIcon strokeWidth={1.7} aria-hidden />
-              </button>
+                <ProjectFolderIcon
+                  path={projectPath ?? ""}
+                  open={!!projectPath}
+                />
+                <span className="truncate">{name}</span>
+                <ChevronDownIcon
+                  className="size-3.5 shrink-0 text-muted-foreground"
+                  aria-hidden
+                />
+              </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="start"
-              side={activityBar ? "right" : "bottom"}
+              className="w-80 max-w-[calc(100vw-16px)]"
             >
-              {secondaryViews.map(({ id, label, icon: Icon }) => (
-                <DropdownMenuItem key={id} onSelect={() => onViewChange(id)}>
-                  <Icon />
-                  {label}
-                  {selected === id && <CheckIcon className="ml-auto" />}
-                </DropdownMenuItem>
-              ))}
+              <DropdownMenuLabel>Workspaces</DropdownMenuLabel>
+              {workspaces.map((workspace) => {
+                const current =
+                  !!projectPath &&
+                  editorWorkspaceKey(workspace.path) ===
+                    editorWorkspaceKey(projectPath)
+                return (
+                  <DropdownMenuItem
+                    key={workspace.path}
+                    title={workspace.path}
+                    onSelect={() => {
+                      if (current) return
+                      useChatStore
+                        .getState()
+                        .setActiveThread(workspace.threadId)
+                      window.dispatchEvent(
+                        new CustomEvent("betterc0de:open-thread", {
+                          detail: { threadId: workspace.threadId },
+                        })
+                      )
+                    }}
+                  >
+                    <ProjectFolderIcon path={workspace.path} open={current} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate">{workspace.name}</span>
+                      <span className="block truncate text-[11px] font-normal text-muted-foreground">
+                        {workspace.path}
+                      </span>
+                    </span>
+                    {current && <CheckIcon className="size-3.5 shrink-0" />}
+                  </DropdownMenuItem>
+                )
+              })}
+              {workspaces.length > 0 && <DropdownMenuSeparator />}
+              <DropdownMenuItem onSelect={onOpenFolder}>
+                <FolderOpenIcon />
+                Open folder…
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
-        </nav>
-
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <div className="flex h-10 shrink-0 items-center gap-1 border-b border-sidebar-border/70 px-1.5">
-            {heading && (
-              <h2 className="shrink-0 pl-1.5 text-[13px] font-semibold">
-                {heading}
-              </h2>
-            )}
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button
+          {projectPath && (
+            <>
+              {editorMode && (
+                <Button
                   type="button"
-                  aria-label={`Workspace: ${name}. Switch workspace`}
-                  title={projectPath || "Choose a project to start"}
-                  className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 text-left text-[13px] font-semibold hover:bg-sidebar-accent focus-visible:outline focus-visible:outline-ring data-[state=open]:bg-sidebar-accent"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Quick open file"
+                  title={
+                    typeof navigator !== "undefined" &&
+                    /Mac|iPhone|iPad/.test(navigator.platform)
+                      ? "Quick open file (⌘ P)"
+                      : "Quick open file (Ctrl+P)"
+                  }
+                  onClick={() =>
+                    window.dispatchEvent(
+                      new Event("betterc0de:open-quick-open")
+                    )
+                  }
                 >
-                  {heading ? (
-                    <span className="ml-auto truncate text-xs font-medium text-muted-foreground">
-                      {showSwitcher ? "Switch workspace" : name}
-                    </span>
-                  ) : (
-                    <>
-                      <ProjectFolderIcon
-                        path={projectPath ?? ""}
-                        open={!!projectPath}
-                      />
-                      <span className="min-w-0 flex-1 truncate">{name}</span>
-                    </>
-                  )}
-                  <ChevronsUpDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align={heading ? "end" : "start"}
-                className="w-80 max-w-[calc(100vw-16px)]"
+                  <FileSearchIcon className="size-4" aria-hidden />
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Open folder"
+                title="Open folder"
+                onClick={onOpenFolder}
               >
-                <DropdownMenuLabel>Workspaces</DropdownMenuLabel>
-                {workspaces.map((workspace) => {
-                  const current =
-                    !!projectPath &&
-                    editorWorkspaceKey(workspace.path) ===
-                      editorWorkspaceKey(projectPath)
-                  return (
-                    <DropdownMenuItem
-                      key={workspace.path}
-                      title={workspace.path}
-                      onSelect={() => {
-                        if (current) return
-                        useChatStore
-                          .getState()
-                          .setActiveThread(workspace.threadId)
-                        window.dispatchEvent(
-                          new CustomEvent("betterc0de:open-thread", {
-                            detail: { threadId: workspace.threadId },
-                          })
-                        )
-                      }}
-                    >
-                      <ProjectFolderIcon path={workspace.path} open={current} />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate">{workspace.name}</span>
-                        <span className="block truncate text-[11px] font-normal text-muted-foreground">
-                          {workspace.path}
-                        </span>
-                      </span>
-                      {current && <CheckIcon className="size-3.5 shrink-0" />}
-                    </DropdownMenuItem>
-                  )
-                })}
-                {workspaces.length > 0 && <DropdownMenuSeparator />}
-                <DropdownMenuItem onSelect={onOpenFolder}>
-                  <FolderOpenIcon />
-                  Open folder…
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-          <div className="min-h-0 flex-1 overflow-hidden">{children}</div>
+                <FolderOpenIcon className="size-4" aria-hidden />
+              </Button>
+            </>
+          )}
         </div>
+        {views}
+        {nested && (
+          <h2 className="px-3 pt-2 text-xs font-semibold">{nested.label}</h2>
+        )}
+        <div className="min-h-0 flex-1 overflow-hidden">{children}</div>
       </div>
     </div>
   )

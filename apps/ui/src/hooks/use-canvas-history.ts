@@ -27,16 +27,17 @@ export function useCanvasHistory<T>(
   const [, setVersion] = useState(0)
   latest.current = snapshot
 
-  const commit = useCallback(() => {
+  const record = useCallback((next: T) => {
     if (timer.current) clearTimeout(timer.current)
     timer.current = null
-    const next = latest.current
     const key = JSON.stringify(next)
-    if (key === presentKey.current) return
+    if (key === presentKey.current) return false
     history.current = recordHistory(history.current, next)
     presentKey.current = key
     setVersion((version) => version + 1)
+    return true
   }, [])
+  const commit = useCallback(() => record(latest.current), [record])
 
   useEffect(() => {
     if (applying.current) {
@@ -73,6 +74,17 @@ export function useCanvasHistory<T>(
   const undo = useCallback(() => step(undoHistory), [step])
   const redo = useCallback(() => step(redoHistory), [step])
 
+  /** One agent batch owns its own undo step, even between two quick edits. */
+  const applyBatch = useCallback(
+    (next: T) => {
+      commit()
+      if (!record(next)) return
+      applying.current = true
+      apply(next)
+    },
+    [apply, commit, record]
+  )
+
   /** Every state the history can still bring back, present included. */
   const snapshots = useCallback(
     (): T[] => [
@@ -84,6 +96,7 @@ export function useCanvasHistory<T>(
   )
 
   return {
+    applyBatch,
     undo,
     redo,
     canUndo: history.current.past.length > 0 || timer.current !== null,

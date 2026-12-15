@@ -88,56 +88,42 @@
 }
 .diff-sidebar-empty {
   display: flex;
-  align-items: center;
   flex-direction: column;
-  gap: 0.8rem;
-  padding: clamp(1.6rem, 19%, 4.5rem) 0.75rem 1rem;
+  align-items: flex-start;
+  gap: 0.62rem;
+  padding: 1rem 0.4rem;
   color: var(--muted-foreground);
   font-size: 0.75rem;
-  text-align: center;
   line-height: 1.5;
   h3 {
+    display: flex;
+    align-items: center;
+    gap: 0.38rem;
     font-weight: 560;
     font-size: 0.82rem;
     color: var(--foreground);
+    > svg {
+      flex: none;
+      color: var(--sample-amber, var(--primary));
+    }
   }
   p {
-    margin: 0.28rem auto 0;
-    max-width: 28ch;
+    margin-top: 0.28rem;
     text-wrap: pretty;
   }
   button {
     color: var(--foreground);
   }
 }
-.diff-sidebar-graph {
-  display: flex;
-  align-items: center;
-  gap: 0.28rem;
-  color: var(--sample-amber, var(--primary));
-  > svg {
-    width: 2.25rem;
-    height: 2.25rem;
-    padding: 0.46rem;
-    border-radius: 50%;
-    background: color-mix(in srgb, currentColor 9%, transparent);
-    border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
-  }
-  &::before,
-  &::after {
-    content: "";
-    width: 2.8rem;
-    height: 0.48rem;
-    color: var(--muted-foreground);
-    background:
-      radial-gradient(circle, currentColor 2px, transparent 2.5px) center,
-      linear-gradient(to left, currentColor, transparent) center / 100% 1px
-        no-repeat;
-    opacity: 0.66;
-  }
-  &::after {
-    transform: scaleX(-1);
-  }
+.diff-panel-files .diff-file-list ul:has(> .diff-clean) {
+  padding-inline: 0;
+  scrollbar-width: thin;
+}
+.diff-clean :is(.git-clean-actions, .git-recent) {
+  margin-inline: var(--git-gutter);
+}
+.diff-clean .git-clean-actions {
+  padding-bottom: 0.75rem;
 }
 @container (width < 15rem) {
   .diff-sidebar-branch {
@@ -155,10 +141,23 @@
     }
   }
 }
-@container (width >= 22rem) {
+@container (width >= 17rem) {
   .diff-panel-files .diff-file-stats {
     flex-direction: row;
     gap: 0.33rem;
+    .diff-stat {
+      font-size: 0.685rem;
+    }
+  }
+}
+@container (width >= 24rem) {
+  .diff-panel-files .diff-file-label {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 0.4rem;
+    small {
+      flex-shrink: 4;
+    }
   }
 }
 .diff-comparison-label {

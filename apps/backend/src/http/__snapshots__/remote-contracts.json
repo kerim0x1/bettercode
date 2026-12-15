@@ -1762,6 +1762,14 @@
                         "codex"
                       ]
                     },
+                    "source": {
+                      "type": "string",
+                      "const": "t3code"
+                    },
+                    "nativeSessionId": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9._-]{1,128}$"
+                    },
                     "sessionId": {
                       "type": "string",
                       "minLength": 1,
@@ -3034,6 +3042,14 @@
                       "claude",
                       "codex"
                     ]
+                  },
+                  "source": {
+                    "type": "string",
+                    "const": "t3code"
+                  },
+                  "nativeSessionId": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._-]{1,128}$"
                   },
                   "sessionId": {
                     "type": "string",
@@ -9681,9 +9697,29 @@
                 "provider": {
                   "type": "string",
                   "enum": [
-                    "claude",
-                    "codex"
+                    "t3code",
+                    "codex",
+                    "claude"
                   ]
+                },
+                "originProvider": {
+                  "type": "string",
+                  "enum": [
+                    "codex",
+                    "claude"
+                  ]
+                },
+                "nativeSessionId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._-]{1,128}$"
+                },
+                "model": {
+                  "type": "string",
+                  "maxLength": 256
+                },
+                "branch": {
+                  "type": "string",
+                  "maxLength": 1024
                 },
                 "sessionId": {
                   "type": "string"
@@ -9786,8 +9822,9 @@
                 "provider": {
                   "type": "string",
                   "enum": [
-                    "claude",
-                    "codex"
+                    "t3code",
+                    "codex",
+                    "claude"
                   ]
                 },
                 "found": {
@@ -9840,8 +9877,9 @@
                 "provider": {
                   "type": "string",
                   "enum": [
-                    "claude",
-                    "codex"
+                    "t3code",
+                    "codex",
+                    "claude"
                   ]
                 },
                 "sessionId": {
@@ -10345,6 +10383,14 @@
                                 "claude",
                                 "codex"
                               ]
+                            },
+                            "source": {
+                              "type": "string",
+                              "const": "t3code"
+                            },
+                            "nativeSessionId": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9._-]{1,128}$"
                             },
                             "sessionId": {
                               "type": "string",

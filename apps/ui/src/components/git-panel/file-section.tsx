@@ -106,16 +106,16 @@ export function FileSection({
                       className="mt-0.5 size-4 shrink-0"
                     />
                   )}
-                  <span className="min-w-0 flex-1">
+                  <span className="git-editor-file-info min-w-0 flex-1">
                     <span className="block truncate text-xs font-medium">
                       {fileName}
                     </span>
-                    <span className="mt-0.5 flex min-w-0 gap-2 text-[10px] text-muted-foreground">
+                    <span className="git-editor-file-detail mt-0.5 flex min-w-0 gap-2 text-[10px] text-muted-foreground">
                       <span className="min-w-0 flex-1 truncate">
                         {dirPath || "/"}
                       </span>
                       {stats && (
-                        <span className="flex shrink-0 gap-1.5 tabular-nums">
+                        <span className="git-editor-file-totals flex shrink-0 gap-1.5 tabular-nums">
                           {stats.additions > 0 && (
                             <span className="text-success">
                               +{stats.additions}

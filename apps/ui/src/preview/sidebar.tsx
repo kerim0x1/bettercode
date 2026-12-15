@@ -467,8 +467,10 @@ export function Account({
   user,
   settings,
   inStudio = false,
+  showUsage = true,
 }: {
   inStudio?: boolean
+  showUsage?: boolean
   name: string
   user: string
   settings: () => void
@@ -506,7 +508,7 @@ export function Account({
   )
   return (
     <>
-      {!inStudio && (enable ? <Quota /> : <LiveQuota />)}
+      {!inStudio && showUsage && (enable ? <Quota /> : <LiveQuota />)}
       <DropdownMenu modal={inStudio}>
         <DropdownMenuTrigger asChild>
           <button className="sample-account" aria-label="Profile menu">

@@ -121,10 +121,12 @@ export function SidebarFooter({
     // the sidebar's 220px minimum.
     <div
       data-sidebar-footer=""
+      data-editor-footer={appMode === "editor" && affectUI ? "" : undefined}
       className="@container flex shrink-0 items-center gap-1.5 px-2 py-3 @max-[262px]:gap-1"
     >
       {affectUI ? (
         <Account
+          showUsage={appMode !== "editor"}
           name={gitUserName.trim()}
           user={gitHubUser.trim()}
           settings={() => setSettingsOpen(true)}

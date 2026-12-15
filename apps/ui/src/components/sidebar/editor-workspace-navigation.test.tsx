@@ -12,6 +12,9 @@ describe("editor workspace navigation", () => {
     document.body.appendChild(host)
     const root = createRoot(host)
     const change = vi.fn()
+    const quickOpen = vi.fn()
+    const openFolder = vi.fn()
+    window.addEventListener("betterc0de:open-quick-open", quickOpen)
     try {
       act(() =>
         root.render(
@@ -19,7 +22,7 @@ describe("editor workspace navigation", () => {
             projectPath="C:/work/project"
             view="outline"
             onViewChange={change}
-            onOpenFolder={() => {}}
+            onOpenFolder={openFolder}
           >
             <div>Active workspace panel</div>
           </EditorWorkspaceNavigation>
@@ -40,6 +43,14 @@ describe("editor workspace navigation", () => {
       ])
       expect(buttons.at(-1)?.getAttribute("aria-current")).toBe("page")
       expect(host.textContent).toContain("Active workspace panel")
+      host
+        .querySelector<HTMLButtonElement>('[aria-label="Quick open file"]')!
+        .click()
+      host
+        .querySelector<HTMLButtonElement>('[aria-label="Open folder"]')!
+        .click()
+      expect(quickOpen).toHaveBeenCalledOnce()
+      expect(openFolder).toHaveBeenCalledOnce()
       const navigate = (key: string) => {
         const event = new KeyboardEvent("keydown", {
           key,
@@ -60,6 +71,7 @@ describe("editor workspace navigation", () => {
       buttons[1].click()
       expect(change).toHaveBeenCalledWith("search")
     } finally {
+      window.removeEventListener("betterc0de:open-quick-open", quickOpen)
       act(() => root.unmount())
       host.remove()
       vi.unstubAllGlobals()
@@ -80,6 +92,26 @@ describe("editor workspace navigation", () => {
     expect(html.match(/aria-current="page"/g)).toHaveLength(1)
     expect(html).toContain('aria-label="More editor views"')
     expect(html).not.toContain("Activity Bar")
+  })
+  it("uses the same workspace selector and view controls in Canvas without editor-only shortcuts", () => {
+    const html = renderToStaticMarkup(
+      <EditorWorkspaceNavigation
+        editorMode={false}
+        projectPath="C:/work/project"
+        projectName="Atlas"
+        view="files"
+        onViewChange={() => {}}
+        onOpenFolder={() => {}}
+      />
+    )
+    expect(html).toContain('aria-label="Workspace: Atlas. Switch workspace"')
+    expect(html).toContain('aria-label="Open folder"')
+    expect(html).not.toContain('aria-label="Quick open file"')
+    expect(html.indexOf("editor-project-bar")).toBeLessThan(
+      html.indexOf("editor-view-nav")
+    )
+    expect(html).toContain(">Atlas</span>")
+    expect(html).not.toContain(">Switch workspace</span>")
   })
   it.each([
     ["diff", "Diff"],

@@ -7,6 +7,28 @@ import { repoMapLayout } from "./repo-map-layout"
 import { RepoMapPanel } from "./repo-map-panel"
 
 describe("repo map layout", () => {
+  it("uses the wider editor for file names without stretching narrow splits", () => {
+    const files = Array.from({ length: 24 }, (_, i) => ({
+      path: "src/feature-" + (i % 5) + "/my-file-" + i + ".tsx",
+      lines: 20 + i,
+    }))
+    expect(repoMapLayout(files, 320, "editor")).toEqual(
+      repoMapLayout(files, 320)
+    )
+    for (const width of [640, 760, 960, 1200]) {
+      const { folders, height } = repoMapLayout(files, width, "editor")
+      for (const { box, tiles } of folders) {
+        expect(box.left + box.width).toBeLessThanOrEqual(width)
+        expect(box.top + box.height).toBeLessThanOrEqual(height)
+        for (const tile of tiles) {
+          expect(tile.box.width).toBeGreaterThanOrEqual(128)
+          expect(tile.box.height).toBeGreaterThanOrEqual(72)
+          expect(tile.box.top).toBeGreaterThanOrEqual(32)
+        }
+      }
+    }
+  })
+
   it("uses the next directory after a shared package prefix in a large checkout", () => {
     const files = Array.from({ length: 12 }, (_, i) => ({
       path:

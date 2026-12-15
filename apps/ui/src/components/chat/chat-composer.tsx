@@ -35,6 +35,7 @@ import { ComposerVoiceTextarea } from "@/components/chat/composer-voice-textarea
 import { useComposerVoice } from "@/components/chat/voice-input-control"
 import { ComposerPromptHistorySync } from "@/components/chat/composer-prompt-history-sync"
 import { ComposerAttachments } from "@/components/chat/composer-attachments"
+import { CanvasComposerHint } from "@/components/design/canvas-composer-hint"
 import { ComposerMinimalFooter } from "@/components/chat/composer-minimal-footer"
 import { ComposerFullFooter } from "@/components/chat/composer-full-footer"
 import { ComposerInlineModelTrigger } from "@/components/chat/composer-inline-model-trigger"
@@ -372,6 +373,9 @@ export function ChatComposer(props: ChatComposerProps) {
             </>
           )}
           <ComposerAttachments simple={minimalChat} />
+          {appMode === "design" && !sampleTab && (
+            <CanvasComposerHint threadId={threadId} />
+          )}
           <MentionChips
             threadId={threadId}
             skills={selectedProvider?.skills ?? []}

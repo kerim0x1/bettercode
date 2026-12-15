@@ -3,6 +3,8 @@ import { act } from "react"
 import { createRoot } from "react-dom/client"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
+import * as git from "@/services/backend/gitApi"
+import { resetWorkspaceGitStore } from "@/lib/workspace-git-store"
 import { DiffPanel } from "./diff-panel"
 import { ChangedFilesFilter, DiffSidebarEmpty } from "./diff-panel-sidebar"
 
@@ -72,6 +74,103 @@ describe("diff panel surfaces", () => {
     const clean = render(false, 0, 0)
     expect(clean).toContain("No unstaged changes")
     expect(clean).not.toContain("View staged changes")
+  })
+
+  it("shows branch history only after both comparisons settle, and follows Git mutations", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+    vi.useFakeTimers()
+    const cwd = "C:/repo"
+    const host = document.createElement("div")
+    document.body.append(host)
+    const root = createRoot(host)
+    const openGit = vi.fn()
+    const empty = {
+      diff: "",
+      diff_text: "",
+      diffText: "",
+      totalBytes: 0,
+      truncated: false,
+    }
+    vi.spyOn(git, "isGitRepo").mockResolvedValue(true)
+    vi.spyOn(git, "gitStatus").mockResolvedValue({
+      branch: "main",
+      is_clean: true,
+      upstream: "origin/main",
+      ahead: 2,
+      behind: 1,
+      modified: [],
+      untracked: [],
+      staged: [],
+    })
+    vi.spyOn(git, "gitDiff").mockResolvedValue(empty)
+    const staged = vi
+      .spyOn(git, "gitDiffStaged")
+      .mockResolvedValueOnce({ ...empty, truncated: true })
+      .mockResolvedValue(empty)
+    const log = vi.spyOn(git, "gitLog").mockResolvedValue({
+      commits: [
+        {
+          hash: "0123456789",
+          message: "Add fixtures",
+          author: "Ada",
+          date: "",
+        },
+      ],
+    })
+    const changed = (path: string) =>
+      act(async () => {
+        window.dispatchEvent(
+          new CustomEvent("betterc0de:git-mutated", {
+            detail: { cwd: path, kind: "stage" },
+          })
+        )
+        await vi.advanceTimersByTimeAsync(310)
+      })
+    try {
+      await act(async () =>
+        root.render(
+          <DiffPanel
+            open
+            cwd={cwd}
+            onOpenGit={openGit}
+            onSelectDiff={() => {}}
+            onClose={() => {}}
+          />
+        )
+      )
+      expect(log).not.toHaveBeenCalled()
+      await changed("C:/unrelated")
+      expect(staged).toHaveBeenCalledTimes(1)
+      await changed(cwd)
+      expect(log).toHaveBeenCalledWith(cwd, 6)
+      expect(host.textContent).toContain("Tracking origin/main")
+      expect(host.textContent).toContain("1 behind")
+      expect(host.textContent).toContain("2 ahead")
+      expect(host.textContent).toContain("Add fixtures")
+      expect(
+        host.querySelector('[aria-label="Copy commit hash 0123456"]')
+      ).not.toBeNull()
+      const buttons = Array.from(host.querySelectorAll("button"))
+      for (const label of ["View log", "main", "Open Git"]) {
+        buttons.find((button) => button.textContent?.trim() === label)!.click()
+      }
+      expect(openGit.mock.calls).toEqual([["log"], ["branches"], ["changes"]])
+      staged.mockResolvedValue({
+        ...empty,
+        diff_text:
+          "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-a\n+b\n",
+      })
+      await changed(cwd)
+      expect(host.textContent).not.toContain("Recent commits")
+      expect(host.textContent).toContain("View staged changes")
+    } finally {
+      act(() => root.unmount())
+      host.remove()
+      resetWorkspaceGitStore()
+      vi.restoreAllMocks()
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
   })
 
   it("clears the editor file filter with Escape or its button and keeps focus", () => {

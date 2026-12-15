@@ -15,6 +15,37 @@ const log = createLogger("git-panel")
 const EMPTY_DIFF_STATS: Record<string, FileDiffStats> = {}
 const EMPTY_BRANCHES: string[] = []
 
+/** Load the checked-out branch on demand, independently of status polling. */
+export function useGitHistory(cwd: string, branch?: string, count = 30) {
+  const [history, setHistory] = useState<{
+    cwd: string
+    branch?: string
+    entries: GitLogEntry[] | null
+  } | null>(null)
+  const logRequest = useRef(0)
+  const refreshLog = useCallback(async () => {
+    // A previous checkout or manual refresh can finish after the latest one.
+    const request = ++logRequest.current
+    try {
+      const { commits } = await gitLog(cwd, count)
+      if (request === logRequest.current) {
+        setHistory({ cwd, branch, entries: commits })
+      }
+    } catch (err) {
+      if (request !== logRequest.current) return
+      log.warn("Failed to load git log", err)
+      setHistory({ cwd, branch, entries: null })
+    }
+  }, [cwd, branch, count])
+  return {
+    logEntries:
+      history?.cwd === cwd && history.branch === branch
+        ? history.entries
+        : undefined,
+    refreshLog,
+  }
+}
+
 /**
  * The git panel's data layer: backed by the shared workspace git store for
  * repo detection, status, diff stats and branch list, plus on-demand commit
@@ -43,12 +74,7 @@ export function useGitRepoState(cwd: string) {
     branch: string
   } | null>(null)
 
-  const [history, setHistory] = useState<{
-    cwd: string
-    branch?: string
-    entries: GitLogEntry[] | null
-  } | null>(null)
-  const logRequest = useRef(0)
+  const { logEntries, refreshLog } = useGitHistory(cwd, status?.branch)
 
   const diffStats = workspaceDiffStats?.byFile ?? EMPTY_DIFF_STATS
   const branches = workspaceBranches?.branches ?? EMPTY_BRANCHES
@@ -99,22 +125,6 @@ export function useGitRepoState(cwd: string) {
     }
   }, [loadWorkspaceBranches])
 
-  const refreshLog = useCallback(async () => {
-    // A previous checkout or manual refresh can finish after the latest one.
-    const request = ++logRequest.current
-    const branch = status?.branch
-    try {
-      const { commits } = await gitLog(cwd, 30)
-      if (request === logRequest.current) {
-        setHistory({ cwd, branch, entries: commits })
-      }
-    } catch (err) {
-      if (request !== logRequest.current) return
-      log.warn("Failed to load git log", err)
-      setHistory({ cwd, branch, entries: null })
-    }
-  }, [cwd, status?.branch])
-
   /**
    * Publish the status a remote fetch returned to the shared workspace git store.
    */
@@ -144,10 +154,7 @@ export function useGitRepoState(cwd: string) {
     branches,
     currentBranch,
     setCurrentBranch,
-    logEntries:
-      history?.cwd === cwd && history.branch === status?.branch
-        ? history.entries
-        : undefined,
+    logEntries,
     refresh,
     refreshBranches,
     refreshLog,

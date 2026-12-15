@@ -12,6 +12,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { ErrorBoundary } from "@/components/error-boundary"
 import { GitPanel } from "@/components/git-panel"
+import type { GitPanelTab } from "@/components/git-panel/git-panel-utils"
 import { EditorCodeMapView } from "@/components/sidebar/editor-code-map-view"
 import { EditorSearchSidebarView } from "./editor-search-view"
 import { EditorReferencesView } from "@/components/sidebar/editor-references-view"
@@ -37,7 +38,7 @@ const DiffPanel = lazy(() =>
   }))
 )
 
-/** The active workspace view shares its heading and project switcher with the rail. */
+/** Keep the selected Git tab when switching between views in this checkout. */
 export function EditorModeSidebarContent({
   projectPath,
   view,
@@ -46,6 +47,7 @@ export function EditorModeSidebarContent({
   view: EditorSidebarView
 }) {
   const appMode = usePreferencesStore((state) => state.appMode)
+  const [gitTab, setGitTab] = useState<GitPanelTab>("changes")
   const activeDiff = useEditorStore(
     (state) =>
       state.tabs.find((tab) => tab.id === state.activeTabId)?.diff ?? null
@@ -67,10 +69,12 @@ export function EditorModeSidebarContent({
               onClose={() => setDiffViewOpen(false)}
               onOpenGit={
                 appMode === "editor"
-                  ? () =>
+                  ? (tab) => {
+                      setGitTab(tab)
                       usePreferencesStore
                         .getState()
                         .set("editorSidebarView", "source-control")
+                    }
                   : undefined
               }
               selectedDiff={activeDiff}
@@ -94,6 +98,11 @@ export function EditorModeSidebarContent({
             cwd={projectPath}
             appMode="editor"
             diffTabs={appMode === "editor"}
+            editorTab={
+              appMode === "editor"
+                ? { value: gitTab, onChange: setGitTab }
+                : undefined
+            }
           />
         </ErrorBoundary>
       </div>
@@ -121,6 +130,7 @@ export function EditorModeSidebarContent({
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain border-t border-sidebar-border/60 pb-1 [scrollbar-width:thin]">
         <ProjectFileTree
           completeRootListing
+          sectionTitle="Explorer"
           projectPath={projectPath}
           defaultOpen
           openStorageKey="betterc0de-editor-section:workspace"

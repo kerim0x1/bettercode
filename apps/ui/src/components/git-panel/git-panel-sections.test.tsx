@@ -52,12 +52,12 @@ describe("git panel sections", () => {
   })
 
   it("names the editor commit action according to what would be committed", () => {
-    const render = (stagedCount: number) =>
+    const render = (stagedCount: number, totalChanges = 2) =>
       renderToStaticMarkup(
         <CommitBox
           compact
           stagedCount={stagedCount}
-          totalChanges={2}
+          totalChanges={totalChanges}
           commitMsg="Fix"
           commitError={null}
           isCommitting={false}
@@ -68,10 +68,16 @@ describe("git panel sections", () => {
           onCommit={noop}
           onGenerateCommitMessage={noop}
           onStash={noop}
+          onStashPop={noop}
         />
       )
     expect(render(0)).toContain("Commit all")
     expect(render(1)).toContain("Commit staged")
+    const clean = render(0, 0)
+    expect(clean).toContain("Edit draft")
+    expect(clean).toContain('aria-expanded="false"')
+    expect(clean).toContain("Pop stash")
+    expect(render(1)).not.toContain("Edit draft")
   })
   it("lists the visible file groups with their bulk actions and stats", () => {
     const html = renderChanges()

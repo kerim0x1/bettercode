@@ -1,7 +1,10 @@
-import { useRef } from "react"
+import { useEffect, useRef } from "react"
+import type { GitStatus } from "@betterc0de/schema"
 import {
   ArrowRightIcon,
-  CheckIcon,
+  ArrowUpIcon,
+  ArrowDownIcon,
+  CircleCheckIcon,
   FileDiffIcon,
   FolderPlusIcon,
   GitBranchIcon,
@@ -9,6 +12,11 @@ import {
   XIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { RecentCommits, RECENT_COMMIT_LIMIT } from "./git-panel/history-section"
+import { RepositorySummary } from "./git-panel/repository-header"
+import { useGitHistory } from "./git-panel/use-git-repo-state"
+import type { GitPanelTab } from "./git-panel/git-panel-utils"
+import "./git-panel.css"
 
 /** Git and Diff use the same path filter in the editor sidebar. */
 export function ChangedFilesFilter({
@@ -55,6 +63,62 @@ export function ChangedFilesFilter({
   )
 }
 
+/** Only mount history when Git confirms that both sets and the tree are clean. */
+export function CleanDiffSidebar({
+  cwd,
+  status,
+  onOpenGit,
+}: {
+  cwd: string
+  status: GitStatus
+  onOpenGit: (tab: GitPanelTab) => void
+}) {
+  const { logEntries, refreshLog } = useGitHistory(
+    cwd,
+    status.branch,
+    RECENT_COMMIT_LIMIT
+  )
+  useEffect(() => {
+    void refreshLog()
+  }, [refreshLog])
+
+  return (
+    <li className="live-git editor-git-panel editor-source-control diff-clean">
+      <RepositorySummary
+        branch={status.branch}
+        status={status}
+        onManageBranches={() => onOpenGit("branches")}
+        totalChanges={0}
+        totalAdditions={0}
+        totalDeletions={0}
+      />
+      <div className="git-clean-actions">
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          onClick={() => onOpenGit("changes")}
+        >
+          <GitBranchIcon className="size-3.5" />
+          Open Git
+        </Button>
+        {status.upstream && (
+          <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground tabular-nums">
+            <ArrowDownIcon className="size-3" aria-hidden />
+            {status.behind} behind
+            <ArrowUpIcon className="ml-1 size-3" aria-hidden />
+            {status.ahead} ahead
+          </span>
+        )}
+      </div>
+      <RecentCommits
+        logEntries={logEntries}
+        onViewLog={() => onOpenGit("log")}
+      />
+    </li>
+  )
+}
+
 /** A clean tracked diff can still have changes in the index or untracked files. */
 export function DiffSidebarEmpty({
   staged,
@@ -69,7 +133,11 @@ export function DiffSidebarEmpty({
   onSwitch: () => void
   onOpenGit?: () => void
 }) {
-  const Icon = staged ? FileDiffIcon : untracked ? FolderPlusIcon : CheckIcon
+  const Icon = staged
+    ? FileDiffIcon
+    : untracked
+      ? FolderPlusIcon
+      : CircleCheckIcon
   const other = staged ? "unstaged" : "staged"
   const title = staged
     ? "Nothing staged yet"
@@ -85,14 +153,14 @@ export function DiffSidebarEmpty({
         : "Edits to tracked files will appear here."
   return (
     <li className="diff-sidebar-empty">
-      <div className="diff-sidebar-graph" aria-hidden="true">
-        <Icon className="size-5" />
-      </div>
       <div role="status">
-        <h3>{title}</h3>
+        <h3>
+          <Icon className="size-4" aria-hidden />
+          {title}
+        </h3>
         <p>{description}</p>
       </div>
-      <div className="flex flex-wrap justify-center gap-1">
+      <div className="flex flex-wrap gap-1">
         {otherCount > 0 && (
           <Button size="xs" variant="outline" type="button" onClick={onSwitch}>
             View {other} changes

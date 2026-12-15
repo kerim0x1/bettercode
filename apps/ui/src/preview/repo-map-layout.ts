@@ -133,7 +133,11 @@ function groupFiles(files: readonly RepoFile[]) {
     }))
 }
 
-export function repoMapLayout(files: readonly RepoFile[], width: number) {
+export function repoMapLayout(
+  files: readonly RepoFile[],
+  width: number,
+  surface: "panel" | "editor" = "panel"
+) {
   const groups = groupFiles(files)
   const count = groups.reduce(
     (sum, group) => sum + group.value.entries.length,
@@ -146,12 +150,17 @@ export function repoMapLayout(files: readonly RepoFile[], width: number) {
   const typicalName = median(
     files.map(({ path }) => repoPath(path).split("/").at(-1)?.length)
   )
+  // The main editor can afford wider filenames and a distinct folder heading.
+  // Narrow splits use the panel dimensions so two files still fit together.
+  const roomy = surface === "editor" && available >= 640
   const tileWidth = Math.round(
-    Math.min(114, Math.max(98, typicalName * 5 + 32))
+    roomy
+      ? Math.min(152, Math.max(128, typicalName * 6 + 38))
+      : Math.min(114, Math.max(98, typicalName * 5 + 32))
   )
-  const tileHeight = 58
-  const header = 24
-  const inset = 3
+  const tileHeight = roomy ? 72 : 58
+  const header = roomy ? 32 : 24
+  const inset = roomy ? 5 : 3
   const folderWidth = Math.max(112, tileWidth + 2 * inset)
   const folderHeight = header + tileHeight + inset
   const columns = Math.max(1, Math.floor(available / folderWidth))

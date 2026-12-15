@@ -22,6 +22,8 @@ import {
   resolveSiblingChildThread,
 } from "@/lib/chat-commands/thread-navigation"
 import { useChatStore } from "@/lib/chat-store"
+import { CANVAS_COMMAND, useCanvasAgentBridge } from "@/lib/canvas-agent-bridge"
+import { toast } from "@/lib/toast"
 import { HttpError } from "@/lib/errors/types"
 import {
   listRuntimeSkills,
@@ -165,6 +167,18 @@ export function useChatSubmit({
         initialChat.threads.find((thread) => thread.id === originThreadId) ??
         null
       if (originThreadId && !activeThread) return
+      const canvasCommand =
+        appMode === "design" && CANVAS_COMMAND.test(trimmedText)
+      if (
+        canvasCommand &&
+        originThreadId &&
+        (preparingThreads.has(originThreadId) ||
+          initialChat.streamingByThread[originThreadId]?.isStreaming ||
+          activeThread?.session?.activeTurnId)
+      ) {
+        toast.info("Wait for this turn to finish before sending /canvas.")
+        return false
+      }
       const enqueue = (steer = false) => {
         if (!originThreadId || msg.queuedSubmission) return false
         try {
@@ -236,6 +250,27 @@ export function useChatSubmit({
         ? initialChat.settingsByThread[originThreadId]
         : undefined
       const composer = resolveComposerPreferences(prefs, threadSettings)
+      const canvas = canvasCommand ? useCanvasAgentBridge.getState() : null
+      if (canvasCommand) {
+        const issue =
+          !canvas ||
+          canvas.threadId !== originThreadId ||
+          msg.queuedSubmission ||
+          msg.autonomy ||
+          msg.sourceProposedPlan ||
+          (msg.visibleText && msg.visibleText !== rawText)
+            ? "Send /canvas directly from the active Canvas chat."
+            : (msg.chatModeOverride ?? composer.chatMode) !== "agent" ||
+                composer.permissionLevel === "read-only"
+              ? "Canvas edits need Agent mode with edit access."
+              : !trimmedText.replace(CANVAS_COMMAND, "")
+                ? "Describe what to draw after /canvas."
+                : canvas.issue
+        if (issue) {
+          toast.info(issue)
+          return false
+        }
+      }
       const orchestration = originThreadId
         ? savedOrchestration(threadSettings?.orchestration)
         : useOrchestrationDraft.getState().selection
@@ -500,11 +535,12 @@ export function useChatSubmit({
           })
           return
         }
-        const betterC0deDefaultCommand = explicitModeSlash
+        const directPrompt = explicitModeSlash || canvasCommand
+        const betterC0deDefaultCommand = directPrompt
           ? null
           : buildBetterC0deDefaultCommandPrompt(trimmedText, activeRuntimePath)
         const projectCommand =
-          explicitModeSlash || betterC0deDefaultCommand
+          directPrompt || betterC0deDefaultCommand
             ? null
             : await buildProjectCommandPrompt(
                 trimmedText,
@@ -512,14 +548,14 @@ export function useChatSubmit({
                 permissionLevel
               )
         const projectSkillCommand =
-          explicitModeSlash || betterC0deDefaultCommand || projectCommand
+          directPrompt || betterC0deDefaultCommand || projectCommand
             ? null
             : await buildProjectSkillCommandPrompt(
                 trimmedText,
                 activeRuntimePath
               )
         const providerSkillPrompt =
-          explicitModeSlash ||
+          directPrompt ||
           betterC0deDefaultCommand ||
           projectCommand ||
           projectSkillCommand
@@ -543,13 +579,16 @@ export function useChatSubmit({
           projectSkillCommand?.prompt ??
           providerSkillPrompt ??
           betterC0deDefaultCommand?.prompt ??
-          (explicitModeSlash
-            ? stripModeSlashPrompt(trimmedText, slashMode) ||
-              defaultPromptForMode(slashMode)
-            : rawText)
+          (canvasCommand
+            ? trimmedText.replace(CANVAS_COMMAND, "")
+            : explicitModeSlash
+              ? stripModeSlashPrompt(trimmedText, slashMode) ||
+                defaultPromptForMode(slashMode)
+              : rawText)
         const visibleUserMessage =
           msg.visibleText ??
-          (betterC0deDefaultCommand ||
+          (canvasCommand ||
+          betterC0deDefaultCommand ||
           projectCommand ||
           projectSkillCommand ||
           providerSkillPrompt
@@ -560,7 +599,7 @@ export function useChatSubmit({
         let messageText = userMessage
         const defaultAgentContext =
           effectiveChatMode === "agent" &&
-          !explicitModeSlash &&
+          !directPrompt &&
           !betterC0deDefaultCommand &&
           !projectCommand &&
           !projectSkillCommand
@@ -676,7 +715,7 @@ export function useChatSubmit({
 
         // Intercept slash commands — don't send to AI
         if (
-          !explicitModeSlash &&
+          !directPrompt &&
           !betterC0deDefaultCommand &&
           !projectCommand &&
           !projectSkillCommand &&
@@ -890,6 +929,10 @@ export function useChatSubmit({
           )?.optionSelections ?? null
         const designContext =
           appMode === "design" ? (threadSettings?.designBrief ?? null) : null
+        if (canvas) {
+          const instructions = canvas.start(threadId, dispatchUserMessage.id)
+          messageText = `${instructions}\n\nBoard request:\n${messageText}`
+        }
         await sendChatMessage(
           threadId,
           messageText,

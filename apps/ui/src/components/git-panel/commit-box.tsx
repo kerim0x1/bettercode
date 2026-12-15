@@ -1,6 +1,14 @@
+import { useId, useState } from "react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
-import { ArchiveIcon, CheckIcon, Loader2Icon, SparklesIcon } from "lucide-react"
+import {
+  ArchiveIcon,
+  ArchiveRestoreIcon,
+  CheckIcon,
+  FilePenLineIcon,
+  Loader2Icon,
+  SparklesIcon,
+} from "lucide-react"
 
 /**
  * Commit message field with Generate / Stash / Commit actions, the
@@ -20,6 +28,7 @@ export function CommitBox({
   onCommit,
   onGenerateCommitMessage,
   onStash,
+  onStashPop,
 }: {
   compact?: boolean
   stagedCount: number
@@ -35,7 +44,17 @@ export function CommitBox({
   onCommit: () => void
   onGenerateCommitMessage: () => void
   onStash: () => void
+  /** The clean editor has no file groups to hold this action. */
+  onStashPop?: () => void
 }) {
+  const [draftOpen, setDraftOpen] = useState(false)
+  const draftId = useId()
+  const canFold =
+    compact &&
+    totalChanges === 0 &&
+    !isCommitting &&
+    !isGeneratingCommit &&
+    !commitError
   const canCommit =
     !!commitMsg.trim() &&
     !isCommitting &&
@@ -49,6 +68,32 @@ export function CommitBox({
         : "Commit all"
   return (
     <>
+      {canFold && (
+        <div className="git-clean-actions">
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            aria-expanded={draftOpen}
+            aria-controls={draftId}
+            onClick={() => setDraftOpen(!draftOpen)}
+          >
+            <FilePenLineIcon className="size-3.5" />
+            {commitMsg.trim() ? "Edit draft" : "Draft message"}
+          </Button>
+          {onStashPop && (
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              onClick={onStashPop}
+            >
+              <ArchiveRestoreIcon className="size-3.5" />
+              Pop stash
+            </Button>
+          )}
+        </div>
+      )}
       {!compact && (
         <div className="mb-2 flex flex-wrap items-center justify-between gap-1 text-[10px] text-muted-foreground">
           <span className="text-[11px] font-medium text-foreground">
@@ -66,9 +111,11 @@ export function CommitBox({
           instead of a box with a loose row of buttons underneath. No
           border — the muted fill alone separates it from the panel. */}
       <div
+        id={draftId}
         className={cn(
           "git-commit-card flex flex-col overflow-hidden rounded-lg bg-muted/40 transition-[box-shadow,background-color] focus-within:bg-muted/60 focus-within:ring-2 focus-within:ring-ring/25",
-          commitError && "ring-2 ring-destructive/40"
+          commitError && "ring-2 ring-destructive/40",
+          canFold && !draftOpen && "hidden"
         )}
       >
         <textarea

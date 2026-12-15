@@ -118,6 +118,8 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 
 ### Added
 
+- **Import local chats** from T3 Code, Codex and Claude Code in the chat list or Settings → General. Search by project, branch, title or model. You can also enable automatic imports of new conversations at startup and while the desktop window is open.
+- **Ask agent in Canvas** draws notes, shapes, text, tasks, frames and connections from a `/canvas` request. Select existing items to edit them. A live pointer follows each step, and one Undo reverses the batch.
 - **Redesigned workspace.** New chats show recent conversations, activity, file edits and usage. In a conversation the input stays at the bottom. Expand tool calls, review diffs and approvals, and open files, Git, the terminal and browser from the workspace panel. Drag chats into panes to compare them while keeping their own drafts and model choices.
 - **Repo Map** in the right sidebar groups files by folder and shows the active branch, Git changes and reported agent activity. Folder headers and file tiles use the same Material icons as Files. Search and paging controls stay visible as you scroll. Highlight an agent or filter by changed files. Select a tile to open the file, or press Shift+Enter to review its diff.
 - **Fleet and workflows.** Choose Fleet from the chat list to follow orchestrators and open individual workers. Browse agents, manage desktop agents and inspect scheduled and webhook automations with their run history.
@@ -177,6 +179,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 
 ### Changed
 
+- **Editor** gives the Repo Map more room and puts workspace tools in a labeled row. Diff shows branch tracking and recent commits for a clean working tree, and file paths, line counts and staging actions when changes are present.
 - **Editor opens on Repo Map** when no file is open. Search paths, switch to a file list, filter changes or open a diff with Shift+Enter. A compact activity bar, file tabs and breadcrumbs keep navigation close to the code. Git groups remote actions together, and empty diffs link to the relevant changes or Git view.
 - The chat composer shows larger, uncropped image previews with filename, format, original size and pixel dimensions. Open an image before sending to inspect it at a larger size. Other attachments also show their original file size.
 - Settings and chat model menus now show CLI providers only. Existing chats, saved credentials and favorites are preserved.

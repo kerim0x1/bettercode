@@ -9,6 +9,7 @@ import {
 import {
   ArchiveIcon,
   ExternalLinkIcon,
+  ImportIcon,
   LayoutListIcon,
   ListIcon,
   ListTreeIcon,
@@ -16,6 +17,8 @@ import {
   SearchIcon,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { isRemoteRuntime } from "@/services/backend/runtime"
+import { hasElectronApi } from "@/services/ipc-facade"
 import { ModePicker, SampleActions, SampleHistory } from "@/preview/sidebar"
 import {
   useLiveNavigation,
@@ -83,6 +86,11 @@ const ArchivedChatsDialog = lazy(() =>
   import("@/components/sidebar/archived-chats-dialog").then((module) => ({
     default: module.ArchivedChatsDialog,
   }))
+)
+const ConversationImportDialog = lazy(() =>
+  import("@/components/conversation-import/conversation-import-dialog").then(
+    (module) => ({ default: module.ConversationImportDialog })
+  )
 )
 const LiveFleetSidebar = lazy(() => import("@/preview/live-fleet-sidebar"))
 const FleetSidebar = lazy(() => import("@/preview/fleet-sidebar"))
@@ -250,6 +258,8 @@ function LeftSidebarImpl({
   // Held here: the tooltip on the same button overwrites the menu's
   // data-state, so the open fill cannot key off it.
   const [layoutMenuOpen, setLayoutMenuOpen] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
+  const canImport = !sample && hasElectronApi() && !isRemoteRuntime()
   // The search text changes per keystroke in the search dialog; reading it
   // here keeps that typing from re-rendering the app shell.
   const chatSearch = useAppUiStore((s) => s.chatSearch)
@@ -455,6 +465,19 @@ function LeftSidebarImpl({
                       </>
                     )}
                     <DropdownMenuSeparator />
+                    {canImport && (
+                      <DropdownMenuItem
+                        onSelect={() =>
+                          setTimeout(() => setImportOpen(true), 0)
+                        }
+                      >
+                        <ImportIcon
+                          className="text-muted-foreground"
+                          strokeWidth={1.75}
+                        />
+                        Import chats…
+                      </DropdownMenuItem>
+                    )}
                     <DropdownMenuItem
                       onClick={
                         sample
@@ -548,7 +571,7 @@ function LeftSidebarImpl({
           {workspaceSidebar && (
             <Suspense fallback={null}>
               <EditorWorkspaceNavigation
-                activityBar={appMode === "editor"}
+                editorMode={appMode === "editor"}
                 projectPath={editorProjectPath}
                 projectName={activeThread?.projectName}
                 view={editorSidebarView}
@@ -563,6 +586,7 @@ function LeftSidebarImpl({
               >
                 {editorProjectPath ? (
                   <EditorModeSidebarContent
+                    key={editorProjectPath}
                     projectPath={editorProjectPath}
                     view={editorSidebarView}
                   />
@@ -678,9 +702,13 @@ function LeftSidebarImpl({
         )}
       </div>
 
-      {/* The footer scales the same in every mode, so the mode switch stays
-          put under the pointer when it changes the mode. */}
-      <div className="betterc0de-left-sidebar-scale shrink-0">
+      {/* Keep the compact Editor profile at the same scale as its controls. */}
+      <div
+        className={cn(
+          "shrink-0",
+          (!affectUI || appMode !== "editor") && "betterc0de-left-sidebar-scale"
+        )}
+      >
         <SidebarFooter
           appMode={appMode}
           setAppMode={setAppMode}
@@ -699,6 +727,11 @@ function LeftSidebarImpl({
       {/* The chat lists' dialogs (portaled), here so Settings and every mode
           can open them. */}
       <SnoozeCustomDialogSlot />
+      {canImport && importOpen ? (
+        <Suspense fallback={null}>
+          <ConversationImportDialog open onOpenChange={setImportOpen} />
+        </Suspense>
+      ) : null}
       {archivedChatsOpen ? (
         <Suspense fallback={null}>
           <ArchivedChatsDialog />

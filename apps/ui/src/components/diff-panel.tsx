@@ -4,7 +4,12 @@ import { affectUI } from "@/lib/ui-preview"
 import { LiveReview, useReviewState } from "@/preview/live-review"
 import { FileGlyph } from "@/preview/patch-ui"
 import { DiffFileHunks, hunkKey } from "./diff-file-hunks"
-import { ChangedFilesFilter, DiffSidebarEmpty } from "./diff-panel-sidebar"
+import {
+  ChangedFilesFilter,
+  CleanDiffSidebar,
+  DiffSidebarEmpty,
+} from "./diff-panel-sidebar"
+import type { GitPanelTab } from "./git-panel/git-panel-utils"
 import { copyText } from "@/lib/clipboard"
 import {
   useState,
@@ -84,7 +89,7 @@ interface DiffPanelProps {
   /** The workspace can expand a review or open a single change from Git. */
   reviewMode?: "expandable" | "dialog"
   onOpenFile?: (path: string) => void
-  onOpenGit?: () => void
+  onOpenGit?: (tab: GitPanelTab) => void
   /** The editor sidebar lists files and opens their comparisons in editor tabs. */
   onSelectDiff?: (target: EditorDiffTarget, preview: boolean) => void
   selectedDiff?: EditorDiffTarget | null
@@ -212,6 +217,7 @@ export function DiffPanel({
   const {
     status,
     isRepo,
+    error: statusError,
     refresh: refreshStatus,
   } = useWorkspaceGit(cwd, {
     enabled: open && !!onOpenGit,
@@ -366,10 +372,12 @@ export function DiffPanel({
     if (!open || !cwd) return
     const workspaceKey = normalizeWorkspaceGitKey(cwd)
     let pending: ReturnType<typeof setTimeout> | null = null
+    let headChanged = false
     const onFileChanged = (event: Event) => {
       const detail = (
         event as CustomEvent<{
           source?: string
+          kind?: string
           cwd?: string
           projectPath?: string
           path?: string
@@ -384,26 +392,30 @@ export function DiffPanel({
       // Refresh each open comparison in this checkout, including the sender.
       if (detail?.source === "diff-review") {
         pending = null
+        headChanged = false
         void refresh()
         return
       }
+      headChanged ||=
+        event.type === "betterc0de:git-commit" ||
+        detail?.kind === "pull" ||
+        detail?.kind === "checkout"
       pending = setTimeout(() => {
-        refresh(true)
+        void refresh(!headChanged)
+        headChanged = false
         pending = null
       }, 300)
     }
-    window.addEventListener(
-      "betterc0de:file-changed",
-      onFileChanged as EventListener
-    )
+    // The editor can stage and commit from other surfaces without writing
+    // a file. Coalesce those notifications with the file watcher above.
+    const events = ["betterc0de:file-changed"]
+    if (listOnly) events.push("betterc0de:git-mutated", "betterc0de:git-commit")
+    for (const name of events) window.addEventListener(name, onFileChanged)
     return () => {
-      window.removeEventListener(
-        "betterc0de:file-changed",
-        onFileChanged as EventListener
-      )
+      for (const name of events) window.removeEventListener(name, onFileChanged)
       if (pending) clearTimeout(pending)
     }
-  }, [open, cwd, refresh])
+  }, [open, cwd, refresh, listOnly])
 
   // Visibility-aware refresh: 5s poll while the window is visible + the
   // diff panel is open. Pauses automatically when the user switches away.
@@ -614,6 +626,22 @@ export function DiffPanel({
   const source = showStaged ? "staged" : "unstaged"
   const noRepo = listOnly && isRepo === false && !!onOpenGit
   const hasChanges = displayFiles.length > 0
+  // Status and the two bounded diffs refresh independently. Never infer a
+  // clean tree from an empty or truncated comparison.
+  const cleanTree =
+    listOnly &&
+    status?.is_clean &&
+    !statusError &&
+    !loadError &&
+    !loading &&
+    !unstagedTruncated &&
+    !stagedTruncated &&
+    !files.length &&
+    !stagedFiles.length &&
+    !untracked &&
+    !!cwd &&
+    !!onOpenGit
+  const openChanges = onOpenGit && (() => onOpenGit("changes"))
   const reviewPanel = (
     <section
       className={cn(
@@ -765,7 +793,7 @@ export function DiffPanel({
       >
         {fileListVisible && (
           <aside className="diff-file-list" aria-label="Changed files">
-            {listOnly && status?.branch && (
+            {listOnly && !cleanTree && status?.branch && (
               <div className="diff-sidebar-branch">
                 <GitBranchIcon
                   className="size-3.5 shrink-0"
@@ -898,14 +926,20 @@ export function DiffPanel({
                   </li>
                 )
               })}
-              {noRepo ? (
+              {cleanTree ? (
+                <CleanDiffSidebar
+                  cwd={cwd}
+                  status={status}
+                  onOpenGit={onOpenGit}
+                />
+              ) : noRepo ? (
                 <li className="diff-sidebar-empty">
                   <h3>No Git repository</h3>
                   <Button
                     size="xs"
                     variant="outline"
                     type="button"
-                    onClick={onOpenGit}
+                    onClick={openChanges}
                   >
                     <GitBranchIcon className="size-3.5" />
                     Open Git
@@ -921,7 +955,7 @@ export function DiffPanel({
                   otherCount={showStaged ? files.length : stagedFiles.length}
                   untracked={untracked}
                   onSwitch={() => setShowStaged(!showStaged)}
-                  onOpenGit={onOpenGit}
+                  onOpenGit={openChanges}
                 />
               ) : (
                 !filteredFiles.length && (
@@ -1071,7 +1105,7 @@ export function DiffPanel({
                           : "Edits to tracked files will appear here."}
                   </p>
                   {!fileTarget && !showStaged && !!untracked && onOpenGit && (
-                    <Button variant="outline" size="sm" onClick={onOpenGit}>
+                    <Button variant="outline" size="sm" onClick={openChanges}>
                       View in Git
                     </Button>
                   )}
