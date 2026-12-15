@@ -140,9 +140,17 @@ export function useBackgroundTeams(ids: string[]) {
  * a paired browser. This endpoint returns metadata, not worker transcripts. */
 export function useLiveOrchestration(
   rootThreadId: string | null,
-  active = false
+  active = false,
+  promptThreadId?: string | null
 ) {
-  const id = isRemoteRuntime() ? null : rootThreadId
+  // The transcript discovers one-turn teams on reload. Keep their workers
+  // visible in other panels without persisting the temporary model selection.
+  const promptTeam = useLiveTeams((state) =>
+    promptThreadId && state.teams.get(promptThreadId)?.session?.promptTaskCount
+      ? promptThreadId
+      : null
+  )
+  const id = isRemoteRuntime() ? null : (rootThreadId ?? promptTeam)
   const status = useLiveTeams((state) => (id && state.teams.get(id)) || empty)
   const refresh = useCallback(() => {
     if (id) void load(id, true)

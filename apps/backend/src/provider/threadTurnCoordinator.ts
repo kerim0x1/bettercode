@@ -1,6 +1,7 @@
 interface ActiveTurnReservation {
   readonly token: symbol
   readonly owner: string
+  finalizing: boolean
 }
 
 export class ThreadTurnCoordinator {
@@ -10,12 +11,51 @@ export class ThreadTurnCoordinator {
 
   /** Includes pre-dispatch compaction and maintenance, before a Hub turn exists. */
   waitForIdle(threadId: string): Promise<void> {
-    if (!this.maintenance.has(threadId) && !this.activeTurns.has(threadId)) return Promise.resolve()
-    return new Promise(resolve => {
+    if (!this.maintenance.has(threadId) && !this.activeTurns.has(threadId))
+      return Promise.resolve()
+    return new Promise((resolve) => {
       const waiters = this.idleWaiters.get(threadId) ?? new Set<() => void>()
       waiters.add(resolve)
       this.idleWaiters.set(threadId, waiters)
     })
+  }
+
+  /**
+   * Mark a turn whose terminal provider event has already been broadcast as
+   * finalizing (e.g. post-turn checkpoint cleanup). Follow-up sends arriving
+   * during this window can await idle instead of failing immediately with 409.
+   */
+  markTurnFinalizing(threadId: string, token: symbol): void {
+    const current = this.activeTurns.get(threadId)
+    if (current?.token === token) {
+      current.finalizing = true
+    }
+  }
+
+  isTurnFinalizing(threadId: string): boolean {
+    if (this.maintenance.has(threadId)) return false
+    return this.activeTurns.get(threadId)?.finalizing === true
+  }
+
+  /** Wait up to `timeoutMs` for a finalizing turn to release its reservation. */
+  async waitForFinalizingTurn(
+    threadId: string,
+    timeoutMs: number
+  ): Promise<boolean> {
+    if (!this.isTurnFinalizing(threadId)) return !this.activeTurns.has(threadId)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([
+        this.waitForIdle(threadId),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, Math.max(1, timeoutMs))
+          timer.unref?.()
+        }),
+      ])
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+    }
+    return !this.maintenance.has(threadId) && !this.activeTurns.has(threadId)
   }
 
   private notifyIdle(threadId: string): void {
@@ -30,7 +70,7 @@ export class ThreadTurnCoordinator {
       return null
     }
     const token = Symbol(`${threadId}:${owner}`)
-    this.activeTurns.set(threadId, { token, owner })
+    this.activeTurns.set(threadId, { token, owner, finalizing: false })
     return token
   }
 

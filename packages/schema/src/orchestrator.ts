@@ -1,5 +1,9 @@
 import { z } from "zod"
-import { normalizeThinkingModeValue } from "./model-capabilities"
+import { ORCHESTRATOR_PROMPT_MAX_TASKS } from "./orchestration-prompt"
+import {
+  modelReasoningDescriptor,
+  normalizeThinkingModeValue,
+} from "./model-capabilities"
 import {
   modelCapabilitiesSchema,
   type ModelCapabilities,
@@ -9,6 +13,7 @@ export const orchestratorProviderSchema = z.enum([
   "claude",
   "codex",
   "grok_cli",
+  "antigravity",
 ])
 export type OrchestratorProvider = z.infer<typeof orchestratorProviderSchema>
 
@@ -23,15 +28,7 @@ export function isOrchestratorWorkerProvider(
 
 // A coordinator is selected through the ordinary chat picker. It need not
 // appear in the separately persisted set of allowed workers.
-const mainProviderSchema = z.enum([
-  ...orchestratorProviderSchema.options,
-  "antigravity",
-])
-export function isOrchestratorMainProvider(
-  kind: string | null | undefined
-): kind is z.infer<typeof mainProviderSchema> {
-  return mainProviderSchema.options.some((provider) => provider === kind)
-}
+export const isOrchestratorMainProvider = isOrchestratorWorkerProvider
 
 export const orchestratorModelSchema = z
   .object({
@@ -42,9 +39,7 @@ export const orchestratorModelSchema = z
   .strict()
 export type OrchestratorModel = z.infer<typeof orchestratorModelSchema>
 
-export const orchestratorMainModelSchema = orchestratorModelSchema.extend({
-  providerKind: mainProviderSchema,
-})
+export const orchestratorMainModelSchema = orchestratorModelSchema
 export type OrchestratorMainModel = z.infer<typeof orchestratorMainModelSchema>
 
 export const orchestratorModelKey = (model: OrchestratorMainModel): string =>
@@ -76,12 +71,8 @@ export function isOrchestratorExcludedEffort(
 export function orchestratorReasoningDescriptor(
   capabilities?: ModelCapabilities | null
 ) {
-  const descriptor = capabilities?.optionDescriptors?.find(
-    (option) =>
-      option.type === "select" &&
-      (option.id === "reasoningEffort" || option.id === "effort")
-  )
-  if (descriptor?.type !== "select") return undefined
+  const descriptor = modelReasoningDescriptor(capabilities)
+  if (!descriptor) return undefined
   const options = descriptor.options.filter(
     (option) => !isOrchestratorExcludedEffort(option.id)
   )
@@ -164,6 +155,7 @@ export const ORCHESTRATOR_PROVIDER_LABELS = {
   claude: "Claude",
   codex: "OpenAI",
   grok_cli: "Grok",
+  antigravity: "Antigravity",
 } satisfies Record<OrchestratorProvider, string>
 
 /** The normal model picker owns the main provider. It is never a worker option.
@@ -297,12 +289,17 @@ export const orchestratorMemberSchema = orchestratorSelectedModelSchema.extend({
   name: z.string().trim().min(1).max(80),
   role: z.string().trim().min(1).max(2000),
 })
-export const orchestratorTeamSchema = z
+const teamSchema = z
   .object({
     main: orchestratorMainModelSchema,
     members: z.array(orchestratorMemberSchema).min(1).max(160),
     maxConcurrent: z.number().int().min(1).max(4).default(2),
-    maxTasks: z.number().int().min(1).max(32).default(12),
+    maxTasks: z
+      .number()
+      .int()
+      .min(1)
+      .max(ORCHESTRATOR_PROMPT_MAX_TASKS)
+      .default(12),
   })
   .strict()
   .refine(
@@ -311,6 +308,11 @@ export const orchestratorTeamSchema = z
       team.members.length,
     "Team member IDs must be unique"
   )
+// The higher per-request ceiling only applies to counted user prompts.
+export const orchestratorTeamSchema = teamSchema.refine(
+  (team) => team.maxTasks <= 32,
+  "Configure at most 32 tasks."
+)
 export const orchestratorJobSchema = z.object({
   id: z.string(),
   memberId: z.string(),
@@ -334,27 +336,51 @@ export const orchestratorJobSchema = z.object({
   createdAt: z.string(),
   finishedAt: z.string().nullable(),
 })
-export const orchestratorSessionSchema = z.object({
-  threadId: z.string(),
-  projectPath: z.string(),
-  team: orchestratorTeamSchema,
-  mode: z.enum(["team", "chat"]).default("team"),
-  allowedProviders: z
-    .array(orchestratorProviderSchema)
-    .max(orchestratorProviderSchema.options.length)
-    .default([]),
-  availableMemberIds: z.array(z.string()).max(128).default([]),
-  selectedModels: selectedModelsSchema.optional(),
-  currentTaskCount: z.number().int().nonnegative().max(32).default(0),
-  status: z.enum(["ready", "stopped"]),
-  permissionLevel: z.enum(["read-only", "ask-on-edit", "bypass"]).nullable(),
-  jobs: z.array(orchestratorJobSchema).max(32),
-  context: z
-    .array(orchestratorContextSchema)
-    .max(ORCHESTRATOR_CONTEXT_ITEMS)
-    .default([]),
-  createdAt: z.string(),
-})
+export const orchestratorSessionSchema = z
+  .object({
+    threadId: z.string(),
+    projectPath: z.string(),
+    team: teamSchema,
+    promptMessageId: z.string().optional(),
+    promptTaskCount: z
+      .number()
+      .int()
+      .positive()
+      .max(ORCHESTRATOR_PROMPT_MAX_TASKS)
+      .optional(),
+    mode: z.enum(["team", "chat"]).default("team"),
+    allowedProviders: z
+      .array(orchestratorProviderSchema)
+      .max(orchestratorProviderSchema.options.length)
+      .default([]),
+    availableMemberIds: z.array(z.string()).max(128).default([]),
+    selectedModels: selectedModelsSchema.optional(),
+    currentTaskCount: z
+      .number()
+      .int()
+      .nonnegative()
+      .max(ORCHESTRATOR_PROMPT_MAX_TASKS)
+      .default(0),
+    status: z.enum(["ready", "stopped"]),
+    permissionLevel: z.enum(["read-only", "ask-on-edit", "bypass"]).nullable(),
+    jobs: z.array(orchestratorJobSchema).max(ORCHESTRATOR_PROMPT_MAX_TASKS),
+    context: z
+      .array(orchestratorContextSchema)
+      .max(ORCHESTRATOR_CONTEXT_ITEMS)
+      .default([]),
+    createdAt: z.string(),
+  })
+  .refine(
+    (session) =>
+      session.promptTaskCount === undefined
+        ? session.team.maxTasks <= 32 &&
+          session.currentTaskCount <= 32 &&
+          session.jobs.length <= 32
+        : session.mode === "chat" &&
+          session.team.maxTasks === session.promptTaskCount &&
+          session.currentTaskCount <= session.promptTaskCount,
+    "Invalid orchestration task budget"
+  )
 export const orchestratorStartSchema = z
   .object({ projectPath: z.string().trim().min(1).max(32768) })
   .strict()

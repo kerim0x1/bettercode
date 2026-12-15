@@ -1,3 +1,4 @@
+import path from "node:path"
 import {
   threadId as toThreadId,
   type ProviderAdapterShape,
@@ -15,6 +16,7 @@ import {
   ProviderStaleSessionCleanupError,
 } from "./ProviderHubErrors"
 import type {
+  ProviderAdapterRuntimeHints,
   ProviderHubSessionSnapshot,
   ProviderRuntimeInstance,
 } from "./ProviderHubTypes"
@@ -429,6 +431,9 @@ export class ProviderSessionRegistry {
           `Provider instance '${input.instance.instanceId}' reported session '${input.thread}' in hasSession() but omitted it from listSessions().`
         )
       }
+      const supportsLiveRuntimeModeChange =
+        (input.instance.adapter as ProviderAdapterRuntimeHints)
+          .supportsLiveRuntimeModeChange === true
       const restartForContext = shouldRestartActiveSessionForContext(
         activeSession,
         {
@@ -444,7 +449,8 @@ export class ProviderSessionRegistry {
             (normalizeRuntimeMode(activeSession.runtimeMode)
               ? (directBinding?.runtimeMode ?? recoveryBinding?.runtimeMode)
               : undefined),
-        }
+        },
+        { supportsLiveRuntimeModeChange }
       )
       if (!restartForContext) {
         if (
@@ -888,12 +894,14 @@ function shouldRestartActiveSessionForContext(
   context: {
     readonly cwd?: string | null
     readonly runtimeMode?: string | null
-  }
+  },
+  options: { readonly supportsLiveRuntimeModeChange?: boolean } = {}
 ): boolean {
   if (!activeSession) return false
   const activeCwd = normalizeSessionCwd(activeSession.cwd)
   const requestedCwd = normalizeSessionCwd(context.cwd)
   if (!!activeCwd && !!requestedCwd && activeCwd !== requestedCwd) return true
+  if (options.supportsLiveRuntimeModeChange) return false
   const activeRuntimeMode = normalizeRuntimeMode(activeSession.runtimeMode)
   const requestedRuntimeMode = normalizeRuntimeMode(context.runtimeMode)
   return !!requestedRuntimeMode && activeRuntimeMode !== requestedRuntimeMode
@@ -915,7 +923,9 @@ function matchesCheckedSession(
 function normalizeSessionCwd(value: string | null | undefined): string | null {
   if (typeof value !== "string") return null
   const trimmed = value.trim()
-  return trimmed ? trimmed : null
+  if (!trimmed) return null
+  const resolved = path.resolve(trimmed)
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved
 }
 
 function sessionSnapshotKey(

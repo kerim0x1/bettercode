@@ -74,6 +74,27 @@ export type ChatBridgeServerResolver = (
   threadId: string
 ) => Promise<ChatBridgeServerDescriptor | null>
 
+export interface ChatBridgeStandbyGrant {
+  readonly slotId: string
+  readonly server: ChatBridgeServerDescriptor
+}
+
+/**
+ * Rebindable standby bridge for pre-warmed Codex threads. A standby token is
+ * rejected by the MCP endpoint until bound to a real `threadId` upon claim.
+ */
+export interface ChatBridgeStandbyBridge {
+  readonly resolveStandby: (
+    cwd: string
+  ) => Promise<ChatBridgeStandbyGrant | null>
+  readonly bindStandby: (
+    slotId: string,
+    cwd: string,
+    threadId: string
+  ) => ChatBridgeServerDescriptor | null
+  readonly releaseStandby: (slotId: string) => void
+}
+
 export const listChatsInputSchema = z
   .object({
     query: z.string().trim().max(200).optional(),

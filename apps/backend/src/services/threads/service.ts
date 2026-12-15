@@ -867,10 +867,17 @@ export class ThreadService {
   }
 
   private upsertMessageRow(input: ThreadMessageUpsertRequest): void {
-    this.assertDispatchMessageWritable(
+    const dispatchRow = this.stmts.findChatDispatchStatusStmt.get(
       input.thread_id,
       input.message.message_id
-    )
+    ) as { status: ChatDispatchStatus } | undefined
+    if (dispatchRow?.status === "reverted") {
+      throw new HttpError(
+        409,
+        `message ${input.message.message_id} was removed by an explicit thread revert`,
+        "dispatch_message_reverted"
+      )
+    }
     const existing = this.stmts.findMessageSequenceStmt.get(
       input.thread_id,
       input.message.message_id
@@ -883,14 +890,25 @@ export class ThreadService {
         }
       | undefined
 
-    const durableMessage = this.serverOwnedDispatchMessage(
-      input.thread_id,
-      input.message.message_id
-    )
+    const durableMessage = dispatchRow
+      ? this.serverOwnedDispatchMessageWithStatus(
+          input.thread_id,
+          input.message.message_id,
+          dispatchRow.status
+        )
+      : null
     const incoming = this.withStoredPayloadsFor(input.thread_id, input.message)
     const message =
       durableMessage ??
-      this.withServerDispatchMetadata(input.thread_id, incoming)
+      (dispatchRow
+        ? {
+            ...incoming,
+            extra: mergeChatDispatchMetadata(
+              incoming.extra,
+              dispatchRow.status
+            ),
+          }
+        : incoming)
 
     if (existing) {
       this.stmts.updateMessageStmt.run(
@@ -1046,46 +1064,11 @@ export class ThreadService {
     }
   }
 
-  private withServerDispatchMetadata(
+  private serverOwnedDispatchMessageWithStatus(
     threadId: string,
-    message: ThreadSaveMessage
-  ): ThreadSaveMessage {
-    const row = this.stmts.findChatDispatchStatusStmt.get(
-      threadId,
-      message.message_id
-    ) as { status: ChatDispatchStatus } | undefined
-    if (!row) return message
-    return {
-      ...message,
-      extra: mergeChatDispatchMetadata(message.extra, row.status),
-    }
-  }
-
-  private assertDispatchMessageWritable(
-    threadId: string,
-    messageId: string
-  ): void {
-    const row = this.stmts.findChatDispatchStatusStmt.get(
-      threadId,
-      messageId
-    ) as { status: ChatDispatchStatus } | undefined
-    if (row?.status !== "reverted") return
-    throw new HttpError(
-      409,
-      `message ${messageId} was removed by an explicit thread revert`,
-      "dispatch_message_reverted"
-    )
-  }
-
-  private serverOwnedDispatchMessage(
-    threadId: string,
-    messageId: string
+    messageId: string,
+    status: ChatDispatchStatus
   ): ThreadSaveMessage | null {
-    const status = this.stmts.findChatDispatchStatusStmt.get(
-      threadId,
-      messageId
-    ) as { status: ChatDispatchStatus } | undefined
-    if (!status) return null
     const row = this.stmts.findDispatchMessageStmt.get(messageId) as
       | {
           thread_id: string
@@ -1102,8 +1085,24 @@ export class ThreadService {
       role: row.role,
       content_json: row.content_json,
       created_at: row.created_at,
-      status: status.status,
+      status,
     })
+  }
+
+  private assertDispatchMessageWritable(
+    threadId: string,
+    messageId: string
+  ): void {
+    const row = this.stmts.findChatDispatchStatusStmt.get(
+      threadId,
+      messageId
+    ) as { status: ChatDispatchStatus } | undefined
+    if (row?.status !== "reverted") return
+    throw new HttpError(
+      409,
+      `message ${messageId} was removed by an explicit thread revert`,
+      "dispatch_message_reverted"
+    )
   }
 
   private messageFromServerOwnedDispatch(row: {

@@ -1,3 +1,5 @@
+import { requestedAgentCount } from "./orchestration-prompt"
+
 /**
  * What sending does while the agent works, as plain decisions and copy for
  * the composer, the queue and Settings. The steering itself (stores and
@@ -65,8 +67,8 @@ export function steerTargetFor(
 
 /**
  * Whether a queued message can go into a running turn. Commands and
- * messages that change the turn itself (a mode, a plan to implement, an
- * Autonomous Work run) wait for the next turn instead.
+ * messages that change the turn itself (a mode, a plan to implement, a
+ * new team of agents, an Autonomous Work run) wait for the next turn instead.
  */
 export function canSteerPayload(payload: {
   text: string
@@ -78,7 +80,8 @@ export function canSteerPayload(payload: {
     !payload.text.trim().startsWith("/") &&
     !payload.chatModeOverride &&
     !payload.sourceProposedPlan &&
-    !payload.autonomy
+    !payload.autonomy &&
+    !requestedAgentCount(payload.text)
   )
 }
 

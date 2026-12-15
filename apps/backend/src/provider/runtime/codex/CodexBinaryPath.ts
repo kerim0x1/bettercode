@@ -14,7 +14,7 @@ import { resolveExecutableOnPath } from "../../../security/executablePath"
  * before; cmd-wrapped launches also carry `NoDefaultCurrentDirectoryInExePath`
  * (see sanitizedChildEnvironment), so even then the cwd is not searched.
  */
-const CODEX_BINARY_CACHE_TTL_MS = 15_000
+const CODEX_BINARY_CACHE_TTL_MS = 5 * 60_000
 const codexBinaryCache = new Map<
   string,
   { readonly expiresAt: number; readonly resolved: string }

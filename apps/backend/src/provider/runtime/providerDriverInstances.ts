@@ -89,6 +89,7 @@ const FACTORIES: {
         resolveCodeSearchServer: options.resolveCodeSearchServer,
         resolveOrchestratorServer: options.resolveOrchestratorServer,
         resolveChatBridgeServer: options.resolveChatBridgeServer,
+        chatBridgeStandby: options.chatBridgeStandby,
         providerInstanceId: config.instanceId,
         continuationKey,
         binaryPath,

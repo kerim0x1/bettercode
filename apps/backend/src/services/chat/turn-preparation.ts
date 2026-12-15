@@ -168,7 +168,7 @@ const runtimeHooksCache = new Map<
     readonly hooks: RuntimeHookEntry[]
   }
 >()
-const RUNTIME_DIR_CACHE_TTL_MS = 3_000
+const RUNTIME_DIR_CACHE_TTL_MS = 30_000
 const runtimeSkillsCache = new Map<
   string,
   {

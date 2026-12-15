@@ -60,15 +60,56 @@ function pathDirectories(): string[] {
   return (process.env.PATH ?? "").split(isWindows() ? ";" : ":").filter(Boolean)
 }
 
+const ANTIGRAVITY_BINARY_CACHE_TTL_MS = 5 * 60_000
+const ANTIGRAVITY_BINARY_NEGATIVE_TTL_MS = 30_000
+const antigravityBinaryCache = new Map<
+  string,
+  {
+    readonly expiresAt: number
+    readonly resolved: ResolvedAntigravityBinary | null
+  }
+>()
+
+function antigravityBinaryCacheKey(explicit: string | undefined): string {
+  return `${explicit ?? ""}\0${os.homedir()}\0${process.env.LOCALAPPDATA ?? ""}\0${process.env.PATH ?? ""}`
+}
+
+function cacheAntigravityBinary(
+  key: string,
+  resolved: ResolvedAntigravityBinary | null
+): ResolvedAntigravityBinary | null {
+  if (resolved === null && process.env.VITEST === "true") return null
+  if (antigravityBinaryCache.size >= 32) antigravityBinaryCache.clear()
+  antigravityBinaryCache.set(key, {
+    expiresAt:
+      Date.now() +
+      (resolved
+        ? ANTIGRAVITY_BINARY_CACHE_TTL_MS
+        : ANTIGRAVITY_BINARY_NEGATIVE_TTL_MS),
+    resolved,
+  })
+  return resolved
+}
+
 export function resolveAntigravityBinary(
   configuredPath?: string | null
 ): ResolvedAntigravityBinary | null {
   const explicit = configuredPath?.trim()
+  const key = antigravityBinaryCacheKey(explicit)
+  const cached = antigravityBinaryCache.get(key)
+  if (cached && Date.now() < cached.expiresAt) {
+    if (!cached.resolved) return null
+    if (isRegularFile(cached.resolved.binaryPath)) return cached.resolved
+    antigravityBinaryCache.delete(key)
+  }
   if (explicit && explicit !== ANTIGRAVITY_BINARY_NAME) {
     if (path.isAbsolute(explicit) && isRegularFile(explicit)) {
-      return { binaryPath: path.resolve(explicit), source: "config" }
+      return cacheAntigravityBinary(key, {
+        binaryPath: path.resolve(explicit),
+        source: "config",
+      })
     }
-    return null
+    return cacheAntigravityBinary(key, null)
   }
 
   const names = executableNames(ANTIGRAVITY_BINARY_NAME)
@@ -76,10 +117,10 @@ export function resolveAntigravityBinary(
     for (const name of names) {
       const candidate = path.join(directory, name)
       if (isRegularFile(candidate)) {
-        return {
+        return cacheAntigravityBinary(key, {
           binaryPath: path.resolve(candidate),
           source: "antigravity-home",
-        }
+        })
       }
     }
   }
@@ -88,12 +129,15 @@ export function resolveAntigravityBinary(
     for (const name of names) {
       const candidate = path.join(directory, name)
       if (isRegularFile(candidate)) {
-        return { binaryPath: path.resolve(candidate), source: "path" }
+        return cacheAntigravityBinary(key, {
+          binaryPath: path.resolve(candidate),
+          source: "path",
+        })
       }
     }
   }
 
-  return null
+  return cacheAntigravityBinary(key, null)
 }
 
 async function firstExistingCandidateAsync(
@@ -112,19 +156,14 @@ async function firstExistingCandidateAsync(
   return firstIdx === -1 ? null : candidates[firstIdx]!
 }
 
-const ANTIGRAVITY_BINARY_CACHE_TTL_MS = 15_000
-const antigravityBinaryCache = new Map<
-  string,
-  { readonly expiresAt: number; readonly resolved: ResolvedAntigravityBinary }
->()
-
 export async function resolveAntigravityBinaryAsync(
   configuredPath?: string | null
 ): Promise<ResolvedAntigravityBinary | null> {
   const explicit = configuredPath?.trim()
-  const cacheKey = `${explicit ?? ""}\0${process.env.LOCALAPPDATA ?? ""}\0${process.env.PATH ?? ""}`
+  const cacheKey = antigravityBinaryCacheKey(explicit)
   const cached = antigravityBinaryCache.get(cacheKey)
   if (cached && Date.now() < cached.expiresAt) {
+    if (!cached.resolved) return null
     if (await isRegularFileAsync(cached.resolved.binaryPath)) {
       return cached.resolved
     }
@@ -158,14 +197,7 @@ export async function resolveAntigravityBinaryAsync(
     }
   }
 
-  if (resolved) {
-    if (antigravityBinaryCache.size >= 16) antigravityBinaryCache.clear()
-    antigravityBinaryCache.set(cacheKey, {
-      expiresAt: Date.now() + ANTIGRAVITY_BINARY_CACHE_TTL_MS,
-      resolved,
-    })
-  }
-  return resolved
+  return cacheAntigravityBinary(cacheKey, resolved)
 }
 
 function isRegularFile(filePath: string): boolean {

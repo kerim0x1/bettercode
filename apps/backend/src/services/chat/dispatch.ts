@@ -158,13 +158,25 @@ function clearPendingSourceProposedPlanImplementation(
   })
 }
 
-function reserveDispatchTurn(
+const FINALIZING_TURN_WAIT_TIMEOUT_MS = 10_000
+
+async function reserveDispatchTurn(
   state: AppState,
   threadId: string,
   owner: string
-): symbol {
+): Promise<symbol> {
   const coordinator = state.threadTurnCoordinator
-  const token = coordinator.reserveTurn(threadId, owner)
+  let token = coordinator.reserveTurn(threadId, owner)
+  if (!token && coordinator.isTurnFinalizing(threadId)) {
+    // Previous turn already emitted its terminal event (`turn_completed`) and
+    // is only finishing post-turn checkpoint cleanup; wait briefly instead of
+    // rejecting an immediate follow-up with HTTP 409.
+    await coordinator.waitForFinalizingTurn(
+      threadId,
+      FINALIZING_TURN_WAIT_TIMEOUT_MS
+    )
+    token = coordinator.reserveTurn(threadId, owner)
+  }
   if (!token) {
     throw new HttpError(
       409,
@@ -297,8 +309,14 @@ export async function dispatchChatTurn(
      * client runs the user's "on message send" hooks.
      */
     readonly messageHooks?: boolean
+    readonly directDesktopSend?: boolean
   } = {}
 ): Promise<ChatSendResponse> {
+  if (parsedBody.orchestration_prompt && !options.directDesktopSend)
+    throw new HttpError(
+      403,
+      "Prompt orchestration requires a direct desktop message."
+    )
   const body = await prepareChatSendBody(state, parsedBody)
   // Element references are persisted with the message; their text is already
   // in the prompt. Never hand their metadata to a provider as a file.
@@ -324,6 +342,11 @@ export async function dispatchChatTurn(
     let workspaceLeaseTransferred = false
     try {
       const hubKind = asHubProviderKind(body.provider_kind)
+      if (body.orchestration_prompt && !hubKind)
+        throw new HttpError(
+          400,
+          "Prompt orchestration requires a native CLI coordinator."
+        )
       const hubProviderInstanceId = hubKind
         ? resolveHubInstanceId({
             state,
@@ -393,14 +416,22 @@ export async function dispatchChatTurn(
         const prepared = body.prepare_turn === true
         if (!goalHooks && options.messageHooks !== false)
           await runMessageSendHooks(state, body)
+        // Codex loads its own AGENTS.md, skills, and MCP servers natively via
+        // `codex app-server` and never reads `systemInstruction`. Skipping the
+        // workspace rules/skills/agents disk crawl saves ~200–450ms per turn.
+        const skipPreparedSystemInstruction =
+          hubKind === "codex" && !body.system_instruction?.trim()
         const preparedInstruction =
-          prepared && !body.system_instruction?.trim()
+          !skipPreparedSystemInstruction &&
+          prepared &&
+          !body.system_instruction?.trim()
             ? await buildPreparedTurnInstructionWithRules(state, body)
             : null
         const baseSystemInstruction =
           preparedInstruction?.systemInstruction ?? body.system_instruction
-        const effectiveSystemInstruction =
-          preparedInstruction?.effectiveRulesResolution
+        const effectiveSystemInstruction = skipPreparedSystemInstruction
+          ? null
+          : preparedInstruction?.effectiveRulesResolution
             ? mergeEffectiveRulesIntoSystemInstruction(
                 baseSystemInstruction,
                 preparedInstruction.effectiveRulesResolution
@@ -420,7 +451,7 @@ export async function dispatchChatTurn(
           // dispatch row. This prevents two different HTTP callers from
           // persisting pending user turns on the same thread while one of
           // them is generating a pre-turn compaction checkpoint.
-          sharedToken = reserveDispatchTurn(
+          sharedToken = await reserveDispatchTurn(
             state,
             body.thread_id,
             `http:${hubKind ? `hub:${hubKind}` : `legacy:${legacyKind}`}`
@@ -560,6 +591,8 @@ export async function dispatchChatTurn(
                       body.chat_mode === "debug"),
                   onAccepted: (turnId, acceptedProviderInstanceId) => {
                     acceptedTurnId = turnId
+                    if (body.orchestration_prompt)
+                      state.orchestrator.bindPromptTurn(body.thread_id, turnId)
                     durableProviderInstanceId =
                       acceptedProviderInstanceId ?? providerInstanceId
                     bindDispatchProviderTurn(state, {
@@ -606,6 +639,11 @@ export async function dispatchChatTurn(
               )
               workspaceLeaseTransferred = true
               void turn.completion.catch((err) => {
+                if (body.orchestration_prompt)
+                  state.orchestrator.rejectPromptTurn(
+                    body.thread_id,
+                    turn.turnId
+                  )
                 if (dispatchMessageId) {
                   markRejectedDispatchMessage(state, {
                     threadId: body.thread_id,

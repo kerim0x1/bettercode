@@ -20,6 +20,12 @@ export class ProviderRuntimeProjectionReceiptStore implements ProviderRuntimePro
   private readonly noteAttemptErrorStmt
   private readonly deleteAttemptStmt
 
+  private readonly markProjectedTx: (eventSequence: number) => void
+  private readonly markDiscardedTx: (
+    eventSequence: number,
+    error: string
+  ) => void
+
   constructor(private readonly db: Db) {
     // Startup-replay attempts per journal row live in
     // `provider_runtime_replay_attempts` (migration 50). A row that fails to
@@ -63,20 +69,28 @@ export class ProviderRuntimeProjectionReceiptStore implements ProviderRuntimePro
     this.deleteAttemptStmt = db.prepare(`
       DELETE FROM provider_runtime_replay_attempts WHERE event_sequence = ?
     `)
+    this.markProjectedTx = db.transaction((eventSequence: number) => {
+      this.write(eventSequence, "projected", null)
+      this.deleteAttemptStmt.run(eventSequence)
+    })
+    this.markDiscardedTx = db.transaction(
+      (eventSequence: number, error: string) => {
+        this.write(
+          eventSequence,
+          "discarded",
+          error.slice(0, MAX_DISCARD_ERROR_CHARS)
+        )
+        this.deleteAttemptStmt.run(eventSequence)
+      }
+    )
   }
 
   markProjected(eventSequence: number): void {
-    this.write(eventSequence, "projected", null)
-    this.deleteAttemptStmt.run(eventSequence)
+    this.markProjectedTx(eventSequence)
   }
 
   markDiscarded(eventSequence: number, error: string): void {
-    this.write(
-      eventSequence,
-      "discarded",
-      error.slice(0, MAX_DISCARD_ERROR_CHARS)
-    )
-    this.deleteAttemptStmt.run(eventSequence)
+    this.markDiscardedTx(eventSequence, error)
   }
 
   /**
@@ -136,12 +150,7 @@ export class ProviderRuntimeProjectionReceiptStore implements ProviderRuntimePro
     error: string | null
   ): void {
     this.assertSequence(eventSequence)
-    this.upsertStmt.run(
-      eventSequence,
-      status,
-      error,
-      new Date().toISOString()
-    )
+    this.upsertStmt.run(eventSequence, status, error, new Date().toISOString())
   }
 
   private assertSequence(eventSequence: number): void {

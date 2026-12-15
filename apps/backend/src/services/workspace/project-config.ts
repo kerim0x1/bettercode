@@ -216,7 +216,7 @@ interface ProjectConfigCacheEntry {
   readonly configs: ReadonlyArray<ProjectConfigEntry>
 }
 
-const PROJECT_CONFIG_CACHE_TTL_MS = 1_500
+const PROJECT_CONFIG_CACHE_TTL_MS = 30_000
 const PROJECT_CONFIG_CACHE_MAX_ENTRIES = 64
 const projectConfigCache = new Map<string, ProjectConfigCacheEntry>()
 const projectConfigInFlight = new Map<string, Promise<ProjectConfigEntry[]>>()

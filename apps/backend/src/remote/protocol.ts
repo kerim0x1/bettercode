@@ -1,3 +1,4 @@
+import { CHAT_REMOTE_REQUEST_MAX_BYTES } from "@betterc0de/schema/chat-attachment"
 import {
   REMOTE_API_VERSION,
   REMOTE_FEATURES,
@@ -8,8 +9,8 @@ import {
 } from "@betterc0de/schema/remote-protocol"
 import { readBackendVersion } from "../version"
 
-/** Largest request body the API accepts (see the router's body limit). */
-export const API_BODY_LIMIT_BYTES = 2 * 1024 * 1024
+/** Default API limit, including attachment requests from paired devices. */
+export const API_BODY_LIMIT_BYTES = CHAT_REMOTE_REQUEST_MAX_BYTES
 
 /** Everything this desktop implements beyond `REMOTE_API_VERSION`'s baseline. */
 const FEATURES: readonly string[] = [

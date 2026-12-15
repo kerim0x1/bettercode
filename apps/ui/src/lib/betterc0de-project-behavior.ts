@@ -54,7 +54,7 @@ const projectConfigInFlight = new Map<
   Promise<WorkspaceProjectConfigSetting[]>
 >()
 
-function loadProjectConfigCached(
+export function loadProjectConfigCached(
   cwd: string
 ): Promise<WorkspaceProjectConfigSetting[]> {
   const cached = projectConfigCache.get(cwd)

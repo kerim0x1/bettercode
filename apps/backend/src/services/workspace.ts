@@ -45,6 +45,7 @@ export {
 } from "./workspace/processes"
 export {
   getProjectModelDefaults,
+  listProjectProviderPolicy,
   listProjectProviders,
   type ProjectModelDefaults,
   type ProjectProviderAuthTemplate,
@@ -87,8 +88,9 @@ export {
 export {
   getProjectShell,
   getProjectToolOutputLimits,
-  isProjectSnapshotEnabled,
+  projectSnapshotSetting,
   listProjectConfigSettings,
+  listProjectCoreConfigSettings,
   type ProjectConfigSettingTemplate,
   type ProjectToolOutputLimits,
 } from "./workspace/settings"

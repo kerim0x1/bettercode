@@ -448,7 +448,7 @@ const MAX_RETAINED_ITEMS_PER_TURN = 64
 const MAX_RETAINED_BLOCKS_PER_ITEM = 16
 const MAX_RETAINED_TEXT_CHARS = 2_000
 
-const PROVIDER_METADATA_CACHE_TTL_MS = 30_000
+const PROVIDER_METADATA_CACHE_TTL_MS = 5 * 60_000
 const CLAUDE_MODEL_CACHE_TTL_MS = 15 * 60_000
 const CLAUDE_COMMAND_PROBE_TIMEOUT_MS = 8_000
 const CLAUDE_CONNECTOR_PROBE_TIMEOUT_MS = 13_000
@@ -1060,7 +1060,7 @@ function boundedInterruptBudget(value: number | undefined): number {
 }
 
 /** A failed probe is retried after this, not pinned for the success TTL. */
-const PROVIDER_METADATA_ERROR_TTL_MS = 10_000
+const PROVIDER_METADATA_ERROR_TTL_MS = 60_000
 
 function isClaudeMetadataCacheFresh(
   cache: { readonly checkedAt: number; readonly error?: true },
@@ -1554,6 +1554,33 @@ function translateClaudeSystemMessage(
         },
       ]
     }
+    case "api_retry": {
+      const attempt = readNumber(msg, "attempt")
+      const maxRetries = readNumber(msg, "max_retries", "maxRetries")
+      const delayMs = readNumber(msg, "retry_delay_ms", "retryDelayMs")
+      const status = readNumber(msg, "error_status", "errorStatus")
+      const attemptLabel =
+        attempt !== undefined && maxRetries !== undefined
+          ? `attempt ${attempt}/${maxRetries}`
+          : attempt !== undefined
+            ? `attempt ${attempt}`
+            : "retrying"
+      const delayLabel =
+        delayMs !== undefined && delayMs > 0
+          ? `, waiting ${(delayMs / 1000).toFixed(delayMs >= 1000 ? 0 : 1)}s`
+          : ""
+      const statusLabel = status !== undefined ? ` (HTTP ${status})` : ""
+      return [
+        {
+          ...base,
+          type: "task.progress",
+          payload: {
+            taskId: "claude-api-retry",
+            description: `Retrying Claude API request (${attemptLabel}${delayLabel})${statusLabel}`,
+          },
+        },
+      ]
+    }
     default:
       return []
   }
@@ -1691,6 +1718,8 @@ export class ClaudeAdapter implements ProviderAdapterShape {
   readonly provider = "claude" as const
   readonly displayName = "Claude"
   readonly capabilities = CAPABILITIES
+  readonly supportsLiveRuntimeModeChange = true
+  readonly refreshesCatalogOnStatusProbe = true
 
   private readonly sessions = new Map<string, SessionContext>()
   private readonly bus = new EventEmitter()
@@ -1749,6 +1778,13 @@ export class ClaudeAdapter implements ProviderAdapterShape {
     // Installation and authentication are verified by the bounded async
     // capability probe. Turn admission must not touch disk or spawn helpers.
     return isClaudeBinaryRunnable(this.claudeBinaryPath())
+  }
+
+  /** Pre-load the Agent SDK bundle and resolve the CLI launch path in background. */
+  prewarm(): void {
+    if (this.metadataStopping || !this.isConfigured()) return
+    void this.loadSdk().catch(() => undefined)
+    void this.claudeSdkLaunch().catch(() => undefined)
   }
 
   probeStatus(
@@ -4413,8 +4449,16 @@ export class ClaudeAdapter implements ProviderAdapterShape {
       const partial = readString(block, "partial_json")
       if (!tool || !partial) return
       tool.partialInputJson += partial
-      const input = tryParseJsonRecord(tool.partialInputJson)
-      if (input) this.translateToolBlock(t, { id: tool.id, input })
+      // Avoid O(N^2) JSON.parse throws on every intermediate chunk; only parse
+      // once the chunk contains a closing brace and the accumulated string ends
+      // with a complete object boundary.
+      if (
+        partial.includes("}") &&
+        tool.partialInputJson.trimEnd().endsWith("}")
+      ) {
+        const input = tryParseJsonRecord(tool.partialInputJson)
+        if (input) this.translateToolBlock(t, { id: tool.id, input })
+      }
     } else if (!parentToolId) {
       const kind =
         type === "text" || type === "text_delta"

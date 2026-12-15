@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest"
 import { ConfirmProvider } from "@/components/dialogs/confirm-provider"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import type { UiProvider } from "@/lib/provider-types"
+import { useChatStore } from "@/lib/chat-store"
 import { ChatComposer } from "./chat-composer"
 import type { ChatComposerProps } from "./chat-composer-types"
 
@@ -42,6 +43,19 @@ function render(overrides: Partial<ChatComposerProps> = {}) {
 }
 
 describe("Simple chat input", () => {
+  it("shows the count and coordinator only for an Agent draft", () => {
+    const threadId = "agents"
+    useChatStore.getState().setDraft(threadId, "spawn mal 20 agents")
+    try {
+      const summary = "GPT-6 will coordinate 20 agents for this turn."
+      expect(render({ threadId })).toContain(summary)
+      expect(render({ threadId, minimalChat: false })).toContain(summary)
+      expect(render({ threadId, chatMode: "plan" })).not.toContain(summary)
+    } finally {
+      useChatStore.getState().setDraft(threadId, "")
+    }
+  })
+
   it("keeps a single set of controls in the browser preview", () => {
     preview.affectUI = true
     try {

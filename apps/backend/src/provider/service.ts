@@ -911,6 +911,12 @@ export class ProviderService {
         } catch (error) {
           failures.push(error)
         }
+        if (active.sharedToken) {
+          this.threadTurnCoordinator?.markTurnFinalizing(
+            threadId,
+            active.sharedToken
+          )
+        }
         try {
           await this.afterTurn?.(terminalEvent)
         } catch (error) {

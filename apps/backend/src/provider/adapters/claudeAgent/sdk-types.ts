@@ -6,42 +6,47 @@
  */
 
 export interface SdkQuery {
-  [Symbol.asyncIterator](): AsyncIterator<unknown>;
-  interrupt?: () => Promise<void> | void;
-  close?: () => Promise<void> | void;
+  [Symbol.asyncIterator](): AsyncIterator<unknown>
+  interrupt?: () => Promise<void> | void
+  close?: () => Promise<void> | void
 }
 
 export interface SdkModule {
   query(args: {
-    prompt: string;
+    prompt: string
     options?: {
-      model?: string;
-      cwd?: string;
-      maxTurns?: number;
-      tools?: string[];
+      env?: NodeJS.ProcessEnv
+      model?: string
+      cwd?: string
+      maxTurns?: number
+      tools?: string[]
       /** Named reasoning effort supported by the SDK (low/medium/high/max). */
-      effort?: string;
+      effort?: string
       /** Emit `stream_event` frames for incremental thinking/text deltas. */
-      includePartialMessages?: boolean;
+      includePartialMessages?: boolean
       /**
        * Absolute path to the platform-specific `claude{.exe}` binary. The
        * shell process resolves this against `app.asar.unpacked/...` so the
        * OS can actually exec it; the SDK's own resolver returns a path
        * inside `app.asar` which `child_process.spawn` cannot launch.
        */
-      pathToClaudeCodeExecutable?: string;
+      pathToClaudeCodeExecutable?: string
       canUseTool?: (
         toolName: string,
-        toolInput: unknown,
-      ) => Promise<{ behavior: "allow" | "deny"; input?: unknown; reason?: string }>;
+        toolInput: unknown
+      ) => Promise<{
+        behavior: "allow" | "deny"
+        input?: unknown
+        reason?: string
+      }>
       hooks?: Record<
         string,
         Array<{
-          hooks: Array<() => Promise<unknown>>;
+          hooks: Array<() => Promise<unknown>>
         }>
-      >;
-    };
-  }): SdkQuery;
+      >
+    }
+  }): SdkQuery
 }
 
 // UI → SDK effort level mapping. The installed SDK accepts low/medium/high/max.
@@ -55,7 +60,7 @@ export const UI_TO_EFFORT: Record<string, string> = {
   max: "max",
   ultrathink: "max",
   "ultra think": "max",
-};
+}
 
 /**
  * Map the UI's reasoning-effort string to the SDK `effort` option.
@@ -71,10 +76,12 @@ export const UI_TO_EFFORT: Record<string, string> = {
  */
 export function getThinkingOptions(
   effort: string | null | undefined,
-  _modelId: string,
+  _modelId: string
 ): { effort?: string } {
-  if (!effort) return {};
-  const key = effort.toLowerCase();
-  const mapped = Object.hasOwn(UI_TO_EFFORT, key) ? UI_TO_EFFORT[key] : undefined;
-  return mapped ? { effort: mapped } : {};
+  if (!effort) return {}
+  const key = effort.toLowerCase()
+  const mapped = Object.hasOwn(UI_TO_EFFORT, key)
+    ? UI_TO_EFFORT[key]
+    : undefined
+  return mapped ? { effort: mapped } : {}
 }

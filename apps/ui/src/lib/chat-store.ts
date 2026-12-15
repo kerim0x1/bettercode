@@ -1893,13 +1893,17 @@ export const useChatStore = create<ChatState>((set, get) => ({
     })
   },
 
-  setStreamingModelId: (threadId, modelId) => {
+  setStreamingModelId: (threadId, modelId, orchestrationPrompt) => {
     set((state) => {
       const cur = state.streamingByThread[threadId] ?? emptyStreamState
       return {
         streamingByThread: {
           ...state.streamingByThread,
-          [threadId]: { ...cur, streamingModelId: modelId },
+          [threadId]: {
+            ...cur,
+            streamingModelId: modelId,
+            orchestrationPrompt,
+          },
         },
       }
     })
@@ -2283,6 +2287,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
           dispatchTurnId: threadStream.dispatchTurnId,
           streamingModelId,
           streamingProviderKind: threadStream.streamingProviderKind,
+          orchestrationPrompt: threadStream.orchestrationPrompt,
           turnStartedAt: threadStream.turnStartedAt ?? Date.now(),
           lastBoundaryAt: Date.now(),
         }

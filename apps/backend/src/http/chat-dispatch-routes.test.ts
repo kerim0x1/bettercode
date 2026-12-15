@@ -20,6 +20,7 @@ import {
   recoverChatDispatchesAfterRestart,
 } from "../services/chat-dispatch-store"
 import { ThreadService } from "../services/threads"
+import { OrchestratorService } from "../services/orchestrator/service"
 import { observeChatInterruption } from "../services/chat/interruption-context"
 import { parseThreadSaveRequest } from "../services/threads"
 import { WorkspaceRecoveryGate } from "../services/workspace-recovery-gate"
@@ -28,6 +29,7 @@ import { RemoteProviderTurnOwnership } from "../remote/providerTurnOwnership"
 import { ThreadTurnCoordinator } from "../provider/threadTurnCoordinator"
 import {
   browserElementAttachment,
+  providerRuntimeEventSchema,
   withBrowserElementContext,
 } from "@betterc0de/schema"
 import { withInertStateArgument } from "../testUtils/inert-app-state"
@@ -812,6 +814,99 @@ describe("durable chat dispatch HTTP lifecycle", () => {
     const lease = await exclusive
     expect(exclusiveAcquired).toBe(true)
     lease.release()
+  })
+
+  it("binds a desktop batch to the durable send and never starts extra workers on HTTP replay", async () => {
+    // The service resolves with fs.promises.realpath, which expands Windows
+    // 8.3 names (C:\Users\RUNNER~1\...). The JS realpathSync keeps them.
+    const root = fs.realpathSync.native(tempDirs[0])
+    const dispatch = vi.fn(async () => {})
+    const orchestrator = new OrchestratorService({
+      settings: () => ({ orchestrator_enabled: true, orchestrator_team: null }),
+      allowed: (cwd) => cwd === root,
+      load: () => null,
+      persist: vi.fn(),
+      readContextSource: () => {
+        throw new Error("unexpected context read")
+      },
+      workerState: () => "available",
+      createThread: vi.fn(),
+      modelCatalog: async () => [
+        {
+          id: "opus",
+          providerKind: "claude",
+          providerInstanceId: "claude-main",
+          name: "Opus",
+          modelId: "claude-opus",
+          role: "Task",
+        },
+      ],
+      dispatch,
+      interrupt: async () => {},
+      reportError: vi.fn(),
+    })
+    const startTurn = vi.fn(
+      (_provider: string, _input: unknown, options: AcceptedOptions) => {
+        options.onAccepted?.("accepted-team", "claude-main")
+        return testTurnHandle("accepted-team", neverSettles())
+      }
+    )
+    const app = new Hono()
+    registerChatRoutes(
+      app,
+      state({
+        config: { authToken: "desktop-secret" },
+        projectProjections: { listAll: () => [{ path: root }] },
+        worktreeRegistry: { listAll: () => [] },
+        providerHub: {
+          has: () => true,
+          assertCanStartTurn: vi.fn(),
+          startTurn,
+        },
+        orchestrator,
+      })
+    )
+    const message = "Spawn mal 20 agents"
+    const submit = () =>
+      app.request("/chat/send", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer desktop-secret",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          ...requestBody(),
+          message,
+          projectPath: root,
+          chatMode: "agent",
+          userMessageContent: message,
+          orchestrationPrompt: true,
+          orchestration: { enabled: false },
+        }),
+      })
+    try {
+      const first = await submit()
+      expect(first.status, await first.clone().text()).toBe(200)
+      expect(dispatch).not.toHaveBeenCalled()
+      orchestrator.onEvent(
+        providerRuntimeEventSchema.parse({
+          type: "turn.started",
+          threadId: "thread-1",
+          eventId: crypto.randomUUID(),
+          at: Date.now(),
+          payload: { dispatchTurnId: "accepted-team" },
+        })
+      )
+      expect((await submit()).status).toBe(200)
+      expect(startTurn).toHaveBeenCalledTimes(1)
+      expect(dispatch).toHaveBeenCalledTimes(4)
+      expect(orchestrator.status("thread-1")?.jobs).toHaveLength(20)
+      expect(threads.listMessages("thread-1")).toMatchObject([
+        { content: message },
+      ])
+    } finally {
+      await orchestrator.close()
+    }
   })
 
   it("binds a remote session to the exact provider turn and revocation awaits settlement", async () => {

@@ -727,6 +727,9 @@ function createBackendProcess(deps) {
           // Startup heartbeats, readiness (with the bearer) and startup errors
           // come back over the IPC channel, never on stderr.
           BETTERC0DE_STARTUP_CONTROL: "ipc",
+          ...(!process.env.UV_THREADPOOL_SIZE
+            ? { UV_THREADPOOL_SIZE: "16" }
+            : {}),
           ...(claudeCodeBinaryPath ? { BETTERC0DE_CLAUDE_CODE_PATH: claudeCodeBinaryPath } : {}),
           ...(codexCliBinaryPath ? { BETTERC0DE_CODEX_CLI_PATH: codexCliBinaryPath } : {}),
           // macOS: the login shell's PATH, so Homebrew/nvm/volta tools resolve

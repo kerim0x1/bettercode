@@ -56,7 +56,7 @@ export function isClaudeSdkScriptPath(target: string): boolean {
   return SDK_SCRIPT_EXTENSIONS.some((extension) => lower.endsWith(extension))
 }
 
-const RESOLVED_LAUNCH_CACHE_TTL_MS = 15_000
+const RESOLVED_LAUNCH_CACHE_TTL_MS = 5 * 60_000
 const resolvedLaunchCache = new Map<
   string,
   { readonly expiresAt: number; readonly resolved: ClaudeSdkExecutable }

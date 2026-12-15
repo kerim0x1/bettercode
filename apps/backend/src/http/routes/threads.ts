@@ -325,6 +325,9 @@ export function registerThreadsRoutes(api: Hono, state: AppState): void {
             }
           }
         )
+        if (req.project_path) {
+          state.providerHub?.prewarmWorkspace?.(req.project_path)
+        }
         return undefined
       },
       { operation: "thread save" }
@@ -365,6 +368,9 @@ export function registerThreadsRoutes(api: Hono, state: AppState): void {
           },
           () => state.threads.upsertThreadMeta(req)
         )
+        if (req.project_path) {
+          state.providerHub?.prewarmWorkspace?.(req.project_path)
+        }
         return undefined
       },
       { operation: "thread meta upsert" }

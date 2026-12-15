@@ -185,7 +185,10 @@ export function registerChatRoutes(api: Hono, state: AppState): void {
         const { prepared_turn_token: preparedTurnToken, ...sendBody } =
           parsedBody
         const local = requestIdentity(c, state.config, state)?.kind === "local"
-        if (sendBody.orchestration?.enabled && !local)
+        if (
+          (sendBody.orchestration?.enabled || sendBody.orchestration_prompt) &&
+          !local
+        )
           throw new HttpError(
             403,
             "Only the desktop host can configure orchestration."
@@ -204,7 +207,7 @@ export function registerChatRoutes(api: Hono, state: AppState): void {
           ),
           () => reserveRemoteProviderTurn(state, c),
           undefined,
-          { messageHooks: !hooksRan }
+          { messageHooks: !hooksRan, directDesktopSend: local }
         )
       },
       { operation: "chat send" }

@@ -39,6 +39,8 @@ export const teamModelKey = orchestratorModelKey
 export function restoreOrchestrationSelection(
   session: OrchestratorSession
 ): void {
+  // The models assigned by a prompt are granted only for that turn.
+  if (session.promptTaskCount !== undefined) return
   const store = useChatStore.getState()
   if (store.settingsByThread[session.threadId]?.orchestration !== undefined)
     return

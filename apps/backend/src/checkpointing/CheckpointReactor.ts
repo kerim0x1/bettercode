@@ -11,7 +11,8 @@ import {
   type CheckpointDiffSummary,
   type DiffCheckpointsInput,
 } from "../services/git"
-import { isProjectSnapshotEnabled } from "../services/workspace"
+import { projectSnapshotSetting } from "../services/workspace"
+import { exceedsAutomaticCheckpointBudget } from "./worktree-budget"
 import {
   checkpointRefForThreadTurn,
   parseTurnDiffFilesFromUnifiedDiff,
@@ -104,7 +105,8 @@ export interface CheckpointReactorOptions {
     checkpointRefs: string[]
   }) => Promise<void>
   readonly isGitRepo?: (cwd: string) => Promise<boolean>
-  readonly isSnapshotEnabled?: (cwd: string) => Promise<boolean>
+  readonly isSnapshotEnabled?: (cwd: string) => Promise<boolean | undefined>
+  readonly exceedsSnapshotBudget?: (cwd: string) => Promise<boolean>
   readonly emitEvent?: (event: LegacyProviderEvent) => void
   readonly cleanupJournal?: CheckpointRefCleanupJournal
   readonly refOperationGate?: CheckpointRefOperationGate
@@ -158,6 +160,11 @@ const CHECKPOINT_REACTOR_EVENT_TYPES: ReadonlySet<string> = new Set([
 
 export class CheckpointReactor {
   private readonly pending = new Map<string, PendingCheckpoint>()
+  private readonly skippedBaselines = new Map<string, string>()
+  private readonly budgetCacheByCwd = new Map<
+    string,
+    { readonly checkedAt: number; readonly exceeds: boolean }
+  >()
   private readonly localTurnSlots = new Map<string, number>()
   private readonly queuesByThread = new Map<string, Promise<void>>()
   private readonly threadTokens = new Map<string, symbol>()
@@ -186,7 +193,10 @@ export class CheckpointReactor {
     checkpointRefs: string[]
   }) => Promise<void>
   private readonly isGitRepoFn: (cwd: string) => Promise<boolean>
-  private readonly isSnapshotEnabledFn: (cwd: string) => Promise<boolean>
+  private readonly isSnapshotEnabledFn: (
+    cwd: string
+  ) => Promise<boolean | undefined>
+  private readonly exceedsSnapshotBudget: (cwd: string) => Promise<boolean>
 
   constructor(private readonly options: CheckpointReactorOptions) {
     this.captureCheckpointFn = options.captureCheckpoint ?? captureCheckpoint
@@ -202,7 +212,29 @@ export class CheckpointReactor {
     this.isGitRepoFn =
       options.isGitRepo ?? (async (cwd) => (await isRepo(cwd)).is_repo)
     this.isSnapshotEnabledFn =
-      options.isSnapshotEnabled ?? isProjectSnapshotEnabled
+      options.isSnapshotEnabled ?? projectSnapshotSetting
+    this.exceedsSnapshotBudget =
+      options.exceedsSnapshotBudget ??
+      (options.captureCheckpoint
+        ? async () => false
+        : async (cwd) => {
+            const key = process.platform === "win32" ? cwd.toLowerCase() : cwd
+            const cached = this.budgetCacheByCwd.get(key)
+            if (cached && Date.now() - cached.checkedAt < 60_000) {
+              return cached.exceeds
+            }
+            const exceeds = await exceedsAutomaticCheckpointBudget(cwd)
+            if (this.budgetCacheByCwd.size >= 64) {
+              const oldest = this.budgetCacheByCwd.keys().next().value
+              if (oldest !== undefined) this.budgetCacheByCwd.delete(oldest)
+            }
+            this.budgetCacheByCwd.delete(key)
+            this.budgetCacheByCwd.set(key, {
+              checkedAt: Date.now(),
+              exceeds,
+            })
+            return exceeds
+          })
   }
 
   start(): () => void {
@@ -262,6 +294,7 @@ export class CheckpointReactor {
       })
     )
     this.localTurnSlots.clear()
+    this.skippedBaselines.clear()
     this.queuesByThread.clear()
     this.forgottenThreads.clear()
     this.terminalFailures.clear()
@@ -284,6 +317,7 @@ export class CheckpointReactor {
     }
     await Promise.allSettled(cleanup)
     this.localTurnSlots.delete(threadId)
+    this.skippedBaselines.delete(threadId)
     this.queuesByThread.delete(threadId)
     for (const key of this.terminalFailures.keys()) {
       if (key.startsWith(`${JSON.stringify(threadId)}::`))
@@ -301,6 +335,32 @@ export class CheckpointReactor {
       }
     }
     return false
+  }
+
+  /**
+   * Non-blocking background warmup of repo detection and automatic checkpoint
+   * budget when a workspace is opened, avoiding cold `git ls-files` + `lstat`
+   * latency on the first turn of a new session.
+   */
+  prewarmWorkspace(cwd: string): void {
+    if (
+      this.stopped ||
+      !cwd ||
+      process.env.BETTERC0DE_DISABLE_PREWARM === "1" ||
+      process.env.VITEST === "true" ||
+      process.env.NODE_ENV === "test"
+    ) {
+      return
+    }
+    void (async () => {
+      const enabled = await this.isSnapshotEnabledFn(cwd).catch(() => undefined)
+      if (this.stopped || enabled === false) return
+      const isGit = await this.isGitRepoFn(cwd).catch(() => false)
+      if (this.stopped || !isGit) return
+      if (enabled === undefined) {
+        await this.exceedsSnapshotBudget(cwd).catch(() => undefined)
+      }
+    })()
   }
 
   /**
@@ -537,12 +597,16 @@ export class CheckpointReactor {
     const key = turnKey(event)
     if (!key) return
     const mapKey = pendingMapKey(event.thread_id, key)
-    if (this.pending.has(mapKey)) return
+    if (
+      this.pending.has(mapKey) ||
+      this.skippedBaselines.get(event.thread_id) === key
+    )
+      return
 
     const cwd = resolveCwd(event, this.options.threads)
     if (!cwd) return
 
-    let snapshotEnabled = true
+    let snapshotEnabled: boolean | undefined
     try {
       snapshotEnabled = await this.isSnapshotEnabledFn(cwd)
     } catch {
@@ -551,7 +615,7 @@ export class CheckpointReactor {
     if (!this.isCurrentGeneration(event.thread_id, generation, threadToken)) {
       return
     }
-    if (!snapshotEnabled) return
+    if (snapshotEnabled === false) return
 
     let isGit = false
     try {
@@ -564,6 +628,29 @@ export class CheckpointReactor {
       return
     }
     if (!isGit) return
+
+    // Decide before reserving a slot or writing refs. The provider's
+    // projected turn_started can arrive after admission for this same turn.
+    // Never create a partial restore point or ignore a failed capture.
+    if (snapshotEnabled === undefined) {
+      const tooLarge = await this.exceedsSnapshotBudget(cwd)
+      if (!this.isCurrentGeneration(event.thread_id, generation, threadToken))
+        return
+      if (tooLarge) {
+        this.skippedBaselines.set(event.thread_id, key)
+        this.emit({
+          event_type: "runtime.warning",
+          thread_id: event.thread_id,
+          payload: {
+            ...providerPayloadFields(event.payload),
+            code: "checkpoint_too_large",
+            message:
+              "No file restore point for this turn. This workspace exceeds 1 GiB or 50,000 files. Set snapshot to true in betterc0de.json to force checkpoints.",
+          },
+        })
+        return
+      }
+    }
 
     const turnIndex = payloadNumber(event.payload, "turn_index", "turnIndex")
     let slot: number
@@ -707,6 +794,10 @@ export class CheckpointReactor {
     const key = turnKey(event)
     if (!key) return
     const mapKey = pendingMapKey(event.thread_id, key)
+    if (this.skippedBaselines.get(event.thread_id) === key) {
+      this.skippedBaselines.delete(event.thread_id)
+      return
+    }
     const pending = this.pending.get(mapKey)
     if (!pending) return
 

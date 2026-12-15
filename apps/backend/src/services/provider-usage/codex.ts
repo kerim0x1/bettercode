@@ -67,6 +67,13 @@ const ROLLOUT_USAGE_TAIL_BYTES = 1024 * 1024
 /** Decompressed bytes handed over at a time when reading a `.zst` rollout. */
 const ZSTD_CHUNK_BYTES = 1024 * 1024
 /**
+ * Cap compressed `.jsonl.zst` archive size scanned inline. Multi-gigabyte
+ * compressed rollouts (e.g. >128 MB compressed = tens of GB uncompressed)
+ * would saturate CPU and stall the backend for ~90s; `state_<n>.sqlite` still
+ * provides exact `tokens_used` for those threads.
+ */
+const MAX_ZSTD_ROLLOUT_BYTES = 128 * 1024 * 1024
+/**
  * The rollout cache's format. 1: compressed and archived rollouts are read,
  * and each entry keeps its rollout's last rate limits.
  */
@@ -289,6 +296,8 @@ async function readRolloutTally(file: string): Promise<RolloutTally | null> {
   if (file.endsWith(".zst")) {
     if (!CAN_READ_ZSTD) return null
     try {
+      const stat = await fs.promises.stat(file)
+      if (stat.size > MAX_ZSTD_ROLLOUT_BYTES) return tally
       const [usageLine, limitsLine] = await lastMatchingLines(
         zstdChunks(file),
         ['"total_token_usage"', '"rate_limits"']

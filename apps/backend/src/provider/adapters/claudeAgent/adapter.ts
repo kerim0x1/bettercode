@@ -11,6 +11,7 @@ import { buildCanUseTool } from "./tool-approval-handler"
 import { processClaudeSdkMessage } from "./message-translator"
 import { normalizeAnthropicModelId } from "../anthropicModelIds"
 import { BaseProviderAdapter } from "../baseAdapter"
+import { sanitizedChildEnvironment } from "../../../security/childEnvironment"
 import {
   createClaudePreToolUseApprovalHook,
   getToolsForMode,
@@ -155,6 +156,7 @@ export class ClaudeAgentAdapter extends BaseProviderAdapter {
       const runtime = sdk.query({
         prompt: input.message,
         options: {
+          env: sanitizedChildEnvironment(),
           ...(apiModelId ? { model: apiModelId } : {}),
           ...(input.project_path ? { cwd: input.project_path } : {}),
           ...(claudeCodeBinaryPath

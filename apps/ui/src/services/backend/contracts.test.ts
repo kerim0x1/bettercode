@@ -8,6 +8,7 @@ import {
   messagePageQuery,
   restoreThreadCheckpointFiles,
   searchThreadMessages,
+  upsertThreadMeta,
 } from "./coreApi"
 import { invoke } from "./runtime"
 
@@ -15,6 +16,38 @@ vi.mock("./runtime", () => ({ invoke: vi.fn() }))
 afterEach(() => vi.clearAllMocks())
 
 describe("renderer HTTP contracts", () => {
+  it("keeps the transcript and its attachments out of metadata updates", async () => {
+    const meta = {
+      id: "chat/1",
+      title: "Screenshots",
+      projectName: "project",
+      projectPath: "/project",
+      branch: "main",
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-02T00:00:00Z",
+    }
+    const messages = [
+      {
+        id: "m1",
+        role: "user" as const,
+        content: "Compare these",
+        createdAt: meta.createdAt,
+        attachments: [
+          { type: "file", url: "data:image/png;base64,AAAA" },
+          { type: "file", url: "data:image/png;base64,BBBB" },
+        ],
+      },
+    ]
+    const thread = Object.freeze({ ...meta, messages })
+    vi.mocked(invoke).mockResolvedValueOnce(undefined)
+    await upsertThreadMeta(thread)
+    expect(invoke).toHaveBeenCalledWith(
+      "/threads/chat%2F1",
+      expect.objectContaining({ method: "PATCH", body: meta })
+    )
+    expect(thread.messages).toBe(messages)
+  })
+
   it("searches only the current app directory and rejects untrusted install links", async () => {
     const app = { name: "Canva", id: "connector_canva", slug: "canva" }
     const page = { items: [app], total: 1 }

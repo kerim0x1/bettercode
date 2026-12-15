@@ -3,6 +3,11 @@ import path from "node:path"
 import { StringDecoder } from "node:string_decoder"
 
 const CHUNK_BYTES = 4 * 1024 * 1024
+const YIELD_EVERY_CHUNKS = 8
+
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve))
+}
 
 /**
  * Stream a JSONL file line by line.
@@ -38,11 +43,14 @@ export async function forEachLine(
     const decoder = new StringDecoder("utf8")
     const buffer = Buffer.allocUnsafe(CHUNK_BYTES)
     let carry = ""
+    let chunksRead = 0
     // A tail read starts mid-line; that fragment is dropped by the first
     // JSON.parse failure at the call site.
     for (;;) {
       const { bytesRead } = await handle.read(buffer, 0, CHUNK_BYTES, position)
       if (bytesRead === 0) break
+      chunksRead += 1
+      if (chunksRead % YIELD_EVERY_CHUNKS === 0) await yieldToEventLoop()
       // A newline byte never occurs inside a multi-byte UTF-8 character, so
       // the raw buffer gives the byte offset of each line end.
       const lastNewline = buffer.subarray(0, bytesRead).lastIndexOf(0x0a)
@@ -100,6 +108,7 @@ export async function forEachMatchingLine(
     let buffer = Buffer.allocUnsafe(CHUNK_BYTES)
     // The start of a line the last read cut off, kept at the buffer's head.
     let carried = 0
+    let chunksRead = 0
     for (;;) {
       if (buffer.length - carried < CHUNK_BYTES / 4) {
         // A line longer than most of a chunk: grow instead of reading slivers.
@@ -114,6 +123,8 @@ export async function forEachMatchingLine(
         position
       )
       if (bytesRead === 0) break
+      chunksRead += 1
+      if (chunksRead % YIELD_EVERY_CHUNKS === 0) await yieldToEventLoop()
       position += bytesRead
       const end = carried + bytesRead
       const view = buffer.subarray(0, end)
@@ -168,7 +179,10 @@ export async function lastMatchingLines(
       if (line.indexOf(needle) >= 0) found[index] = line.toString("utf8")
     })
   }
+  let chunksRead = 0
   for await (const chunk of chunks) {
+    chunksRead += 1
+    if (chunksRead % YIELD_EVERY_CHUNKS === 0) await yieldToEventLoop()
     const first = chunk.indexOf(0x0a)
     if (first < 0) {
       carried.push(Buffer.from(chunk))

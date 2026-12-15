@@ -43,6 +43,7 @@ interface ProviderInstanceManagerOptions {
   readonly resolveCodeSearchServer?: CodeSearchServerResolver
   readonly resolveOrchestratorServer?: import("../../services/orchestrator/mcp").OrchestratorServerResolver
   readonly resolveChatBridgeServer?: import("../../services/chat-bridge/contracts").ChatBridgeServerResolver
+  readonly chatBridgeStandby?: import("../../services/chat-bridge/contracts").ChatBridgeStandbyBridge
   /** Configured image-generation model, read each time a Claude query starts. */
   readonly resolveImageGenerationModel?: () => string | null | undefined
   /** The backend's image generations, which the Claude image tool runs in. */

@@ -185,12 +185,12 @@ export function openDatabase(dbPath: string): Db {
     // On Windows, Defender or the search indexer routinely hold the -wal/-shm
     // files for a few hundred ms, so keep the generous wait.
     db.pragma("busy_timeout = 5000")
-    db.pragma("cache_size = -8000")
+    db.pragma("cache_size = -32000")
     db.pragma("mmap_size = 67108864")
     db.pragma("temp_store = MEMORY")
     db.pragma("auto_vacuum = INCREMENTAL")
     db.pragma(`journal_size_limit = ${WAL_SIZE_LIMIT_BYTES}`)
-    db.pragma("wal_autocheckpoint = 1000")
+    db.pragma("wal_autocheckpoint = 4000")
   } catch (err) {
     // Setup can fail after native construction. Close this handle before
     // releasing the writer lock so a retry never overlaps an orphaned opener.

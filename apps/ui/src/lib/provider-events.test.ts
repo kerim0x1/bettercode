@@ -78,6 +78,8 @@ if (typeof globalThis.CustomEvent === "undefined") {
 }
 
 import { useChatStore } from "@/lib/chat-store"
+import { toast } from "@/lib/toast"
+vi.mock("@/lib/toast", () => ({ toast: { warning: vi.fn() } }))
 import { parseBetterC0dePlanJson } from "@/lib/plan-content"
 import { saveThreadMessage } from "@/services/backend/coreApi"
 import {
@@ -143,6 +145,60 @@ describe("provider-events: handleProviderEvent", () => {
         ?.messages
     const tools = () =>
       useChatStore.getState().streamingByThread[threadId]?.streamingTools
+
+    it.each(["turn_warning", "runtime.warning"])(
+      "shows %s during checkpoint preparation without creating a reply",
+      (type) => {
+        const warning = {
+          code: "checkpoint_too_large",
+          message: "Checkpoint skipped.",
+        }
+        const fields = type === "turn_warning" ? warning : { payload: warning }
+        send(type, fields)
+        expect(toast.warning).not.toHaveBeenCalled()
+        useChatStore.getState().appendStreamDelta(threadId, "")
+        send(type, fields)
+        expect(toast.warning).toHaveBeenCalledWith(warning.message, {
+          id: `checkpoint-too-large:${threadId}`,
+        })
+        expect(messages()).toHaveLength(0)
+        expect(
+          useChatStore.getState().streamingByThread[threadId].isStreaming
+        ).toBe(true)
+        send("turn.started")
+        send("content.delta", { delta: "Answer" })
+        send("turn.completed", { status: "completed" })
+        expect(messages()?.[0]?.content).toBe("Answer")
+      }
+    )
+
+    it.each([
+      ["dispatch_failed", "Unable to start Codex.", "Unable to start Codex."],
+      ["timed_out", undefined, "The provider timed out. Try again."],
+    ])(
+      "settles an empty stream on %s with a single error",
+      (status, reason, error) => {
+        useChatStore.getState().appendStreamDelta(threadId, "")
+        send("turn.aborted", { payload: { status, reason } })
+        send("turn.aborted", { payload: { status, reason } })
+        expect(
+          useChatStore.getState().streamingByThread[threadId]
+        ).toBeUndefined()
+        expect(messages()).toHaveLength(1)
+        expect(messages()?.[0].content).toBe(`Error: ${error}`)
+      }
+    )
+
+    it("does not duplicate a pre-start error when its dispatch abort follows", () => {
+      useChatStore.getState().appendStreamDelta(threadId, "")
+      send("runtime.error", {
+        turnId: undefined,
+        message: "Provider unavailable.",
+      })
+      send("turn.aborted", { status: "dispatch_failed" })
+      expect(messages()).toHaveLength(1)
+      expect(messages()?.[0].content).toBe("Error: Provider unavailable.")
+    })
 
     it.each([
       ["turn.completed", "completed", "completed"],

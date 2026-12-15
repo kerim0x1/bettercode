@@ -206,9 +206,9 @@ export function bindHttpServer(
         resolve(server as unknown as http.Server)
       }
     }) as unknown as http.Server
-    server.requestTimeout = 15_000
-    server.headersTimeout = 10_000
-    server.keepAliveTimeout = 5_000
+    server.requestTimeout = 30_000
+    server.headersTimeout = 66_000
+    server.keepAliveTimeout = 65_000
     server.once("error", onStartupError)
   })
 }

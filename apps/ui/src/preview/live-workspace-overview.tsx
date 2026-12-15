@@ -457,7 +457,8 @@ export default function LiveWorkspaceOverview({
     worker || settings?.orchestration?.enabled || tab === "agents"
   const team = useLiveOrchestration(
     showTeam && tab !== "activity" ? root : null,
-    stream.running
+    stream.running,
+    tab !== "activity" ? root : null
   )
   const showGenericOutput = useSettingsStore(
     (state) => state.showGenericToolOutput

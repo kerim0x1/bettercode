@@ -30,7 +30,12 @@ export function registerWorkspaceRoutes(api: Hono, state: AppState): void {
     handleHttpContract(
       c,
       "workspaceOpen",
-      (body) => openWorkspaceRoot(state, body.workspacePath),
+      async (body) => {
+        const opened = await openWorkspaceRoot(state, body.workspacePath)
+        state.providerHub?.prewarmWorkspace?.(opened.path)
+        state.checkpointReactor?.prewarmWorkspace?.(opened.path)
+        return opened
+      },
       { operation: "open workspace" }
     )
   )

@@ -234,6 +234,62 @@ describe("Live agent workspace", () => {
     await act(async () => button!.click())
   }
 
+  it("discovers a prompt team after an empty probe and restores its status without enabling manual delegation", async () => {
+    vi.useFakeTimers()
+    try {
+      useChatStore.setState({ settingsByThread: {} })
+      vi.mocked(getOrchestratorStatus).mockResolvedValue(null)
+      const renderStatus = () =>
+        root.render(
+          <TooltipProvider>
+            <OrchestratorTeamStatus threadId={lead.id} />
+          </TooltipProvider>
+        )
+      await act(async () => renderStatus())
+      await act(async () => vi.advanceTimersByTimeAsync(300))
+      expect(getOrchestratorStatus).toHaveBeenCalledTimes(1)
+      vi.mocked(getOrchestratorStatus).mockResolvedValue({
+        ...team,
+        mode: "chat",
+        allowedProviders: ["codex"],
+        promptTaskCount: 20,
+        currentTaskCount: 20,
+        team: { ...team.team, maxTasks: 20, maxConcurrent: 4 },
+        jobs: Array.from({ length: 20 }, (_, i) => ({
+          ...team.jobs[0]!,
+          id: `task-${i}`,
+          threadId: `worker-${i}`,
+          name: `Builder #${i + 1}`,
+          role: `Worker ${i + 1} of 20`,
+          status: i < 16 ? "queued" : i === 16 ? "waiting" : "running",
+        })),
+      })
+      await act(async () => {
+        useChatStore.getState().setStreamingModelId(lead.id, "fable", true)
+        useChatStore.getState().appendStreamDelta(lead.id, "")
+      })
+      expect(host.textContent).toContain("20 of 20 assigned")
+      expect(host.textContent).toContain("3 running · 16 queued · 1 waiting")
+      expect(host.querySelectorAll("[data-agent-job]")).toHaveLength(20)
+      const first = host.querySelector("[data-agent-job]")!
+      expect(first.getAttribute("data-agent-job")).toBe("waiting")
+      expect(first.textContent?.match(/Builder/g)).toHaveLength(1)
+      expect(
+        useChatStore.getState().settingsByThread.lead?.orchestration
+      ).toBeUndefined()
+      await act(async () => root.render(null))
+      useChatStore.getState().clearStreaming(lead.id)
+      await act(async () => renderStatus())
+      await act(async () => vi.advanceTimersByTimeAsync(300))
+      expect(host.querySelector('[data-agent-job="waiting"]')).toBeTruthy()
+      expect(
+        useChatStore.getState().settingsByThread.lead?.orchestration
+      ).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("discovers workers in the transcript, opens their chat and reconciles a reused worker's next task", async () => {
     function Status() {
       const thread = useChatStore((s) =>

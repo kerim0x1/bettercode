@@ -1,3 +1,9 @@
+import {
+  CHAT_ATTACHMENT_REQUEST_MAX_BYTES,
+  CHAT_REMOTE_REQUEST_MAX_BYTES,
+  exceedsRemoteAttachmentLimit,
+  isChatAttachmentRequest,
+} from "@betterc0de/schema/chat-attachment"
 import type {
   BackendMode,
   BackendTransport,
@@ -572,6 +578,43 @@ function composeTimeoutSignal(
   }
 }
 
+// Measure the actual payload, including JSON escaping, history and UTF-8
+// text. The composer can only estimate the attachment part of a turn.
+function serializeBody(
+  path: string,
+  method: string,
+  body: unknown,
+  limit: number
+) {
+  if (method === "GET" || method === "HEAD" || body === undefined) return
+  const json = JSON.stringify(body)
+  if (!json || !isChatAttachmentRequest(method, path)) return json
+  if (
+    limit === CHAT_REMOTE_REQUEST_MAX_BYTES &&
+    exceedsRemoteAttachmentLimit(body)
+  ) {
+    throw new HttpError(
+      "Remote attachments can be up to 1 MiB each after encoding. Choose a smaller file.",
+      413,
+      path,
+      { code: "request_too_large" }
+    )
+  }
+  // One UTF-16 code unit accounts for at most three UTF-8 bytes.
+  if (
+    json.length > limit ||
+    (json.length > limit / 3 && new Blob([json]).size > limit)
+  ) {
+    throw new HttpError(
+      `Message and attachments exceed the ${limit / (1024 * 1024)} MiB request limit. Send fewer or smaller files.`,
+      413,
+      path,
+      { code: "request_too_large" }
+    )
+  }
+  return json
+}
+
 class LocalSidecarTransport implements BackendTransport {
   async request<T>(path: string, opts?: RequestOptions): Promise<T> {
     const config = await waitForConfig()
@@ -580,12 +623,13 @@ class LocalSidecarTransport implements BackendTransport {
       ...(opts?.headers || {}),
     }
     const method = opts?.method || "GET"
-    const bodyAllowed = method !== "GET" && method !== "HEAD"
-    const body =
-      bodyAllowed && opts?.body !== undefined
-        ? JSON.stringify(opts.body)
-        : undefined
     const normalizedPath = normalizePath(path)
+    const body = serializeBody(
+      normalizedPath,
+      method,
+      opts?.body,
+      CHAT_ATTACHMENT_REQUEST_MAX_BYTES
+    )
 
     const timeoutMs = opts?.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS
     const { signal, cleanup, timedOut } = composeTimeoutSignal(
@@ -674,7 +718,6 @@ class RemoteHttpTransport implements BackendTransport {
       timeoutMs
     )
     const method = opts?.method || "GET"
-    const bodyAllowed = method !== "GET" && method !== "HEAD"
 
     try {
       const response = await fetch(
@@ -687,10 +730,12 @@ class RemoteHttpTransport implements BackendTransport {
             ...(token ? { Authorization: `Bearer ${token}` } : {}),
           },
           credentials: "include",
-          body:
-            bodyAllowed && opts?.body !== undefined
-              ? JSON.stringify(opts.body)
-              : undefined,
+          body: serializeBody(
+            normalizePath(path),
+            method,
+            opts?.body,
+            CHAT_REMOTE_REQUEST_MAX_BYTES
+          ),
           signal,
         }
       )

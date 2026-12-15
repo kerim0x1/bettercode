@@ -42,6 +42,7 @@ describe("what can be steered", () => {
   it("keeps commands and turn-changing drafts for the next turn", () => {
     expect(canSteerPayload({ text: "Use the v2 endpoint instead" })).toBe(true)
     expect(canSteerPayload({ text: "  /review" })).toBe(false)
+    expect(canSteerPayload({ text: "spawn mal 20 agents" })).toBe(false)
     expect(canSteerPayload({ text: "Plan", chatModeOverride: "plan" })).toBe(
       false
     )

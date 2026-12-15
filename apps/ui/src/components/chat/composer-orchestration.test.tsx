@@ -97,6 +97,31 @@ const grok: UiProvider = {
     { id: "test-grok", name: "Grok model", context: "1m", tier: "Main" },
   ],
 }
+const antigravity: UiProvider = {
+  id: "antigravity",
+  providerKind: "antigravity",
+  providerInstanceId: "google-work",
+  name: "Antigravity",
+  logo: "",
+  models: [
+    {
+      id: "gemini-4-neon",
+      name: "Gemini 4 Neon",
+      context: "1m",
+      tier: "Main",
+      capabilities: {
+        optionDescriptors: [
+          {
+            id: "reasoning",
+            type: "select",
+            label: "Thinking Level",
+            options: [{ id: "xhigh", label: "Extra" }],
+          },
+        ],
+      },
+    },
+  ],
+}
 
 // All interactions stay in jsdom; no app window or desktop input is used.
 describe("orchestration panel", () => {
@@ -521,28 +546,44 @@ describe("orchestration panel", () => {
     expect(document.activeElement).toBe(trigger)
   })
 
-  it("lets Gemini 4 Neon delegate to Codex through Antigravity", async () => {
-    const main: UiProvider = {
-      ...claude,
-      id: "antigravity",
-      providerKind: "antigravity",
-      providerInstanceId: "antigravity",
-      name: "Antigravity",
+  it("selects Gemini workers with the Antigravity account and advertised thinking level", async () => {
+    const providers = [claude, antigravity]
+    await render({ providers })
+    await open()
+    await click(named("Antigravity subagent models"))
+    await click(named("Gemini 4 Neon"))
+    await key(named("Gemini 4 Neon thinking"), "ArrowRight")
+    const slider = document.querySelector<HTMLElement>('[role="slider"]')!
+    await key(slider, "End")
+    expect(useOrchestrationDraft.getState().selection).toEqual({
+      enabled: true,
+      providers: ["antigravity"],
       models: [
         {
-          id: "gemini-4-neon",
-          name: "Gemini 4 Neon",
-          context: "1m",
-          tier: "Main",
+          providerKind: "antigravity",
+          providerInstanceId: "google-work",
+          modelId: "gemini-4-neon",
+          reasoningEffort: "xhigh",
         },
       ],
-    }
+    })
+    await key(slider, "Escape")
+    await renderBadge({ providers })
+    expect(
+      named("Gemini 4 Neon, Antigravity").querySelector("img")?.src
+    ).toMatch(/gemini\.svg$/)
+  })
+
+  it("lets Gemini 4 Neon delegate to Codex through Antigravity", async () => {
     await render({
-      currentProvider: main,
+      currentProvider: antigravity,
       currentModelName: "Gemini 4 Neon",
-      providers: [main, claude, codex, grok],
+      providers: [antigravity, claude, codex, grok],
     })
     await open()
+    expect(
+      document.querySelector('[aria-label="Antigravity subagent models"]')
+    ).toBeNull()
     expect(document.querySelector('[role="menu"]')?.textContent).toContain(
       "Gemini 4 Neon"
     )

@@ -74,7 +74,10 @@ export function workspaceWorkers(
       prior: prior.reverse(),
       title,
       icon: chat?.icon ?? model.icon,
-      model: chat?.model || (member?.modelId ? model.name : ""),
+      model:
+        session?.promptTaskCount && !resumed
+          ? ""
+          : chat?.model || (member?.modelId ? model.name : ""),
       detail: resumed
         ? resumed.work || "Continuing in chat"
         : job.error || job.task || job.role || member?.role || "",

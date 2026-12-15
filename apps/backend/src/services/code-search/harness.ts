@@ -19,6 +19,21 @@ interface HarnessSettings {
   readonly jev_api_key?: string | null
 }
 
+let codeSearchMcpSdkPromise: Promise<
+  readonly [
+    typeof import("@modelcontextprotocol/sdk/server/mcp.js"),
+    typeof import("@modelcontextprotocol/sdk/server/streamableHttp.js"),
+  ]
+> | null = null
+
+function loadCodeSearchMcpSdk() {
+  codeSearchMcpSdkPromise ??= Promise.all([
+    import("@modelcontextprotocol/sdk/server/mcp.js"),
+    import("@modelcontextprotocol/sdk/server/streamableHttp.js"),
+  ])
+  return codeSearchMcpSdkPromise
+}
+
 /** Owned by backend bootstrap. No global listener, index, credentials or workspace. */
 export class CodeSearchHarness {
   private listener: http.Server | null = null
@@ -192,10 +207,7 @@ export class CodeSearchHarness {
     let server: McpServer | null = null
     try {
       const [{ McpServer: McpServerCtor }, { StreamableHTTPServerTransport }] =
-        await Promise.all([
-          import("@modelcontextprotocol/sdk/server/mcp.js"),
-          import("@modelcontextprotocol/sdk/server/streamableHttp.js"),
-        ])
+        await loadCodeSearchMcpSdk()
       controller.signal.throwIfAborted()
       server = this.createMcpServer(McpServerCtor, root, controller.signal)
       const transport = new StreamableHTTPServerTransport({

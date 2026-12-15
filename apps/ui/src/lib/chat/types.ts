@@ -79,6 +79,8 @@ export interface ThreadStreamState {
    */
   lastBoundaryAt: number | null
   streamingModelId: string | null
+  /** Discover a one-turn team without saving it as a composer selection. */
+  orchestrationPrompt?: boolean
   streamingProviderKind?: string
   streamingTools: ToolCall[]
   streamingTasks: { text: string; completed: boolean }[]
@@ -332,7 +334,11 @@ export interface ChatState {
   appendPlanStreamDelta: (threadId: string, delta: string) => void
   replacePlanStreamText: (threadId: string, text: string) => void
   appendReasoningDelta: (threadId: string, delta: string) => void
-  setStreamingModelId: (threadId: string, modelId: string) => void
+  setStreamingModelId: (
+    threadId: string,
+    modelId: string,
+    orchestrationPrompt?: boolean
+  ) => void
   setActiveTurnId: (
     threadId: string,
     turnId: string | null,

@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process"
 import { createHash } from "node:crypto"
+import fs from "node:fs/promises"
 import { resolveAntigravityBinaryAsync } from "./AntigravityBinaryResolution"
 import {
   buildWindowsCmdArgs,
@@ -13,9 +14,11 @@ import {
   processOutputLimitError,
 } from "../BoundedProcessOutput"
 import { terminateProviderChildProcessTree } from "../ChildProcessTermination"
+import { windowsPowerShellPath } from "../../../services/process-termination"
 
 const PROBE_TIMEOUT_MS = 6_000
-const STATUS_CACHE_TTL_MS = 60_000
+const STATUS_CACHE_TTL_MS = 5 * 60_000
+const TRANSIENT_ERROR_CACHE_TTL_MS = 60_000
 const STATUS_CACHE_MAX_ENTRIES = 32
 
 const ANTIGRAVITY_NOT_INSTALLED_MESSAGE =
@@ -48,7 +51,11 @@ export interface AntigravityProviderStatusProbe {
 
 const statusCache = new Map<
   string,
-  { ts: number; result: AntigravityProviderStatusProbe }
+  { ts: number; ttlMs: number; result: AntigravityProviderStatusProbe }
+>()
+const versionByBinaryStat = new Map<
+  string,
+  { readonly mtimeMs: number; readonly size: number; readonly version: string }
 >()
 const statusInFlight = new Map<
   string,
@@ -61,6 +68,7 @@ let statusCleanupInFlight: Promise<void> | null = null
 
 export function __resetAntigravityStatusProbeStateForTests(): void {
   statusCache.clear()
+  versionByBinaryStat.clear()
   statusInFlight.clear()
   latestAuthEmailByBinary.clear()
   failedStatusCommand = null
@@ -105,7 +113,7 @@ export function probeAntigravityProviderStatusAsync(input: {
     !input.refresh &&
     !failedStatusCommand &&
     cached &&
-    Date.now() - cached.ts < STATUS_CACHE_TTL_MS
+    Date.now() - cached.ts < cached.ttlMs
   ) {
     return Promise.resolve(cached.result)
   }
@@ -125,12 +133,18 @@ export function probeAntigravityProviderStatusAsync(input: {
         result.status === "error" &&
         result.installed &&
         result.auth.status !== "unauthenticated"
-      if (isTransientError) {
+      if (isTransientError && failedStatusCommand) {
         statusCache.delete(key)
         return result
       }
       statusCache.delete(key)
-      statusCache.set(key, { ts: Date.now(), result })
+      statusCache.set(key, {
+        ts: Date.now(),
+        ttlMs: isTransientError
+          ? TRANSIENT_ERROR_CACHE_TTL_MS
+          : STATUS_CACHE_TTL_MS,
+        result,
+      })
       while (statusCache.size > STATUS_CACHE_MAX_ENTRIES) {
         statusCache.delete(statusCache.keys().next().value!)
       }
@@ -162,11 +176,29 @@ async function probeAntigravityUncached(input: {
   }
 
   const command = resolved.binaryPath
+  const binaryStat = await fs.stat(command).catch(() => null)
+  const cachedVersionEntry = binaryStat
+    ? versionByBinaryStat.get(command)
+    : null
+  const cachedVersion =
+    cachedVersionEntry &&
+    binaryStat &&
+    cachedVersionEntry.mtimeMs === binaryStat.mtimeMs &&
+    cachedVersionEntry.size === binaryStat.size
+      ? cachedVersionEntry.version
+      : null
+
   const [versionResult, loginResult] = await Promise.all([
-    runAntigravityCommand(command, ["--version"], {
-      env: input.env,
-      timeoutMs: PROBE_TIMEOUT_MS,
-    }).catch(toFailedCommandResult),
+    cachedVersion !== null
+      ? Promise.resolve<AntigravityCommandResult>({
+          stdout: cachedVersion,
+          stderr: "",
+          code: 0,
+        })
+      : runAntigravityCommand(command, ["--version"], {
+          env: input.env,
+          timeoutMs: PROBE_TIMEOUT_MS,
+        }).catch(toFailedCommandResult),
     runAntigravityCommand(command, ["login", "--status"], {
       env: input.env,
       timeoutMs: PROBE_TIMEOUT_MS,
@@ -188,7 +220,15 @@ async function probeAntigravityUncached(input: {
     }
   }
 
-  const version = parseAntigravityVersion(versionResult)
+  const version = cachedVersion ?? parseAntigravityVersion(versionResult)
+  if (version && binaryStat && cachedVersion === null) {
+    if (versionByBinaryStat.size >= 16) versionByBinaryStat.clear()
+    versionByBinaryStat.set(command, {
+      mtimeMs: binaryStat.mtimeMs,
+      size: binaryStat.size,
+      version,
+    })
+  }
   const parsedLogin = parseAntigravityLoginStatus(loginResult, input.env)
 
   return {
@@ -348,10 +388,23 @@ async function runAntigravityCommand(
   }
 
   return new Promise((resolve, reject) => {
-    const viaCmd = requiresWindowsCmdWrapper(command)
+    const isPs1 = process.platform === "win32" && /\.ps1$/i.test(command)
+    const viaCmd = !isPs1 && requiresWindowsCmdWrapper(command)
     const child = spawn(
-      viaCmd ? resolveComSpec() : command,
-      viaCmd ? buildWindowsCmdArgs(command, args) : [...args],
+      isPs1 ? windowsPowerShellPath() : viaCmd ? resolveComSpec() : command,
+      isPs1
+        ? [
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            command,
+            ...args,
+          ]
+        : viaCmd
+          ? buildWindowsCmdArgs(command, args)
+          : [...args],
       {
         env: options.env,
         shell: false,

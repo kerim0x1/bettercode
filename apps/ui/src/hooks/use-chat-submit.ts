@@ -1,4 +1,6 @@
-import { useCallback } from "react"
+import { useCallback, useEffect } from "react"
+import { UsersIcon } from "lucide-react"
+import { useConfirm } from "@/components/dialogs/confirm-provider"
 import { useConfirmModelChange } from "@/hooks/use-confirm-model-change"
 import {
   ATTACHMENTS_ONLY_MESSAGE,
@@ -21,7 +23,7 @@ import {
   resolveSessionCommandThread,
   resolveSiblingChildThread,
 } from "@/lib/chat-commands/thread-navigation"
-import { useChatStore } from "@/lib/chat-store"
+import { useChatStore, type ThreadStreamState } from "@/lib/chat-store"
 import { CANVAS_COMMAND, useCanvasAgentBridge } from "@/lib/canvas-agent-bridge"
 import { toast } from "@/lib/toast"
 import { HttpError } from "@/lib/errors/types"
@@ -33,6 +35,12 @@ import {
 } from "@/lib/runtime-config"
 import { sendChatMessage, sendGoalControl } from "@/lib/chat/send-message"
 import { canSteerPayload, steerTargetFor } from "@/lib/chat/steer-delivery"
+import {
+  agentRequestIssue,
+  agentRequestSummary,
+  requestedAgentCount,
+} from "@/lib/chat/orchestration-prompt"
+import { workerPrefix } from "@/lib/worker-chats"
 import type { WorkspaceProjectReference } from "@/services/backend/workspaceApi"
 import { resolveProviderTarget } from "@/lib/resolve-provider-target"
 import { coerceThinkingModeForModel } from "@/lib/model-capabilities"
@@ -76,6 +84,39 @@ import {
 // Shared across composers showing the same thread; acquired before lazy imports
 // or context reads so another submit cannot overtake preparation.
 const preparingThreads = new Set<string>()
+let slashRuntimePrewarmed = false
+
+async function prepareAgentRequest(
+  count: number,
+  provider: UiProvider | undefined,
+  modelId: string,
+  confirm: ReturnType<typeof useConfirm>
+) {
+  const issue = agentRequestIssue(count, provider?.providerKind ?? provider?.id)
+  if (issue) {
+    toast.error(issue)
+    return false
+  }
+  const settings = useSettingsStore.getState()
+  if (settings.orchestratorEnabled) return true
+  const model = provider?.models.find((entry) => entry.id === modelId)
+  const accepted = await confirm({
+    icon: UsersIcon,
+    title: "Enable orchestration?",
+    description: `${agentRequestSummary(count, model?.name || modelId)} Agents share the project and count toward your provider usage. Orchestration stays on until you turn it off in Settings.`,
+    confirmLabel: "Enable and send",
+    cancelLabel: "Keep draft",
+  })
+  if (!accepted) return false
+  try {
+    await settings.update({ orchestrator_enabled: true })
+    if (useSettingsStore.getState().orchestratorEnabled) return true
+  } catch {
+    // Keep the draft and attachments available for retry.
+  }
+  toast.error("Couldn't enable orchestration. Try again.")
+  return false
+}
 
 /**
  * The primary "send a chat turn" handler, factored out of `App.tsx`.
@@ -139,6 +180,17 @@ export function useChatSubmit({
   closeMention: () => void
 }) {
   const confirmChange = useConfirmModelChange()
+  const confirm = useConfirm()
+  useEffect(() => {
+    if (slashRuntimePrewarmed || import.meta.env.MODE === "test") return
+    slashRuntimePrewarmed = true
+    const timer = setTimeout(() => {
+      void import("@/lib/slash-command-runtime").catch(() => {
+        slashRuntimePrewarmed = false
+      })
+    }, 300)
+    return () => clearTimeout(timer)
+  }, [])
   return useCallback(
     async (msg: ChatSubmitPayload) => {
       const rawText =
@@ -231,7 +283,7 @@ export function useChatSubmit({
         (msg.delivery ?? useSettingsStore.getState().whileWorkingEnter) ===
           "steer" &&
         canSteerPayload(msg)
-      if (
+      const shouldQueue =
         originThreadId &&
         ((preparingThreads.has(originThreadId) &&
           !/^\/goal(?:\s|$)/i.test(trimmedText)) ||
@@ -243,13 +295,24 @@ export function useChatSubmit({
                   .messages.some(
                     (entry) => entry.threadId === originThreadId
                   )))))
-      )
-        return enqueue(steerRunningTurn)
       const prefs = usePreferencesStore.getState()
       const threadSettings = originThreadId
         ? initialChat.settingsByThread[originThreadId]
         : undefined
       const composer = resolveComposerPreferences(prefs, threadSettings)
+      // Only a direct Agent message can request workers. In particular,
+      // never parse skill content, a generated plan or expanded context.
+      const agentCount =
+        composer.chatMode === "agent" &&
+        !msg.chatModeOverride &&
+        !msg.sourceProposedPlan &&
+        !msg.autonomy &&
+        (msg.visibleText === undefined || msg.visibleText === rawText) &&
+        !threadSettings?.orchestrationWorker &&
+        !(activeThread?.parentThreadId && workerPrefix.test(activeThread.title))
+          ? requestedAgentCount(rawText)
+          : 0
+      if (shouldQueue && !agentCount) return enqueue(steerRunningTurn)
       const canvas = canvasCommand ? useCanvasAgentBridge.getState() : null
       if (canvasCommand) {
         const issue =
@@ -301,7 +364,7 @@ export function useChatSubmit({
       } = composer
       let submissionThreadId = originThreadId
       let userMessageRecorded = false
-      let streamingStarted = false
+      let optimisticStream: ThreadStreamState | undefined
       const ensureThread = () => {
         if (!submissionThreadId) {
           const chat = useChatStore.getState()
@@ -388,6 +451,23 @@ export function useChatSubmit({
         originThreadId && !preparingThreads.has(originThreadId)
       if (ownsPreparation) preparingThreads.add(originThreadId)
       try {
+        if (agentCount) {
+          if (
+            !requireAvailableModel(selectedProvider, selectedModel) ||
+            !(await prepareAgentRequest(
+              agentCount,
+              selectedProvider,
+              selectedModel,
+              confirm
+            ))
+          ) {
+            // A declined queued draft must stay paused, not retry immediately.
+            if (msg.queuedSubmission && originThreadId)
+              useMessageQueueStore.getState().pause(originThreadId)
+            return false
+          }
+          if (shouldQueue) return enqueue()
+        }
         if (/^\/goal(?:\s|$)/i.test(trimmedText)) {
           const threadId = ensureThread()
           const command = parseGoalCommand(trimmedText)
@@ -835,6 +915,8 @@ export function useChatSubmit({
 
         const store = useChatStore.getState()
 
+        if (agentCount && !useSettingsStore.getState().orchestratorEnabled)
+          return false
         // Create thread if none active — no folder required, can be assigned later
         if (
           originThreadId &&
@@ -889,16 +971,20 @@ export function useChatSubmit({
             .find((thread) => thread.id === threadId)
             ?.messages.some((message) => message.id === dispatchUserMessage.id)
         ) {
-          store.addMessage(threadId, dispatchUserMessage, {
-            persist: useSettingsStore.getState().autoSaveConversations,
-          })
+          // `POST /chat/send` persists the dispatched user message durably in
+          // SQLite; skip the redundant client-side PATCH+POST race on submit.
+          store.addMessage(threadId, dispatchUserMessage, { persist: false })
         }
         userMessageRecorded = true
 
         // Mark as streaming immediately + store which model is being used
-        useChatStore.getState().setStreamingModelId(threadId, turnModel)
+        useChatStore
+          .getState()
+          .setStreamingModelId(threadId, turnModel, !!agentCount)
         store.appendStreamDelta(threadId, "")
-        streamingStarted = true
+        // A provider event replaces this object. A delayed HTTP result must
+        // only settle our untouched placeholder, never a live or newer turn.
+        optimisticStream = useChatStore.getState().streamingByThread[threadId]
 
         const target = await resolveProviderTarget(turnProvider, turnModel)
         if (
@@ -933,7 +1019,7 @@ export function useChatSubmit({
           const instructions = canvas.start(threadId, dispatchUserMessage.id)
           messageText = `${instructions}\n\nBoard request:\n${messageText}`
         }
-        await sendChatMessage(
+        const result = await sendChatMessage(
           threadId,
           messageText,
           effectiveModel,
@@ -950,7 +1036,9 @@ export function useChatSubmit({
           target.providerInstanceId,
           contextWindow,
           selectedModelCapabilities,
-          dispatchUserMessage,
+          agentCount
+            ? { ...dispatchUserMessage, orchestrationPrompt: true }
+            : dispatchUserMessage,
           msg.sourceProposedPlan ?? null,
           appMode,
           designContext,
@@ -961,6 +1049,18 @@ export function useChatSubmit({
           // The Autonomous Work dialog's opening message starts the run.
           msg.autonomy ? { action: "start", config: msg.autonomy } : null
         )
+        if (
+          result?.status === "completed" &&
+          optimisticStream &&
+          useChatStore.getState().streamingByThread[threadId] ===
+            optimisticStream
+        ) {
+          // A retried dispatch can return a completed receipt. There is no
+          // second stream to wait for, so read the existing answer instead.
+          store.clearStreaming(threadId)
+          void store.hydrateThreadMessages(threadId, true)
+          void store.hydrateThreadActivities(threadId, true)
+        }
         if (!msg.queuedSubmission)
           useBrowserContextStore.getState().consume(threadId, browserElements)
       } catch (err) {
@@ -977,9 +1077,27 @@ export function useChatSubmit({
           err.status === 409 &&
           (err.code === "turn_active" ||
             err.message.includes("already has active provider work"))
-        if (streamingStarted && !providerStillActive)
-          useChatStore.getState().clearStreaming(threadId)
+        const current = useChatStore.getState()
+        if (
+          optimisticStream &&
+          current.streamingByThread[threadId] === optimisticStream
+        ) {
+          current.clearStreaming(threadId)
+          if (providerStillActive && !msg.queuedSubmission)
+            toast.info(
+              "This chat is still busy. Try again when the current turn finishes."
+            )
+        }
         if (providerStillActive) return false
+        if (err instanceof HttpError && err.status === 413) {
+          if (msg.queuedSubmission) throw err
+          toast.error(
+            err.code === "request_too_large" && err.message
+              ? err.message
+              : "Message too large. Shorten it or send fewer attachments at a time."
+          )
+          return false
+        }
         if (
           !userMessageRecorded &&
           (!msg.queuedSubmission ||
@@ -1028,6 +1146,7 @@ export function useChatSubmit({
       }
     },
     [
+      confirm,
       confirmChange,
       providers,
       favoriteEntries,

@@ -7,7 +7,7 @@ import {
   type ProjectProviderPolicy,
   type RuntimeProviderPolicyTarget,
 } from "./projectProviderPolicy"
-import { listProjectProviders } from "../../services/workspace"
+import { listProjectProviderPolicy } from "../../services/workspace"
 
 /**
  * Model catalogs and the workspace's provider/model policy, kept out of the
@@ -27,7 +27,7 @@ export interface ProviderCatalogTarget extends RuntimeProviderPolicyTarget {
 
 export class ProviderCatalogs {
   constructor(
-    private readonly loader: ProjectProviderPolicyLoader = listProjectProviders
+    private readonly loader: ProjectProviderPolicyLoader = listProjectProviderPolicy
   ) {}
 
   async loadProjectPolicy(
@@ -77,8 +77,10 @@ export class ProviderCatalogs {
       input.instance.provider ??
       input.instance.driver ??
       input.instance.instanceId
-    throw new HttpError(403,
-      `Provider '${displayName}' is disabled by this workspace's BetterC0de provider policy.`, "provider_policy_denied"
+    throw new HttpError(
+      403,
+      `Provider '${displayName}' is disabled by this workspace's BetterC0de provider policy.`,
+      "provider_policy_denied"
     )
   }
 
@@ -104,8 +106,10 @@ export class ProviderCatalogs {
       input.instance.provider ??
       input.instance.driver ??
       input.instance.instanceId
-    throw new HttpError(403,
-      `Model '${model}' is disabled by this workspace's BetterC0de provider policy for provider '${displayName}'.`, "model_policy_denied"
+    throw new HttpError(
+      403,
+      `Model '${model}' is disabled by this workspace's BetterC0de provider policy for provider '${displayName}'.`,
+      "model_policy_denied"
     )
   }
 }

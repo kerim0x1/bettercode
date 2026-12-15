@@ -172,3 +172,30 @@ export interface ProviderTurnHandle {
   /** Correlated terminal lifecycle plus afterTurn/interrupt finalization. */
   readonly settled: Promise<void>
 }
+
+/**
+ * Optional internal optimization hooks implemented by concrete runtime
+ * adapters without widening the external schema contract.
+ */
+export interface ProviderAdapterRuntimeHints {
+  /**
+   * True when the adapter applies `runtimeMode` / permission policy changes on
+   * every `sendTurn` (or live RPC), so changing `runtimeMode` alone does not
+   * require tearing down and cold-restarting the active session.
+   */
+  readonly supportsLiveRuntimeModeChange?: boolean
+  /**
+   * True when `statusProbe({ refresh: true })` already refreshed the adapter's
+   * models and skills caches in the same child process, avoiding two extra
+   * forced spawns during `refreshInstanceMetadata`.
+   */
+  readonly refreshesCatalogOnStatusProbe?: boolean
+  /** Non-blocking background prewarm for app launch / workspace open. */
+  prewarm?(input?: { readonly cwd?: string | null }): void
+  /**
+   * Optional narrow invalidation hook invoked when an adapter emits a
+   * `skills`-only metadata change so it can drop cached skills without wiping
+   * its live model capabilities (`serviceTier`, `effort`, etc.).
+   */
+  invalidateSkillsMetadata?(input?: { readonly cwd?: string | null }): void
+}

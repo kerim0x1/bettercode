@@ -1,3 +1,4 @@
+import fs from "node:fs/promises"
 import path from "node:path"
 import type {
   ProviderAdapterShape,
@@ -8,6 +9,7 @@ import type {
   ProviderSlashCommand,
   ProviderTool,
 } from "./contracts"
+import type { ProviderInstanceSnapshot } from "@betterc0de/schema"
 import {
   hydrateCachedProviderSnapshot,
   readProviderStatusCache,
@@ -461,6 +463,47 @@ function providerSnapshotCacheSignature(
   })
 }
 
+const statusCacheMemory = new Map<
+  string,
+  {
+    readonly mtimeMs: number
+    readonly size: number
+    readonly snapshot: ProviderInstanceSnapshot
+    readonly signature: string
+  }
+>()
+
+async function readCachedStatusSnapshotMemoized(filePath: string): Promise<{
+  readonly snapshot: ProviderInstanceSnapshot | undefined
+  readonly signature: string | null
+}> {
+  let stat: Awaited<ReturnType<typeof fs.stat>> | null = null
+  try {
+    stat = await fs.stat(filePath)
+  } catch {
+    statusCacheMemory.delete(filePath)
+    return { snapshot: undefined, signature: null }
+  }
+  const memo = statusCacheMemory.get(filePath)
+  if (memo && memo.mtimeMs === stat.mtimeMs && memo.size === stat.size) {
+    return { snapshot: memo.snapshot, signature: memo.signature }
+  }
+  const snapshot = await readProviderStatusCache(filePath)
+  if (!snapshot) {
+    statusCacheMemory.delete(filePath)
+    return { snapshot: undefined, signature: null }
+  }
+  const signature = providerSnapshotCacheSignature(snapshot)
+  if (statusCacheMemory.size >= 128) statusCacheMemory.clear()
+  statusCacheMemory.set(filePath, {
+    mtimeMs: stat.mtimeMs,
+    size: stat.size,
+    snapshot,
+    signature,
+  })
+  return { snapshot, signature }
+}
+
 export async function hydrateAndPersistInstanceSnapshot<
   T extends CacheableProviderSnapshot,
 >(statusCacheDir: string | null, fallbackProvider: T): Promise<T> {
@@ -469,7 +512,8 @@ export async function hydrateAndPersistInstanceSnapshot<
     cacheDir: statusCacheDir,
     instanceId: fallbackProvider.instanceId,
   })
-  const cachedProvider = await readProviderStatusCache(filePath)
+  const { snapshot: cachedProvider, signature: cachedSignature } =
+    await readCachedStatusSnapshotMemoized(filePath)
   const hydratedProvider = cachedProvider
     ? hydrateCachedProviderSnapshot({
         cachedProvider,
@@ -479,15 +523,27 @@ export async function hydrateAndPersistInstanceSnapshot<
   if (
     hydratedProvider.enabled &&
     hydratedProvider.configured &&
-    !hydratedProvider.unavailableReason &&
-    (!cachedProvider ||
-      providerSnapshotCacheSignature(cachedProvider) !==
-        providerSnapshotCacheSignature(hydratedProvider))
+    !hydratedProvider.unavailableReason
   ) {
-    await writeProviderStatusCache({
-      filePath,
-      provider: hydratedProvider,
-    }).catch(() => {})
+    const nextSignature = providerSnapshotCacheSignature(hydratedProvider)
+    if (!cachedProvider || cachedSignature !== nextSignature) {
+      await writeProviderStatusCache({
+        filePath,
+        provider: hydratedProvider,
+      })
+        .then(async () => {
+          const stat = await fs.stat(filePath).catch(() => null)
+          if (stat) {
+            statusCacheMemory.set(filePath, {
+              mtimeMs: stat.mtimeMs,
+              size: stat.size,
+              snapshot: hydratedProvider as unknown as ProviderInstanceSnapshot,
+              signature: nextSignature,
+            })
+          }
+        })
+        .catch(() => {})
+    }
   }
   return hydratedProvider
 }

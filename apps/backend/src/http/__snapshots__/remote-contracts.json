@@ -1,5 +1,5 @@
 {
-  "apiVersion": 2,
+  "apiVersion": 3,
   "protocol": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -1669,14 +1669,15 @@
                             },
                             "providers": {
                               "minItems": 1,
-                              "maxItems": 3,
+                              "maxItems": 4,
                               "type": "array",
                               "items": {
                                 "type": "string",
                                 "enum": [
                                   "claude",
                                   "codex",
-                                  "grok_cli"
+                                  "grok_cli",
+                                  "antigravity"
                                 ]
                               }
                             },
@@ -1692,7 +1693,8 @@
                                     "enum": [
                                       "claude",
                                       "codex",
-                                      "grok_cli"
+                                      "grok_cli",
+                                      "antigravity"
                                     ]
                                   },
                                   "providerInstanceId": {
@@ -2088,7 +2090,7 @@
                         "url": {
                           "type": "string",
                           "minLength": 1,
-                          "maxLength": 1048576
+                          "maxLength": 5243904
                         },
                         "dataOmitted": {
                           "type": "boolean",
@@ -2950,14 +2952,15 @@
                           },
                           "providers": {
                             "minItems": 1,
-                            "maxItems": 3,
+                            "maxItems": 4,
                             "type": "array",
                             "items": {
                               "type": "string",
                               "enum": [
                                 "claude",
                                 "codex",
-                                "grok_cli"
+                                "grok_cli",
+                                "antigravity"
                               ]
                             }
                           },
@@ -2973,7 +2976,8 @@
                                   "enum": [
                                     "claude",
                                     "codex",
-                                    "grok_cli"
+                                    "grok_cli",
+                                    "antigravity"
                                   ]
                                 },
                                 "providerInstanceId": {
@@ -3369,7 +3373,7 @@
                       "url": {
                         "type": "string",
                         "minLength": 1,
-                        "maxLength": 1048576
+                        "maxLength": 5243904
                       },
                       "dataOmitted": {
                         "type": "boolean",
@@ -4115,7 +4119,7 @@
                   "url": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 1048576
+                    "maxLength": 5243904
                   },
                   "dataOmitted": {
                     "type": "boolean",
@@ -4521,7 +4525,7 @@
                 "url": {
                   "type": "string",
                   "minLength": 1,
-                  "maxLength": 1048576
+                  "maxLength": 5243904
                 },
                 "dataOmitted": {
                   "type": "boolean",
@@ -10291,14 +10295,15 @@
                                     },
                                     "providers": {
                                       "minItems": 1,
-                                      "maxItems": 3,
+                                      "maxItems": 4,
                                       "type": "array",
                                       "items": {
                                         "type": "string",
                                         "enum": [
                                           "claude",
                                           "codex",
-                                          "grok_cli"
+                                          "grok_cli",
+                                          "antigravity"
                                         ]
                                       }
                                     },
@@ -10314,7 +10319,8 @@
                                             "enum": [
                                               "claude",
                                               "codex",
-                                              "grok_cli"
+                                              "grok_cli",
+                                              "antigravity"
                                             ]
                                           },
                                           "providerInstanceId": {
@@ -10710,7 +10716,7 @@
                                 "url": {
                                   "type": "string",
                                   "minLength": 1,
-                                  "maxLength": 1048576
+                                  "maxLength": 5243904
                                 },
                                 "dataOmitted": {
                                   "type": "boolean",
