@@ -70,6 +70,15 @@ describe("PREFERENCE_DEFAULTS", () => {
     expect(usePreferencesStore.getState().workspaceTab).toBe("browser")
   })
 
+  it.each(["agents", "activity", "terminal"])(
+    "restores the workspace %s view",
+    (workspaceTab) => {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ workspaceTab }))
+      usePreferencesStore.getState().load()
+      expect(usePreferencesStore.getState().workspaceTab).toBe(workspaceTab)
+    }
+  )
+
   it("treats OpenRouter and direct provider ids as the same activation family", () => {
     expect(providerActivationKeys("or-qwen")).toEqual(["or-qwen", "qwen"])
     expect(providerActivationKeys("qwen")).toEqual(["or-qwen", "qwen"])

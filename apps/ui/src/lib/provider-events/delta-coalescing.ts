@@ -300,9 +300,26 @@ export function pendingPlanCaptureText(threadId: string): string | null {
   return capture?.mode === "pending" && capture.buffer ? capture.buffer : null
 }
 
-export function finalizeAssistantTextAtInteractionBoundary(threadId: string) {
+export function finalizeAssistantTextAtInteractionBoundary(
+  threadId: string,
+  serverOwned = false
+) {
   const stream = useChatStore.getState().streamingByThread[threadId]
   if (!stream || stream.isPlanStreaming) return
+  // A host-owned approval pauses the existing turn. Closing it here loses
+  // the call's input and creates a second message for the same provider turn.
+  if (serverOwned && stream.activeTurnId) {
+    if (stream.streamingText) {
+      clearContentPlanCapture(threadId)
+      useChatStore.setState((state) => ({
+        streamingByThread: {
+          ...state.streamingByThread,
+          [threadId]: { ...stream, assistantTextBoundaryPending: true },
+        },
+      }))
+    }
+    return
+  }
   if (stream.streamingText.trim().length === 0) {
     const hasVisibleNonTextWork =
       stream.reasoningText.trim().length > 0 ||

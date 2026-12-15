@@ -1,8 +1,10 @@
 import { z } from "zod"
 import {
   automationDetailResponseSchema,
+  automationDraftRequestSchema,
   automationInputSchema,
   automationListResponseSchema,
+  automationProposalSchema,
   automationRunSchema,
   automationViewSchema,
   automationWebhookEndpointsResponseSchema,
@@ -41,6 +43,12 @@ export const automationHttpContracts = {
     "/automations/:id",
     noBody,
     automationDetailResponseSchema
+  ),
+  automationDraft: endpoint(
+    "POST",
+    "/automations/draft",
+    automationDraftRequestSchema,
+    automationProposalSchema
   ),
   automationCreate: endpoint(
     "POST",

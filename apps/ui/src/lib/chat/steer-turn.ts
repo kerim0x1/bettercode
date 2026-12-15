@@ -23,6 +23,7 @@ import { QUEUE_TEXT } from "@betterc0de/schema/message-queue"
 import { normalizeChatAttachments } from "@/lib/chat-commands/input-context"
 import { useChatStore } from "@/lib/chat-store"
 import { handleError } from "@/lib/errors/handle"
+import { finalizeLocalInterruption } from "@/lib/provider-events"
 import {
   useMessageQueueStore,
   type QueuedMessage,
@@ -158,8 +159,7 @@ export async function steerQueuedMessage(
     handleError(error, { source: "chat-steer" })
   }
   // As Stop does: end the local stream, which lets the queue send next.
-  if (useChatStore.getState().streamingByThread[threadId]?.isStreaming)
-    useChatStore.getState().finalizeStream(threadId)
+  finalizeLocalInterruption(threadId, stream)
   return "stopped"
 }
 

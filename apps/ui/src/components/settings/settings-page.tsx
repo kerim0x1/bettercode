@@ -13,6 +13,7 @@
  * comfortable size from a laptop to a 4K display.
  */
 
+import { affectUI } from "@/lib/ui-preview"
 import { useState, useEffect } from "react"
 import { ArrowLeftIcon, SearchIcon, SettingsIcon } from "lucide-react"
 import { Tabs as TabsPrimitive } from "radix-ui"
@@ -68,7 +69,9 @@ export function SettingsPage({
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false)
   const [query, setQuery] = useState("")
-  const matches = matchSettingsTabs(query)
+  const matches = matchSettingsTabs(query).filter(
+    (entry) => !affectUI || entry.id !== "plugins"
+  )
   const activeTab = settingsTabs.some((entry) => entry.id === tab)
     ? tab
     : "general"
@@ -79,7 +82,10 @@ export function SettingsPage({
   }, [initSettings, refreshCli])
 
   return (
-    <main className="@container/settings flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
+    <main
+      data-preview-settings={affectUI ? "" : undefined}
+      className="@container/settings flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground"
+    >
       {/* Scales the whole page with its width; a zoomed column fills its
           parent exactly. */}
       <div className="flex min-h-0 flex-1 flex-col @min-[1280px]/settings:[zoom:1.08] @min-[1600px]/settings:[zoom:1.16] @min-[2000px]/settings:[zoom:1.24]">

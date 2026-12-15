@@ -38,7 +38,17 @@ afterEach(() => {
 describe("chat pane actions", () => {
   it("stops only the specified chat using that pane's provider", () => {
     const finalize = vi.fn()
-    useChatStore.setState({ activeThreadId: "other", finalizeStream: finalize })
+    useChatStore.setState({
+      activeThreadId: "other",
+      finalizeStream: finalize,
+      streamingByThread: {
+        owner: {
+          ...emptyStreamState,
+          activeTurnId: "turn-1",
+          isStreaming: true,
+        },
+      },
+    })
     let stop!: () => void
     function Probe() {
       stop = useChatStop(
@@ -61,7 +71,12 @@ describe("chat pane actions", () => {
       "codex",
       "owner-instance"
     )
-    expect(finalize).toHaveBeenCalledExactlyOnceWith("owner")
+    expect(finalize).toHaveBeenCalledExactlyOnceWith("owner", {
+      messageId: "provider-assistant:owner:turn-1",
+      persist: false,
+      turnStatus: "interrupted",
+      interruption: "Tool interrupted",
+    })
   })
 
   it("never stops the focused chat from an empty pane", () => {

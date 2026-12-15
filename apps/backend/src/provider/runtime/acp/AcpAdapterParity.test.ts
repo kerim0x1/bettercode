@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { CursorAcpAdapter } from "../cursor/CursorAcpAdapter"
 import { GrokAcpAdapter } from "../grok-cli/GrokAcpAdapter"
+import { HubApprovalRequests } from "../HubApprovalRequests"
+import { canonicalToLegacy } from "../legacyBridge"
+import {
+  AgentPermissionRuntime,
+  setDefaultAgentPermissionRuntime,
+} from "../../agent-permission-runtime"
 import type {
   ApprovalRequestId,
   ProviderRuntimeEvent,
@@ -160,7 +166,32 @@ async function runScenario(profile: (typeof PROFILES)[number]) {
 
 describe("ACP adapter parity (Cursor vs Grok)", () => {
   afterEach(() => {
+    setDefaultAgentPermissionRuntime(null)
     vi.useRealTimers()
+  })
+
+  it("offers idle shutdown only for a successful disposable model probe, never a retry or chat session", async () => {
+    const runtime: AcpRuntime = new FakeAcpRuntime()
+    const close = vi.spyOn(runtime, "close")
+    const adapter = PROFILES[0].make(() => runtime)
+    await expect(adapter.availableModels()).resolves.toContainEqual(
+      expect.objectContaining({ slug: "fast-1" })
+    )
+    expect(close.mock.calls).toEqual([[{ idleModelProbe: true }]])
+
+    vi.spyOn(runtime, "start").mockRejectedValueOnce(new Error("not available"))
+    await adapter.availableModels({ force: true })
+    expect(close.mock.calls.at(-1)).toEqual([])
+
+    close.mockRejectedValueOnce(new Error("unconfirmed tree"))
+    await adapter.availableModels({ force: true })
+    expect(close.mock.calls.at(-1)).toEqual([{ idleModelProbe: true }])
+    await adapter.stopAll()
+    expect(close.mock.calls.at(-1)).toEqual([])
+
+    await adapter.startSession({ threadId: "ordinary-session" as ThreadId })
+    await adapter.stopAll()
+    expect(close.mock.calls.at(-1)).toEqual([])
   })
 
   it.each(PROFILES)(
@@ -364,6 +395,170 @@ describe("ACP adapter parity (Cursor vs Grok)", () => {
       await adapter.stopAll()
     }
   })
+
+  it.each(PROFILES)(
+    "$name: reconciles a live Full Access switch while keeping ACP details and explicit asks",
+    async (profile) => {
+      const threadId = "acp-live-switch" as ThreadId
+      const runtime = new FakeAcpRuntime()
+      const adapter = profile.make(() => runtime)
+      const instance = { instanceId: profile.instanceId, adapter }
+      const events: ProviderRuntimeEvent[] = []
+      const hub = new HubApprovalRequests({
+        emit: (event) => events.push(event),
+        onError: (_event, _id, _provider, error) => {
+          throw error
+        },
+      })
+      const permissions = new AgentPermissionRuntime({
+        policy: {
+          evaluateTool: ({ path }) => ({
+            source: path === "protected.ts" ? "grant" : "default",
+            decision: "ask",
+            reason: "Check permission",
+            grant: null,
+            normalizedPath: path ?? null,
+          }),
+          listGrants: () => [],
+        },
+      })
+      setDefaultAgentPermissionRuntime(permissions)
+      permissions.bindContext({
+        threadId,
+        workspacePath: "/repo",
+        permissionLevel: "allow-edits",
+      })
+      adapter.subscribe((event) => hub.deliver(instance, event))
+      await adapter.startSession({ threadId, runtimeMode: "auto-accept-edits" })
+      const raw = {
+        sessionId: "acp-session-1",
+        toolCall: {
+          kind: "execute",
+          toolCallId: "cmd",
+          rawInput: { path: "test.ts" },
+        },
+        options: [
+          { kind: "allow_always", optionId: "permanent" },
+          ...PERMISSION_OPTIONS,
+        ],
+      }
+      const request = { kind: "execute", detail: "npm test", raw }
+      try {
+        const first = runtime.triggerPermission(request)
+        const opened = events.find((event) => event.type === "request.opened")!
+        expect(opened).toMatchObject({
+          kind: "tool_approval",
+          payload: {
+            requestType: "exec_command_approval",
+            detail: "npm test",
+            args: raw,
+          },
+        })
+        expect(canonicalToLegacy(opened)).toMatchObject({
+          event_type: "tool_approval_requested",
+          payload: {
+            requestType: "exec_command_approval",
+            detail: "npm test",
+            tool: "npm test",
+            input: raw,
+          },
+        })
+        hub.updatePermissionMode(threadId, "bypassPermissions", "bypass")
+        await hub.reconcile(instance, threadId)
+        await expect(first).resolves.toMatchObject({
+          outcome: { optionId: "allow-once" },
+        })
+
+        const next = runtime.triggerPermission(request)
+        const auto = events.at(-1)!
+        expect(auto).toMatchObject({
+          type: "request.opened",
+          autoDecision: "approve",
+        })
+        expect(canonicalToLegacy(auto)).toBeNull()
+        await expect(next).resolves.toMatchObject({
+          outcome: { optionId: "allow-once" },
+        })
+
+        const explicit = runtime.triggerPermission({
+          ...request,
+          raw: {
+            ...raw,
+            toolCall: { ...raw.toolCall, rawInput: { path: "protected.ts" } },
+          },
+        })
+        const pending = events.at(-1)!
+        expect(pending.type).toBe("request.opened")
+        expect(pending).not.toHaveProperty("autoDecision")
+        await hub.reconcile(instance, threadId)
+        await adapter.respondToRequest(
+          threadId,
+          pending.requestId as ApprovalRequestId,
+          {
+            kind: "tool_approval",
+            decision: "deny",
+          }
+        )
+        await expect(explicit).resolves.toMatchObject({
+          outcome: { optionId: "reject-once" },
+        })
+      } finally {
+        await adapter.stopAll()
+      }
+    }
+  )
+
+  it.each(PROFILES)(
+    "$name: never auto-selects permanent, ambiguous, replayed or foreign permissions",
+    async (profile) => {
+      const threadId = "acp-permission-options" as ThreadId
+      const runtime = new FakeAcpRuntime()
+      const adapter = profile.make(() => runtime)
+      const events: ProviderRuntimeEvent[] = []
+      adapter.subscribe((event) => events.push(event))
+      await adapter.startSession({ threadId, runtimeMode: "full-access" })
+      const permanent = { optionId: "remember", kind: "allow_always" }
+      const options = [permanent, ...PERMISSION_OPTIONS]
+      const trigger = (raw: object) =>
+        runtime.triggerPermission({ kind: "edit", raw })
+      try {
+        await expect(
+          trigger({ sessionId: "foreign", options })
+        ).resolves.toEqual({ outcome: { outcome: "cancelled" } })
+        await expect(
+          trigger({ _meta: { isReplay: true }, options })
+        ).resolves.toEqual({ outcome: { outcome: "cancelled" } })
+        await expect(trigger({ options })).resolves.toEqual({
+          outcome: { outcome: "selected", optionId: "allow-once" },
+        })
+        expect(events.some((e) => e.type === "request.opened")).toBe(false)
+        for (const choices of [
+          [permanent],
+          [permanent, { kind: "allow_once", optionId: permanent.optionId }],
+        ]) {
+          const permission = trigger({
+            options: [...choices, { kind: "reject_always", optionId: "never" }],
+          })
+          const opened = events.at(-1)!
+          expect(opened.type).toBe("request.opened")
+          expect(opened).not.toHaveProperty("kind")
+          expect(canonicalToLegacy(opened)?.event_type).toBe(
+            "tool_approval_requested"
+          )
+          await adapter.respondToRequest(
+            threadId,
+            opened.requestId as ApprovalRequestId,
+            { kind: "tool_approval", decision: "deny" }
+          )
+          await expect(permission).resolves.toEqual({
+            outcome: { outcome: "cancelled" },
+          })
+        }
+      } finally {
+        await adapter.stopAll()
+      }
+    }
+  )
 
   it.each(PROFILES)(
     "$name: accepts an approval reply synchronously triggered by the opened event",

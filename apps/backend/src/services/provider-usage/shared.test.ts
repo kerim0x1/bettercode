@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest"
 import { parseLimits } from "./claude"
 import {
   addDay,
+  addDayModel,
+  type DayBucket,
   countMax,
   localDay,
   modelLabel,
@@ -180,5 +182,47 @@ describe("modelLabel", () => {
     ["coding-codex", "Coding Codex"],
   ])("names %s as %s", (id, label) => {
     expect(modelLabel(id)).toBe(label)
+  })
+})
+describe("daily model attribution", () => {
+  it("combines versions once and keeps indexed tokens separate from priced parts", () => {
+    const daily = new Map<string, DayBucket>()
+    const today = daysBefore(0)
+    addDay(daily, today, { tokens: 145, sessions: 3, messages: 5 })
+    addDayModel(daily, today, "claude-sonnet-4-20251001", 100)
+    addDayModel(daily, today, "claude-sonnet-4", 45)
+    const detail = {
+      breakdown: { input: 20, cacheRead: 10, cacheWrite: 5, output: 25 },
+      charges: { input: 1, cacheRead: 0.25, cacheWrite: 0.5, output: 4 },
+    }
+    addDayModel(daily, today, "claude-sonnet-4", 0, detail)
+    addDayModel(daily, today, "claude-sonnet-4", 0, detail)
+    expect(daily.get(today)).toMatchObject({
+      sessions: 3,
+      messages: 5,
+      tokens: 145,
+      cost: 11.5,
+      models: [
+        {
+          id: "claude-sonnet-4",
+          value: 145,
+          cost: 11.5,
+          breakdown: { input: 40, cacheRead: 20, cacheWrite: 10, output: 50 },
+          charges: { input: 2, cacheRead: 0.5, cacheWrite: 1, output: 8 },
+        },
+      ],
+    })
+    expect(detail.breakdown.input).toBe(20)
+  })
+  it("keeps missing rates distinct from a known zero charge", () => {
+    const daily = new Map<string, DayBucket>()
+    addDayModel(daily, "2026-02-02", "unknown", 28)
+    addDayModel(daily, "2026-02-03", "custom", 100, {
+      charges: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    })
+    expect(daily.get("2026-02-02")?.cost).toBeUndefined()
+    expect(daily.get("2026-02-02")?.models?.[0]?.cost).toBeUndefined()
+    expect(daily.get("2026-02-03")?.cost).toBe(0)
+    expect(daily.get("2026-02-03")?.models?.[0]?.cost).toBe(0)
   })
 })

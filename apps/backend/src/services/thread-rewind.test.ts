@@ -1,9 +1,14 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { Hono } from "hono"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { AppState } from "../appState"
+import { HttpError } from "../errors"
+import { registerThreadRewindRoutes } from "../http/routes/thread-rewind"
 import { openDatabase, type Db } from "../persistence/db"
 import { runMigrations } from "../persistence/migrations"
+import { withInertAppState } from "../testUtils/inert-app-state"
 import { ThreadService } from "./threads"
 import type { ThreadSaveMessage } from "./threads/types"
 import {
@@ -190,6 +195,48 @@ describe("rewind reads and truncation", () => {
     )
   }
 
+  function rewindApi(autoSave = true) {
+    const rollbackConversation = vi.fn(async () => true)
+    const stopSession = vi.fn(async () => {})
+    const rotateGeneration = vi.fn()
+    const reconcileThread = vi.fn()
+    const state = withInertAppState({
+      db,
+      threads,
+      settings: { get: () => ({ auto_save_conversations: autoSave }) },
+      providerHub: { rollbackConversation, stopSession },
+      providerSessionBindings: {
+        getLatestForThread: (threadId: string) => ({
+          threadId,
+          providerKind: "codex",
+          providerInstanceId: "work",
+        }),
+        rotateGeneration,
+      },
+      checkpointTurnSlots: { reconcileThread },
+    } as unknown as AppState)
+    const api = new Hono()
+    registerThreadRewindRoutes(api, state)
+    const post = (messageId: string, overrides: Record<string, unknown> = {}) =>
+      api.request(`/threads/thread-1/messages/${messageId}/rewind`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          anchor: "after-assistant",
+          revertFiles: false,
+          ...overrides,
+        }),
+      })
+    return {
+      state,
+      post,
+      rollbackConversation,
+      stopSession,
+      rotateGeneration,
+      reconcileThread,
+    }
+  }
+
   beforeEach(() => {
     directory = fs.mkdtempSync(path.join(os.tmpdir(), "bc0de-rewind-"))
     db = openDatabase(path.join(directory, "test.sqlite"))
@@ -223,6 +270,156 @@ describe("rewind reads and truncation", () => {
   afterEach(() => {
     db.close()
     fs.rmSync(directory, { recursive: true, force: true })
+  })
+
+  it("keeps the selected answer and rolls back only later provider turns", async () => {
+    const { post, rollbackConversation, reconcileThread } = rewindApi()
+    for (const row of [
+      message("command", "user", 8),
+      message("command-output", "assistant", 9),
+      message("user-4", "user", 10),
+      message("answer-4", "assistant", 11, { turn_id: "turn-4" }),
+      message("answer-4-part-2", "assistant", 12, { turn_id: "turn-4" }),
+    ]) {
+      threads.upsertMessage({ thread_id: "thread-1", message: row })
+    }
+    insertTurn(4, "answer-4-part-2")
+    const response = await post("answer-3", {
+      expectedLastMessageId: "answer-4-part-2",
+    })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      rewound: true,
+      revertedFiles: false,
+      deletedMessages: 5,
+      rolledBackTurns: 1,
+      providerSession: "rolled_back",
+    })
+    expect(rollbackConversation).toHaveBeenCalledWith(
+      "codex",
+      "thread-1",
+      1,
+      "work",
+      expect.anything()
+    )
+    expect(reconcileThread).toHaveBeenCalledWith("thread-1")
+    expect(readThreadRewindAnchor(db, "thread-1", "answer-3")).toMatchObject({
+      removedMessages: 1,
+    })
+    expect(readRewindTurns(db, "thread-1").map((row) => row.turnIndex)).toEqual(
+      [1, 2, 3]
+    )
+  })
+
+  it("resets the provider when the cut splits a turn", async () => {
+    const { post, rollbackConversation, rotateGeneration } = rewindApi()
+    threads.upsertMessage({
+      thread_id: "thread-1",
+      message: message("part-2", "assistant", 8, { turn_id: "turn-3" }),
+    })
+    const response = await post("answer-3")
+    expect(await response.json()).toMatchObject({
+      rewound: true,
+      deletedMessages: 1,
+      providerSession: "reset",
+    })
+    expect(rollbackConversation).not.toHaveBeenCalled()
+    expect(rotateGeneration).toHaveBeenCalledWith("thread-1", "work")
+  })
+
+  it("preserves messages saved while a provider rollback was pending", async () => {
+    const { post, rollbackConversation, rotateGeneration } = rewindApi()
+    rollbackConversation.mockImplementationOnce(async () => {
+      threads.upsertMessage({
+        thread_id: "thread-1",
+        message: message("command-output", "assistant", 8),
+      })
+      return true
+    })
+    const response = await post("compact-2", {
+      expectedLastMessageId: "answer-3",
+    })
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ code: "rewind_chat_changed" })
+    expect(rotateGeneration).toHaveBeenCalledWith("thread-1", "work")
+    expect(readThreadRewindAnchor(db, "thread-1", "answer-3")).toMatchObject({
+      removedMessages: 2,
+    })
+  })
+
+  it("leaves the provider alone if only local command results follow", async () => {
+    const { post, rollbackConversation, stopSession } = rewindApi()
+    expect(await (await post("answer-3")).json()).toMatchObject({
+      rewound: false,
+      deletedMessages: 0,
+    })
+    for (const second of [8, 9]) {
+      threads.upsertMessage({
+        thread_id: "thread-1",
+        message: message(`output-${second}`, "assistant", second),
+      })
+    }
+    const response = await post("answer-3")
+    expect(await response.json()).toMatchObject({
+      rewound: true,
+      deletedMessages: 2,
+      providerSession: "unchanged",
+    })
+    expect(rollbackConversation).not.toHaveBeenCalled()
+    expect(stopSession).not.toHaveBeenCalled()
+  })
+
+  it("leaves all messages in place if the session cannot forget them", async () => {
+    const { post, stopSession } = rewindApi()
+    stopSession.mockRejectedValueOnce(new HttpError(409, "Session is busy."))
+    const response = await post("answer-1")
+    expect(response.status).toBe(409)
+    expect(readThreadRewindAnchor(db, "thread-1", "answer-1")).toMatchObject({
+      removedMessages: 6,
+    })
+  })
+
+  it("refuses stale, missing, active and invalid requests before changing the session", async () => {
+    const { post, state, rollbackConversation, stopSession } = rewindApi()
+    expect((await post("missing")).status).toBe(404)
+    expect((await post("user-1")).status).toBe(400)
+    expect((await post("answer-1", { revertFiles: true })).status).toBe(400)
+    expect((await post("answer-1", { anchor: "unknown" })).status).toBe(400)
+    expect((await post("answer-1", { anchor: undefined })).status).toBe(400)
+    const stale = await post("answer-1", { expectedLastMessageId: "answer-2" })
+    expect(stale.status).toBe(409)
+    expect(await stale.json()).toMatchObject({ code: "rewind_chat_changed" })
+    vi.spyOn(
+      state.threadTurnCoordinator,
+      "withMaintenance"
+    ).mockRejectedValueOnce(new HttpError(409, "Turn active.", "turn_active"))
+    expect((await post("answer-1")).status).toBe(409)
+    expect(rollbackConversation).not.toHaveBeenCalled()
+    expect(stopSession).not.toHaveBeenCalled()
+    expect(readRewindTurns(db, "thread-1")).toHaveLength(3)
+  })
+
+  it("retains the inclusive user boundary for edit and resend", async () => {
+    const { post } = rewindApi()
+    const response = await post("user-3", { anchor: undefined })
+    expect(await response.json()).toMatchObject({
+      rewound: true,
+      deletedMessages: 2,
+      rolledBackTurns: 1,
+    })
+    expect(readThreadRewindAnchor(db, "thread-1", "user-3")).toBeNull()
+  })
+
+  it("resets an unsaved session without requiring a stored answer", async () => {
+    const { post, rotateGeneration } = rewindApi(false)
+    const response = await post("unsaved")
+    expect(await response.json()).toMatchObject({
+      rewound: true,
+      revertedFiles: false,
+      deletedMessages: 0,
+      providerSession: "reset",
+    })
+    expect(rotateGeneration).toHaveBeenCalledWith("thread-1", "work")
   })
 
   it("describes the range from the edited message on", () => {

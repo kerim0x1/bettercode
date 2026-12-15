@@ -255,10 +255,12 @@ function handoffSource(
 ) {
   // Epoch rotation updates timestamps on *all* old bindings. The latest row
   // alone can therefore point at an already retired provider on a switch back.
-  const candidates = (bindings.list?.() ?? []).filter(
+  const rows = bindings.listForThread(threadId)
+  if (!rows.length) return undefined
+  const generation = bindings.getThreadGeneration(threadId)
+  const candidates = rows.filter(
     (binding) =>
-      binding.threadId === threadId &&
-      binding.generation === bindings.getThreadGeneration(threadId) &&
+      binding.generation === generation &&
       (binding.providerThreadId !== null || binding.resumeCursor !== null)
   )
   return (

@@ -9,6 +9,23 @@ import {
 import { GitBranchIcon, Loader2Icon } from "lucide-react"
 import type { GitConfirmAction } from "./git-panel-utils"
 
+export function GitLoadError({
+  error,
+  retry,
+}: {
+  error: string
+  retry: () => void
+}) {
+  return (
+    <div role="alert" className="space-y-2 p-4 text-xs text-destructive">
+      <p className="break-words">{error}</p>
+      <Button size="xs" variant="outline" onClick={retry}>
+        Retry
+      </Button>
+    </div>
+  )
+}
+
 /**
  * Not a git repository: a prominent empty state with a clear call to action.
  * Without it the user sees the same minimal sidebar they'd see while loading

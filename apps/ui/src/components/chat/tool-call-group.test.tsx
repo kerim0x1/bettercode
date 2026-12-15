@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
+import { teamActivity } from "@/lib/team-activity"
 import {
   ToolCallGroup,
   type ToolCallGroupWorkEntry,
@@ -55,7 +56,7 @@ function render(
   work: ToolCallGroupWorkEntry[] = []
 ): string {
   return renderToStaticMarkup(
-    <ToolCallGroup tools={tools} work={work} defaultOpen />
+    <ToolCallGroup tools={tools} work={work} defaultOpen showToolDetails />
   )
 }
 
@@ -64,7 +65,207 @@ function foldMarkers(html: string): string[] {
   return html.match(/×\d+/g) ?? []
 }
 
+it("folds adjacent orchestration steps and keeps the worker name visible", () => {
+  const calls = ["spawn_agent", "task_status", "wait_task"].map((name, i) => ({
+    ...bash(String(i), ""),
+    name: "mcp__betterc0de_orchestrator__" + name,
+    input: { name: "Opus 5.5" },
+  }))
+  const html = render(calls)
+  expect(html).toContain("Sub Agents")
+  expect(html).toContain("Opus 5.5")
+  expect(html).not.toContain("mcp__betterc0de")
+  const single = render([calls[0]!])
+  expect(single).toContain("Assign task")
+  expect(single).not.toContain("mcp__betterc0de")
+})
+
+describe("team tool identity", () => {
+  function call(id: string, input: unknown, output?: unknown) {
+    return {
+      ...bash(id, ""),
+      providerKind: "codex",
+      name: "mcp__betterc0de_orchestrator__" + id,
+      input,
+      output,
+    }
+  }
+
+  it("uses the recorded caller and the assigned model across sections, including an in-flight wait", () => {
+    const calls = [
+      call(
+        "available_models",
+        {},
+        {
+          structuredContent: {
+            models: [
+              {
+                modelKey: "m",
+                providerKind: "grok_cli",
+                name: "Grok 4.7 Fast",
+              },
+            ],
+          },
+        }
+      ),
+      call("spawn_agent", JSON.stringify({ name: "Reviewer", modelKey: "m" }), {
+        content: [{ type: "text", text: '{"id":"job-1","memberId":"m"}' }],
+      }),
+      call("wait_task", { taskId: "job-1" }),
+    ]
+    const rows = teamActivity(calls)
+    const html = renderToStaticMarkup(
+      <ToolCallGroup defaultOpen tools={[calls[2]!]} teamRows={rows} />
+    )
+    expect(html).toContain("openai.svg")
+    expect(html).toContain("grok.svg")
+    expect(html).toContain("Codex")
+    expect(html).toContain("Wait for reply")
+    expect(html).toContain("Reviewer")
+    expect(html).not.toContain("job-1")
+    expect(render(calls)).toContain("Reviewer")
+    expect(teamActivity([calls[2]!]).get("wait_task")?.peer).toBeUndefined()
+  })
+
+  it("labels the sender on a read, the recipient on a share and never includes note bodies", () => {
+    const rows = teamActivity([
+      call("read_context", { contextId: "note-1" }),
+      call("share_context", {
+        recipient: { kind: "team" },
+        content: { title: "Review", body: "Private note" },
+      }),
+      call(
+        "context_inbox",
+        {},
+        {
+          self: { kind: "main", threadId: "lead" },
+          items: [
+            {
+              id: "note-1",
+              author: { kind: "member", memberId: "author" },
+              title: "Tests passed",
+            },
+          ],
+          members: [{ id: "author", name: "Opus 5.5" }],
+        }
+      ),
+    ])
+    expect(rows.get("read_context")).toMatchObject({
+      incoming: true,
+      peer: { name: "Opus 5.5", logo: expect.stringContaining("claude.svg") },
+      detail: "Tests passed",
+    })
+    expect(rows.get("share_context")).toMatchObject({
+      incoming: false,
+      peer: { name: "Team" },
+      detail: "Review",
+    })
+    expect(rows.get("context_inbox")?.detail).toBe("1 note")
+    expect(JSON.stringify([...rows])).not.toContain("Private note")
+  })
+
+  it("marks the agent's own notes without showing a second sender", () => {
+    const calls = [
+      call("context_inbox", {}, { self: { kind: "main", threadId: "lead" } }),
+      call(
+        "read_context",
+        {},
+        { author: { kind: "main", threadId: "lead" }, title: "Follow-up" }
+      ),
+    ]
+    const row = teamActivity(calls).get("read_context")
+    expect(row?.detail).toBe("Own note · Follow-up")
+    expect(row?.peer).toBeUndefined()
+  })
+
+  it("uses the worker's own identity in its chat and falls back safely for incomplete records", () => {
+    const calls = [
+      call(
+        "context_inbox",
+        {},
+        {
+          self: { kind: "member", threadId: "writer" },
+          agents: [{ threadId: "writer", name: "Writer" }],
+        }
+      ),
+      call("read_context", "{", "{"),
+    ].map((tool) => ({ ...tool, providerKind: "claude" }))
+    const row = teamActivity(calls, { providerKind: "codex" }).get(
+      "read_context"
+    )
+    expect(row?.caller).toEqual({
+      name: "Writer",
+      logo: expect.stringContaining("claude.svg"),
+    })
+    expect(row?.peer).toBeUndefined()
+  })
+})
+
 describe("ToolCallGroup folding", () => {
+  it("shows Claude CLI in both collapsed summaries and keeps the Codex actor and native command text", () => {
+    const tools = ["claude --version", "claude auth status", "git status"].map(
+      (command, index) => ({
+        ...bash(String(index), command),
+        providerKind: "codex",
+        durationMs: 1000,
+      })
+    )
+    const closed = renderToStaticMarkup(<ToolCallGroup tools={tools} />)
+    const folded = render(tools)
+    for (const html of [closed, folded]) {
+      expect(html).toContain("Codex CLI")
+      expect(html).toContain("3 steps")
+      expect(html).toContain("3.0s")
+      expect(html.match(/data-command-cli="claude"/g)).toHaveLength(1)
+      expect(html).toContain("/providers/claude.svg")
+      expect(html).toContain("Claude CLI")
+    }
+    expect(folded).toContain(
+      "Ran command ×3 · claude --version, claude auth status, git status"
+    )
+  })
+
+  it.each(
+    [
+      "claude --version",
+      ["powershell.exe", "-NoProfile", "-Command", "claude auth status"],
+      "cd src && /usr/local/bin/claude -p 'hello'",
+      '& "C:\\Program Files\\Claude\\CLAUDE.EXE" --version',
+      "bash -lc 'echo hello | claude -p'",
+      "FOO=1 claude.cmd --version",
+    ].map((command) => ({ command }))
+  )("keeps a failed command marked as failed for $command", ({ command }) => {
+    const html = renderToStaticMarkup(
+      <ToolCallItem
+        tc={{
+          ...bash("failed", ""),
+          name: "command_execution",
+          input: { command },
+          state: "output-error",
+          error: "Permission denied",
+        }}
+      />
+    )
+    expect(html).toContain('data-command-cli="claude"')
+    expect(html).toContain("Ran command")
+    expect(html).toContain('data-tool-step="failed"')
+    expect(html).toContain("Failed")
+  })
+
+  it.each([
+    "Get-Content .claude/settings.json",
+    "Get-Command claude",
+    "cat /opt/bin/claude",
+    "echo 'first; claude --version'",
+    'printf "read\\nclaude auth status"',
+    "git status # check; claude auth status",
+    "claude-helper auth status",
+    "claude.md",
+  ])("ignores mentions in %s", (command) => {
+    const html = render([bash("a", command), grokRead("b", "claude")])
+    expect(html).not.toContain("data-command-cli")
+  })
+
   it.each([
     ["grok_cli", "grok.svg"],
     ["claude", "claude.svg"],
@@ -96,6 +297,8 @@ describe("ToolCallGroup folding", () => {
         />
       )
       expect(html).toContain(`data-agent-orb="${orb}"`)
+      expect(html).toContain('aria-expanded="false"')
+      expect(html).not.toContain("data-step-list")
     }
   )
 
@@ -106,6 +309,103 @@ describe("ToolCallGroup folding", () => {
     expect(html).not.toContain("data-agent-orb")
     expect(html).toContain("1 step")
   })
+
+  it("uses the current web action in the closed summary and the open tool card", () => {
+    const tools = [
+      {
+        id: "weather",
+        name: "web_search",
+        input: { query: "Wetter Bocholt" },
+        state: "input-available" as const,
+      },
+    ]
+    const closed = renderToStaticMarkup(
+      <ToolCallGroup streaming tools={tools} />
+    )
+    expect(closed).toContain("Searching the web · Wetter Bocholt")
+    expect(closed).not.toContain("data-step-list")
+    const opened = renderToStaticMarkup(
+      <ToolCallGroup streaming defaultOpen tools={tools} />
+    )
+    expect(opened).toContain("Searching the web for ")
+    expect(opened).not.toContain("Searched files")
+  })
+
+  it("keeps a saved group closed even with output previews enabled", () => {
+    const html = renderToStaticMarkup(
+      <ToolCallGroup
+        showToolDetails
+        shellToolPartsExpanded
+        editToolPartsExpanded
+        tools={[
+          bash("complete", "npm test"),
+          {
+            id: "edit",
+            name: "Edit",
+            input: { file_path: "src/a.ts" },
+            state: "output-error",
+            error: "Failed",
+          },
+        ]}
+      />
+    )
+    expect(html).toContain("2 steps")
+    expect(html).toContain("1 failed")
+    expect(html).toContain('aria-expanded="false"')
+    expect(html).not.toContain("data-step-list")
+  })
+
+  it("shows a streaming command's partial output in opened details even when a sibling finished later", () => {
+    const html = renderToStaticMarkup(
+      <ToolCallGroup
+        defaultOpen
+        showToolDetails
+        streaming
+        tools={[
+          bash("a", "echo 1"),
+          bash("b", "echo 2"),
+          {
+            ...bash("active", "npm test"),
+            state: "input-available",
+            output: "Running suite 4",
+          },
+          bash("done", "echo 3"),
+        ]}
+      />
+    )
+    expect(html).toContain('data-tool-step="running"')
+    expect(html).toContain('data-agent-orb="working"')
+    expect(html).toContain("Running suite 4")
+    expect(html).toContain('aria-label="Open the full output"')
+    expect(foldMarkers(html)).toEqual([])
+  })
+
+  it.each([
+    [
+      "Edit",
+      { file_path: "src/a.ts", old_string: "removed text", new_string: "" },
+      "removed text",
+    ],
+    [
+      "fileChange",
+      {
+        changes: [
+          { path: "src/a.ts", diff: "@@ -1 +1 @@\n-old\n+replacement" },
+        ],
+      },
+      "replacement",
+    ],
+  ] as const)(
+    "shows %s edits even when there is no replacement string",
+    (name, input, expected) => {
+      const html = render([
+        { id: "edit", name, input, state: "output-available" },
+      ])
+      expect(html).toContain('data-tool-step="complete"')
+      expect(html).toContain('data-step-output=""')
+      expect(html).toContain(expected)
+    }
+  )
 
   it("shows failed tool output instead of only a generic failure label", () => {
     const html = render([
@@ -124,6 +424,43 @@ describe("ToolCallGroup folding", () => {
     expect(html).toContain("<details>")
     expect(html).not.toContain("No further error details")
   })
+  it.each([
+    ["Read", "User denied the action", "User denied the action"],
+    [
+      "mcp__test__check",
+      "Tool failed",
+      { content: [{ type: "text", text: "Not available" }] },
+    ],
+  ] as const)(
+    "shows a %s refusal only once when it is also the entire result",
+    (name, error, output) => {
+      const html = render([
+        { id: name, name, input: {}, state: "output-error", error, output },
+      ])
+      expect(html).toContain("Copy error details")
+      expect(html).toContain(
+        typeof output === "string" ? output : "Not available"
+      )
+      expect(html).not.toContain('data-step-output=""')
+    }
+  )
+
+  it("keeps the result alongside an unrelated failure", () => {
+    const html = render([
+      {
+        id: "partial",
+        name: "Read",
+        input: { file_path: "file.ts" },
+        state: "output-error",
+        error: "Connection lost",
+        output: "partial output",
+      },
+    ])
+    expect(html).toContain("Connection lost")
+    expect(html).toContain('data-step-output=""')
+    expect(html).toContain("partial output")
+  })
+
   it("keeps a failed step closed until it is opened", () => {
     const html = renderToStaticMarkup(
       <ToolCallItem

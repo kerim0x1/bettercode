@@ -1,4 +1,4 @@
-import type { FocusEvent, ReactNode } from "react"
+import { useEffect, useId, useState, type FocusEvent } from "react"
 import {
   ORCHESTRATOR_PROVIDER_LABELS,
   orchestratorModelKey,
@@ -34,10 +34,7 @@ interface Props {
   selected: readonly OrchestratorSelectedModel[]
   disabled: boolean
   loading: boolean
-  /** The last branch ends the main agent's line at its elbow. */
-  last: boolean
-  expanded: boolean
-  onExpandedChange: (expanded: boolean) => void
+  initiallyExpanded: boolean
   onChange: (models: OrchestratorSelectedModel[]) => void
 }
 
@@ -93,23 +90,14 @@ export function OrchestrationThinkingPanel({
   )
 }
 
-/**
- * The model picker's chrome on Radix menus: the shared dark panel and accent
- * rows instead of the translucent default and its light-grey highlight.
- */
+/** Match the model picker's panel and highlights on Radix menus. */
 export const ORCHESTRATION_MENU_CLASS = cn(
   MENU_PANEL,
   "**:data-[slot$=-item]:focus:bg-accent/50 **:data-[slot$=-item]:data-highlighted:bg-accent/50 **:data-[slot$=-trigger]:focus:bg-accent/50 **:data-[slot$=-trigger]:aria-expanded:bg-accent/50!"
 )
 
-/*
- * Tree geometry, in px from the tree's left edge. Each level indents 20px:
- * the main agent's logo is centred at 16, providers at 36, models at 56.
- * Connector lines run through those centres; rows start just after them so
- * hover surfaces never cover a line.
- */
-const LINE = "bg-muted-foreground/30"
-const LIVE_LINE = "bg-primary/70"
+const ROW_FOCUS =
+  "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
 
 /** Thinking chip beside a selected model; its flyout holds the slider. */
 function ModelThinkingPicker({
@@ -135,7 +123,8 @@ function ModelThinkingPicker({
         aria-label={`${choice.name} thinking${accountLabel}`}
         // The shared trigger appends a chevron; the chip reads as a value.
         className={cn(
-          "h-6 max-w-[104px] shrink-0 gap-1 rounded-[var(--radius)] px-1.5 text-[11px] font-medium motion-reduce:transition-none [&>svg:last-child]:hidden",
+          ROW_FOCUS,
+          "h-7 max-w-[40%] shrink-0 cursor-pointer gap-1 rounded-[var(--radius)] px-1.5 text-[0.6875rem] font-medium motion-reduce:transition-none [&>svg:last-child]:hidden",
           reasoningColorClass(effort)
         )}
       >
@@ -187,56 +176,28 @@ function ModelCheck() {
   )
 }
 
-/** One model-level row with its branch from the provider's line. */
-function TreeLeaf({
-  last,
-  live = false,
-  children,
-}: {
-  last: boolean
-  live?: boolean
-  children: ReactNode
-}) {
-  return (
-    <div className="relative flex min-h-8 items-center gap-1 pr-0.5">
-      <span
-        aria-hidden="true"
-        className={cn(
-          "absolute top-0 left-[35.5px] w-px",
-          LINE,
-          last ? "h-4" : "bottom-0"
-        )}
-      />
-      <span
-        aria-hidden="true"
-        className={cn(
-          "absolute top-[15.5px] left-[36px] h-px w-1.5",
-          live ? LIVE_LINE : LINE
-        )}
-      />
-      {children}
-    </div>
-  )
-}
+const MODEL_ROW_CLASS = cn(
+  ROW_FOCUS,
+  "group/model min-h-8 min-w-0 flex-1 cursor-pointer gap-2 rounded-[var(--radius)] px-2 py-1 text-xs font-normal data-disabled:opacity-70 [&>[data-slot=dropdown-menu-checkbox-item-indicator]]:hidden"
+)
 
-const MODEL_ROW_CLASS =
-  "group/model ml-[42px] min-h-7 min-w-0 flex-1 gap-2 rounded-[var(--radius)] px-1.5 py-1 text-[12px] font-normal [&>[data-slot=dropdown-menu-checkbox-item-indicator]]:hidden"
-
-/**
- * One provider branch of the orchestration tree. It expands in place, so
- * every selected model and its thinking level stay in view.
- */
+/** Keep the group mounted when the first or last checkbox changes. */
 export function OrchestrationProviderGroup({
   kind,
   choices,
   selected,
   disabled,
   loading,
-  last,
-  expanded,
-  onExpandedChange,
+  initiallyExpanded,
   onChange,
 }: Props) {
+  const countId = useId()
+  const hasSelection = selected.length > 0
+  const [expanded, setExpanded] = useState(initiallyExpanded || hasSelection)
+  // The main switch picks a model before its group has been opened.
+  useEffect(() => {
+    if (hasSelection) setExpanded(true)
+  }, [hasSelection])
   const label = ORCHESTRATOR_PROVIDER_LABELS[kind]
   const provider = builtinProviders.find(
     (candidate) => candidate.providerKind === kind
@@ -252,20 +213,25 @@ export function OrchestrationProviderGroup({
     : selected.filter(
         (model) => !availableModels.has(orchestratorModelKey(model))
       )
-  // The count beside the row already says how many models exist; the
-  // second line names the chosen ones or explains an empty group.
-  const summary = loading
-    ? "Loading models…"
-    : selected.length
+  const summary =
+    !expanded && hasSelection
       ? selected
           .map(
             (model) =>
               availableModels.get(orchestratorModelKey(model)) ?? model.modelId
           )
           .join(", ")
+      : null
+  const count = loading
+    ? hasSelection
+      ? `${selected.length} selected`
+      : "Loading…"
+    : hasSelection
+      ? `${selected.length} of ${choices.length + missing.length} selected`
       : choices.length
-        ? null
-        : "No models available"
+        ? `${choices.length} ${choices.length === 1 ? "model" : "models"}`
+        : "No models"
+  const showNote = expanded && (loading || !choices.length)
   const allSelected =
     choices.length > 0 &&
     choices.every((choice) =>
@@ -284,53 +250,27 @@ export function OrchestrationProviderGroup({
         : [...selected, model]
     )
   }
-  const showNote = loading || !choices.length
-  const leaves =
-    (choices.length ? 1 : 0) +
-    choices.length +
-    missing.length +
-    (showNote ? 1 : 0)
-  let leaf = 0
-  const isLast = () => ++leaf === leaves
   return (
-    <div className="relative">
-      {/* The main agent's line; the last branch stops at its elbow. */}
-      <span
-        aria-hidden="true"
-        className={cn(
-          "absolute top-0 left-[15.5px] w-px",
-          LINE,
-          last ? "h-[18px]" : "bottom-0"
-        )}
-      />
-      <span
-        aria-hidden="true"
-        className={cn(
-          "absolute top-[17.5px] left-[16px] h-px w-1.5",
-          selected.length ? LIVE_LINE : LINE
-        )}
-      />
-      {expanded && leaves > 0 && (
-        <span
-          aria-hidden="true"
-          className={cn("absolute top-[26px] left-[35.5px] h-2.5 w-px", LINE)}
-        />
-      )}
+    <div>
       {/* Inspection stays available while editing is locked. */}
       <DropdownMenuItem
         aria-label={`${label} subagent models`}
+        aria-describedby={countId}
         aria-expanded={expanded}
         onSelect={(event) => {
           event.preventDefault()
-          onExpandedChange(!expanded)
+          setExpanded(!expanded)
         }}
         onKeyDown={(event) => {
           if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
             event.preventDefault()
-            onExpandedChange(event.key === "ArrowRight")
+            setExpanded(event.key === "ArrowRight")
           }
         }}
-        className="ml-[22px] h-9 gap-2 rounded-[var(--radius)] px-1.5 text-left"
+        className={cn(
+          ROW_FOCUS,
+          "min-h-8 cursor-pointer gap-2 rounded-[var(--radius)] px-2 py-1.5 text-left"
+        )}
       >
         {provider && (
           <span
@@ -341,40 +281,42 @@ export function OrchestrationProviderGroup({
           </span>
         )}
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[12px] leading-4 font-medium">
+          <span className="block truncate text-[0.8125rem] leading-5 font-medium">
             {label}
           </span>
           {summary && (
             <span
               title={summary}
-              className="block truncate text-[10px] leading-3.5 font-normal text-muted-foreground"
+              className="block truncate text-[0.6875rem] leading-4 font-normal text-popover-foreground/75"
             >
               {summary}
             </span>
           )}
         </span>
         <span
+          id={countId}
           className={cn(
-            "text-[11px] font-normal tabular-nums",
-            selected.length ? "text-foreground" : "text-muted-foreground"
+            "shrink-0 text-[0.6875rem] font-normal tabular-nums",
+            showNote && !hasSelection && "sr-only",
+            hasSelection
+              ? "text-popover-foreground"
+              : "text-popover-foreground/70"
           )}
         >
-          {loading
-            ? selected.length || ""
-            : `${selected.length}/${choices.length + missing.length}`}
+          {count}
         </span>
         <ChevronRightIcon
           aria-hidden="true"
           className={cn(
-            "size-3 text-muted-foreground transition-transform duration-100 motion-reduce:transition-none",
+            "size-3.5 text-popover-foreground/70 transition-transform duration-100 motion-reduce:transition-none",
             expanded && "rotate-90"
           )}
         />
       </DropdownMenuItem>
       {expanded && (
-        <div role="group" aria-label={`${label} models`}>
+        <div role="group" aria-label={`${label} models`} className="pb-1 pl-6">
           {choices.length > 0 && (
-            <TreeLeaf last={isLast()}>
+            <div>
               <DropdownMenuItem
                 disabled={disabled || loading}
                 onSelect={(event) => {
@@ -390,13 +332,14 @@ export function OrchestrationProviderGroup({
                         )
                   )
                 }}
-                className="ml-[42px] min-h-7 flex-1 rounded-[var(--radius)] px-1.5 py-1 text-[11px] font-normal text-muted-foreground"
+                className={cn(
+                  ROW_FOCUS,
+                  "min-h-7 cursor-pointer rounded-[var(--radius)] px-2 py-1 text-[0.6875rem] font-medium text-popover-foreground/75"
+                )}
               >
-                {allSelected
-                  ? "Clear selection"
-                  : `Select all ${choices.length}`}
+                {allSelected ? "Clear selection" : "Select all"}
               </DropdownMenuItem>
-            </TreeLeaf>
+            </div>
           )}
           {choices.map((choice) => {
             const key = orchestratorModelKey(choice.value)
@@ -405,7 +348,7 @@ export function OrchestrationProviderGroup({
               ? ` (${choice.provider.name})`
               : ""
             return (
-              <TreeLeaf key={key} last={isLast()} live={Boolean(selectedModel)}>
+              <div key={key} className="flex items-center gap-1">
                 <DropdownMenuCheckboxItem
                   aria-label={`${choice.name}${accountLabel}`}
                   checked={Boolean(selectedModel)}
@@ -420,7 +363,7 @@ export function OrchestrationProviderGroup({
                       {choice.name}
                     </span>
                     {multipleAccounts && (
-                      <span className="block truncate text-[10px] text-muted-foreground">
+                      <span className="block truncate text-[0.6875rem] text-popover-foreground/75">
                         {choice.provider.name}
                       </span>
                     )}
@@ -443,11 +386,11 @@ export function OrchestrationProviderGroup({
                     }
                   />
                 )}
-              </TreeLeaf>
+              </div>
             )
           })}
           {missing.map((model) => (
-            <TreeLeaf key={orchestratorModelKey(model)} last={isLast()} live>
+            <div key={orchestratorModelKey(model)} className="flex">
               <DropdownMenuCheckboxItem
                 aria-label={`Remove ${model.modelId}${multipleAccounts ? ` (${model.providerInstanceId})` : ""}`}
                 checked
@@ -460,25 +403,23 @@ export function OrchestrationProviderGroup({
                 <span className="min-w-0 flex-1">
                   <span className="block truncate">{model.modelId}</span>
                   {multipleAccounts && (
-                    <span className="block truncate text-[10px] text-muted-foreground">
+                    <span className="block truncate text-[0.6875rem] text-popover-foreground/75">
                       {model.providerInstanceId}
                     </span>
                   )}
-                  <span className="block text-[10px] text-muted-foreground">
+                  <span className="block text-[0.6875rem] text-popover-foreground/75">
                     Unavailable · remove selection
                   </span>
                 </span>
               </DropdownMenuCheckboxItem>
-            </TreeLeaf>
+            </div>
           ))}
           {showNote && (
-            <TreeLeaf last={isLast()}>
-              <p className="ml-12 py-1.5 pr-2 text-[11px] leading-4 text-muted-foreground">
-                {loading
-                  ? "Loading supported models…"
-                  : `No supported models available. Connect ${label} in Settings.`}
-              </p>
-            </TreeLeaf>
+            <p className="px-2 py-1.5 text-xs leading-4 text-popover-foreground/75">
+              {loading
+                ? "Loading supported models…"
+                : `No supported models available. Connect ${label} in Settings.`}
+            </p>
           )}
         </div>
       )}

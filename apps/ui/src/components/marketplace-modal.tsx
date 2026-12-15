@@ -26,6 +26,7 @@ import { Input } from "@/components/ui/input"
 import { ConfirmActionDialog } from "@/components/confirm-action-dialog"
 import { useCliPlugins } from "@/hooks/use-cli-plugins"
 import { useAppearanceStore } from "@/lib/appearance-store"
+import { affectUI } from "@/lib/ui-preview"
 import type { MarketplaceSection } from "@/lib/marketplace-view"
 import { cn } from "@/lib/utils"
 import {
@@ -81,8 +82,14 @@ const SECTIONS: Record<
 }
 
 const NAV_GROUPS: Array<{ label: string; sections: MarketplaceSection[] }> = [
-  { label: "Browse", sections: ["skills", "mcp", "plugins"] },
-  { label: "Yours", sections: ["installed", "create"] },
+  {
+    label: "Browse",
+    sections: affectUI ? ["mcp"] : ["skills", "mcp", "plugins"],
+  },
+  {
+    label: "Yours",
+    sections: affectUI ? ["installed"] : ["installed", "create"],
+  },
 ]
 
 function NavItem({
@@ -121,11 +128,13 @@ function NavItem({
 }
 
 export function MarketplaceBody({ onClose }: { onClose: () => void }) {
-  const [section, setSection] = useState<MarketplaceSection>("skills")
+  const [section, setSection] = useState<MarketplaceSection>(
+    affectUI ? "mcp" : "skills"
+  )
   const [query, setQuery] = useState("")
   const [addingSkill, setAddingSkill] = useState(false)
-  const plugins = useCliPlugins()
-  const catalog = useMarketplaceCatalog()
+  const plugins = useCliPlugins(!affectUI)
+  const catalog = useMarketplaceCatalog({ includeSkills: !affectUI })
   const actions = createPluginActions(plugins, catalog.setConfirmRequest)
   const { loadAvailable } = plugins
   const info = SECTIONS[section]
@@ -133,18 +142,23 @@ export function MarketplaceBody({ onClose }: { onClose: () => void }) {
 
   // The marketplaces are local files now, so the offer loads with the window.
   useEffect(() => {
-    void loadAvailable()
+    if (!affectUI) void loadAvailable()
   }, [loadAvailable])
 
   return (
-    <div className="flex h-full min-h-0 w-full">
+    <div
+      className="flex h-full min-h-0 w-full"
+      data-integration-catalog={affectUI ? "" : undefined}
+    >
       <nav
         aria-label="Marketplace"
         className="flex w-52 shrink-0 flex-col gap-4 border-r border-border/50 px-2 py-4"
       >
         <div className="flex items-center gap-2 px-2.5">
           <PackageIcon className="size-4 text-foreground" />
-          <span className="text-sm font-semibold">Marketplace</span>
+          <span className="text-sm font-semibold">
+            {affectUI ? "Integrations" : "Marketplace"}
+          </span>
         </div>
         {NAV_GROUPS.map((group) => (
           <div key={group.label} className="space-y-0.5">
@@ -157,7 +171,10 @@ export function MarketplaceBody({ onClose }: { onClose: () => void }) {
                 section={entry}
                 active={section === entry}
                 count={entry === "installed" ? installed : undefined}
-                onSelect={() => setSection(entry)}
+                onSelect={() => {
+                  setSection(entry)
+                  setQuery("")
+                }}
               />
             ))}
           </div>
@@ -280,6 +297,7 @@ export function MarketplaceModal({
       }}
     >
       <DialogContent
+        data-marketplace=""
         showCloseButton={false}
         className={cn(
           "flex w-[96vw] max-w-[96vw] gap-0 overflow-hidden rounded-2xl p-0",

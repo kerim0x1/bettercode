@@ -60,6 +60,20 @@ describe("diff syntax", () => {
     }
   )
 
+  it("keeps live review syntax tied to theme variables without changing source text", async () => {
+    const code = "const value = loadCount()"
+    const file = patch("app.ts", "-const value = 0\n+" + code)
+    const syntax = await highlightDiff(file, "review")
+    const tokens = [...syntax.new.values()][0]!
+    expect(tokens.map((token) => token.content).join("")).toBe(code)
+    expect(tokens.find((token) => token.content === "const")?.color).toBe(
+      "var(--review-code-token-keyword)"
+    )
+    expect(tokens.find((token) => token.content === "loadCount")?.color).toBe(
+      "var(--review-code-token-function)"
+    )
+  })
+
   it("isolates old/new multiline grammar and resets it between disjoint hunks", async () => {
     const file = patch(
       "app.ts",

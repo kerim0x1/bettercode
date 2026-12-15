@@ -1,10 +1,8 @@
-import { useState } from "react"
-import { EyeOffIcon, RefreshCwIcon } from "lucide-react"
+import { EyeOffIcon } from "lucide-react"
+import { providerGroup } from "@/components/chat/model-provider-groups"
 import { SettingsDisclosure } from "@/components/settings/atoms"
 import { Button } from "@/components/ui/button"
 import { useProviders } from "@/hooks/use-providers"
-import { SETTINGS_UPDATED_EVENT } from "@/lib/settings-store"
-import { refreshModels } from "@/services/backend/providersApi"
 import {
   providerActivationKeys,
   usePreferencesStore,
@@ -19,9 +17,9 @@ import { cn } from "@/lib/utils"
  * the header and its models inside.
  */
 export function SettingsModelVisibilitySection() {
-  const [refreshing, setRefreshing] = useState(false)
-  const [refreshError, setRefreshError] = useState<string | null>(null)
-  const providers = useProviders(undefined, true)
+  const providers = useProviders(undefined, true).filter(
+    (provider) => providerGroup(provider) === "CLI"
+  )
   const prefs = usePreferencesStore()
   const hiddenProviders = new Set(prefs.hiddenProviders)
   const hiddenModels = new Set(prefs.hiddenModels)
@@ -52,48 +50,16 @@ export function SettingsModelVisibilitySection() {
     prefs.set("hiddenModels", next)
   }
 
-  const refreshApiModels = async () => {
-    setRefreshing(true)
-    setRefreshError(null)
-    try {
-      await refreshModels()
-      window.dispatchEvent(new CustomEvent(SETTINGS_UPDATED_EVENT))
-    } catch {
-      setRefreshError("Could not refresh API models. Try again.")
-    } finally {
-      setRefreshing(false)
-    }
-  }
-
   return (
     <section aria-label="Model visibility" className="space-y-3">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="min-w-0">
-          <h3 className="text-[13px] font-semibold text-foreground">
-            Model visibility
-          </h3>
-          <p className="mt-0.5 text-[12.5px] leading-snug text-muted-foreground">
-            Which providers and models the chat&apos;s model picker offers.
-          </p>
-        </div>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={refreshing}
-          onClick={() => void refreshApiModels()}
-          className="h-8 gap-1.5 rounded-lg px-3 text-[12px]"
-        >
-          <RefreshCwIcon
-            className={cn("size-3.5", refreshing && "motion-safe:animate-spin")}
-          />
-          {refreshing ? "Refreshing…" : "Refresh API models"}
-        </Button>
-      </div>
-      {refreshError && (
-        <p role="alert" className="text-xs text-destructive">
-          {refreshError}
+      <div>
+        <h3 className="text-[13px] font-semibold text-foreground">
+          Model visibility
+        </h3>
+        <p className="mt-0.5 text-[12.5px] leading-snug text-muted-foreground">
+          Choose which CLI accounts and models appear in the chat model picker.
         </p>
-      )}
+      </div>
 
       <div className="space-y-2">
         {providers.map((provider) => {
@@ -146,7 +112,8 @@ export function SettingsModelVisibilitySection() {
                 </p>
               ) : provider.models.length === 0 ? (
                 <p className="text-[12px] text-muted-foreground">
-                  No models listed yet. Sign in or add a key, then refresh.
+                  No models listed yet. Sign in through the CLI and refresh its
+                  status.
                 </p>
               ) : (
                 <>

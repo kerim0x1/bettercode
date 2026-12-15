@@ -1,5 +1,10 @@
 import { useId, useMemo, useState } from "react"
-import { ChevronDownIcon, FilesIcon } from "lucide-react"
+import {
+  ArrowUpRight,
+  ChevronDownIcon,
+  FileDiff as FileDiffIcon,
+  FilesIcon,
+} from "lucide-react"
 import {
   FILE_CHANGE_PAGE_SIZE,
   FILE_CHANGE_PREVIEW_COUNT,
@@ -12,6 +17,11 @@ import {
 import type { FullMessageSource } from "@/hooks/use-full-message-payload"
 import { mergeDiffs } from "@/lib/message-utils"
 import { cn } from "@/lib/utils"
+import { affectUI } from "@/lib/ui-preview"
+import { setDiffViewOpen } from "@/lib/diff-view"
+import { usePreferencesStore } from "@/lib/preferences-store"
+import { Button } from "@/components/ui/button"
+import { Delta } from "@/preview/patch-ui"
 
 export function ChatFileChanges({
   diffs,
@@ -31,24 +41,57 @@ export function ChatFileChanges({
   return (
     <section
       aria-label="File changes"
-      className="not-prose mb-3 min-w-0 overflow-hidden rounded-lg border border-border/50 bg-background text-foreground"
+      data-turn-panel="changes"
+      data-summary={affectUI || undefined}
+      className={cn(
+        "not-prose mb-3 min-w-0 overflow-hidden rounded-lg border border-border/50 bg-background text-foreground",
+        affectUI && "patch-summary live-file-changes"
+      )}
     >
-      <div className="flex min-h-9 flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 text-xs">
-        <FilesIcon className="size-3.5 text-muted-foreground" />
-        <span className="font-medium">File changes</span>
-        <span className="text-muted-foreground">
-          {grouped.projectFiles.length} project{" "}
-          {grouped.projectFiles.length === 1 ? "file" : "files"}
-        </span>
-        <span className="ml-auto flex gap-2 font-mono text-[11px] tabular-nums">
-          {grouped.additions > 0 && (
-            <span className="text-emerald-500">+{grouped.additions}</span>
+      {affectUI ? (
+        <div className="patch-title">
+          <FileDiffIcon className="size-3.5" />
+          <span>
+            {grouped.projectFiles.length} project{" "}
+            {grouped.projectFiles.length === 1 ? "file" : "files"}
+          </span>
+          <Delta added={grouped.additions} removed={grouped.deletions} />
+          {workspaceRoot && grouped.projectFiles.length > 0 && (
+            <Button
+              size="xs"
+              variant="ghost"
+              title="Review current workspace changes"
+              onClick={() => {
+                setDiffViewOpen(true)
+                if (usePreferencesStore.getState().appMode === "agent") {
+                  void import("@/preview/demo").then(({ useDemo }) =>
+                    useDemo.setState({ mobile: "right" })
+                  )
+                }
+              }}
+            >
+              Review <ArrowUpRight />
+            </Button>
           )}
-          {grouped.deletions > 0 && (
-            <span className="text-rose-500">−{grouped.deletions}</span>
-          )}
-        </span>
-      </div>
+        </div>
+      ) : (
+        <div className="flex min-h-9 flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 text-xs">
+          <FilesIcon className="size-3.5 text-muted-foreground" />
+          <span className="font-medium">File changes</span>
+          <span className="text-muted-foreground">
+            {grouped.projectFiles.length} project{" "}
+            {grouped.projectFiles.length === 1 ? "file" : "files"}
+          </span>
+          <span className="ml-auto flex gap-2 font-mono text-[11px] tabular-nums">
+            {grouped.additions > 0 && (
+              <span className="text-success">+{grouped.additions}</span>
+            )}
+            {grouped.deletions > 0 && (
+              <span className="text-destructive">−{grouped.deletions}</span>
+            )}
+          </span>
+        </div>
+      )}
       <FileChangeList
         files={grouped.projectFiles}
         workspaceRoot={workspaceRoot}

@@ -1,0 +1,170 @@
+[data-workbench] [data-live-workspace] {
+  .activity-log {
+    margin-inline: calc(-1 * var(--inspect-padding));
+    &:first-child {
+      margin-top: calc(-1 * var(--inspect-padding));
+    }
+  }
+  .activity-toolbar {
+    position: sticky;
+    top: calc(-1 * var(--inspect-padding));
+    z-index: 1;
+    display: flex;
+    padding-inline: 0.8rem;
+    background: var(--background);
+    border-bottom: 1px solid var(--sample-edge);
+  }
+  .activity-feed {
+    padding-inline: var(--inspect-padding);
+    font-size: inherit;
+  }
+  .activity-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.65rem;
+    padding: 2rem 0.5rem;
+    color: var(--ui-label);
+    font-size: 0.78rem;
+    svg {
+      width: 1.25rem;
+      height: 1.25rem;
+      color: var(--muted-foreground);
+    }
+  }
+  .activity-day {
+    display: flex;
+    align-items: center;
+    gap: 0.72rem;
+    margin: 1.04rem 0 0.4rem;
+    font-size: 0.71rem;
+    font-weight: 525;
+    color: var(--ui-label);
+    &::after {
+      content: "";
+      height: 1px;
+      flex: 1;
+      background: var(--sample-edge);
+    }
+  }
+  .live-activity {
+    --mark-size: 1.75rem;
+    > li {
+      display: grid;
+      position: relative;
+      grid-template-columns: var(--mark-size) minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 0.68rem;
+      padding-block: 0.45rem;
+      font-size: 0.78rem;
+      line-height: 1.12rem;
+      &::before {
+        content: "";
+        position: absolute;
+        left: calc(var(--mark-size) / 2);
+        inset-block: 0;
+        width: 1px;
+        background: var(--ui-line);
+      }
+      &:first-child::before {
+        top: 50%;
+      }
+      &:last-child::before {
+        bottom: 50%;
+      }
+      &[data-tone="error"] {
+        --mark-color: var(--sample-red);
+      }
+      &[data-tone="approval"] {
+        --mark-color: var(--sample-amber);
+      }
+      &[data-tone="tool"],
+      &[data-tone="thinking"] {
+        --mark-color: var(--demo-grape);
+      }
+      &[data-tone="info"]:is(
+          [data-kind="checkpoint.captured"],
+          [data-kind="turn.completed"]
+        ) {
+        --mark-color: var(--sample-green);
+      }
+      > div {
+        overflow-wrap: anywhere;
+      }
+      strong {
+        font-weight: 500;
+      }
+      small,
+      time {
+        font-size: 0.7rem;
+        color: var(--muted-foreground);
+      }
+      small {
+        display: block;
+        margin-top: 0.06rem;
+      }
+      time {
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+    }
+  }
+  .activity-mark {
+    width: var(--mark-size);
+    height: var(--mark-size);
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    color: var(--mark-color, var(--ui-label));
+    position: relative;
+    background: color-mix(in srgb, currentColor 10%, var(--background));
+    box-shadow: 0 0 0 0.18rem var(--background);
+    svg {
+      width: 0.91rem;
+      height: 0.91rem;
+      stroke-width: 1.8;
+    }
+  }
+}
+@container sample-panel (width < 30rem) {
+  .activity-toolbar .activity-filters[role="tablist"] {
+    gap: 0.14rem;
+    [role="tab"] {
+      gap: 0.28rem;
+      padding-inline: 0.36rem;
+    }
+  }
+}
+@container sample-panel (width < 26rem) {
+  .activity-toolbar .activity-filters[role="tablist"] {
+    width: 100%;
+    [role="tab"] {
+      flex: 1 0 auto;
+      > svg {
+        display: none;
+      }
+    }
+  }
+}
+@container sample-panel (width < 22rem) {
+  [data-workbench] [data-live-workspace] {
+    .activity-toolbar {
+      padding-inline: 0.42rem;
+    }
+    .activity-filters[role="tablist"] {
+      gap: 0;
+      .panel-count {
+        padding-inline: 0.13rem;
+        min-width: 1rem;
+      }
+      [role="tab"] {
+        gap: 0.18rem;
+        padding-inline: 0.21rem;
+        font-size: 0.74rem;
+      }
+    }
+    .live-activity > li {
+      gap: 0.48rem;
+    }
+  }
+}

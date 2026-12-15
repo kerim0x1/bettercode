@@ -17,15 +17,19 @@ import {
 } from "./provider-commands"
 import { escapeMarkdownTableCell } from "./provider-config"
 
-export function applyModelCycleCommand(input: {
+export async function applyModelCycleCommand(input: {
   items: readonly ModelCycleItem[]
   direction: 1 | -1
   selectedProviderId?: string | null
   selectedModel?: string | null
   setSelectedProviderId?: (id: string) => void
+  confirmModelSwitch?: (
+    providerId: string,
+    modelId: string
+  ) => boolean | Promise<boolean>
   setSelectedModel?: (id: string, providerId?: string) => void
   source: "model" | "favorite"
-}): string {
+}): Promise<string> {
   if (!input.setSelectedProviderId || !input.setSelectedModel) {
     return "# Model Selection\n\n> Model cycling is not available in this surface."
   }
@@ -40,6 +44,11 @@ export function applyModelCycleCommand(input: {
       ? "# Favorite Model Selection\n\n> No favorite models are available yet. Mark models as favorites in the model picker first."
       : "# Model Selection\n\n> No configured provider models are available to cycle."
   }
+  if (
+    input.confirmModelSwitch &&
+    !(await input.confirmModelSwitch(next.providerId, next.modelId))
+  )
+    return ""
   input.setSelectedProviderId(next.providerId)
   input.setSelectedModel(next.modelId, next.providerId)
   return describeModelCycleSelection(next, input.source)

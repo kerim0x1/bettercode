@@ -1,3 +1,4 @@
+import "./pull-requests.css"
 import { ArrowLeftIcon, GitPullRequestIcon, RefreshCwIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { PullRequestDetailView } from "@/components/pull-requests/pull-request-detail"
@@ -34,7 +35,7 @@ export function PullRequestsPage({
   const load = usePullRequestsStore((state) => state.load)
 
   return (
-    <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
+    <main className="pr-page flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
       <header className="flex h-10 shrink-0 items-center justify-between border-b border-border/40 bg-background px-3">
         <div className="flex min-w-0 items-center gap-2.5">
           <Button
@@ -72,7 +73,7 @@ export function PullRequestsPage({
           </div>
         </div>
         {!target ? (
-          <div className="flex items-center gap-2">
+          <div className="pr-refresh flex items-center gap-2">
             <span
               role="status"
               className="hidden text-[11px] text-muted-foreground sm:inline"
@@ -103,8 +104,8 @@ export function PullRequestsPage({
         ) : null}
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-8 sm:px-10">
-        <div className="mx-auto flex w-full max-w-[1040px] flex-col gap-3">
+      <div className="pr-scroll min-h-0 flex-1 overflow-y-auto px-6 py-8 sm:px-10">
+        <div className="pr-shell mx-auto flex w-full max-w-[1040px] flex-col gap-3">
           {target ? (
             <PullRequestDetailView
               key={`${target.cwd}#${target.number}`}

@@ -344,7 +344,7 @@ function getSettingsKeyStore() {
       require("./shared/legacy-data.cjs").adoptLegacySettingsKeyIfNeeded(
         keyPath,
         safeStorage,
-        { home: app.getPath("home") },
+        { home: app.getPath("home"), useBuiltinSqlite: !app.isPackaged },
       ),
   })
   return settingsKeyStore
@@ -744,6 +744,7 @@ app.whenReady().then(async () => {
     // plugins wait for it. Never rejects.
     void startPlugins()
     await getBackendProcess().startBackend()
+    if (isAppQuitting) return
     getBackendProcess().startBackendDevReloader()
 
     setPluginWindow(getMainWindow())

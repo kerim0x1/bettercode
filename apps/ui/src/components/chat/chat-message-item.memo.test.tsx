@@ -35,7 +35,7 @@ const base: Props = {
 
 describe("ChatMessageItem memo comparator", () => {
   it("re-renders the previous answer when a newer message arrives", () => {
-    // The restore-checkpoint divider only shows under answers that are not
+    // The restore-checkpoint action only shows under answers that are not
     // the last message, so the flag flip must reach the render.
     expect(
       chatMessageItemPropsEqual(base, {
@@ -49,6 +49,53 @@ describe("ChatMessageItem memo comparator", () => {
   it("re-renders when the turn time changes", () => {
     expect(
       chatMessageItemPropsEqual(base, { ...base, turnDuration: null })
+    ).toBe(false)
+  })
+
+  it("refreshes the author when activity gains a provider or a parent", () => {
+    const tool = { id: "run", name: "command", input: {} }
+    const source = { ...tool, providerKind: "codex" }
+    expect(
+      chatMessageItemPropsEqual(
+        { ...base, activityTools: [tool] },
+        { ...base, activityTools: [source] }
+      )
+    ).toBe(false)
+    expect(
+      chatMessageItemPropsEqual(
+        { ...base, activityTools: [source] },
+        { ...base, activityTools: [{ ...source, parentAgentId: "main" }] }
+      )
+    ).toBe(false)
+  })
+
+  it("refreshes same-size output and changed agent details", () => {
+    const tool = {
+      id: "read",
+      name: "Read",
+      input: {},
+      outputPreview: "abc",
+      outputBytes: 3,
+    }
+    const event = {
+      id: "event",
+      kind: "task.progress",
+      label: "Working",
+      detail: "Looking",
+      tone: "info" as const,
+      createdAt: answer.createdAt,
+    }
+    expect(
+      chatMessageItemPropsEqual(
+        { ...base, activityTools: [tool] },
+        { ...base, activityTools: [{ ...tool, outputPreview: "def" }] }
+      )
+    ).toBe(false)
+    expect(
+      chatMessageItemPropsEqual(
+        { ...base, activityWork: [event] },
+        { ...base, activityWork: [{ ...event, detail: "Editing" }] }
+      )
     ).toBe(false)
   })
 

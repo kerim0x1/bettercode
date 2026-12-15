@@ -1,4 +1,6 @@
 import { useState } from "react"
+import { affectUI } from "@/lib/ui-preview"
+import { FileGlyph } from "@/preview/patch-ui"
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -10,6 +12,7 @@ import { cn } from "@/lib/utils"
 import { gitInit } from "@/services/backend/gitApi"
 import { useWorkspaceGit } from "@/lib/workspace-git-store"
 import { createLogger } from "@/lib/logger"
+import { toast } from "@/lib/toast"
 
 const log = createLogger("workspace-status-bar")
 
@@ -37,7 +40,7 @@ export function WorkspaceStatusBar({
   active?: boolean
 }) {
   const [initializing, setInitializing] = useState(false)
-  const { isRepo, status, refresh } = useWorkspaceGit(projectPath, {
+  const { isRepo, status, error, refresh } = useWorkspaceGit(projectPath, {
     enabled: active,
   })
 
@@ -49,6 +52,9 @@ export function WorkspaceStatusBar({
       await refresh({ force: true })
     } catch (error) {
       log.warn("Failed to initialize git repository", error)
+      toast.error(
+        error instanceof Error ? error.message : "Could not initialize Git."
+      )
     } finally {
       setInitializing(false)
     }
@@ -56,7 +62,7 @@ export function WorkspaceStatusBar({
 
   const branch = status?.branch ?? ""
   const changes = status
-    ? status.staged.length + status.modified.length + status.untracked.length
+    ? new Set([...status.staged, ...status.modified, ...status.untracked]).size
     : 0
   const ahead = status?.ahead ?? 0
   const behind = status?.behind ?? 0
@@ -64,16 +70,23 @@ export function WorkspaceStatusBar({
   const clean = isRepo === true && changes === 0
 
   return (
-    <div className="flex min-h-8 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-border bg-sidebar px-3 py-1.5 text-[10.5px] text-muted-foreground">
+    <div
+      data-workspace-status=""
+      className="flex min-h-8 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-border bg-sidebar px-3 py-1.5 text-[10.5px] text-muted-foreground"
+    >
       {/* Workspace */}
       <span
         className="flex min-w-0 items-center gap-1.5"
         title={projectPath ?? undefined}
       >
-        <FolderIcon
-          className="size-3 shrink-0 text-muted-foreground/60"
-          strokeWidth={1.75}
-        />
+        {affectUI ? (
+          <FileGlyph name={projectPath || projectName} root size={15} />
+        ) : (
+          <FolderIcon
+            className="size-3 shrink-0 text-muted-foreground/60"
+            strokeWidth={1.75}
+          />
+        )}
         <span className="truncate font-medium text-foreground">
           {projectName}
         </span>
@@ -88,12 +101,17 @@ export function WorkspaceStatusBar({
       </span>
 
       {/* Git summary */}
-      {isRepo === false && (
+      {error && (
+        <span role="status" title={error} className="text-destructive">
+          Git status unavailable
+        </span>
+      )}
+      {!error && isRepo === false && (
         <button
           type="button"
           onClick={handleInit}
           disabled={initializing}
-          className="flex shrink-0 items-center gap-1.5 rounded-md border border-border/60 px-1.5 py-0.5 text-[10px] text-amber-500 transition-colors hover:bg-accent disabled:opacity-60"
+          className="flex items-center gap-1.5 rounded-md border border-border/60 px-1.5 py-0.5 text-[10px] text-warning transition-colors hover:bg-accent disabled:opacity-60"
           title="Run git init in this folder"
         >
           <GitBranchIcon className="size-3" strokeWidth={1.75} />
@@ -101,9 +119,13 @@ export function WorkspaceStatusBar({
         </button>
       )}
 
-      {isRepo === true && (
+      {!error && isRepo === true && status && (
         <>
-          <span className="flex min-w-0 items-center gap-1.5">
+          <span
+            data-workspace-branch=""
+            title={branch || "detached HEAD"}
+            className="flex min-w-0 items-center gap-1.5"
+          >
             <GitBranchIcon className="size-3 shrink-0" strokeWidth={1.75} />
             <span className="truncate font-medium text-foreground">
               {branch || "detached HEAD"}
@@ -122,7 +144,7 @@ export function WorkspaceStatusBar({
               aria-hidden
               className={cn(
                 "size-1.5 rounded-full",
-                clean ? "bg-emerald-500" : "bg-amber-500"
+                clean ? "bg-success" : "bg-warning"
               )}
             />
             <span className="tabular-nums">

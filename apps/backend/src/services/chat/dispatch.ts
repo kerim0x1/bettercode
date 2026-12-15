@@ -15,7 +15,11 @@ import {
   type ProviderKind,
 } from "../../provider/runtime"
 import { isHubProviderKind } from "../../provider/runtime/providerDrivers"
-import type { ProviderSendTurnInput } from "../../provider/types"
+import { normalizeChatMode } from "../../provider/shared/chat-mode-tools"
+import type {
+  ProviderKind as LegacyProviderKind,
+  ProviderSendTurnInput,
+} from "../../provider/types"
 import type { RemoteProviderTurnReservation } from "../../remote/providerTurnOwnership"
 import {
   acquireCheckpointRecoveryMutationLease,
@@ -212,10 +216,6 @@ export async function prepareChatSendBody(
   const projectPath =
     boundPath ??
     (await ensureScratchWorkspace(state.config.dataDir, body.thread_id))
-  let effectiveBody: ChatSendBody = {
-    ...body,
-    project_path: projectPath,
-  }
   const policy = state.agentPermissions
 
   const trust = policy.evaluateTurnTrust({
@@ -232,6 +232,39 @@ export async function prepareChatSendBody(
     )
   }
 
+  // Provider SDKs use exact mode spellings. Apply the same ceiling to the
+  // native session and its callbacks, including on goal continuations.
+  const mode = normalizeChatMode(body.chat_mode)
+  return {
+    ...body,
+    project_path: projectPath,
+    // Keep an omitted mode distinct for worker admission. Unknown modes
+    // must not fall through to a native Full Access agent.
+    ...(body.chat_mode == null
+      ? {}
+      : { chat_mode: mode === "restricted" ? "ask" : mode }),
+  }
+}
+
+// These adapters call gateToolCall on each tool before executing it. They
+// don't need a second, session-wide restriction to enforce individual grants.
+const perToolGatedProviders = new Set<LegacyProviderKind>([
+  "anthropic",
+  "openai",
+  "grok",
+  "openrouter",
+  "lmstudio",
+])
+
+function nativePermissionLevel(
+  state: AppState,
+  body: ChatSendBody,
+  legacyKind: LegacyProviderKind | null
+) {
+  if (legacyKind && perToolGatedProviders.has(legacyKind))
+    return body.permission_level
+  const projectPath = body.project_path
+  const policy = state.agentPermissions
   // Not gated on `app_mode`. Lowering a broad preset when the user has
   // configured an ask/deny grant is what stops a provider from executing that
   // tool without ever emitting an approval request — Codex in `bypass` gets
@@ -242,19 +275,14 @@ export async function prepareChatSendBody(
     projectPath !== null &&
     typeof policy.hasRestrictiveGrants === "function" &&
     policy.hasRestrictiveGrants(projectPath)
-  if (!hasRestrictiveGrants) return effectiveBody
+  if (!hasRestrictiveGrants) return body.permission_level
 
   // Keep hard read-only and chat-mode ceilings intact. Every broader preset
   // is lowered before ProviderHub chooses/restarts a session, which maps this
   // to the provider-neutral `approval-required` runtime mode.
-  effectiveBody = {
-    ...effectiveBody,
-    permission_level:
-      normalizeLevel(body.permission_level) === "read-only"
-        ? "read-only"
-        : "ask-on-edit",
-  }
-  return effectiveBody
+  return normalizeLevel(body.permission_level) === "read-only"
+    ? "read-only"
+    : "ask-on-edit"
 }
 
 export async function dispatchChatTurn(
@@ -271,8 +299,7 @@ export async function dispatchChatTurn(
     readonly messageHooks?: boolean
   } = {}
 ): Promise<ChatSendResponse> {
-  const prepared = await prepareChatSendBody(state, parsedBody)
-  const body = prepared
+  const body = await prepareChatSendBody(state, parsedBody)
   // Element references are persisted with the message; their text is already
   // in the prompt. Never hand their metadata to a provider as a file.
   const providerAttachments = body.attachments.filter(
@@ -386,6 +413,7 @@ export async function dispatchChatTurn(
         let sharedToken: symbol | undefined
         let tokenTransferred = false
         let providerAdmissionStarted = false
+        let orchestrationPrepared = false
         let persistedUserMessageId: string | null = null
         try {
           // Reserve the cross-provider thread token before creating a
@@ -463,12 +491,12 @@ export async function dispatchChatTurn(
             body.thread_id,
             providerHistory
           )
-          setSessionPermission(body.thread_id, body.permission_level)
           const orchestrated = await state.orchestrator.prepareForTurn({
             ...body,
             provider_instance_id:
               hubProviderInstanceId ?? body.provider_instance_id,
           })
+          orchestrationPrepared = true
           const providerMessageBase = interruptionContext
             ? `${interruptionContext}\n\n${orchestrated.message}`
             : orchestrated.message
@@ -480,6 +508,8 @@ export async function dispatchChatTurn(
             : providerMessageBase
           goalHooks?.guard()
           state.orchestrator.assertDispatchAllowed(body.thread_id)
+          const nativeLevel = nativePermissionLevel(state, body, legacyKind)
+          setSessionPermission(body.thread_id, body.permission_level)
           // Hub and legacy providers share the admission, permission,
           // compaction, and durable-dispatch work above. The launch below
           // is the only provider-specific step; settlement (owner attach,
@@ -505,7 +535,7 @@ export async function dispatchChatTurn(
                     : {}),
                   projectPath: body.project_path ?? null,
                   systemInstruction: effectiveSystemInstruction,
-                  permissionLevel: body.permission_level ?? undefined,
+                  permissionLevel: nativeLevel ?? undefined,
                   reasoningEffort: body.reasoning_effort ?? null,
                   chatMode: body.chat_mode ?? null,
                   appMode: body.app_mode ?? null,
@@ -520,6 +550,14 @@ export async function dispatchChatTurn(
                 {
                   bindings: state.providerSessionBindings,
                   sharedToken,
+                  // A restrictive grant requires native interception. Only
+                  // unmatched calls keep the chat's requested Full Access.
+                  bypassForUnmatchedTools:
+                    nativeLevel === "ask-on-edit" &&
+                    normalizeLevel(body.permission_level) === "bypass" &&
+                    (body.chat_mode == null ||
+                      body.chat_mode === "agent" ||
+                      body.chat_mode === "debug"),
                   onAccepted: (turnId, acceptedProviderInstanceId) => {
                     acceptedTurnId = turnId
                     durableProviderInstanceId =
@@ -631,7 +669,7 @@ export async function dispatchChatTurn(
               ? { attachments: providerAttachments }
               : {}),
             system_instruction: effectiveSystemInstruction,
-            permission_level: body.permission_level,
+            permission_level: nativeLevel,
             openai_transport: body.openai_transport,
             sandbox: body.sandbox,
             approvalPolicy: body.approvalPolicy,
@@ -735,6 +773,9 @@ export async function dispatchChatTurn(
             throw err
           }
         } catch (err) {
+          if (orchestrationPrepared && !providerAdmissionStarted) {
+            state.orchestrator.endFullAccess(body.thread_id)
+          }
           if (persistedUserMessageId && !providerAdmissionStarted) {
             markRejectedDispatchMessage(state, {
               threadId: body.thread_id,

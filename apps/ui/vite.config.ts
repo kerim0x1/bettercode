@@ -131,6 +131,7 @@ function pickVendorChunk(id: string): string | undefined {
 function writePortFile(): Plugin {
   return {
     name: "write-port-file",
+    apply: (_, { mode }) => mode !== "affect",
     configureServer(server) {
       server.httpServer?.once("listening", () => {
         const addr = server.httpServer?.address()
@@ -167,7 +168,13 @@ export default defineConfig({
     // chunks). It uses only `createHighlighter`, `bundledLanguages`,
     // `bundledLanguagesInfo` and the JavaScript regex engine, which the app's
     // shiki 4 provides unchanged, so both resolve to the one copy.
-    dedupe: ["shiki"],
+    dedupe: [
+      "shiki",
+      // Menus inside dialogs must share the same focus and dismissal stacks.
+      // Separate copies trap focus behind the menu and handle Escape twice.
+      "@radix-ui/react-focus-scope",
+      "@radix-ui/react-dismissable-layer",
+    ],
   },
   optimizeDeps: {
     // Pin dep-scan entries so the scanner doesn't crawl nested HTML files

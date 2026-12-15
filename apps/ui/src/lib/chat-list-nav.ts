@@ -4,9 +4,9 @@ import { useChatStore } from "@/lib/chat-store"
 import { registerVisualThreadOrderReader } from "@/lib/chat/visual-order-bridge"
 
 /**
- * The sidebar chat list's visible order (pinned chats first, then open
- * folders or projects, the feed and an open Inactive section), published
- * by whichever layout is shown. Ctrl/Cmd+1…9 opens the 1st…9th chat in it,
+ * The active layout publishes its visible rows in order. Pins come first,
+ * followed by the expanded folder tree or the cross-project task feed.
+ * Ctrl/Cmd+1…9 opens the 1st…9th chat in that order,
  * and Shift+click selects ranges along it. A split pane grid keeps
  * Ctrl+1…8 for its panes, so the jump only applies with one pane
  * (`hooks/use-panes.ts`); holding Ctrl/Cmd shows the numbers on the rows.
@@ -38,7 +38,16 @@ function sameOrder(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((id, index) => id === b[index])
 }
 
-export function publishChatListOrder(owner: string, order: string[]): void {
+// A freshly delegated worker can appear in Fleet before its chat is in the
+// local store. Let the publishing layout prepare it just as a row click does.
+let openListedChat: ((threadId: string) => boolean) | undefined
+
+export function publishChatListOrder(
+  owner: string,
+  order: string[],
+  open?: (threadId: string) => boolean
+): void {
+  openListedChat = open
   const current = useChatListNavStore.getState()
   if (current.owner === owner && sameOrder(current.order, order)) return
   useChatListNavStore.setState({ owner, order })
@@ -46,6 +55,7 @@ export function publishChatListOrder(owner: string, order: string[]): void {
 
 export function releaseChatListOrder(owner: string): void {
   if (useChatListNavStore.getState().owner !== owner) return
+  openListedChat = undefined
   useChatListNavStore.setState({ owner: null, order: [] })
 }
 
@@ -101,6 +111,7 @@ export function openChatListSlot(slot: number): boolean {
   }
   const threadId = useChatListNavStore.getState().order[slot - 1]
   if (!threadId) return false
+  if (openListedChat) return openListedChat(threadId)
   const thread = useChatStore
     .getState()
     .threads.find((candidate) => candidate.id === threadId)

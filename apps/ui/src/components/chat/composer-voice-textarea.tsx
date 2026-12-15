@@ -41,6 +41,7 @@ import {
   markdownSourceRuns,
 } from "@/lib/markdown-source"
 import { cn } from "@/lib/utils"
+import { affectUI } from "@/lib/ui-preview"
 
 /**
  * Markdown styles for the mirror. Each one keeps glyph advances unchanged so
@@ -284,6 +285,12 @@ export function ComposerVoiceTextarea({
       <div className="relative w-full min-w-0">
         <PromptInputTextarea
           {...props}
+          data-long-draft={
+            (affectUI &&
+              (textInput.value.length > 26 ||
+                textInput.value.includes("\n"))) ||
+            undefined
+          }
           ref={input}
           className={cn(
             className,

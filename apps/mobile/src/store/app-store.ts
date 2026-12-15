@@ -1,5 +1,7 @@
 import { create } from "zustand"
 import {
+  assistantParagraphSeparator,
+  missingAssistantItemText,
   normalizeProviderGoal,
   parseGoalCommand,
   type PermissionUpdate,
@@ -38,7 +40,9 @@ import type { ChatRequestBody, RemoteApi } from "@/transport/types"
 import { useComposerSettings } from "./composer-settings-store"
 import { useQueueStore } from "./queue-store"
 import {
+  completedAssistantItem,
   decodeActivityFrame,
+  type DecodedRuntimeEvent,
   decodeRuntimeFrame,
   decodeThreadMetadataFrame,
   eventDelta,
@@ -49,6 +53,7 @@ import {
   reasoningDelta,
   replacementText,
   resolvedRequestId,
+  runtimeItemId,
   runtimeToolId,
   terminalError,
 } from "@/lib/runtime-events"
@@ -64,6 +69,9 @@ export interface StreamState {
   reasoning: string
   isReasoning?: boolean
   observedToolIds?: string[]
+  assistantItemId?: string
+  completedAssistantIds?: string[]
+  assistantBoundaryPending?: boolean
   running: boolean
   error: string | null
   startedAt: string
@@ -160,7 +168,10 @@ interface AppStore {
   loadingProjects: boolean
   loadingMessages: Record<string, boolean>
   error: string | null
-  refreshThreads: (api: RemoteApi) => Promise<void>
+  refreshThreads: (
+    api: RemoteApi,
+    options?: { reconcileStreams: boolean }
+  ) => Promise<void>
   loadMoreThreads: (api: RemoteApi) => Promise<void>
   /** Fetches one chat that is not in the loaded pages (a deep link, a notification). */
   ensureThread: (api: RemoteApi, threadId: string) => Promise<ChatThread | null>
@@ -294,8 +305,11 @@ let generation = 0
 export const useAppStore = create<AppStore>((set, get) => ({
   ...initialState,
 
-  refreshThreads: async (api) => {
+  refreshThreads: async (api, options) => {
     const owner = generation
+    const beforeStreams = options?.reconcileStreams
+      ? get().streamsByThread
+      : null
     set({ loadingThreads: true, threadsError: null, error: null })
     try {
       const beforeLoad = new Map(
@@ -321,7 +335,26 @@ export const useAppStore = create<AppStore>((set, get) => ({
         const beyond = page.nextCursor
           ? state.threads.filter((thread) => !firstIds.has(thread.id))
           : []
+        // A replay gap may hide a terminal event. Retire only streams that
+        // were idle on the host's fresh page and have not received live data
+        // since this request started. Later pages are cached, not evidence.
+        let streamsByThread = state.streamsByThread
+        if (beforeStreams) {
+          for (const thread of first) {
+            const stream = beforeStreams[thread.id]
+            if (
+              !stream?.running ||
+              stream !== streamsByThread[thread.id] ||
+              thread.session?.activeTurnId
+            )
+              continue
+            if (streamsByThread === state.streamsByThread)
+              streamsByThread = { ...streamsByThread }
+            delete streamsByThread[thread.id]
+          }
+        }
         return {
+          streamsByThread,
           threads: sortByUpdated([...first, ...beyond]),
           nextThreadsCursor:
             beyond.length > 0
@@ -412,7 +445,26 @@ export const useAppStore = create<AppStore>((set, get) => ({
       if (owner !== generation) return
       set((state) => {
         const loaded = state.messagesByThread[threadId] ?? []
-        const merged = mergeNewestPage(loaded, newest)
+        const stream = state.streamsByThread[threadId]
+        const page = clearCompletedStream
+          ? recoverPartialReply(stream, newest)
+          : newest
+        const merged = mergeNewestPage(loaded, page)
+        let streamsByThread = state.streamsByThread
+        if (
+          clearCompletedStream &&
+          stream &&
+          shouldClearCompletedStream(stream, page)
+        ) {
+          // A durable reply carries the partial answer but not the CLI error.
+          // Keep the failure visible once without rendering the same text twice.
+          streamsByThread = stream.error
+            ? {
+                ...streamsByThread,
+                [threadId]: { ...stream, content: "", reasoning: "" },
+              }
+            : omitKey(streamsByThread, threadId)
+        }
         return {
           messagesByThread: {
             ...state.messagesByThread,
@@ -429,11 +481,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
                   messageSequence(newest[0]) !== null,
           },
           loadingMessages: { ...state.loadingMessages, [threadId]: false },
-          streamsByThread:
-            clearCompletedStream &&
-            shouldClearCompletedStream(state.streamsByThread[threadId], newest)
-              ? omitKey(state.streamsByThread, threadId)
-              : state.streamsByThread,
+          streamsByThread,
         }
       })
     } catch (error) {
@@ -898,15 +946,10 @@ export const useAppStore = create<AppStore>((set, get) => ({
     }
     const event = decodeRuntimeFrame(frame)
     if (!event) return null
-    const delta = eventDelta(event)
-    const thought = reasoningDelta(event)
-    const toolId = runtimeToolId(event)
-    const replacement = replacementText(event)
     const request = pendingRequestFromEvent(event)
     const resolvedId = resolvedRequestId(event)
     const terminal = isTurnTerminal(event.type)
     const started = isTurnStarted(event.type)
-    const eventError = terminalError(event)
 
     set((state) => {
       const update: Partial<AppStore> = {}
@@ -934,86 +977,13 @@ export const useAppStore = create<AppStore>((set, get) => ({
         }
       }
       const existing = state.streamsByThread[event.threadId]
-      const newTool =
-        toolId !== null && !existing?.observedToolIds?.includes(toolId)
-      const touchesStream =
-        started ||
-        delta !== null ||
-        thought !== null ||
-        replacement !== null ||
-        (newTool && Boolean(existing)) ||
-        (terminal && Boolean(existing || eventError))
-      if (touchesStream) {
-        const current = existing ?? {
-          turnId: event.turnId,
-          content: "",
-          reasoning: "",
-          running: false,
-          error: null,
-          startedAt: new Date().toISOString(),
-          providerKind: event.providerKind,
-          providerInstanceId: event.providerInstanceId,
-        }
-        let stream = current
-        if (newTool) {
-          stream = {
-            ...stream,
-            isReasoning: false,
-            observedToolIds: [...(current.observedToolIds ?? []), toolId!],
-          }
-        }
-        if (
-          started ||
-          delta !== null ||
-          thought !== null ||
-          replacement !== null
-        ) {
-          // A new turn starts from a clean slate: whatever the previous
-          // turn streamed has been reloaded from the durable messages by
-          // now, and a stale error must not survive into the next reply.
-          const base = started
-            ? {
-                ...current,
-                content: "",
-                reasoning: "",
-                error: null,
-                observedToolIds: [],
-                startedAt: new Date().toISOString(),
-                providerKind: event.providerKind,
-                providerInstanceId: event.providerInstanceId,
-              }
-            : current
-          stream = {
-            ...stream,
-            ...(started ? base : {}),
-            turnId: event.turnId ?? current.turnId,
-            running: true,
-            isReasoning: thought !== null || replacement?.kind === "reasoning",
-            error: null,
-            content:
-              replacement?.kind === "content"
-                ? replacement.text
-                : base.content + (delta ?? ""),
-            reasoning:
-              replacement?.kind === "reasoning"
-                ? replacement.text
-                : base.reasoning + (thought ?? ""),
-          }
-        }
-        if (terminal) {
-          stream = {
-            ...stream,
-            running: false,
-            isReasoning: false,
-            error: eventError,
-          }
-        }
+      const stream = applyStreamEvent(existing, event)
+      if (stream && stream !== existing) {
         update.streamsByThread = {
           ...state.streamsByThread,
           [event.threadId]: stream,
         }
       }
-
       let requests = state.requestsByThread[event.threadId] ?? []
       let requestsChanged = false
       if (request) {
@@ -1053,6 +1023,120 @@ export const useAppStore = create<AppStore>((set, get) => ({
     set({ ...initialState })
   },
 }))
+
+function applyStreamEvent(
+  existing: StreamState | undefined,
+  event: DecodedRuntimeEvent
+): StreamState | undefined {
+  const started = isTurnStarted(event.type)
+  const terminal = isTurnTerminal(event.type)
+  const error = terminalError(event)
+  const toolId = runtimeToolId(event)
+  const item = completedAssistantItem(event)
+  const delta = eventDelta(event)
+  const thought = reasoningDelta(event)
+  const replacement = replacementText(event)
+  const hasText = Boolean(delta || thought || replacement)
+  const anotherTurn =
+    existing?.turnId && event.turnId && existing.turnId !== event.turnId
+  if (!started && !hasText && !terminal && !item && !toolId) return existing
+  if (!existing && !started && !hasText && !item?.text && !error)
+    return existing
+  // A late delta or completion cannot replace a newer live reply. A
+  // duplicate start must not clear the text that already arrived.
+  if (anotherTurn && !started && (existing.running || terminal || toolId))
+    return existing
+  if (event.turnId && existing?.turnId === event.turnId) {
+    if (started || (!existing.running && hasText)) return existing
+  }
+  if (existing && !existing.running && !anotherTurn && (item || toolId))
+    return existing
+  const current: StreamState =
+    !existing || started || anotherTurn
+      ? {
+          turnId: event.turnId,
+          content: "",
+          reasoning: "",
+          running: true,
+          error: null,
+          startedAt: new Date().toISOString(),
+          providerKind: event.providerKind,
+          providerInstanceId: event.providerInstanceId,
+        }
+      : existing
+  if (terminal) {
+    return {
+      ...current,
+      turnId: event.turnId ?? current.turnId,
+      running: false,
+      isReasoning: false,
+      error: current.error ?? error,
+    }
+  }
+  if (toolId) {
+    if (current.observedToolIds?.includes(toolId)) return current
+    return {
+      ...current,
+      isReasoning: false,
+      observedToolIds: [...(current.observedToolIds ?? []), toolId],
+      assistantBoundaryPending: true,
+    }
+  }
+  if (started) return current
+
+  const itemId = runtimeItemId(event)
+  if (item && itemId && current.completedAssistantIds?.includes(itemId))
+    return current
+  const stream: StreamState = {
+    ...current,
+    turnId: event.turnId ?? current.turnId,
+    running: true,
+    error: null,
+    isReasoning: thought !== null || replacement?.kind === "reasoning",
+  }
+  if (replacement?.kind === "reasoning" || thought !== null) {
+    stream.reasoning = replacement?.text ?? current.reasoning + thought
+    return stream
+  }
+  if (replacement) {
+    // The host sends a whole-turn snapshot, even when it carries an item ID.
+    stream.content = replacement.text
+    stream.assistantItemId = itemId ?? current.assistantItemId
+    stream.assistantBoundaryPending = false
+    return stream
+  }
+
+  const changedItem = Boolean(
+    itemId && current.assistantItemId && itemId !== current.assistantItemId
+  )
+  const text = item
+    ? missingAssistantItemText(
+        item,
+        current.content,
+        current.assistantItemId,
+        current.assistantBoundaryPending === true
+      )
+    : delta
+  if (text) {
+    const boundary = item || changedItem || current.assistantBoundaryPending
+    const separator =
+      boundary && current.content
+        ? assistantParagraphSeparator(current.content, text)
+        : ""
+    stream.content = current.content + separator + text
+    stream.assistantBoundaryPending = false
+  }
+  if (item || text) stream.assistantItemId = itemId ?? current.assistantItemId
+  if (item) {
+    stream.assistantBoundaryPending = true
+    if (itemId)
+      stream.completedAssistantIds = [
+        ...(current.completedAssistantIds ?? []),
+        itemId,
+      ]
+  }
+  return stream
+}
 
 /**
  * The /chat/send request for a message, built once: retries resend it as
@@ -1291,6 +1375,41 @@ function metadataTitle(payload: Record<string, unknown>): string | null {
   return title.length > 0 ? title : null
 }
 
+function incompleteReply(live: string, saved = ""): boolean {
+  return saved.length < live.length && live.startsWith(saved)
+}
+
+// A terminal refresh can race the last host flush. When the single durable
+// row for this turn still has a prefix, show the full live text on that row
+// alongside its tools. This affects only the local copy of this page.
+function recoverPartialReply(
+  stream: StreamState | undefined,
+  messages: ChatMessage[]
+): ChatMessage[] {
+  if (!stream?.turnId || stream.running) return messages
+  const replies = messages.filter(
+    (message) =>
+      message.role === "assistant" &&
+      !message.internalContext &&
+      message.turnId === stream.turnId
+  )
+  const reply = replies[0]
+  if (!reply || replies.length !== 1 || reply.transcriptTruncated)
+    return messages
+  const content = incompleteReply(stream.content, reply.content)
+  const reasoning = incompleteReply(stream.reasoning, reply.reasoning)
+  if (!content && !reasoning) return messages
+  return messages.map((message) =>
+    message === reply
+      ? {
+          ...message,
+          ...(content ? { content: stream.content } : {}),
+          ...(reasoning ? { reasoning: stream.reasoning } : {}),
+        }
+      : message
+  )
+}
+
 /**
  * Whether a finished stream can be dropped in favour of the reloaded
  * messages. The terminal event races the backend's persistence of the
@@ -1308,15 +1427,26 @@ export function shouldClearCompletedStream(
 ): boolean {
   if (!stream) return false
   if (stream.running) return false
-  if (stream.content.length === 0) return true
-  const assistant = messages.filter((message) => message.role === "assistant")
+  if (!stream.content && !stream.reasoning) return !stream.error
+  const assistant = messages.filter(
+    (message) => message.role === "assistant" && !message.internalContext
+  )
+  // The host can flush an intermediate copy of this very turn. A shorter
+  // prefix (including a tool-only row) is not yet a substitute for the reply.
+  const caughtUp = (message: ChatMessage) =>
+    message.transcriptTruncated ||
+    (!incompleteReply(stream.content, message.content) &&
+      !incompleteReply(stream.reasoning, message.reasoning))
   if (stream.turnId && assistant.some((message) => message.turnId)) {
-    return assistant.some((message) => message.turnId === stream.turnId)
+    return assistant.some(
+      (message) => message.turnId === stream.turnId && caughtUp(message)
+    )
   }
   const startedAt = Date.parse(stream.startedAt)
   return assistant.some(
     (message) =>
-      Number.isNaN(startedAt) || Date.parse(message.createdAt) >= startedAt
+      (Number.isNaN(startedAt) || Date.parse(message.createdAt) >= startedAt) &&
+      caughtUp(message)
   )
 }
 

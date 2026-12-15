@@ -165,6 +165,7 @@ describe("buildApp HTTP metrics", () => {
       settings: () => ({ orchestrator_enabled: true, orchestrator_team: null }),
       allowed: () => true,
       load: () => null,
+      workerState: () => "available",
       persist: () => {},
       createThread,
       modelCatalog: async () => [
@@ -312,6 +313,7 @@ describe("buildApp HTTP metrics", () => {
       }),
       allowed: () => true,
       load: () => null,
+      workerState: () => "available",
       persist: () => {},
       createThread: () => {},
       dispatch: async () => {},
@@ -2239,7 +2241,7 @@ describe("buildApp HTTP metrics", () => {
       providerSessionBindings: {
         getThreadGeneration: vi.fn(() => 0),
         getLatestForThreadProvider: vi.fn(() => null),
-        list: vi.fn(() => [
+        listForThread: vi.fn(() => [
           {
             threadId: "thread-1",
             providerKind: "codex",
@@ -2561,6 +2563,46 @@ describe("buildApp HTTP metrics", () => {
     expect(removeThreadLog.mock.invocationCallOrder[0]).toBeLessThan(
       deleteThread.mock.invocationCallOrder[0] ?? 0
     )
+  })
+
+  it("deletes sidebar chat data without removing the associated Git worktree", async () => {
+    const withThreadTeardown = vi.fn(
+      async (_threadId: string, operation: () => Promise<unknown>) =>
+        operation()
+    )
+    const removeForThread = vi.fn()
+    const removeLog = vi.fn()
+    const removeRecovery = vi.fn()
+    const deleteThread = vi.fn()
+    const forgetThread = vi.fn()
+    const app = buildApp(makeConfig(), {
+      ...makeState(),
+      worktrees: {
+        findForThread: () => ({
+          base_repo_path: "/repo",
+          worktree_path: "/repo/tree",
+        }),
+        removeForThread,
+      },
+      providerEventLoggers: [{ removeThread: removeLog }],
+      transcriptRecoveryStore: { removeThread: removeRecovery },
+      providerHub: { withThreadTeardown },
+      providers: { forgetThread, withThreadTeardown },
+      checkpointReactor: { forgetThread: vi.fn() },
+      threads: { delete: deleteThread },
+    } as unknown as AppState)
+    const response = await app.request("/api/v1/threads/chat-1/chat", {
+      method: "DELETE",
+      headers: { Authorization: "Bearer secret" },
+    })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ deleted: true })
+    expect(withThreadTeardown).toHaveBeenCalledTimes(2)
+    expect(removeForThread).not.toHaveBeenCalled()
+    expect(removeLog).toHaveBeenCalledWith("chat-1")
+    expect(removeRecovery).toHaveBeenCalledWith("chat-1")
+    expect(forgetThread).toHaveBeenCalledWith("chat-1")
+    expect(deleteThread).toHaveBeenCalledWith("chat-1")
   })
 
   it("resets a thread worktree through the worktree service", async () => {

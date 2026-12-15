@@ -4,43 +4,51 @@
  * vocabulary `handleProviderEvent` switches on.
  */
 
-import { toolFailureText } from "@/lib/execution-diagnostics"
-import { readTextDelta } from "./delta-coalescing"
+import { assistantTurnStatus } from "@betterc0de/schema"
 import {
-  flattenCanonicalPayload,
-  normalizeCanonicalItemEvent,
-} from "./payload"
+  providerToolId,
+  toolCompletionError,
+  toolFailureText,
+} from "@betterc0de/schema/activity-tools"
+import { readTextDelta } from "./delta-coalescing"
+import { flattenCanonicalPayload, normalizeCanonicalItemEvent } from "./payload"
 
 export function normalizeProviderEvent(
   type: string,
   payload: Record<string, unknown>
 ): { type: string; payload: Record<string, unknown> } {
   switch (type) {
+    case "message.delta":
     case "content.delta":
-    case "content_delta": {
-      const flat = flattenCanonicalPayload(payload)
-      const streamKind =
-        typeof flat.streamKind === "string" ? flat.streamKind : ""
-      const delta = readTextDelta(flat)
-      if (
-        streamKind === "reasoning_text" ||
-        streamKind === "reasoning_summary_text"
-      ) {
-        return { type: "reasoning_delta", payload: { ...flat, delta } }
-      }
-      return { type: "content_delta", payload: { ...flat, delta } }
-    }
+    case "content_delta":
+    case "content_replace":
     case "content.replace": {
       const flat = flattenCanonicalPayload(payload)
-      const streamKind =
-        typeof flat.streamKind === "string" ? flat.streamKind : ""
-      if (
-        streamKind === "reasoning_text" ||
-        streamKind === "reasoning_summary_text"
-      ) {
-        return { type: "reasoning_replace", payload: flat }
+      const kind = flat.streamKind ?? flat.stream_kind
+      const replace = type === "content.replace" || type === "content_replace"
+      const delta = readTextDelta(flat)
+      if (kind === "command_output" || kind === "file_change_output") {
+        return {
+          type: "tool_call_delta",
+          payload: {
+            ...flat,
+            tool_id: providerToolId(flat),
+            output_delta: replace ? flat.text : delta,
+            ...(replace ? { cumulative: true } : {}),
+          },
+        }
       }
-      return { type: "content_replace", payload: flat }
+      const reasoning =
+        kind === "reasoning_text" || kind === "reasoning_summary_text"
+      if (replace)
+        return {
+          type: reasoning ? "reasoning_replace" : "content_replace",
+          payload: flat,
+        }
+      return {
+        type: reasoning ? "reasoning_delta" : "content_delta",
+        payload: { ...flat, delta },
+      }
     }
     case "reasoning.delta": {
       const flat = flattenCanonicalPayload(payload)
@@ -56,14 +64,11 @@ export function normalizeProviderEvent(
       }
     case "turn.started":
       return { type: "turn_started", payload: flattenCanonicalPayload(payload) }
+    case "turn_completed":
     case "turn.completed": {
       const flat = flattenCanonicalPayload(payload)
       const status =
-        typeof flat.status === "string"
-          ? flat.status
-          : typeof flat.state === "string"
-            ? flat.state
-            : "completed"
+        assistantTurnStatus(flat.status ?? flat.state) ?? "completed"
       if (status === "failed") {
         return {
           type: "turn_error",
@@ -223,6 +228,11 @@ export function normalizeProviderEvent(
     case "session.state.changed":
     case "session.exited":
       return { type, payload: flattenCanonicalPayload(payload) }
+    case "session_exited":
+      return {
+        type: "session.exited",
+        payload: flattenCanonicalPayload(payload),
+      }
     case "task.started":
     case "task.progress":
     case "task.completed":
@@ -298,7 +308,7 @@ export function normalizeProviderEvent(
         type: "tool_call",
         payload: {
           ...flat,
-          tool_id: flat.toolId ?? flat.tool_id,
+          tool_id: providerToolId(flat) ?? flat.eventId,
           tool_name: flat.toolName ?? flat.tool_name,
           input: flat.input,
           started_at: flat.startedAt ?? flat.started_at,
@@ -306,26 +316,29 @@ export function normalizeProviderEvent(
         },
       }
     }
-    case "tool.delta":
+    case "tool.delta": {
+      const flat = flattenCanonicalPayload(payload)
       return {
         type: "tool_call_delta",
         payload: {
-          ...payload,
-          tool_id: payload.toolId ?? payload.tool_id,
-          tool_name: payload.toolName ?? payload.tool_name,
-          output_delta: payload.delta ?? payload.output_delta,
-          turn_id: payload.turnId ?? payload.turn_id,
+          ...flat,
+          tool_id: providerToolId(flat),
+          tool_name: flat.toolName ?? flat.tool_name,
+          output_delta: flat.delta ?? flat.output_delta,
         },
       }
+    }
     case "tool.completed": {
       const flat = flattenCanonicalPayload(payload)
+      const error = toolCompletionError(flat)
       return {
         type: "tool_result",
         payload: {
           ...flat,
-          tool_id: flat.toolId ?? flat.tool_id,
+          tool_id: providerToolId(flat) ?? flat.eventId,
           tool_name: flat.toolName ?? flat.tool_name,
           output: flat.output,
+          ...(error ? { error } : {}),
           completed_at: flat.completedAt ?? flat.completed_at,
           turn_id: flat.turnId ?? flat.turn_id,
         },
@@ -337,10 +350,13 @@ export function normalizeProviderEvent(
         type: "tool_result",
         payload: {
           ...flat,
-          tool_id: flat.toolId ?? flat.tool_id,
+          tool_id: providerToolId(flat) ?? flat.eventId,
           tool_name: flat.toolName ?? flat.tool_name,
           output: flat.output,
-          error: toolFailureText(flat.error) ?? toolFailureText(flat.output) ?? "Tool failed",
+          error:
+            toolFailureText(flat.error) ??
+            toolFailureText(flat.output) ??
+            "Tool failed",
           completed_at: flat.completedAt ?? flat.completed_at,
           turn_id: flat.turnId ?? flat.turn_id,
         },

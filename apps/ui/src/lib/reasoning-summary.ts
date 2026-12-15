@@ -27,7 +27,14 @@ export function buildReasoningSummary(text: string): string | null {
 
 function cleanReasoningSummary(value: string): string | null {
   const cleaned = value
-    .replace(/[`*_>#-]+/g, " ")
+    // Strip Markdown decoration without changing actual file names, flags,
+    // paths, channel names or issue numbers in the visible step.
+    .replace(/^\s*(?:>\s*|(?:[-*+] |#{1,6}\s+))+/u, "")
+    .replace(
+      /(^|\s)(\*{1,2}|_{1,2})([^*_]+)\2(?=\s|[.,:;!?]?(?:\s|$))/g,
+      "$1$3"
+    )
+    .replace(/`+/g, "")
     .replace(/\s+/g, " ")
     .trim()
   if (!cleaned) return null

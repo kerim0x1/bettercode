@@ -1,4 +1,6 @@
 import type { ReactNode } from "react"
+import { affectUI } from "@/lib/ui-preview"
+import { FileGlyph } from "@/preview/patch-ui"
 import {
   AlarmClockIcon,
   ArchiveIcon,
@@ -35,6 +37,8 @@ import {
   unsnoozeChats,
 } from "@/lib/chat-list-actions"
 import { useChatSelectionStore } from "@/lib/chat-list-selection"
+import { useChatStore } from "@/lib/chat-store"
+import { deleteChatsDialog } from "@/lib/thread-confirm"
 import { canAddChatFolder, type ChatFolder } from "@/lib/chat-folders"
 import { arePinned } from "@/lib/chat-pins"
 import { useSettingsStore } from "@/lib/settings-store"
@@ -42,7 +46,7 @@ import { cn } from "@/lib/utils"
 
 /**
  * The bar at the top of a chat list while chats are selected: the count,
- * then Pin/Unpin, Snooze, Move to folder (Compact list), Archive, Delete
+ * then Pin/Unpin, Snooze, Move to folder (Folder list), Archive, Delete
  * (one confirmation for all), Mark as seen when some came back from a
  * snooze, and Clear. Icon buttons with tooltips and labels; Escape or a
  * plain click on a chat also clears the selection.
@@ -53,7 +57,7 @@ export function ChatBulkBar({
   onNewFolder,
   onConfirm,
 }: {
-  /** Compact list: the folders for Move to folder. */
+  /** Folder list: the folders for Move to folder. */
   folders?: ChatFolder[]
   /** Chats back from a snooze, for Mark as seen. */
   backIds?: ReadonlySet<string>
@@ -77,16 +81,17 @@ export function ChatBulkBar({
       deleteChats(ids)
       clear()
     }
-    const dialog = {
-      title: ids.length === 1 ? "Delete chat?" : `Delete ${ids.length} chats?`,
-      description:
-        ids.length === 1
-          ? "It leaves the sidebar now and is deleted after a few seconds unless you undo."
-          : "They leave the sidebar now and are deleted after a few seconds unless you undo.",
-      action: run,
+    if (onConfirm) {
+      const byId = new Map(
+        useChatStore.getState().threads.map((thread) => [thread.id, thread])
+      )
+      const selected = ids.map(
+        (id) => byId.get(id) ?? { title: "Chat title unavailable" }
+      )
+      onConfirm(deleteChatsDialog(selected, run))
+    } else {
+      run()
     }
-    if (onConfirm) onConfirm(dialog)
-    else run()
   }
 
   return (
@@ -132,7 +137,11 @@ export function ChatBulkBar({
                   clear()
                 }}
               >
-                <FolderIcon className="size-3.5" />
+                {affectUI ? (
+                  <FileGlyph name={folder.name} folder />
+                ) : (
+                  <FolderIcon className="size-3.5" />
+                )}
                 <span className="truncate">{folder.name}</span>
               </DropdownMenuItem>
             ))}

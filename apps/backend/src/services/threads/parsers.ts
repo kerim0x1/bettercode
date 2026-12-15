@@ -1,3 +1,4 @@
+import { isAssistantTurnStatus } from "@betterc0de/schema"
 import { HttpError } from "../../http/errors"
 import type {
   ThreadSaveMessage,
@@ -50,6 +51,10 @@ export function parseThreadSaveMessage(input: unknown): ThreadSaveMessage {
     content: optionalStr(message, "content") ?? "",
     created_at: optionalStr(message, "createdAt") ?? "",
     extra: {
+      ...(message.role === "assistant" &&
+      isAssistantTurnStatus(message.turnStatus)
+        ? { turnStatus: message.turnStatus }
+        : {}),
       reasoning: message.reasoning ?? null,
       reasoningDurationMs:
         typeof message.reasoningDurationMs === "number" &&

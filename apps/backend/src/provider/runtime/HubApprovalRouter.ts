@@ -35,12 +35,12 @@ export class HubApprovalRouter {
     private readonly host: HubApprovalRouterHost
   ) {}
 
-  /** Called only after the event has entered the hub's delivery lane. */
-  observe(
+  /** Classify requests on the way into the hub's single delivery lane. */
+  deliver(
     instance: ProviderRuntimeInstance,
     event: ProviderRuntimeEvent
   ): void {
-    this.requests.observe(instance, event)
+    this.requests.deliver(instance, event)
   }
 
   async respondToRequest(
@@ -86,6 +86,9 @@ export class HubApprovalRouter {
       permissionLevel
     )
     await this.requests.reconcile(instance, thread)
+    // A newer choice can arrive while a pending approval is settling.
+    // Never send the old SDK mode into the new turn.
+    if (!change.isCurrent()) return { applied: "queued" }
     if (
       instance.adapter.setPermissionMode &&
       change.nativeMode &&

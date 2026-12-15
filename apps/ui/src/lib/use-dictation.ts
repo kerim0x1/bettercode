@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { useVoiceStore, getEffectiveApiKey } from "./voice-store"
-import { createDeepgramAccessToken } from "@/services/backend/coreApi"
+import { useVoiceStore } from "./voice-store"
+import {
+  createDeepgramAccessToken,
+  getWsPort,
+} from "@/services/backend/coreApi"
+import { getBackendMode } from "@/services/backend/runtime"
+import { HttpError } from "./errors/types"
 import {
   DeepgramSession,
   type DeepgramCallbacks,
@@ -10,6 +15,11 @@ import { findLocalSpeechModel } from "./local-speech/catalog"
 import { whisperLanguage } from "./local-speech/languages"
 import { LocalDictationSession } from "./local-speech/local-dictation-session"
 import { useLocalSpeechStore } from "./local-speech/speech-engine"
+import {
+  microphoneLevel,
+  watchMicrophoneLevel,
+  type LevelListener,
+} from "./dictation-meter"
 
 export type { DeepgramCallbacks } from "./deepgram-session"
 
@@ -27,6 +37,14 @@ export function useDictation() {
   const [phase, setPhase] = useState<DictationPhase>("idle")
   const [error, setError] = useState<string | null>(null)
   const session = useRef<DictationSession | null>(null)
+  // Only the meter should re-render for an audio sample, never the app shell.
+  const levels = useRef(new Set<LevelListener>())
+  const subscribeLevel = useCallback((listener: LevelListener) => {
+    levels.current.add(listener)
+    return () => {
+      levels.current.delete(listener)
+    }
+  }, [])
   const mounted = useRef(true)
   const preparing = useLocalSpeechStore((s) => s.preparing)
 
@@ -43,8 +61,19 @@ export function useDictation() {
     if (session.current || !mounted.current) return
     const voice = useVoiceStore.getState()
     let next: DictationSession | null = null
+    let stream: MediaStream | undefined
+    let stopMeter: (() => void) | undefined
+    const publish = (level: number) => {
+      for (const listener of levels.current) listener(level)
+    }
     const onPhase = (nextPhase: DictationPhase) => {
       if (session.current !== next) return
+      if (nextPhase === "recording" && stream) {
+        stopMeter = watchMicrophoneLevel(stream, publish)
+      } else {
+        stopMeter?.()
+        stopMeter = undefined
+      }
       if (nextPhase === "idle") session.current = null
       if (mounted.current) setPhase(nextPhase)
     }
@@ -57,32 +86,58 @@ export function useDictation() {
         modelId: voice.localModelId,
         language: whisperLanguage(voice.voiceLanguage),
         deviceId: voice.micDeviceId,
+        onAudio: (chunk) => publish(microphoneLevel(chunk)),
         callbacks,
         onPhase,
         onError,
       })
     } else {
-      const apiKey = getEffectiveApiKey()
-      if (!apiKey && !voice.deepgramConfigured) {
+      if (!voice.deepgramConfigured) {
         setError("No Deepgram API key configured")
         callbacks.onEnd?.()
         return
       }
       next = new DeepgramSession({
         language: voice.voiceLanguage,
-        getStream: () =>
-          navigator.mediaDevices.getUserMedia({
+        getStream: async () => {
+          stream = await navigator.mediaDevices.getUserMedia({
             audio: voice.micDeviceId
               ? { deviceId: { exact: voice.micDeviceId } }
               : true,
-          }),
-        getAuth: async () =>
-          apiKey
-            ? { protocol: "token", credential: apiKey }
-            : {
-                protocol: "bearer",
-                credential: (await createDeepgramAccessToken()).accessToken,
-              },
+          })
+          return stream
+        },
+        getAuth: async () => {
+          try {
+            const { accessToken } = await createDeepgramAccessToken()
+            return { protocol: "bearer", credential: accessToken }
+          } catch (error) {
+            if (error instanceof HttpError) {
+              if (
+                error.code === "deepgram_grant_forbidden" &&
+                getBackendMode() === "local_sidecar"
+              ) {
+                return { protocol: "relay", port: await getWsPort() }
+              }
+              if (error.code === "deepgram_key_invalid") {
+                throw new Error(
+                  "Deepgram rejected the saved key. Replace it in voice settings."
+                )
+              }
+              if (error.code === "deepgram_rate_limited") {
+                throw new Error(
+                  "Deepgram is busy. Wait a moment and try again."
+                )
+              }
+              if (error.code === "deepgram_key_missing") {
+                throw new Error("Add a Deepgram key in voice settings.")
+              }
+            }
+            throw new Error(
+              "Could not reach Deepgram with the saved key. Check your connection and try again."
+            )
+          }
+        },
         callbacks,
         onPhase,
         onError,
@@ -99,6 +154,8 @@ export function useDictation() {
   const preparingModel = preparing ? findLocalSpeechModel(preparing) : undefined
 
   return {
+    phase,
+    subscribeLevel,
     isRecording: phase !== "idle",
     isFinalizing: phase === "finishing",
     error,

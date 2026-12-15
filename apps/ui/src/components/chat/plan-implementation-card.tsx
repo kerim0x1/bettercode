@@ -211,6 +211,7 @@ export function PlanImplementationCard({
   return (
     <>
       <div
+        data-turn-panel="plan"
         className={cn(
           // Full transcript width (the column itself is capped by
           // --chat-max-width) — same as PlanApprovalCard, which never had a cap.

@@ -72,7 +72,8 @@ const SAVED_REPORTS_FILE = "usage-reports.json"
  * Bump when a report's shape or how one of its numbers is counted changes, so
  * a copy saved by an older build is not shown.
  */
-const SAVED_REPORTS_VERSION = 1
+// Reprice cached token splits for GPT-6.3, GPT-6.2 and GPT-6.1 Terra.
+const SAVED_REPORTS_VERSION = 3
 
 interface ProfileReports {
   reports?: ProviderUsageReport[]

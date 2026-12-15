@@ -1,6 +1,7 @@
 import * as React from "react"
 import { createPortal } from "react-dom"
 import { cn } from "@/lib/utils"
+import { affectUI } from "@/lib/ui-preview"
 import {
   shouldCloseOnOtherSubOpen,
   shouldCloseOnPointerDown,
@@ -24,6 +25,54 @@ const SimpleDropdownCtx = React.createContext<{ close: () => void }>({
 const VIEWPORT_PADDING = 8
 const ROOT_GAP = 6
 const SUBMENU_GAP = 4
+const PANEL_HEIGHT = affectUI
+  ? "max-h-[min(30rem,calc(100dvh-16px))]"
+  : "max-h-[300px]"
+const classicRadius = affectUI ? undefined : "var(--radius)"
+
+// A portaled panel is outside the trigger's tab order. Only move focus
+// within ordinary menu rows. Search fields and sliders manage their own keys.
+const rowSelector = '.preview-menu-item:not(:disabled, [aria-disabled="true"])'
+function focusMenu(panel: HTMLElement | null) {
+  if (
+    !affectUI ||
+    !panel ||
+    panel.querySelector('input, textarea, [role="slider"]')
+  )
+    return
+  panel.querySelector<HTMLElement>(rowSelector)?.focus()
+}
+
+function moveMenuFocus(event: React.KeyboardEvent<HTMLDivElement>) {
+  if (
+    !affectUI ||
+    event.defaultPrevented ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey
+  )
+    return
+  if (
+    !(event.target instanceof HTMLElement) ||
+    !event.target.matches(rowSelector)
+  )
+    return
+  const rows = Array.from(
+    event.currentTarget.querySelectorAll<HTMLElement>(rowSelector)
+  )
+  const index = rows.indexOf(event.target)
+  if (index < 0) return
+  const target = new Map([
+    ["Home", 0],
+    ["End", rows.length - 1],
+    ["ArrowDown", (index + 1) % rows.length],
+    ["ArrowUp", (index - 1 + rows.length) % rows.length],
+  ]).get(event.key)
+  if (target === undefined) return
+  event.preventDefault()
+  event.stopPropagation()
+  rows[target]?.focus()
+}
 
 function useSimpleDropdown() {
   return React.useContext(SimpleDropdownCtx)
@@ -63,6 +112,7 @@ function SimpleDropdown({
   const isControlled = controlledOpen !== undefined
   const open = controlledOpen ?? uncontrolledOpen
   const [mounted, setMounted] = React.useState(false)
+  const keyboardOpen = React.useRef(false)
   const triggerRef = React.useRef<HTMLDivElement>(null)
   const panelRef = React.useRef<HTMLDivElement>(null)
   const posRef = React.useRef({ top: 0, bottom: 0, left: 0, right: 0 })
@@ -95,14 +145,26 @@ function SimpleDropdown({
     )
     const desiredLeft = align === "start" ? rect.left : rect.right - panelWidth
     const left = Math.min(Math.max(desiredLeft, VIEWPORT_PADDING), maxLeft)
+    // A tall menu can overlap its trigger on short screens. Keep the
+    // search field and the last row inside the preview viewport.
+    const offset =
+      side === "top"
+        ? window.innerHeight - rect.top + ROOT_GAP
+        : rect.bottom + ROOT_GAP
+    const anchor = affectUI
+      ? Math.max(
+          VIEWPORT_PADDING,
+          Math.min(
+            offset,
+            window.innerHeight - panelRect.height - VIEWPORT_PADDING
+          )
+        )
+      : offset
 
     setPanelStyle({
       position: "fixed",
       left,
-      ...(side === "top"
-        ? { bottom: window.innerHeight - rect.top + ROOT_GAP }
-        : { top: rect.bottom + ROOT_GAP }),
-      borderRadius: "var(--radius)",
+      ...(side === "top" ? { bottom: anchor } : { top: anchor }),
       maxWidth: `calc(100vw - ${VIEWPORT_PADDING * 2}px)`,
     })
   }, [align, side, updatePosition])
@@ -135,6 +197,20 @@ function SimpleDropdown({
     updatePanelStyle()
   }, [mounted, children, className, updatePanelStyle])
 
+  React.useLayoutEffect(() => {
+    if (open && mounted && keyboardOpen.current) {
+      keyboardOpen.current = false
+      focusMenu(panelRef.current)
+    }
+  }, [open, mounted])
+
+  React.useLayoutEffect(() => {
+    if (!affectUI || !mounted || !panelRef.current) return
+    const observer = new ResizeObserver(updatePanelStyle)
+    observer.observe(panelRef.current)
+    return () => observer.disconnect()
+  }, [mounted, updatePanelStyle])
+
   React.useEffect(() => {
     if (!open) return
     const handleWindowMove = () => updatePanelStyle()
@@ -146,13 +222,29 @@ function SimpleDropdown({
     }
   }, [open, updatePanelStyle])
 
-  const handleOpen = React.useCallback(() => {
-    if (open) {
-      setOpen(false)
-      return
+  const handleOpen = React.useCallback(
+    (event: React.MouseEvent) => {
+      if (open) {
+        setOpen(false)
+        return
+      }
+      keyboardOpen.current = event.detail === 0
+      setOpen(true)
+    },
+    [open, setOpen]
+  )
+
+  const closeMenu = React.useCallback(() => {
+    if (
+      affectUI &&
+      document.activeElement?.closest("[data-simple-dropdown-panel]")
+    ) {
+      triggerRef.current
+        ?.querySelector<HTMLElement>('button, [role="button"], [tabindex="0"]')
+        ?.focus()
     }
-    setOpen(true)
-  }, [open, setOpen])
+    setOpen(false)
+  }, [setOpen])
 
   // close on outside click
   React.useEffect(() => {
@@ -176,11 +268,11 @@ function SimpleDropdown({
   React.useEffect(() => {
     if (!open) return
     const handler = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false)
+      if (e.key === "Escape") closeMenu()
     }
     document.addEventListener("keydown", handler)
     return () => document.removeEventListener("keydown", handler)
-  }, [open, setOpen])
+  }, [open, closeMenu])
 
   return (
     <>
@@ -193,25 +285,28 @@ function SimpleDropdown({
           <div
             ref={panelRef}
             data-simple-dropdown-panel
+            inert={affectUI && !open}
+            onKeyDown={moveMenuFocus}
             style={{
               position: "fixed",
               left: posRef.current.left,
               ...(side === "top"
                 ? { bottom: window.innerHeight - posRef.current.top + ROOT_GAP }
                 : { top: posRef.current.bottom + ROOT_GAP }),
-              borderRadius: "var(--radius)",
+              borderRadius: classicRadius,
               maxWidth: `calc(100vw - ${VIEWPORT_PADDING * 2}px)`,
               ...panelStyle,
             }}
             className={cn(
-              "z-50 max-h-[300px] overflow-y-auto overscroll-contain",
+              "z-50 overflow-y-auto overscroll-contain",
+              PANEL_HEIGHT,
               "border border-border/50 bg-popover/95 p-0.5 shadow-[0_14px_40px_-24px_rgba(0,0,0,0.85)] backdrop-blur-sm",
               "transition-opacity duration-100 ease-out",
               open ? "opacity-100" : "pointer-events-none opacity-0",
               className
             )}
           >
-            <SimpleDropdownCtx.Provider value={{ close: () => setOpen(false) }}>
+            <SimpleDropdownCtx.Provider value={{ close: closeMenu }}>
               {children}
             </SimpleDropdownCtx.Provider>
           </div>,
@@ -282,9 +377,10 @@ function SimpleDropdownItem({
       disabled={disabled}
       aria-disabled={disabled || undefined}
       aria-pressed={ariaPressed}
+      data-active={active || undefined}
       onContextMenu={disabled ? undefined : onContextMenu}
       className={cn(
-        "flex min-h-7 w-full items-center gap-1.5 px-2 py-1 text-left text-[11px]",
+        "preview-menu-item flex min-h-7 w-full items-center gap-1.5 px-2 py-1 text-left text-[11px]",
         // A Shift-click (Compare) must not select the menu's text.
         "leading-none text-popover-foreground transition-colors select-none",
         !disabled && "hover:bg-accent/50",
@@ -292,7 +388,7 @@ function SimpleDropdownItem({
         disabled && "cursor-not-allowed opacity-50",
         className
       )}
-      style={{ borderRadius: "var(--radius)" }}
+      style={{ borderRadius: classicRadius }}
       onClick={(event) => {
         if (disabled) return
         onClick?.(event)
@@ -366,6 +462,13 @@ function SimpleDropdownSub({
   const [panelStyle, setPanelStyle] =
     React.useState<React.CSSProperties | null>(null)
   const instanceId = React.useRef(`sub-${(subInstanceCounter += 1)}`).current
+  const keyboardOpen = React.useRef(false)
+  React.useLayoutEffect(() => {
+    if (open && keyboardOpen.current) {
+      keyboardOpen.current = false
+      focusMenu(panelRef.current)
+    }
+  }, [open])
 
   /**
    * Sub-menus open on CLICK, not on hover. Hover-to-open fired whenever the
@@ -408,7 +511,11 @@ function SimpleDropdownSub({
     ) {
       event.preventDefault()
       event.stopPropagation()
-      openSub()
+      if (open) focusMenu(panelRef.current)
+      else {
+        keyboardOpen.current = true
+        openSub()
+      }
       return
     }
     if (event.key === "Escape" || event.key === "ArrowLeft") {
@@ -507,7 +614,6 @@ function SimpleDropdownSub({
       top,
       bottom: "auto",
       left,
-      borderRadius: "var(--radius)",
       maxWidth: `calc(100vw - ${VIEWPORT_PADDING * 2}px)`,
     })
   }, [])
@@ -540,7 +646,7 @@ function SimpleDropdownSub({
         onClick={handleTriggerClick}
         onKeyDown={handleTriggerKeyDown}
         className={cn(
-          "flex min-h-7 w-full items-center gap-1.5 px-2 py-1 text-left text-[11px]",
+          "preview-menu-item flex min-h-7 w-full items-center gap-1.5 px-2 py-1 text-left text-[11px]",
           "leading-none text-popover-foreground transition-colors outline-none",
           !disabled && "cursor-pointer hover:bg-accent/50",
           !disabled &&
@@ -549,7 +655,7 @@ function SimpleDropdownSub({
           disabled && "cursor-not-allowed opacity-50",
           triggerClassName
         )}
-        style={{ borderRadius: "var(--radius)" }}
+        style={{ borderRadius: classicRadius }}
       >
         {trigger}
         <ChevronRight
@@ -568,17 +674,34 @@ function SimpleDropdownSub({
           <div
             ref={panelRef}
             data-simple-dropdown-panel
+            onKeyDown={(event) => {
+              if (!affectUI || event.defaultPrevented) return
+              if (
+                event.key === "Escape" ||
+                (event.key === "ArrowLeft" &&
+                  event.target instanceof HTMLElement &&
+                  event.target.matches(rowSelector))
+              ) {
+                event.preventDefault()
+                event.stopPropagation()
+                setOpen(false)
+                triggerRef.current
+                  ?.querySelector<HTMLElement>('[role="button"]')
+                  ?.focus()
+              } else moveMenuFocus(event)
+            }}
             style={{
               position: "fixed",
               left: posRef.current.right + SUBMENU_GAP,
               top: posRef.current.top,
               bottom: "auto",
-              borderRadius: "var(--radius)",
+              borderRadius: classicRadius,
               maxWidth: `calc(100vw - ${VIEWPORT_PADDING * 2}px)`,
               ...panelStyle,
             }}
             className={cn(
-              "z-[60] max-h-[300px] min-w-[150px] overflow-y-auto overscroll-contain",
+              "z-[60] min-w-[150px] overflow-y-auto overscroll-contain",
+              PANEL_HEIGHT,
               "border border-border/50 bg-popover/95 p-0.5 shadow-[0_14px_40px_-24px_rgba(0,0,0,0.85)] backdrop-blur-sm",
               "animate-in duration-100 fade-in",
               className
@@ -625,8 +748,9 @@ function SimpleDropdownSubItem({
       disabled={disabled}
       aria-disabled={disabled || undefined}
       aria-pressed={ariaPressed}
+      data-active={active || undefined}
       className={cn(
-        "flex min-h-7 w-full items-center gap-1.5 px-2 py-1 text-left text-[11px]",
+        "preview-menu-item flex min-h-7 w-full items-center gap-1.5 px-2 py-1 text-left text-[11px]",
         // A Shift-click (Compare) must not select the menu's text.
         "leading-none text-popover-foreground transition-colors select-none",
         !disabled && "hover:bg-accent/50",
@@ -634,7 +758,7 @@ function SimpleDropdownSubItem({
         disabled && "cursor-not-allowed opacity-50",
         className
       )}
-      style={{ borderRadius: "var(--radius)" }}
+      style={{ borderRadius: classicRadius }}
       onClick={(event) => {
         if (disabled) return
         onClick?.(event)
@@ -673,7 +797,7 @@ function SimpleDropdownLabel({
   return (
     <div
       className={cn(
-        "px-2 pt-1.5 pb-0.5 text-[9px] font-medium tracking-wider text-muted-foreground uppercase first:pt-0.5",
+        "preview-menu-label px-2 pt-1.5 pb-0.5 text-[9px] font-medium tracking-wider text-muted-foreground uppercase first:pt-0.5",
         className
       )}
     >
@@ -687,7 +811,11 @@ function SimpleDropdownLabel({
 /* ------------------------------------------------------------------ */
 
 function SimpleDropdownSeparator({ className }: { className?: string }) {
-  return <div className={cn("my-1 h-px bg-border/40", className)} />
+  return (
+    <div
+      className={cn("preview-menu-separator my-1 h-px bg-border/40", className)}
+    />
+  )
 }
 
 export {

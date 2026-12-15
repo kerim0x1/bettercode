@@ -74,6 +74,8 @@ export interface WorkspaceMapFile {
   directory: string
   extension: string
   sizeBytes: number
+  /** Physical lines in UTF-8 text. Omitted unless requested and fully read. */
+  lineCount?: number
   kind: WorkspaceMapFileKind
 }
 
@@ -95,6 +97,8 @@ export interface WorkspaceMapExtension {
 
 export interface WorkspaceMapOverview {
   rootName: string
+  /** Repository-relative directory when the workspace is inside a checkout. */
+  gitPrefix?: string
   totalFiles: number
   scannedFiles: number
   codeFiles: number
@@ -114,6 +118,7 @@ const workspaceMapFileSchema: RecordSchema<WorkspaceMapFile> = z
     directory: text,
     extension: text,
     sizeBytes: num,
+    lineCount: num.int().nonnegative().optional(),
     kind: z.enum(["source", "config", "docs", "data"]),
   })
   .passthrough()
@@ -141,6 +146,7 @@ const workspaceMapExtensionSchema: RecordSchema<WorkspaceMapExtension> = z
 export const workspaceMapOverviewSchema: RecordSchema<WorkspaceMapOverview> = z
   .object({
     rootName: text,
+    gitPrefix: text.optional(),
     totalFiles: num,
     scannedFiles: num,
     codeFiles: num,

@@ -434,14 +434,20 @@ export function useComposerTabs() {
   // Global event bridge so components outside the hook (e.g. the sidebar
   // thread list) can request a thread be opened without drilling props
   // through every layer. The `betterc0de:open-thread` CustomEvent carries
-  // `{ threadId, label? }`; see `src/components/sidebar/thread-list.tsx`.
+  // `{ threadId, label? }` or `{ newTab: true }`; see `src/components/sidebar/thread-list.tsx`.
   useEffect(() => {
     const handler = (e: Event) => {
       // Agent mode is driven by use-panes; only handle this in other modes.
       if (usePreferencesStore.getState().appMode === "agent") return
-      const detail = (e as CustomEvent<{ threadId?: string; label?: string }>)
-        .detail
-      if (detail?.threadId) openThreadInTab(detail.threadId, detail.label)
+      const detail = (
+        e as CustomEvent<{
+          threadId?: string
+          label?: string
+          newTab?: boolean
+        }>
+      ).detail
+      if (detail?.newTab) addComposerTab()
+      else if (detail?.threadId) openThreadInTab(detail.threadId, detail.label)
     }
     window.addEventListener("betterc0de:open-thread", handler as EventListener)
     return () =>
@@ -449,7 +455,7 @@ export function useComposerTabs() {
         "betterc0de:open-thread",
         handler as EventListener
       )
-  }, [openThreadInTab])
+  }, [openThreadInTab, addComposerTab])
 
   // Keyboard shortcut: Ctrl+1-8 to switch composer tabs
   useEffect(() => {

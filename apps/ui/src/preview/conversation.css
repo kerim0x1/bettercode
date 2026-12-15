@@ -1,0 +1,202 @@
+[data-workbench] .demo-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.56rem;
+  min-width: 0;
+  padding: 0.3rem 0.42rem;
+  border-radius: 0.45rem;
+  margin-left: -0.42rem;
+  color: var(--foreground);
+  font-size: 0.82rem;
+  font-weight: 550;
+  span {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  svg {
+    color: var(--muted-foreground);
+  }
+  svg:last-child {
+    width: 0.82rem;
+  }
+  &:is(:hover, [aria-expanded="true"]) {
+    background: var(--accent);
+  }
+}
+[data-demo-transcript] {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable both-edges;
+  scrollbar-width: thin;
+  .demo-feed {
+    --transcript-base: 0.885rem;
+    margin-inline: auto;
+    padding-block: clamp(1.44rem, 4.4cqi, 2.4rem) 1rem;
+    font-size: var(--transcript-base);
+    line-height: 1.55;
+    letter-spacing: -0.009em;
+  }
+  .sample-question {
+    border-radius: 1.13rem 1.13rem 0.38rem 1.13rem;
+    max-width: min(86%, 32rem);
+    margin-left: auto;
+    background: color-mix(in srgb, var(--foreground) 7%, var(--background));
+    padding: 0.74rem 1rem;
+    width: fit-content;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+  article {
+    margin-top: 1.56rem;
+    > [data-assistant-response] {
+      margin-top: 1rem;
+    }
+  }
+  .answer-name {
+    display: flex;
+    gap: 0.48rem;
+    align-items: center;
+    font-size: var(--transcript-heading);
+    font-weight: 580;
+    > :is(img, svg) {
+      color: var(--sample-amber);
+      width: 1.14rem;
+      height: 1.14rem;
+    }
+    span,
+    [data-flag] {
+      border-radius: 0.32rem;
+      background: var(--muted);
+      padding: 0.07rem 0.32rem;
+      font-size: 0.66rem;
+      color: var(--muted-foreground);
+      font-weight: 460;
+    }
+    button {
+      font-size: var(--transcript-meta);
+      color: var(--muted-foreground);
+      display: flex;
+      align-items: center;
+      gap: 0.28rem;
+      font-weight: 425;
+      &:hover {
+        color: var(--foreground);
+      }
+      svg {
+        width: 0.74rem;
+      }
+    }
+  }
+  .demo-tools {
+    max-width: 32.5rem;
+    margin: 0.71rem 0 1.05rem;
+    position: relative;
+    .ui-tcl-group__head {
+      max-width: calc(100% - 2rem);
+    }
+    .replay {
+      position: absolute;
+      right: 0;
+      top: 0;
+      color: var(--muted-foreground);
+      &:hover {
+        color: var(--foreground);
+      }
+    }
+  }
+  .answer-actions {
+    display: flex;
+    gap: 0.23rem;
+    margin: 0.65rem 0 0 -0.28rem;
+    color: var(--muted-foreground);
+    svg {
+      width: 0.9rem;
+    }
+    [aria-pressed="true"] {
+      color: var(--sample-amber);
+      background: var(--accent);
+    }
+  }
+  .extra-turn {
+    margin-top: 1rem;
+  }
+  .demo-thinking {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.63rem;
+    margin-top: 0.8rem;
+    > button {
+      margin-left: auto;
+      color: var(--muted-foreground);
+      font-size: var(--transcript-heading);
+      &:hover {
+        color: var(--foreground);
+      }
+    }
+  }
+}
+.sample-replies {
+  flex: none;
+  align-self: center;
+  display: flex;
+  align-items: center;
+  gap: 0.42rem;
+  padding-block: 0.48rem 0.16rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+  button {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.36rem 0.69rem;
+    border-radius: 2rem;
+    color: var(--ui-label);
+    font-size: 0.746rem;
+    white-space: nowrap;
+    border: 1px solid var(--sample-edge);
+    &:hover {
+      color: var(--foreground);
+      background: var(--card);
+      border-color: var(--ui-line);
+    }
+    svg {
+      width: 0.82rem;
+      height: 0.82rem;
+      color: var(--muted-foreground);
+    }
+  }
+}
+@container chat (width < 32rem) {
+  .sample-replies button {
+    font-size: 0.7rem;
+    padding: 0.32rem 0.55rem;
+  }
+  [data-demo-transcript] .demo-feed {
+    --transcript-base: 0.835rem;
+  }
+  [data-demo-transcript] .sample-question {
+    max-width: 94%;
+  }
+}
+@container chat (height < 48rem) {
+  [data-demo-transcript] {
+    .demo-feed {
+      padding-block: 1.28rem 0.42rem;
+    }
+    article {
+      margin-top: 1.2rem;
+    }
+    .demo-tools {
+      margin: 0.46rem 0 0.86rem;
+    }
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not(.animations-disabled) {
+    :is(.demo-feed, .extra-turn, .browser-content > section, .inspect-panel) {
+      animation: preview-appear 0.24s ease-out backwards;
+    }
+  }
+}

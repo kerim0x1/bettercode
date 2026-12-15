@@ -93,6 +93,211 @@ describe("SettingsService secret contract", () => {
     expect(disk).not.toContain("deepgram-key")
   })
 
+  it("encrypts a new value even when its text starts with the storage prefix", () => {
+    const service = new SettingsService(filePath)
+    const key = "enc:v1:a-real-input-not-an-encrypted-record"
+    const response = service.updatePublic({
+      deepgram_api_key: { set: key },
+      providers: { openrouter: { api_key: { set: key } } },
+    })
+    expect(JSON.stringify(response)).not.toContain(key)
+    expect(fs.readFileSync(filePath, "utf8")).not.toContain(key)
+    const fresh = new SettingsService(filePath)
+    expect(fresh.get().deepgram_api_key).toBe(key)
+    expect(fresh.get().providers.openrouter.api_key).toBe(key)
+    fresh.update({ voice_language: "de" })
+    expect(new SettingsService(filePath).get().deepgram_api_key).toBe(key)
+  })
+
+  it("validates the Jev key length on plaintext even after an encrypted restart", () => {
+    const key = "k".repeat(4096)
+    const service = new SettingsService(filePath)
+    service.update({
+      jev_api_key: { set: key },
+      deepgram_api_key: { set: "voice-key" },
+    })
+    const fresh = new SettingsService(filePath)
+    expect(fresh.get().jev_api_key?.length).toBe(key.length)
+    expect(fresh.get().deepgram_api_key).toBe("voice-key")
+    expect(() => fresh.update({ jev_api_key: { set: key + "a" } })).toThrow(
+      InvalidSettingsPatchError
+    )
+    fresh.update({ jev_api_key: { clear: true } })
+    expect(new SettingsService(filePath).get().deepgram_api_key).toBe(
+      "voice-key"
+    )
+  })
+
+  it("rotates only the named credential, preserving siblings and their destination across restarts", () => {
+    const service = new SettingsService(filePath)
+    const write = (environment: unknown[], extra = {}) =>
+      service.updatePublic({
+        provider_instances: { local: { environment, ...extra } },
+      })
+    const environment = () =>
+      (
+        service.getPublic().provider_instances as Record<
+          string,
+          { environment: Record<string, unknown>[] }
+        >
+      ).local.environment
+    write(
+      [
+        { name: "OPENAI_API_KEY", value: "", sensitive: true },
+        { name: "SECOND_TOKEN", value: { set: "keep-me" }, sensitive: true },
+        { name: "REGION", value: "east", sensitive: false },
+      ],
+      {
+        driver: "codex",
+        config: {
+          serverPassword: { set: "stay-private" },
+          serverUrl: "https://stable.example",
+        },
+      }
+    )
+    const [blank, sibling, region] = environment()
+    write([{ ...blank, value: { set: "entered-value" } }, sibling, region])
+    const [stored] = environment()
+    expect(stored).toMatchObject({
+      secretState: { configured: true },
+      value: "",
+      valueRedacted: true,
+    })
+    write([{ ...stored, value: { set: "rotated-value" } }, sibling, region])
+    const snapshot = () =>
+      new SettingsService(filePath).get().provider_instances.local
+    expect(snapshot()).toMatchObject({
+      environment: [
+        { value: "rotated-value" },
+        { value: "keep-me" },
+        { value: "east" },
+      ],
+      config: {
+        serverPassword: "stay-private",
+        serverUrl: "https://stable.example",
+      },
+    })
+    expect(
+      JSON.stringify(service.getPublic()) + fs.readFileSync(filePath, "utf8")
+    ).not.toMatch(/entered-value|rotated-value|keep-me|stay-private/)
+    for (const patch of [
+      [stored, stored, region],
+      [
+        { ...stored, value: { set: "another-value" } },
+        sibling,
+        { ...region, value: "west" },
+      ],
+      [
+        { ...stored, value: { clear: true } },
+        sibling,
+        { name: "HTTPS_PROXY", value: { set: "wrong" }, sensitive: true },
+      ],
+      [sibling, region],
+    ])
+      expect(() => write(patch)).toThrow(InvalidSettingsPatchError)
+    expect(() =>
+      write([{ ...stored, value: { set: "change" } }, sibling, region], {
+        config: { serverUrl: "https://moved.example" },
+      })
+    ).toThrow(InvalidSettingsPatchError)
+    write([{ ...stored, value: { clear: true } }, sibling, region])
+    expect(environment()[0]).toMatchObject({
+      secretState: { configured: false },
+      value: "",
+      valueRedacted: false,
+    })
+    write([sibling, region])
+    write([
+      sibling,
+      region,
+      { name: "NEW_API_KEY", sensitive: true, value: { set: "new-value" } },
+    ])
+    expect(snapshot()).toMatchObject({
+      environment: [
+        { value: "keep-me" },
+        { value: "east" },
+        { value: "new-value" },
+      ],
+    })
+  })
+
+  it("migrates existing keys inside profiles with credential-like names", () => {
+    fs.writeFileSync(
+      filePath,
+      JSON.stringify({
+        provider_instances: {
+          "custom-token": {
+            driver: "codex",
+            config: { apiKey: "legacy-fixture" },
+          },
+        },
+      })
+    )
+    const service = new SettingsService(filePath)
+    expect(
+      service.get().provider_instances["custom-token"].config
+    ).toMatchObject({ apiKey: "legacy-fixture" })
+    expect(
+      httpContracts.getSettings.response.safeParse(service.getPublic()).success
+    ).toBe(true)
+    expect(fs.readFileSync(filePath, "utf8")).not.toContain("legacy-fixture")
+    expect(
+      new SettingsService(filePath).get().provider_instances["custom-token"]
+        .config
+    ).toMatchObject({ apiKey: "legacy-fixture" })
+  })
+
+  it("handles the first credential typed by a legacy environment editor", () => {
+    const service = new SettingsService(filePath)
+    const write = (value: string) =>
+      service.updatePublic({
+        provider_instances: {
+          local: {
+            driver: "codex",
+            environment: [
+              {
+                name: "OPENAI_API_KEY",
+                value,
+                sensitive: true,
+                valueRedacted: false,
+                secretState: { configured: false, storage: "encrypted" },
+              },
+            ],
+          },
+        },
+      })
+    write("")
+    write("legacy-edit")
+    expect(
+      new SettingsService(filePath).get().provider_instances.local
+        .environment[0].value
+    ).toBe("legacy-edit")
+    expect(JSON.stringify(service.getPublic())).not.toContain("legacy-edit")
+  })
+
+  it("does not mistake an instance id for a credential field", () => {
+    const service = new SettingsService(filePath)
+    const response = service.updatePublic({
+      provider_instances: {
+        "custom-token": {
+          driver: "codex",
+          config: { apiKey: { set: "hidden-key" } },
+        },
+      },
+    })
+    expect(fs.readFileSync(filePath, "utf8")).not.toContain("hidden-key")
+    expect(response.provider_instances).toMatchObject({
+      "custom-token": {
+        driver: "codex",
+        config: { apiKey: { configured: true } },
+      },
+    })
+    expect(
+      new SettingsService(filePath).get().provider_instances["custom-token"]
+        .config
+    ).toMatchObject({ apiKey: "hidden-key" })
+  })
+
   it("persists the complete voice setup across restart without returning the Deepgram key", () => {
     const service = new SettingsService(filePath)
     const response = service.updatePublic({

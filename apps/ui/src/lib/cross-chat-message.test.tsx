@@ -26,7 +26,11 @@ describe("parseCrossChatMessage & CrossChatMessageCard", () => {
     })
 
     const html = renderToStaticMarkup(
-      <CrossChatMessageCard message={parsed!} onOpenThread={() => {}} />
+      <CrossChatMessageCard
+        message={parsed!}
+        timestamp="22:53"
+        onOpenThread={() => {}}
+      />
     )
     expect(html).toContain('data-slot="cross-chat-message-card"')
     expect(html).toContain("Codex CLI")
@@ -35,6 +39,11 @@ describe("parseCrossChatMessage & CrossChatMessageCard", () => {
     expect(html).toContain("BetterC0de")
     expect(html).toContain("perf/faster-desktop")
     expect(html).toContain("Agent relay")
+    expect(html).toContain('aria-label="Open source chat')
+    expect(html).toContain("22:53")
+    const visible = html.replace(/<[^>]*>/g, "")
+    expect(visible.match(/GPT-6.2-Sol/g)).toHaveLength(1)
+    expect(visible).not.toContain("Codex CLI")
     expect(html).toContain("Hallo aus dem anderen Agent!")
   })
 

@@ -1,4 +1,5 @@
 import {
+  isOrchestratorWorkerProvider,
   orchestratorModelKey,
   orchestratorReasoningDescriptor,
   withoutExcludedOrchestratorEffort,
@@ -9,6 +10,7 @@ import {
   type OrchestratorSelectedModel,
   type ProviderOptionChoice,
 } from "@betterc0de/schema"
+import { thinkingOptionLabel } from "./model-capabilities"
 import type { UiProvider } from "./provider-types"
 
 export interface SubagentModelChoice {
@@ -30,7 +32,7 @@ export function subagentModelChoices(
     // Mirrors the backend worker catalog, which skips disabled instances; a
     // disabled provider offered here would fail the next orchestrated send.
     if (
-      (kind !== "claude" && kind !== "codex" && kind !== "grok_cli") ||
+      !isOrchestratorWorkerProvider(kind) ||
       kind === mainProvider ||
       !instance ||
       provider.configured === false ||
@@ -112,6 +114,9 @@ export function orchestrationThinkingOptions(
     { mode: "auto", label: "Auto" },
     ...choice.reasoningOptions
       .filter((option) => option.id !== "auto")
-      .map((option) => ({ mode: option.id, label: option.label })),
+      .map((option) => ({
+        mode: option.id,
+        label: thinkingOptionLabel(option.id, option.label),
+      })),
   ]
 }

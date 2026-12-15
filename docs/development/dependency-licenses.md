@@ -26,6 +26,7 @@ Generated from the installed package manifests for the repository lockfile on 20
 | @expo-google-fonts/figtree | 0.4.1 | MIT AND OFL-1.1 |
 | @expo/metro-runtime | 56.0.17 | MIT |
 | @fontsource-variable/figtree | 5.2.10 | OFL-1.1 |
+| @fontsource-variable/inter | 5.3.2 | OFL-1.1 |
 | @hono/node-server | 1.19.17 | MIT |
 | @hugeicons/core-free-icons | 4.1.2 | MIT |
 | @hugeicons/react | 1.1.6 | MIT |
@@ -63,6 +64,7 @@ Generated from the installed package manifests for the repository lockfile on 20
 | color | 5.0.3 | MIT |
 | concurrently | 9.2.4 | MIT |
 | css-loader | 7.1.4 | MIT |
+| diff | 8.0.4 | BSD-3-Clause |
 | dompurify | 3.4.15 | (MPL-2.0 OR Apache-2.0) |
 | electron | 41.5.0 | MIT |
 | electron-builder | 26.15.3 | MIT |

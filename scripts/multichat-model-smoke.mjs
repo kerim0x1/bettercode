@@ -12,21 +12,37 @@ const scratch = await mkdtemp(
   path.join(tmpdir(), "betterc0de-multichat-smoke-")
 )
 const stubs = {
-  "lib/use-dictation": "export const useDictation = () => ({ isRecording: false, start: callbacks => { window.fixtureVoice = callbacks }, stop: () => {} })",
+  "lib/use-dictation": `
+    import { useCallback, useRef, useState } from "react"
+    const subscribeLevel = listener => { listener(0.6); return () => {} }
+    export function useDictation() {
+      const [isRecording, record] = useState(false)
+      const owner = useRef(null)
+      const stop = useCallback(() => {
+        const callbacks = owner.current
+        if (!callbacks) return
+        owner.current = null
+        record(false)
+        callbacks.onEnd()
+      }, [])
+      const start = useCallback(async callbacks => {
+        owner.current = callbacks
+        window.fixtureVoice = { ...callbacks, onEnd: stop }
+        record(true)
+      }, [stop])
+      return {
+        isRecording, phase: isRecording ? "recording" : "idle", subscribeLevel,
+        isFinalizing: false, error: null, notice: null, start, stop, cancel: stop,
+        clearError: () => {},
+      }
+    }
+  `,
   "components/layout/chat-top-bar": "export const ChatTopBar = () => null",
   "components/chat/chat-transcript": "export const ChatTranscript = () => null",
   "components/chat/provider-status-banner":
     "export const ProviderStatusBanner = () => null",
   "components/layout/agent-terminal-diff":
     "export const AgentTerminalDiff = () => null",
-  "hooks/use-chat-streaming-state":
-    "export const useChatStreamingState = () => ({ allPlans: [], isStreaming: false })",
-  "components/chat/chat-input-area": `
-    import { createElement } from "react"
-    import { PromptInputProvider } from "@/components/ai-elements/prompt-input"
-    import { ComposerMinimalFooter } from "@/components/chat/composer-minimal-footer"
-    export const ChatInputArea = ({ composerProps }) => createElement(PromptInputProvider, null, createElement(ComposerMinimalFooter, composerProps))
-  `,
 }
 
 try {
@@ -63,6 +79,7 @@ try {
         name: "MultichatSmoke",
         formats: ["iife"],
         fileName: () => "fixture.js",
+        cssFileName: "fixture",
       },
       rollupOptions: {
         output: { inlineDynamicImports: true },
@@ -78,8 +95,9 @@ try {
   })
   await writeFile(
     path.join(scratch, "index.html"),
-    `<!doctype html><html><head><meta charset="utf-8"><style>
+    `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="fixture.css"><style>
     body { font-family: sans-serif; } .pointer-events-none { pointer-events: none; } .opacity-0 { opacity: 0; }
+    [data-terminal-panel-id] .h-full.w-full { width: 580px; height: 240px; }
   </style></head><body><div id="root"></div><script src="fixture.js"></script></body></html>`
   )
   const launcher = path.join(scratch, "main.cjs")

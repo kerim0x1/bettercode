@@ -1,4 +1,5 @@
 import {
+  CalendarClockIcon,
   GitPullRequestIcon,
   PackageIcon,
   RefreshCwIcon,
@@ -6,6 +7,7 @@ import {
 } from "lucide-react"
 import { openPullRequestsPage } from "@/lib/pull-requests-page"
 import { cn } from "@/lib/utils"
+import { affectUI } from "@/lib/ui-preview"
 import { Button } from "@/components/ui/button"
 
 /** Compact keyboard-shortcut hint (e.g. `Ctrl + N`) rendered as a row of
@@ -69,6 +71,7 @@ export function SidebarQuickActions({
   // Editor mode delegates every entry point to the ActivityBar — no
   // redundant labeled rows here.
   if (appMode !== "agent") return null
+  const ScheduleIcon = affectUI ? CalendarClockIcon : RefreshCwIcon
 
   // Codex-desktop-style nav rows: roomier 28px rows, 12px labels, muted
   // icons. Search is NOT here any more — it lives as an icon in the
@@ -82,11 +85,12 @@ export function SidebarQuickActions({
   )
 
   return (
-    <div className="space-y-0 px-2 pt-1 pb-2">
+    <div data-quick-actions="" className="space-y-0 px-2 pt-1 pb-2">
       <Button
         variant="ghost"
         size="sm"
         className={btnClass}
+        data-action="new"
         onClick={onNewAgent}
       >
         <span className="flex items-center gap-2.5">
@@ -102,10 +106,11 @@ export function SidebarQuickActions({
         variant="ghost"
         size="sm"
         className={btnClass}
+        data-action="automations"
         onClick={onOpenAutomations}
       >
         <span className="flex items-center gap-2.5">
-          <RefreshCwIcon
+          <ScheduleIcon
             className="size-3.5 text-sidebar-foreground/70"
             strokeWidth={1.75}
           />
@@ -117,6 +122,7 @@ export function SidebarQuickActions({
         variant="ghost"
         size="sm"
         className={btnClass}
+        data-action="pull-requests"
         onClick={() => openPullRequestsPage()}
       >
         <span className="flex items-center gap-2.5">
@@ -127,21 +133,23 @@ export function SidebarQuickActions({
           Pull Requests
         </span>
       </Button>
-      <Button
-        variant="ghost"
-        size="sm"
-        className={btnClass}
-        onClick={onOpenMarketplace}
-      >
-        <span className="flex items-center gap-2.5">
-          <PackageIcon
-            className="size-3.5 text-sidebar-foreground/70"
-            strokeWidth={1.75}
-          />
-          Plugins
-        </span>
-        <Shortcut keys={["Ctrl", "⇧", "M"]} />
-      </Button>
+      {!affectUI && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className={btnClass}
+          onClick={onOpenMarketplace}
+        >
+          <span className="flex items-center gap-2.5">
+            <PackageIcon
+              className="size-3.5 text-sidebar-foreground/70"
+              strokeWidth={1.75}
+            />
+            Plugins
+          </span>
+          <Shortcut keys={["Ctrl", "⇧", "M"]} />
+        </Button>
+      )}
     </div>
   )
 }

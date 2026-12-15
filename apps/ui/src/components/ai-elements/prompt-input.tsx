@@ -69,6 +69,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -371,6 +372,9 @@ export const captureScreenshot = async (): Promise<File | null> => {
 // Provider Context & Types
 // ============================================================================
 
+/** Preview metadata describes the original file, before send-time processing. */
+export type PromptAttachment = FileUIPart & { id: string; size: number }
+
 /**
  * Internal attachment item carried on state. The optional `_sourceFile` keeps
  * the original `File` reference so the submit path can `FileReader.readAsDataURL`
@@ -380,13 +384,28 @@ export const captureScreenshot = async (): Promise<File | null> => {
  * Consumers reading `AttachmentsContext.files` see only the public shape; the
  * underscore prefix marks `_sourceFile` as internal.
  */
-type InternalAttachmentItem = FileUIPart & {
-  id: string
+type InternalAttachmentItem = PromptAttachment & {
   _sourceFile?: File
 }
 
+// Keep the original File in memory, never its expiring preview URL or data URL.
+type DraftFile = { id: string; file: File }
+export type AttachmentDrafts = Map<string, DraftFile[]>
+
+function previewFile({ id, file }: DraftFile): InternalAttachmentItem {
+  return {
+    filename: file.name,
+    id,
+    mediaType: file.type,
+    size: file.size,
+    type: "file",
+    url: URL.createObjectURL(file),
+    _sourceFile: file,
+  }
+}
+
 export interface AttachmentsContext {
-  files: (FileUIPart & { id: string })[]
+  files: PromptAttachment[]
   add: (files: File[] | FileList) => void
   remove: (id: string) => void
   clear: () => void
@@ -401,6 +420,8 @@ export interface TextInputContext {
 }
 
 export interface PromptInputControllerProps {
+  /** Prevent a delayed submission from clearing a different conversation. */
+  resetKey?: string
   textInput: TextInputContext
   attachments: AttachmentsContext
   /** INTERNAL: Allows PromptInput to register its file textInput + "open" callback */
@@ -448,10 +469,14 @@ export type PromptInputProviderProps = PropsWithChildren<{
   initialInput?: string
   /**
    * When this key changes (for example on thread switch), the provider resets
-   * its controlled text input to `initialInput` and clears pending attachments
+   * its controlled text input to `initialInput` and swaps pending attachments
    * in place — avoiding a full React subtree unmount/remount of the composer.
    */
   resetKey?: string
+  /** Optional, per-pane cache of unsent attachments for previously open chats. */
+  attachmentDrafts?: AttachmentDrafts
+  /** Keep an unsent draft when this same composer first gets a workspace. */
+  keepDraftOnReset?: boolean
 }>
 
 /**
@@ -461,6 +486,8 @@ export type PromptInputProviderProps = PropsWithChildren<{
 export const PromptInputProvider = ({
   initialInput: initialTextInput = "",
   resetKey,
+  attachmentDrafts,
+  keepDraftOnReset = false,
   children,
 }: PromptInputProviderProps) => {
   // ----- textInput state
@@ -472,24 +499,32 @@ export const PromptInputProvider = ({
     InternalAttachmentItem[]
   >([])
   const [prevResetKey, setPrevResetKey] = useState(resetKey)
-  const revokedUrlsRef = useRef<string[]>([])
   if (resetKey !== prevResetKey) {
     setPrevResetKey(resetKey)
-    setTextInput(initialTextInput)
-    if (attachmentFiles.length > 0) {
-      for (const f of attachmentFiles) {
-        if (f.url) revokedUrlsRef.current.push(f.url)
-      }
-      setAttachmentFiles([])
-    }
+    if (!keepDraftOnReset) setTextInput(initialTextInput)
   }
-  useEffect(() => {
-    if (revokedUrlsRef.current.length === 0) return
-    const urls = revokedUrlsRef.current.splice(0)
-    for (const url of urls) {
-      URL.revokeObjectURL(url)
+  // Only allocate URLs for visible files. Work after commit, before paint, so
+  // a discarded concurrent render can't revoke the current chat's previews.
+  const fileKey = useRef(resetKey)
+  useLayoutEffect(() => {
+    const previous = fileKey.current
+    if (previous === resetKey) return
+    fileKey.current = resetKey
+    if (keepDraftOnReset) return
+    if (previous && attachmentDrafts && attachmentFiles.length) {
+      attachmentDrafts.set(
+        previous,
+        attachmentFiles.flatMap(({ id, _sourceFile }) =>
+          _sourceFile ? [{ id, file: _sourceFile }] : []
+        )
+      )
     }
-  }, [resetKey])
+    for (const f of attachmentFiles) URL.revokeObjectURL(f.url)
+    const saved = resetKey ? attachmentDrafts?.get(resetKey) : undefined
+    if (resetKey) attachmentDrafts?.delete(resetKey)
+    if (attachmentFiles.length || saved)
+      setAttachmentFiles(saved?.map(previewFile) ?? [])
+  }, [resetKey, keepDraftOnReset, attachmentDrafts, attachmentFiles])
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   // oxlint-disable-next-line eslint(no-empty-function)
   const openRef = useRef<() => void>(() => {})
@@ -500,28 +535,32 @@ export const PromptInputProvider = ({
       return
     }
 
-    setAttachmentFiles((prev) => [
-      ...prev,
-      ...incoming.map((file) => ({
-        filename: file.name,
-        id: nanoid(),
-        mediaType: file.type,
-        type: "file" as const,
-        url: URL.createObjectURL(file),
-        _sourceFile: file,
-      })),
-    ])
+    const additions = incoming.map((file) =>
+      previewFile({ id: nanoid(), file })
+    )
+    setAttachmentFiles((prev) => [...prev, ...additions])
   }, [])
 
-  const remove = useCallback((id: string) => {
-    setAttachmentFiles((prev) => {
-      const found = prev.find((f) => f.id === id)
-      if (found?.url) {
-        URL.revokeObjectURL(found.url)
+  const remove = useCallback(
+    (id: string) => {
+      // A send may finish after a switch. Remove only that exact file, even
+      // when it is now parked and the user has edited a different draft.
+      const saved = resetKey ? attachmentDrafts?.get(resetKey) : undefined
+      if (resetKey && saved && attachmentDrafts) {
+        const rest = saved.filter((file) => file.id !== id)
+        if (rest.length) attachmentDrafts.set(resetKey, rest)
+        else attachmentDrafts.delete(resetKey)
+        return
       }
-      return prev.filter((f) => f.id !== id)
-    })
-  }, [])
+      setAttachmentFiles((prev) => {
+        const found = prev.find((f) => f.id === id)
+        if (!found) return prev
+        URL.revokeObjectURL(found.url)
+        return prev.filter((f) => f.id !== id)
+      })
+    },
+    [attachmentDrafts, resetKey]
+  )
 
   const clear = useCallback(() => {
     setAttachmentFiles((prev) => {
@@ -579,6 +618,7 @@ export const PromptInputProvider = ({
 
   const controller = useMemo<PromptInputControllerProps>(
     () => ({
+      resetKey,
       __registerFileInput,
       attachments,
       textInput: {
@@ -587,7 +627,7 @@ export const PromptInputProvider = ({
         value: textInput,
       },
     }),
-    [textInput, clearInput, attachments, __registerFileInput]
+    [textInput, clearInput, attachments, __registerFileInput, resetKey]
   )
 
   return (
@@ -855,17 +895,7 @@ export const PromptInput = ({
             message: "Too many files. Some were not added.",
           })
         }
-        const next: InternalAttachmentItem[] = []
-        for (const file of capped) {
-          next.push({
-            filename: file.name,
-            id: nanoid(),
-            mediaType: file.type,
-            type: "file",
-            url: URL.createObjectURL(file),
-            _sourceFile: file,
-          })
-        }
+        const next = capped.map((file) => previewFile({ id: nanoid(), file }))
         return [...prev, ...next]
       })
     },
@@ -1101,35 +1131,37 @@ export const PromptInput = ({
         // approach failed silently.
         const internalFiles = files as InternalAttachmentItem[]
         const converted = await Promise.all(
-          internalFiles.map(async ({ id: _id, _sourceFile, ...item }) => {
-            if (_sourceFile && item.url?.startsWith("blob:")) {
-              const preparedFile = await prepareImageAttachmentFile(
-                _sourceFile,
-                imageAttachmentPolicy
-              )
-              if (!preparedFile) {
-                onError?.({
-                  code: "image_attachment",
-                  message:
-                    "Image exceeds the configured BetterC0de attachment limits.",
-                })
-                return null
+          internalFiles.map(
+            async ({ id: _id, size: _size, _sourceFile, ...item }) => {
+              if (_sourceFile && item.url?.startsWith("blob:")) {
+                const preparedFile = await prepareImageAttachmentFile(
+                  _sourceFile,
+                  imageAttachmentPolicy
+                )
+                if (!preparedFile) {
+                  onError?.({
+                    code: "image_attachment",
+                    message:
+                      "Image exceeds the configured BetterC0de attachment limits.",
+                  })
+                  return null
+                }
+                const dataUrl = await blobToDataUrl(preparedFile)
+                if (!dataUrl) {
+                  const message = "Could not read the selected attachment."
+                  onError?.({ code: "attachment", message })
+                  throw new Error(message)
+                }
+                return {
+                  ...item,
+                  filename: preparedFile.name,
+                  mediaType: preparedFile.type || item.mediaType,
+                  url: dataUrl,
+                }
               }
-              const dataUrl = await blobToDataUrl(preparedFile)
-              if (!dataUrl) {
-                const message = "Could not read the selected attachment."
-                onError?.({ code: "attachment", message })
-                throw new Error(message)
-              }
-              return {
-                ...item,
-                filename: preparedFile.name,
-                mediaType: preparedFile.type || item.mediaType,
-                url: dataUrl,
-              }
+              return item
             }
-            return item
-          })
+          )
         )
         const convertedFiles: FileUIPart[] = converted.filter(
           (item): item is FileUIPart => Boolean(item)
@@ -1142,7 +1174,10 @@ export const PromptInput = ({
         // to the next message, including attachments added in the meantime.
         for (const file of files) remove(file.id)
         if (usingProvider) {
-          if (controllerRef.current?.textInput.value === text)
+          if (
+            controllerRef.current?.resetKey === controller.resetKey &&
+            controllerRef.current?.textInput.value === text
+          )
             controllerRef.current.textInput.clear()
         } else {
           const field = form.elements.namedItem("message")

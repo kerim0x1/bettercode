@@ -260,9 +260,10 @@ export const quickOpenFiles = (
 
 export const getWorkspaceMap = (
   cwd: string,
-  maxFiles = 5000
+  maxFiles = 5000,
+  options: { includeLineCounts?: boolean } = {}
 ): Promise<WorkspaceMapOverview> =>
-  invokeContract("workspaceMap", { body: { cwd, maxFiles } })
+  invokeContract("workspaceMap", { body: { cwd, maxFiles, ...options } })
 
 export const listProjectCommands = (
   cwd: string

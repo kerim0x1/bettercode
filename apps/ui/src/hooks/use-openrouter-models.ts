@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useVisibilityInterval } from "@/hooks/use-visibility-interval"
 import { SETTINGS_UPDATED_EVENT } from "@/lib/settings-store"
 import { getSettings } from "@/services/backend/coreApi"
@@ -73,14 +73,16 @@ export function useOpenRouterModelsSync(
 export function useOpenRouterCustomModelsSync(
   setCustomModels: React.Dispatch<React.SetStateAction<string[]>>
 ) {
+  const [enabled, setEnabled] = useState<boolean | "unavailable">()
   useEffect(() => {
-    let disposed = false
+    let revision = 0
     const load = async () => {
+      const current = ++revision
       try {
         const settings = await getSettings()
         const providers = (settings?.providers ?? {}) as Record<
           string,
-          { custom_models?: unknown } | undefined
+          { enabled?: boolean; custom_models?: unknown } | undefined
         >
         const raw = providers.openrouter?.custom_models
         const list = Array.isArray(raw)
@@ -89,7 +91,8 @@ export function useOpenRouterCustomModelsSync(
                 typeof item === "string" && item.trim().length > 0
             )
           : []
-        if (!disposed) {
+        if (revision === current) {
+          setEnabled(providers.openrouter?.enabled !== false)
           setCustomModels((prev) =>
             prev.length === list.length &&
             prev.every((item, idx) => item === list[idx])
@@ -99,14 +102,17 @@ export function useOpenRouterCustomModelsSync(
         }
       } catch {
         // Keep last-known state — a settings blip must not empty the picker.
+        if (revision === current)
+          setEnabled((previous) => previous ?? "unavailable")
       }
     }
     void load()
     const onUpdated = () => void load()
     window.addEventListener(SETTINGS_UPDATED_EVENT, onUpdated)
     return () => {
-      disposed = true
+      revision++
       window.removeEventListener(SETTINGS_UPDATED_EVENT, onUpdated)
     }
   }, [setCustomModels])
+  return enabled
 }

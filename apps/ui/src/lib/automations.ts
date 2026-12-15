@@ -5,10 +5,12 @@ import {
   formatAutomationRunDate,
   type AutomationInputBody,
   type AutomationIntervalUnit,
+  type AutomationProposal,
   type AutomationRunLocation,
   type AutomationRunStatus,
   type AutomationRunTrigger,
   type AutomationSchedule,
+  type AutomationTrigger,
   type AutomationView,
   type AutomationWebhookEndpoint,
   type ModelSelection,
@@ -153,13 +155,33 @@ export function draftFromAutomation(
     runLocation: automation.runLocation,
     enabled: automation.enabled,
   }
-  const trigger = automation.trigger
-  if (trigger.type === "webhook") {
-    return {
+  return applyAutomationTrigger(draft, automation.trigger)
+}
+
+export function draftFromProposal(
+  draft: AutomationDraft,
+  proposal: AutomationProposal
+): AutomationDraft {
+  return applyAutomationTrigger(
+    {
       ...draft,
-      triggerKind: "webhook",
-      verifyGithubSignature: trigger.verifyGithubSignature,
-    }
+      name: proposal.name,
+      prompt: proposal.prompt,
+      verifyGithubSignature: false,
+      webhookSecret: "",
+    },
+    proposal.trigger
+  )
+}
+
+function applyAutomationTrigger(
+  draft: AutomationDraft,
+  trigger: AutomationTrigger
+): AutomationDraft {
+  draft.triggerKind = trigger.type
+  if (trigger.type === "webhook") {
+    draft.verifyGithubSignature = trigger.verifyGithubSignature
+    return draft
   }
   const schedule = trigger.schedule
   draft.scheduleKind = schedule.kind

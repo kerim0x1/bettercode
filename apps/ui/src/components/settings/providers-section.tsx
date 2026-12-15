@@ -2,12 +2,13 @@ import { isRecord } from "@betterc0de/schema"
 import {
   normalizeProviderInstanceConfig,
   normalizeProviderDriver as normalizeDriver,
-  isValidEnvironmentDraft,
   changedProviderConfigFields,
 } from "@/lib/provider-instance-settings"
 import { useState, useCallback, useEffect, useRef, type ReactNode } from "react"
 import { cn } from "@/lib/utils"
+import { affectUI } from "@/lib/ui-preview"
 import { SettingsRow } from "@/components/settings/atoms"
+import { providerGroup } from "@/components/chat/model-provider-groups"
 import { getSettings, updateSettings } from "@/services/backend/coreApi"
 import {
   validateProviderKey,
@@ -35,8 +36,6 @@ import {
   RefreshCwIcon,
   ArrowUpCircleIcon,
   ChevronDownIcon,
-  LockIcon,
-  LockOpenIcon,
   RotateCcwIcon,
   ServerIcon,
 } from "lucide-react"
@@ -54,6 +53,12 @@ import type {
 import { handleError } from "@/lib/errors"
 import { SETTINGS_UPDATED_EVENT } from "@/lib/settings-store"
 import { ProviderApiKeys } from "./api-key-settings"
+import {
+  EnvironmentEditor,
+  ProviderDestinationInput,
+  SecretValueInput,
+  type EnvironmentPatch,
+} from "./provider-credentials"
 import { apiKeyProviderSchema } from "@betterc0de/schema"
 import {
   canOneClickUpdateProviderCandidate,
@@ -90,6 +95,17 @@ import {
 const log = createLogger("settings-providers")
 
 type ProviderInstancesMap = Record<string, ProviderInstanceConfig>
+type InstancePatch = Omit<Partial<ProviderInstanceConfig>, "environment"> & {
+  environment?: EnvironmentPatch
+}
+const INSTANCE_DESTINATION_FIELDS = [
+  "serverUrl",
+  "serverUsername",
+  "binaryPath",
+  "homePath",
+  "shadowHomePath",
+  "apiEndpoint",
+] as const
 type ProviderInstanceDriver =
   | "codex"
   | "claude"
@@ -155,7 +171,7 @@ const PROVIDER_GROUPS: ReadonlyArray<{
     access: "cli",
     title: "CLI accounts",
     description:
-      "Uses the login of a CLI installed on this computer. No API key: usage runs through that account.",
+      "Use the accounts signed in through the CLIs on this computer.",
   },
   {
     access: "api",
@@ -239,7 +255,11 @@ function cliStatusPill(state: CliState): {
  * live status. CLI instances follow as the advanced section.
  */
 
-export function SettingsProvidersSection() {
+export function SettingsProvidersSection({
+  cliOnly = true,
+}: {
+  cliOnly?: boolean
+}) {
   const [providerSettings, setProviderSettings] = useState<
     Record<string, Record<string, unknown>>
   >({})
@@ -265,18 +285,11 @@ export function SettingsProvidersSection() {
       if (force) setRefreshingModels(false)
     }
   }, [])
-  const refreshSavedSettings = useCallback(async () => {
-    try {
-      const saved = await getSettings()
-      if (isRecord(saved.providers))
-        setProviderSettings(
-          saved.providers as Record<string, Record<string, unknown>>
-        )
-      notifySettingsUpdated()
-      void refreshProviderModels()
-    } catch (error) {
-      log.warn("Failed to refresh provider settings", error)
-    }
+  const refreshAfterKeyChange = useCallback(() => {
+    // The pool endpoint already returned its new state. An older in-flight
+    // GET /settings mustn't replace another provider's newer key metadata.
+    notifySettingsUpdated()
+    void refreshProviderModels()
   }, [refreshProviderModels])
   const [cliStatus, setCliStatus] = useState<Record<string, CliStatus>>({})
   const [cliFailed, setCliFailed] = useState(false)
@@ -362,51 +375,48 @@ export function SettingsProvidersSection() {
     }
   }, [])
 
-  const loadCatalog = useCallback(async () => {
+  const loadCatalog = useCallback(async (signal?: AbortSignal) => {
     setCatalogState("loading")
     try {
-      const list = await listProviderCatalog()
+      // Avoid showing empty editable credentials while their redacted state
+      // is still loading, including on a cold desktop launch.
+      const [list, settings] = await Promise.all([
+        listProviderCatalog(),
+        getSettings(),
+      ])
+      if (signal?.aborted) return
+      if (!isRecord(settings.providers))
+        throw new Error("Missing provider settings")
+      setProviderSettings(
+        settings.providers as Record<string, Record<string, unknown>>
+      )
+      const instances =
+        settings.provider_instances ?? settings.providerInstances
+      setProviderInstances(
+        normalizeProviderInstancesMap(
+          isRecord(instances) ? (instances as ProviderInstancesMap) : {}
+        )
+      )
       setCatalog(Array.isArray(list) ? list : [])
       setCatalogState("ready")
-    } catch (e) {
-      log.warn("Failed to load provider catalog", e)
-      setCatalogState("error")
+    } catch {
+      if (!signal?.aborted) setCatalogState("error")
     }
   }, [])
 
-  // Load provider settings + catalog on mount
   useEffect(() => {
-    getSettings()
-      .then(
-        (
-          s:
-            | {
-                providers?: Record<string, Record<string, unknown>>
-                provider_instances?: ProviderInstancesMap
-                providerInstances?: ProviderInstancesMap
-              }
-            | null
-            | undefined
-        ) => {
-          if (s?.providers) setProviderSettings(s.providers)
-          setProviderInstances(
-            normalizeProviderInstancesMap(
-              s?.provider_instances ?? s?.providerInstances ?? {}
-            )
-          )
-        }
-      )
-      .catch((e) => {
-        log.warn("Failed to load provider settings", e)
-      })
-
-    void loadCatalog()
+    const controller = new AbortController()
+    void loadCatalog(controller.signal)
     void refreshCliStatus()
     void refreshProviderInstances()
-    void refreshProviderModels()
-    void checkLmStudio()
+    if (!cliOnly) {
+      void refreshProviderModels()
+      void checkLmStudio()
+    }
+    return () => controller.abort()
   }, [
     checkLmStudio,
+    cliOnly,
     loadCatalog,
     refreshCliStatus,
     refreshProviderInstances,
@@ -415,8 +425,11 @@ export function SettingsProvidersSection() {
 
   // Only an explicit rejection means a bad key; a rate limit, an outage or
   // no network leaves the key unverified rather than "invalid".
+  const checking = useRef(new Map<string, number>())
   const validateKey = useCallback(
     async (providerId: string, apiKey: string) => {
+      const version = (checking.current.get(providerId) ?? 0) + 1
+      checking.current.set(providerId, version)
       if (!apiKey) {
         setKeyStatus((prev) => ({ ...prev, [providerId]: "idle" }))
         return
@@ -424,6 +437,7 @@ export function SettingsProvidersSection() {
       setKeyStatus((prev) => ({ ...prev, [providerId]: "checking" }))
       try {
         const res = await validateProviderKey(providerId, apiKey)
+        if (checking.current.get(providerId) !== version) return
         setKeyStatus((prev) => ({
           ...prev,
           [providerId]: res.valid
@@ -433,7 +447,8 @@ export function SettingsProvidersSection() {
               : "unverified",
         }))
       } catch {
-        setKeyStatus((prev) => ({ ...prev, [providerId]: "unverified" }))
+        if (checking.current.get(providerId) === version)
+          setKeyStatus((prev) => ({ ...prev, [providerId]: "unverified" }))
       }
     },
     []
@@ -441,63 +456,111 @@ export function SettingsProvidersSection() {
 
   const saveKey = useCallback(
     async (providerId: string, key: string, value: unknown) => {
-      const nextProviders = {
-        ...providerSettings,
-        [providerId]: {
-          ...(providerSettings[providerId] ?? {}),
-          [key]: value,
-        },
-      }
-      const patch = { providers: { [providerId]: { [key]: value } } }
       try {
-        const saved = await updateSettings(patch)
-        const savedProviders = saved.providers
-        setProviderSettings(
-          isRecord(savedProviders)
-            ? (savedProviders as Record<string, Record<string, unknown>>)
-            : nextProviders
-        )
-        notifySettingsUpdated()
+        const saved = await updateSettings({
+          providers: { [providerId]: { [key]: value } },
+        })
+        const config = readRecordValue(saved.providers, providerId)
+        if (!isRecord(config)) return false
         if (key === "api_key") {
-          if (isSecretSetPatch(value)) void validateKey(providerId, value.set)
-          else setKeyStatus((prev) => ({ ...prev, [providerId]: "idle" }))
+          const state = readSecretState(config.api_key)
+          if (state?.configured !== isSecretSetPatch(value)) return false
+          void validateKey(providerId, isSecretSetPatch(value) ? value.set : "")
         }
+        setProviderSettings((previous) => ({
+          ...previous,
+          [providerId]: { ...previous[providerId], [key]: config[key] },
+        }))
+        notifySettingsUpdated()
+        return true
       } catch (e) {
-        log.warn("Failed to save provider setting:", providerId, key, e)
-        handleError(e, { source: "provider-settings-save" })
+        if (key !== "api_key")
+          handleError(e, { source: "provider-settings-save" })
+        return false
       }
     },
-    [providerSettings, validateKey]
+    [validateKey]
   )
 
-  const saveProviderInstances = useCallback(
-    async (next: ProviderInstancesMap) => {
-      const previous = providerInstances
-      const normalized = normalizeProviderInstancesMap(next)
-      setProviderInstances(normalized)
+  const saveProviderInstance = useCallback(
+    async (instanceId: string, patch: InstancePatch | null) => {
+      // Only write this instance's changed fields. A stale public snapshot
+      // must not resend other profiles' redactions or endpoint settings.
       try {
-        const removedProviderInstanceIds = Object.keys(previous).filter(
-          (instanceId) => !(instanceId in normalized)
+        // First password edit of the default compatibility server creates an
+        // explicit instance. Clear the old slot in the *same* write or Reset
+        // would bring back a password the user deleted or replaced.
+        const legacy = providerSettings.betterc0de
+        const password = readRecordValue(patch?.config, "serverPassword")
+        const replacesLegacy =
+          instanceId === "betterc0de" &&
+          patch?.driver === "betterc0de" &&
+          !providerInstances[instanceId] &&
+          readSecretState(legacy?.serverPassword)?.configured &&
+          isRecord(password) &&
+          (password.clear === true || isSecretSetPatch(password)) &&
+          ["serverUrl", "serverUsername"].every(
+            (key) =>
+              (readRecordString(legacy, key) ?? "").trim() ===
+              (readRecordString(patch.config, key) ?? "").trim()
+          )
+        const saved = await updateSettings(
+          patch === null
+            ? { remove_provider_instance_ids: [instanceId] }
+            : {
+                provider_instances: { [instanceId]: patch },
+                ...(replacesLegacy
+                  ? {
+                      providers: {
+                        betterc0de: { serverPassword: { clear: true } },
+                      },
+                    }
+                  : {}),
+              }
         )
-        const saved = await updateSettings({
-          provider_instances: normalized,
-          ...(removedProviderInstanceIds.length > 0
-            ? { remove_provider_instance_ids: removedProviderInstanceIds }
-            : {}),
+        if (replacesLegacy) {
+          const config = readRecordValue(saved.providers, "betterc0de")
+          if (
+            !isRecord(config) ||
+            readSecretState(config.serverPassword)?.configured !== false
+          )
+            return false
+          setProviderSettings((previous) => ({
+            ...previous,
+            betterc0de: config,
+          }))
+        }
+        const instance = readRecordValue(saved.provider_instances, instanceId)
+        if (
+          patch &&
+          (!isRecord(instance) || !confirmedInstancePatch(instance, patch))
+        )
+          return false
+        setProviderInstances((previous) => {
+          const next = { ...previous }
+          if (patch === null) delete next[instanceId]
+          else
+            next[instanceId] = normalizeProviderInstanceConfig(
+              instanceId,
+              instance as ProviderInstanceConfig
+            )
+          return next
         })
-        const savedInstances = isRecord(saved.provider_instances)
-          ? (saved.provider_instances as ProviderInstancesMap)
-          : normalized
-        setProviderInstances(normalizeProviderInstancesMap(savedInstances))
         notifySettingsUpdated()
-        await refreshProviderInstances()
-      } catch (e) {
-        setProviderInstances(previous)
-        log.warn("Failed to save provider instances", e)
-        handleError(e, { source: "provider-instance-settings-save" })
+        void refreshProviderInstances()
+        return true
+      } catch {
+        if (
+          !patch?.environment &&
+          !readRecordValue(patch?.config, "serverPassword")
+        )
+          toast.error(
+            "Couldn't save this CLI setup. Check its paths and stored credentials."
+          )
+        return false
       }
     },
-    [providerInstances, refreshProviderInstances]
+    [providerInstances, providerSettings, refreshProviderInstances]
   )
 
   if (catalogState !== "ready") {
@@ -540,6 +603,7 @@ export function SettingsProvidersSection() {
   return (
     <div className="space-y-8">
       {PROVIDER_GROUPS.map((group) => {
+        if (cliOnly && group.access !== "cli") return null
         const items = catalog.filter(
           (provider) => providerAccess(provider) === group.access
         )
@@ -590,7 +654,7 @@ export function SettingsProvidersSection() {
                       ]),
                     ]}
                     refreshingModels={refreshingModels}
-                    onKeysChanged={() => void refreshSavedSettings()}
+                    onKeysChanged={refreshAfterKeyChange}
                     onRefreshModels={() => void refreshProviderModels(true)}
                     onSaveKey={saveKey}
                     onRecheckCli={() => void recheckCli(provider.id)}
@@ -603,10 +667,11 @@ export function SettingsProvidersSection() {
         )
       })}
       <ProviderInstancesSection
+        cliOnly={cliOnly}
         instances={providerInstances}
         snapshots={instanceSnapshots}
         updatingInstanceId={updatingInstanceId}
-        onChange={(next) => void saveProviderInstances(next)}
+        onChange={saveProviderInstance}
         onRefresh={refreshProviderInstances}
         onUpdate={runProviderInstanceUpdate}
       />
@@ -627,7 +692,11 @@ interface ProviderRowProps {
   refreshingModels: boolean
   onKeysChanged: () => void
   onRefreshModels: () => void
-  onSaveKey: (providerId: string, key: string, value: unknown) => Promise<void>
+  onSaveKey: (
+    providerId: string,
+    key: string,
+    value: unknown
+  ) => Promise<boolean>
   onRecheckCli: () => void
   onCheckLmStudio: () => void
 }
@@ -660,14 +729,18 @@ function ProviderRow({
   onRecheckCli,
   onCheckLmStudio,
 }: ProviderRowProps) {
-  const apiKeyMethod = provider.authMethods.find(
-    (m): m is Extract<ProviderAuthMethod, { type: "api-key" }> =>
-      m.type === "api-key"
-  )
-  const localServerMethod = provider.authMethods.find(
-    (m): m is Extract<ProviderAuthMethod, { type: "local-server" }> =>
-      m.type === "local-server"
-  )
+  const apiKeyMethod =
+    access === "api" &&
+    provider.authMethods.find(
+      (m): m is Extract<ProviderAuthMethod, { type: "api-key" }> =>
+        m.type === "api-key"
+    )
+  const localServerMethod =
+    access === "local" &&
+    provider.authMethods.find(
+      (m): m is Extract<ProviderAuthMethod, { type: "local-server" }> =>
+        m.type === "local-server"
+    )
   const cliMethod = provider.authMethods.find(
     (m): m is Extract<ProviderAuthMethod, { type: "cli" }> => m.type === "cli"
   )
@@ -677,7 +750,10 @@ function ProviderRow({
     (typeof config.api_key === "string" && config.api_key.length > 0)
   const customModels = (config.custom_models as string[] | undefined) ?? []
   const hiddenModels = (config.hidden_models as string[] | undefined) ?? []
-  const managedProvider = apiKeyProviderSchema.safeParse(provider.id)
+  const managedProvider =
+    access === "api"
+      ? apiKeyProviderSchema.safeParse(provider.id).data
+      : undefined
   const keyLook =
     keyStatus !== "idle"
       ? KEY_STATUS_LOOK[keyStatus]
@@ -709,7 +785,7 @@ function ProviderRow({
       access={access}
       status={status}
       actions={
-        managedProvider.success ? (
+        managedProvider ? (
           <Switch
             aria-label={`Enable ${provider.name}`}
             title="Offer this provider in the model picker when its keys are usable"
@@ -721,13 +797,10 @@ function ProviderRow({
         ) : null
       }
     >
-      {managedProvider.success && (
-        <ProviderApiKeys
-          provider={managedProvider.data}
-          onChanged={onKeysChanged}
-        />
+      {managedProvider && (
+        <ProviderApiKeys provider={managedProvider} onChanged={onKeysChanged} />
       )}
-      {managedProvider.success && provider.docsUrl && (
+      {managedProvider && provider.docsUrl && (
         <SettingsRow
           label="Get an API key"
           description="Create keys in your provider account."
@@ -766,7 +839,7 @@ function ProviderRow({
       )}
 
       {/* API key method */}
-      {apiKeyMethod && !managedProvider.success && (
+      {apiKeyMethod && !managedProvider && (
         <SettingsRow
           label={apiKeyMethod.label}
           description={
@@ -797,30 +870,18 @@ function ProviderRow({
             </>
           }
         >
-          <div className="flex w-[280px] items-center gap-2">
-            <Input
-              // A new key (or a cleared one) remounts the field empty.
-              key={hasKey ? "stored" : "empty"}
-              type="password"
-              aria-label={`${provider.name} API key`}
-              className="h-8 flex-1 font-mono text-xs"
-              placeholder={
-                hasKey ? "Stored API key" : (apiKeyMethod.placeholder ?? "")
-              }
-              defaultValue={
-                apiKeyState
-                  ? ""
-                  : ((config.api_key as string | undefined) ?? "")
-              }
-              onBlur={(e) => {
-                const value = e.target.value.trim()
-                if (!value) return
-                e.target.value = ""
-                void onSaveKey(provider.id, "api_key", { set: value })
-              }}
-            />
+          <div className="flex w-80 max-w-full items-center gap-2">
+            <div className="min-w-0 flex-1">
+              <SecretValueInput
+                label={`${provider.name} API key`}
+                configured={hasKey}
+                placeholder="Paste API key"
+                trim
+                onSave={(patch) => onSaveKey(provider.id, "api_key", patch)}
+              />
+            </div>
             {keyStatus === "checking" ? (
-              <Loader2Icon className="size-3 shrink-0 animate-spin text-muted-foreground" />
+              <Loader2Icon className="size-3 shrink-0 text-muted-foreground motion-safe:animate-spin" />
             ) : (
               <span
                 role="img"
@@ -829,18 +890,6 @@ function ProviderRow({
                 className={cn("size-2 shrink-0 rounded-full", keyLook.dot)}
               />
             )}
-            {hasKey ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-7 px-2 text-[10px]"
-                onClick={() =>
-                  void onSaveKey(provider.id, "api_key", { clear: true })
-                }
-              >
-                Clear
-              </Button>
-            ) : null}
           </div>
         </SettingsRow>
       )}
@@ -880,9 +929,7 @@ function ProviderRow({
         <SettingsRow
           label="Custom Models"
           description="Add model IDs not in the default list"
-          className={
-            managedProvider.success ? "flex-wrap sm:flex-nowrap" : undefined
-          }
+          className={managedProvider ? "flex-wrap sm:flex-nowrap" : undefined}
         >
           <CustomModelInput
             providerId={provider.id}
@@ -896,7 +943,7 @@ function ProviderRow({
 
       {/* Visible models: the backend honours these for the managed API
           providers; the Model Visibility section covers the rest. */}
-      {managedProvider.success && (
+      {managedProvider && (
         <SettingsRow
           label="Visible Models"
           description="Toggle models on/off in the dropdown"
@@ -1060,10 +1107,14 @@ function CustomModelInput({
 }
 
 interface ProviderInstancesSectionProps {
+  cliOnly: boolean
   instances: ProviderInstancesMap
   snapshots: ProviderInstanceSnapshot[]
   updatingInstanceId: string | null
-  onChange: (next: ProviderInstancesMap) => void
+  onChange: (
+    instanceId: string,
+    patch: InstancePatch | null
+  ) => Promise<boolean>
   onRefresh: () => Promise<void>
   onUpdate: (instanceId: string) => Promise<void>
 }
@@ -1097,8 +1148,9 @@ const FIELD_INPUT =
   "h-8 rounded-lg border-border/50 bg-background/50 px-2.5 text-[12px] md:text-[12px] dark:bg-input/30"
 
 function ProviderInstancesSection({
+  cliOnly,
   instances,
-  snapshots,
+  snapshots: allSnapshots,
   updatingInstanceId,
   onChange,
   onRefresh,
@@ -1110,7 +1162,13 @@ function ProviderInstancesSection({
   )
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
   const [refreshing, setRefreshing] = useState(false)
-  const rows = mergedInstanceRows(instances, snapshots)
+  // Hidden profiles still reserve their IDs when a new CLI instance is added.
+  const allRows = mergedInstanceRows(instances, allSnapshots)
+  const visibleDriver = (driver: string) =>
+    !cliOnly || providerGroup({ id: driver }) === "CLI"
+  const rows = allRows.filter(({ config }) => visibleDriver(config.driver))
+  const snapshots = allSnapshots.filter(({ driver }) => visibleDriver(driver))
+  const drivers = INSTANCE_DRIVERS.filter(({ driver }) => visibleDriver(driver))
   const updateCandidates = collectProviderUpdateCandidates(snapshots)
   const updateNotificationKey = providerUpdateNotificationKey(updateCandidates)
   const oneClickUpdateCandidates = updateCandidates.filter((candidate) =>
@@ -1138,39 +1196,62 @@ function ProviderInstancesSection({
     )
     await Promise.allSettled(targets.map((instanceId) => onUpdate(instanceId)))
   }
-  const patchInstance = (
-    instanceId: string,
-    patch: Partial<ProviderInstanceConfig>
-  ) => {
+  const patchInstance = async (instanceId: string, patch: InstancePatch) => {
     const current = rows.find(
       (row) => row.config.instanceId === instanceId
     )?.config
-    if (!current) return
-    onChange({
-      ...instances,
-      [instanceId]: normalizeProviderInstanceConfig(instanceId, {
-        ...current,
-        ...patch,
-        config: {
-          ...(current.config ?? {}),
-          ...(patch.config ?? {}),
-        },
-      }),
+    if (!current) return false
+    if (instances[instanceId]) return onChange(instanceId, patch)
+    // The first edit of an implicit CLI profile creates an explicit one.
+    // Keep its endpoint and binary, without persisting runtime metadata.
+    // A redacted legacy password cannot be copied to a new settings slot.
+    const config = {
+      ...(current.config ?? {}),
+      ...(patch.config ?? {}),
+    }
+    if (
+      readSecretState(readRecordValue(config, "serverPassword"))?.configured
+    ) {
+      toast.error(
+        "Save the server password for this setup before editing its other settings."
+      )
+      return false
+    }
+    // Implicit CLI profiles can inherit credentials from the environment.
+    // Their redactions are not stored values in the new instance's slot.
+    if (
+      current.environment.some((entry) => {
+        if (!entry.valueRedacted && !entry.secretState?.configured) return false
+        const change = patch.environment?.find((row) => row.name === entry.name)
+        return !change || typeof change.value === "string"
+      })
+    ) {
+      toast.error(
+        "Enter or clear each inherited credential in Environment before customizing this setup."
+      )
+      return false
+    }
+    return onChange(instanceId, {
+      driver: current.driver,
+      enabled: current.enabled,
+      displayName: current.displayName,
+      accentColor: current.accentColor,
+      environment: current.environment,
+      ...patch,
+      config,
     })
   }
-  const patchInstanceConfig = (
+  const patchInstanceConfig = async (
     instanceId: string,
     patch: Record<string, unknown>
   ) => {
     const current = rows.find(
       (row) => row.config.instanceId === instanceId
     )?.config
-    if (!current) return
+    if (!current) return false
     const changes = changedProviderConfigFields(current.config ?? {}, patch)
-    if (Object.keys(changes).length === 0) return
-    patchInstance(instanceId, {
-      config: { ...(current.config ?? {}), ...changes },
-    })
+    if (Object.keys(changes).length === 0) return true
+    return patchInstance(instanceId, { config: changes })
   }
   const toggleExpanded = (instanceId: string) =>
     setExpanded((current) => {
@@ -1183,13 +1264,10 @@ function ProviderInstancesSection({
     const baseId = `${driver}-${Object.keys(instances).length + 1}`
     let instanceId = baseId
     let counter = 2
-    while (rows.some((row) => row.config.instanceId === instanceId)) {
+    while (allRows.some((row) => row.config.instanceId === instanceId)) {
       instanceId = `${baseId}-${counter++}`
     }
-    onChange({
-      ...instances,
-      [instanceId]: createProviderInstanceConfig(instanceId, driver),
-    })
+    void onChange(instanceId, createProviderInstanceConfig(instanceId, driver))
     // A new instance opens on its form, ready to fill in.
     setExpanded((current) => new Set(current).add(instanceId))
   }
@@ -1204,9 +1282,7 @@ function ProviderInstancesSection({
       destructive: true,
     })
     if (!ok) return
-    const next = { ...instances }
-    delete next[instanceId]
-    onChange(next)
+    await onChange(instanceId, null)
   }
   const refreshAll = async () => {
     setRefreshing(true)
@@ -1225,9 +1301,8 @@ function ProviderInstancesSection({
             CLI instances
           </h3>
           <p className="mt-0.5 max-w-[62ch] text-[12.5px] leading-snug text-muted-foreground">
-            Advanced: separate setups of Codex, Claude Code and Cursor (or the
-            BetterC0de compatibility server), each with its own binary, config,
-            environment and models.
+            Set up separate accounts with their own executable, environment and
+            models.
           </p>
         </div>
         <div className="flex items-center gap-1.5">
@@ -1259,8 +1334,15 @@ function ProviderInstancesSection({
                 <ChevronDownIcon className="size-3.5 text-muted-foreground" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className={cn(MENU_PANEL, "w-60")}>
-              {INSTANCE_DRIVERS.map((item) => (
+            <DropdownMenuContent
+              align="end"
+              collisionPadding={8}
+              className={cn(
+                MENU_PANEL,
+                affectUI ? "w-72 max-w-[calc(100vw-1rem)]" : "w-60"
+              )}
+            >
+              {drivers.map((item) => (
                 <DropdownMenuItem
                   key={item.driver}
                   onSelect={() => addInstance(item.driver)}
@@ -1268,8 +1350,16 @@ function ProviderInstancesSection({
                 >
                   <InstanceLogo driver={item.driver} className="mt-0.5" />
                   <span className="min-w-0">
-                    <span className="block text-[12px]">{item.label}</span>
-                    <span className={MENU_ITEM_HINT}>{item.hint}</span>
+                    <span
+                      className={
+                        affectUI ? "block font-medium" : "block text-[12px]"
+                      }
+                    >
+                      {item.label}
+                    </span>
+                    <span className={cn(MENU_ITEM_HINT, "whitespace-normal")}>
+                      <InlineCode text={item.hint} />
+                    </span>
                   </span>
                 </DropdownMenuItem>
               ))}
@@ -1298,6 +1388,7 @@ function ProviderInstancesSection({
             <InstanceCard
               key={config.instanceId}
               config={config}
+              implicit={!instances[config.instanceId]}
               snapshot={snapshot}
               expanded={expanded.has(config.instanceId)}
               updating={updating}
@@ -1390,6 +1481,7 @@ const STATUS_DOT: Record<ProviderStatusTone, string> = {
  */
 function InstanceCard({
   config,
+  implicit,
   snapshot,
   expanded,
   updating,
@@ -1397,10 +1489,11 @@ function InstanceCard({
   onUpdate,
   onRefresh,
   onRemove,
-  onPatch,
-  onPatchConfig,
+  onPatch: patchInstance,
+  onPatchConfig: patchConfig,
 }: {
   config: ProviderInstanceConfig
+  implicit: boolean
   snapshot: ProviderInstanceSnapshot | null | undefined
   expanded: boolean
   updating: boolean
@@ -1408,9 +1501,39 @@ function InstanceCard({
   onUpdate: () => void
   onRefresh: () => void
   onRemove: () => void
-  onPatch: (patch: Partial<ProviderInstanceConfig>) => void
-  onPatchConfig: (patch: Record<string, unknown>) => void
+  onPatch: (patch: InstancePatch) => Promise<boolean>
+  onPatchConfig: (patch: Record<string, unknown>) => Promise<boolean>
 }) {
+  // Keep the entire setup on one confirmed revision. In particular a
+  // password must never overtake the blur that saves its server URL.
+  const pending = useRef(false)
+  const [saving, setSaving] = useState(false)
+  const save = async (write: () => Promise<boolean>) => {
+    if (pending.current) return false
+    pending.current = true
+    setSaving(true)
+    try {
+      return await write()
+    } finally {
+      pending.current = false
+      setSaving(false)
+    }
+  }
+  const onPatch = (patch: InstancePatch) => save(() => patchInstance(patch))
+  const onPatchConfig = (patch: Record<string, unknown>) =>
+    save(() => patchConfig(patch))
+  const destination = (field: string) => ({
+    value: readInstanceConfigString(config, field),
+    onSave: (value: string) => onPatchConfig({ [field]: value }),
+  })
+  // Only reset local credential drafts if their confirmed recipient changed.
+  // Rejected writes and unrelated edits leave them available for retry.
+  const credentialScope = JSON.stringify([
+    config.driver,
+    ...INSTANCE_DESTINATION_FIELDS.map((key) =>
+      readInstanceConfigString(config, key)
+    ),
+  ])
   const name = config.displayName || config.instanceId
   const isDefault = isDefaultInstance(config.instanceId)
   const status = instanceStatus(config, snapshot)
@@ -1419,14 +1542,14 @@ function InstanceCard({
   const skills = snapshot?.skills?.length ?? 0
   const commands = snapshot?.slashCommands?.length ?? 0
   const metadataErrors = [
-    snapshot?.metadata?.skillsError,
+    affectUI ? undefined : snapshot?.metadata?.skillsError,
     snapshot?.metadata?.slashCommandsError,
   ].filter((entry): entry is string => Boolean(entry))
   const formId = `instance-${config.instanceId}`
   const summary = [
     providerDriverLabel(config.driver),
     snapshot ? formatVersionAdvisory(snapshot) : null,
-    snapshot ? `${skills} skills` : null,
+    snapshot && !affectUI ? `${skills} skills` : null,
     snapshot ? `${commands} commands` : null,
     snapshot?.metadata?.checkedAt
       ? `checked ${formatMetadataCheckedAt(snapshot.metadata.checkedAt)}`
@@ -1435,6 +1558,7 @@ function InstanceCard({
 
   return (
     <article
+      data-settings-disclosure=""
       aria-label={name}
       className={cn(
         "overflow-hidden rounded-xl border bg-card/30 transition-colors duration-150",
@@ -1500,6 +1624,7 @@ function InstanceCard({
           )}
           <Switch
             aria-label={`Use ${name}`}
+            disabled={saving}
             checked={config.enabled !== false}
             onCheckedChange={(enabled) => onPatch({ enabled })}
           />
@@ -1568,9 +1693,11 @@ function InstanceCard({
       ) : null}
 
       {expanded && (
-        <div
+        <fieldset
           id={formId}
-          className="space-y-5 border-t border-border/40 bg-foreground/[0.015] px-4 py-4"
+          disabled={saving}
+          aria-busy={saving}
+          className="min-w-0 space-y-5 border-t border-border/40 bg-foreground/[0.015] px-4 py-4"
         >
           <div className="grid gap-x-4 gap-y-3.5 @[620px]/settings:grid-cols-2">
             <InstanceField label="Name">
@@ -1578,9 +1705,11 @@ function InstanceCard({
                 className={FIELD_INPUT}
                 placeholder={providerDriverLabel(config.driver)}
                 defaultValue={config.displayName ?? ""}
-                onBlur={(e) =>
-                  onPatch({ displayName: e.target.value.trim() || undefined })
-                }
+                onBlur={(e) => {
+                  const displayName = e.target.value.trim() || undefined
+                  if (displayName !== config.displayName)
+                    void onPatch({ displayName })
+                }}
               />
             </InstanceField>
             <InstanceField
@@ -1599,9 +1728,11 @@ function InstanceCard({
                   className={cn(FIELD_INPUT, "font-mono")}
                   placeholder="#7c3aed"
                   defaultValue={config.accentColor ?? ""}
-                  onBlur={(e) =>
-                    onPatch({ accentColor: e.target.value.trim() || undefined })
-                  }
+                  onBlur={(e) => {
+                    const accentColor = e.target.value.trim() || undefined
+                    if (accentColor !== config.accentColor)
+                      void onPatch({ accentColor })
+                  }}
                 />
               </div>
             </InstanceField>
@@ -1610,11 +1741,10 @@ function InstanceCard({
               hint="Empty uses the one found on your PATH."
               className="@[620px]/settings:col-span-2"
             >
-              <Input
+              <ProviderDestinationInput
                 className={cn(FIELD_INPUT, "font-mono")}
                 placeholder={defaultBinaryPath(config.driver)}
-                defaultValue={readInstanceConfigString(config, "binaryPath")}
-                onBlur={(e) => onPatchConfig({ binaryPath: e.target.value })}
+                {...destination("binaryPath")}
               />
             </InstanceField>
             {config.driver === "codex" ? (
@@ -1623,27 +1753,20 @@ function InstanceCard({
                   label="CODEX_HOME"
                   hint="Config, sessions and sign-in of this setup."
                 >
-                  <Input
+                  <ProviderDestinationInput
                     className={cn(FIELD_INPUT, "font-mono")}
                     placeholder="~/.codex"
-                    defaultValue={readInstanceConfigString(config, "homePath")}
-                    onBlur={(e) => onPatchConfig({ homePath: e.target.value })}
+                    {...destination("homePath")}
                   />
                 </InstanceField>
                 <InstanceField
                   label="Shadow CODEX_HOME"
                   hint="A copy BetterC0de may change instead of yours."
                 >
-                  <Input
+                  <ProviderDestinationInput
                     className={cn(FIELD_INPUT, "font-mono")}
                     placeholder="Optional"
-                    defaultValue={readInstanceConfigString(
-                      config,
-                      "shadowHomePath"
-                    )}
-                    onBlur={(e) =>
-                      onPatchConfig({ shadowHomePath: e.target.value })
-                    }
+                    {...destination("shadowHomePath")}
                   />
                 </InstanceField>
               </>
@@ -1654,11 +1777,10 @@ function InstanceCard({
                 hint="HOME or a .claude folder for a second account."
                 className="@[620px]/settings:col-span-2"
               >
-                <Input
+                <ProviderDestinationInput
                   className={cn(FIELD_INPUT, "font-mono")}
                   placeholder="~/.claude"
-                  defaultValue={readInstanceConfigString(config, "homePath")}
-                  onBlur={(e) => onPatchConfig({ homePath: e.target.value })}
+                  {...destination("homePath")}
                 />
               </InstanceField>
             ) : null}
@@ -1667,11 +1789,10 @@ function InstanceCard({
                 label="ACP endpoint"
                 className="@[620px]/settings:col-span-2"
               >
-                <Input
+                <ProviderDestinationInput
                   className={cn(FIELD_INPUT, "font-mono")}
                   placeholder="Optional"
-                  defaultValue={readInstanceConfigString(config, "apiEndpoint")}
-                  onBlur={(e) => onPatchConfig({ apiEndpoint: e.target.value })}
+                  {...destination("apiEndpoint")}
                 />
               </InstanceField>
             ) : null}
@@ -1681,31 +1802,30 @@ function InstanceCard({
                   label="Server URL"
                   className="@[620px]/settings:col-span-2"
                 >
-                  <Input
+                  <ProviderDestinationInput
                     className={cn(FIELD_INPUT, "font-mono")}
                     placeholder="https://"
-                    defaultValue={readInstanceConfigString(config, "serverUrl")}
-                    onBlur={(e) => onPatchConfig({ serverUrl: e.target.value })}
+                    {...destination("serverUrl")}
                   />
                 </InstanceField>
                 <InstanceField label="Username">
-                  <Input
+                  <ProviderDestinationInput
                     className={FIELD_INPUT}
                     placeholder="Optional"
-                    defaultValue={readInstanceConfigString(
-                      config,
-                      "serverUsername"
-                    )}
-                    onBlur={(e) =>
-                      onPatchConfig({ serverUsername: e.target.value })
-                    }
+                    {...destination("serverUsername")}
                   />
                 </InstanceField>
                 <InstanceField label="Password">
                   <SecretValueInput
-                    value={readRecordValue(config.config, "serverPassword")}
+                    key={credentialScope}
+                    label="Server password"
+                    configured={
+                      readSecretState(
+                        readRecordValue(config.config, "serverPassword")
+                      )?.configured === true
+                    }
                     placeholder="Optional"
-                    onPatch={(serverPassword) =>
+                    onSave={(serverPassword) =>
                       onPatchConfig({ serverPassword })
                     }
                   />
@@ -1719,9 +1839,20 @@ function InstanceCard({
             onChange={(customModels) => onPatchConfig({ customModels })}
           />
 
+          {implicit &&
+            config.environment.some(
+              (entry) => entry.valueRedacted || entry.secretState?.configured
+            ) && (
+              <p className="text-xs text-muted-foreground">
+                This CLI inherits credentials. To customize this setup, enter or
+                clear each inherited secret below and save the environment. Your
+                system variables stay unchanged.
+              </p>
+            )}
           <EnvironmentEditor
+            key={credentialScope}
             environment={config.environment ?? []}
-            onChange={(environment) => onPatch({ environment })}
+            onSave={(environment) => onPatch({ environment })}
           />
 
           <div className="flex justify-end border-t border-border/30 pt-3">
@@ -1739,7 +1870,7 @@ function InstanceCard({
               {isDefault ? "Reset to default" : "Remove instance"}
             </Button>
           </div>
-        </div>
+        </fieldset>
       )}
     </article>
   )
@@ -1860,7 +1991,7 @@ function ProviderUpdateNotificationBanner({
         "flex items-start justify-between gap-3 rounded-xl border border-border/50 px-4 py-3",
         view.tone === "warning" && "border-warning/30 bg-warning/5",
         view.tone === "error" && "bg-destructive/5",
-        view.tone === "success" && "bg-emerald-500/5",
+        view.tone === "success" && "bg-success/5",
         view.tone === "loading" && "bg-sky-500/5"
       )}
     >
@@ -1919,7 +2050,7 @@ function ProviderUpdateStatusIcon({
   }
   if (tone === "success") {
     return (
-      <CheckCircle2Icon className="mt-0.5 size-3.5 shrink-0 text-emerald-500" />
+      <CheckCircle2Icon className="mt-0.5 size-3.5 shrink-0 text-success" />
     )
   }
   return (
@@ -1951,173 +2082,6 @@ function formatMetadataCheckedAt(value: number | null | undefined): string {
   if (minutes < 60) return `${minutes}m ago`
   const hours = Math.round(minutes / 60)
   return `${hours}h ago`
-}
-
-function EnvironmentEditor({
-  environment: savedEnvironment,
-  onChange: onSave,
-}: {
-  environment: ProviderInstanceConfig["environment"]
-  onChange: (next: ProviderInstanceConfig["environment"]) => void
-}) {
-  const [environment, setEnvironment] = useState(savedEnvironment)
-  const savedSignature = useRef(JSON.stringify(savedEnvironment))
-  useEffect(() => {
-    const signature = JSON.stringify(savedEnvironment)
-    if (signature === savedSignature.current) return
-    savedSignature.current = signature
-    setEnvironment(savedEnvironment)
-  }, [savedEnvironment])
-  const onChange = (next: ProviderInstanceConfig["environment"]) => {
-    setEnvironment(next)
-    if (isValidEnvironmentDraft(next)) onSave(next)
-  }
-  const update = (
-    index: number,
-    patch: Partial<ProviderInstanceConfig["environment"][number]>
-  ) => {
-    onChange(
-      environment.map((item, i) => (i === index ? { ...item, ...patch } : item))
-    )
-  }
-  return (
-    <div className="space-y-1.5">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] font-medium text-muted-foreground">
-          Environment
-        </span>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-6 gap-1 rounded-md px-2 text-[11px] text-muted-foreground hover:text-foreground"
-          onClick={() =>
-            onChange([
-              ...environment,
-              { name: "", value: "", sensitive: false },
-            ])
-          }
-        >
-          <PlusIcon className="size-3" />
-          Add variable
-        </Button>
-      </div>
-      {environment.length === 0 ? (
-        <p className="rounded-lg border border-dashed border-border/50 px-3 py-2 text-[11px] text-muted-foreground">
-          No extra variables. The CLI gets your normal environment.
-        </p>
-      ) : (
-        <div className="space-y-1.5">
-          {environment.map((item, index) => (
-            <div
-              key={`${item.name}-${index}`}
-              className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto_auto] items-center gap-1.5"
-            >
-              <Input
-                aria-label="Variable name"
-                className={cn(FIELD_INPUT, "font-mono uppercase")}
-                placeholder="NAME"
-                defaultValue={item.name}
-                aria-invalid={!isValidEnvironmentDraft([item])}
-                onBlur={(e) => update(index, { name: e.target.value.trim() })}
-              />
-              <Input
-                aria-label={`Value of ${item.name || "variable"}`}
-                className={cn(FIELD_INPUT, "font-mono")}
-                placeholder={item.valueRedacted ? "Stored secret" : "value"}
-                type={item.sensitive ? "password" : "text"}
-                defaultValue={item.valueRedacted ? "" : item.value}
-                onBlur={(e) => {
-                  const value = e.target.value
-                  if (item.valueRedacted && value.length === 0) return
-                  update(index, {
-                    value,
-                    ...(item.valueRedacted
-                      ? { valueRedacted: false, secretState: undefined }
-                      : {}),
-                  })
-                }}
-              />
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-pressed={item.sensitive ?? false}
-                aria-label={
-                  item.sensitive ? "Secret: stored hidden" : "Mark as secret"
-                }
-                title={
-                  item.sensitive ? "Secret: stored hidden" : "Mark as secret"
-                }
-                onClick={() => update(index, { sensitive: !item.sensitive })}
-                className={cn(
-                  "size-8 rounded-lg",
-                  item.sensitive
-                    ? "bg-foreground/[0.06] text-foreground"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                {item.sensitive ? (
-                  <LockIcon className="size-3.5" />
-                ) : (
-                  <LockOpenIcon className="size-3.5" />
-                )}
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={`Remove ${item.name || "variable"}`}
-                onClick={() =>
-                  onChange(environment.filter((_, i) => i !== index))
-                }
-                className="size-8 rounded-lg text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-              >
-                <XIcon className="size-3.5" />
-              </Button>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
-
-function SecretValueInput({
-  value,
-  placeholder,
-  onPatch,
-}: {
-  value: unknown
-  placeholder: string
-  onPatch: (patch: { set: string } | { clear: true }) => void
-}) {
-  const state = readSecretState(value)
-  const configured =
-    state?.configured === true ||
-    (typeof value === "string" && value.length > 0)
-  return (
-    <div className="flex items-center gap-1.5">
-      <Input
-        className={cn(FIELD_INPUT, "flex-1 font-mono")}
-        placeholder={configured ? "Stored secret" : placeholder}
-        type="password"
-        defaultValue={state ? "" : typeof value === "string" ? value : ""}
-        onBlur={(event) => {
-          const next = event.target.value
-          if (!next && configured) return
-          onPatch(next ? { set: next } : { clear: true })
-        }}
-      />
-      {configured ? (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-8 rounded-lg px-2.5 text-[11px]"
-          onClick={() => onPatch({ clear: true })}
-        >
-          Clear
-        </Button>
-      ) : null}
-    </div>
-  )
 }
 
 function mergedInstanceRows(
@@ -2252,6 +2216,41 @@ function readSecretState(value: unknown): SecretState | null {
     configured: value.configured,
     storage: value.storage,
   }
+}
+
+function confirmedInstancePatch(
+  instance: Record<string, unknown>,
+  patch: InstancePatch
+) {
+  for (const key of INSTANCE_DESTINATION_FIELDS) {
+    const requested = readRecordString(patch.config, key)
+    if (
+      requested !== null &&
+      readRecordString(instance.config, key) !== requested
+    )
+      return false
+  }
+  const password = readRecordValue(patch.config, "serverPassword")
+  if (isRecord(password)) {
+    const saved = readSecretState(
+      readRecordValue(instance.config, "serverPassword")
+    )
+    if (saved?.configured !== isSecretSetPatch(password)) return false
+  }
+  for (const { name, value } of patch.environment ?? []) {
+    if (typeof value === "string") continue
+    const saved = Array.isArray(instance.environment)
+      ? instance.environment.find(
+          (entry) => isRecord(entry) && entry.name === name
+        )
+      : undefined
+    if (
+      readSecretState(saved?.secretState)?.configured !==
+      isSecretSetPatch(value)
+    )
+      return false
+  }
+  return true
 }
 
 function isSecretSetPatch(value: unknown): value is { set: string } {

@@ -1,22 +1,27 @@
-import { useState, useEffect, useCallback } from "react"
+import { useState, useEffect, useCallback, type ReactNode } from "react"
+import type { GitStatus } from "@betterc0de/schema"
 import { cn } from "@/lib/utils"
 import { useEditorStore } from "@/lib/editor-store"
 import { resolveWorkspaceFilePath } from "@/lib/editor-path"
-import { SearchIcon } from "lucide-react"
+import { ChevronRight, GitPullRequest, SearchIcon } from "lucide-react"
+import { Tabs, TabsContent } from "@/components/ui/tabs"
+import { ChangedFilesFilter } from "./diff-panel-sidebar"
 import { BranchesSection } from "./git-panel/branches-section"
 import { ChangesSection } from "./git-panel/changes-section"
 import { CommitBox } from "./git-panel/commit-box"
 import {
   filterChangedFiles,
+  summarizeGitChanges,
   type GitFileSource,
   type GitPanelTab,
 } from "./git-panel/git-panel-utils"
 import {
   GitConfirmDialog,
+  GitLoadError,
   GitLoadingState,
   GitNotRepositoryState,
 } from "./git-panel/git-panel-states"
-import { HistorySection } from "./git-panel/history-section"
+import { HistorySection, RecentCommits } from "./git-panel/history-section"
 import {
   RemoteErrorAlert,
   RemoteSyncSection,
@@ -31,6 +36,86 @@ import { useGitRepoState } from "./git-panel/use-git-repo-state"
 import { PullRequestSection } from "./git-panel/pull-request-section"
 import "./diff-panel.css"
 import "./git-panel.css"
+import "@/preview/live-changes.css"
+
+function RemoteTools({
+  compact,
+  status,
+  children,
+}: {
+  compact: boolean
+  status: GitStatus
+  children: ReactNode
+}) {
+  if (!compact) return children
+  return (
+    <details className="git-remote-tools">
+      <summary>
+        <ChevronRight className="size-3.5" />
+        <GitPullRequest className="size-3.5" />
+        <span className="truncate">Remote &amp; pull requests</span>
+        <span title={status.upstream || undefined}>
+          {status.upstream
+            ? `↓ ${status.behind ?? 0}  ↑ ${status.ahead ?? 0}`
+            : "Local"}
+        </span>
+      </summary>
+      {children}
+    </details>
+  )
+}
+
+function GitChangesFilter({
+  isAgent,
+  isEditorSidebar,
+  value,
+  onChange,
+  visibleCount,
+  totalChanges,
+}: {
+  isAgent: boolean
+  isEditorSidebar: boolean
+  value: string
+  onChange: (value: string) => void
+  visibleCount: number
+  totalChanges: number
+}) {
+  if (isAgent) {
+    return (
+      <div className="diff-file-list-header">
+        <div className="diff-filter">
+          <SearchIcon className="size-3.5" aria-hidden="true" />
+          <input
+            aria-label="Filter changed files"
+            placeholder="Find a file..."
+            value={value}
+            onChange={(event) => onChange(event.target.value)}
+          />
+        </div>
+      </div>
+    )
+  }
+  return (
+    <div className="px-3 pb-3">
+      {isEditorSidebar ? (
+        <ChangedFilesFilter value={value} onChange={onChange} />
+      ) : (
+        <input
+          aria-label="Filter changed files"
+          placeholder="Filter changed files"
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          className="h-9 w-full rounded-lg border border-border/50 bg-background/50 px-2.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
+        />
+      )}
+      {value && (
+        <p role="status" className="mt-2 text-[11px] text-muted-foreground">
+          {visibleCount} of {totalChanges} files
+        </p>
+      )}
+    </div>
+  )
+}
 
 /**
  * Source control for one folder. Data comes from `useGitRepoState` (status,
@@ -42,16 +127,24 @@ export function GitPanel({
   cwd,
   appMode,
   diffTabs = appMode === "editor",
+  editorTab,
+  onOpenChange,
 }: {
   cwd: string
   appMode: "agent" | "editor" | "design"
   diffTabs?: boolean
+  editorTab?: { value: GitPanelTab; onChange: (tab: GitPanelTab) => void }
+  onOpenChange?: (path: string, source: GitFileSource) => void
 }) {
   const isAgent = appMode === "agent"
+  const isEditorSidebar = appMode === "editor" && diffTabs
+  const topTabs = isAgent || isEditorSidebar
   const {
     isRepo,
     status,
+    statusError,
     diffStats,
+    diffStatsTruncated,
     branches,
     currentBranch,
     setCurrentBranch,
@@ -60,7 +153,6 @@ export function GitPanel({
     refreshBranches,
     refreshLog,
     syncActiveThreadBranch,
-    applyFetchedStatus,
   } = useGitRepoState(cwd)
   const {
     commitMsg,
@@ -77,8 +169,7 @@ export function GitPanel({
     lastFetchedAt,
     confirmAction,
     setConfirmAction,
-    newBranchName,
-    setNewBranchName,
+    branchActions,
     handleCommit,
     handleGenerateCommitMessage,
     handleFetch,
@@ -89,8 +180,6 @@ export function GitPanel({
     handleUnstageFile,
     handleStageAll,
     handleUnstageAll,
-    handleCheckout,
-    handleCreateBranch,
     handleStash,
     handleStashPop,
     handleInit,
@@ -101,24 +190,27 @@ export function GitPanel({
     refreshBranches,
     syncActiveThreadBranch,
     setCurrentBranch,
-    applyFetchedStatus,
   })
   const [fileFilter, setFileFilter] = useState("")
   const [stagedOpen, setStagedOpen] = useState(true)
   const [changesOpen, setChangesOpen] = useState(true)
   const [untrackedOpen, setUntrackedOpen] = useState(true)
 
-  // Tabs: changes | log | branches
-  const [activeTab, setActiveTab] = useState<GitPanelTab>("changes")
+  const [localTab, setLocalTab] = useState<GitPanelTab>("changes")
+  const activeTab = editorTab?.value ?? localTab
+  const setActiveTab = editorTab?.onChange ?? setLocalTab
+  const showRecent =
+    isEditorSidebar && activeTab === "changes" && status?.is_clean
 
-  // Load branches and log when their tabs become active
   useEffect(() => {
     if (activeTab === "branches" && isRepo) refreshBranches()
-    if (activeTab === "log" && isRepo) refreshLog()
-  }, [activeTab, isRepo, refreshBranches, refreshLog])
+    if ((activeTab === "log" || showRecent) && isRepo && !isPulling)
+      refreshLog()
+  }, [activeTab, isRepo, refreshBranches, refreshLog, showRecent, isPulling])
 
   const openFile = useCallback(
     (filePath: string, source: GitFileSource = "unstaged") => {
+      if (onOpenChange) return onOpenChange(filePath, source)
       if (appMode === "editor") {
         if (diffTabs && source)
           useEditorStore.getState().openDiff({ cwd, path: filePath, source })
@@ -128,8 +220,12 @@ export function GitPanel({
             .openFile(resolveWorkspaceFilePath(cwd, filePath))
       }
     },
-    [cwd, appMode, diffTabs]
+    [cwd, appMode, diffTabs, onOpenChange]
   )
+
+  if (!status && statusError) {
+    return <GitLoadError error={statusError} retry={() => void refresh()} />
+  }
 
   if (isRepo === false) {
     return <GitNotRepositoryState isAgent={isAgent} onInitialize={handleInit} />
@@ -139,80 +235,79 @@ export function GitPanel({
     return <GitLoadingState isAgent={isAgent} />
   }
 
-  const totalChanges =
-    status.staged.length + status.modified.length + status.untracked.length
-  const totalAdditions = Object.values(diffStats).reduce(
-    (s, d) => s + d.additions,
-    0
+  const { paths, totalAdditions, totalDeletions } = summarizeGitChanges(
+    status,
+    diffStats
   )
-  const totalDeletions = Object.values(diffStats).reduce(
-    (s, d) => s + d.deletions,
-    0
-  )
+  const totalChanges = paths.size
+  const totals = {
+    status,
+    totalChanges,
+    totalAdditions,
+    totalDeletions,
+    truncated: diffStatsTruncated,
+  }
 
   const filterEnabled = appMode === "editor" || isAgent
   const visibleFiles = (files: string[]) =>
     filterChangedFiles(files, fileFilter, filterEnabled)
-  const visibleCount = visibleFiles([
-    ...status.staged,
-    ...status.modified,
-    ...status.untracked,
-  ]).length
+  const visibleCount = visibleFiles([...paths]).length
+  function refreshView() {
+    void refresh()
+    if (activeTab === "branches") void refreshBranches()
+    if (activeTab === "log" || showRecent) void refreshLog()
+  }
   const repositorySummary = (
     <RepositorySummary
-      isAgent={isAgent}
-      status={status}
-      totalChanges={totalChanges}
-      totalAdditions={totalAdditions}
-      totalDeletions={totalDeletions}
-      onRefresh={refresh}
+      branch={activeTab === "branches" ? currentBranch : status.branch}
+      onManageBranches={
+        isEditorSidebar && activeTab !== "branches"
+          ? () => setActiveTab("branches")
+          : undefined
+      }
+      {...totals}
     />
   )
   const tabs = (
     <GitViewTabs
-      isAgent={isAgent}
-      activeTab={activeTab}
       totalChanges={totalChanges}
-      onTabChange={setActiveTab}
-      onRefresh={refresh}
+      onRefresh={
+        appMode === "editor" && !isEditorSidebar ? undefined : refreshView
+      }
     />
   )
   return (
-    <div
+    <Tabs
+      value={activeTab}
+      onValueChange={(tab) => setActiveTab(tab as GitPanelTab)}
       className={cn(
-        "flex flex-col text-[12px]",
+        "live-git min-w-0 flex-col gap-0 text-[12px]",
         appMode === "editor" && "editor-git-panel",
+        isEditorSidebar && "editor-source-control",
         isAgent && "diff-panel git-panel-agent"
       )}
     >
-      {isAgent && (
+      {topTabs && (
         <>
           {tabs}
           {repositorySummary}
         </>
       )}
-      {appMode === "editor" && (
+      {appMode === "editor" && !isEditorSidebar && (
         <EditorGitHeader
-          status={status}
-          totalChanges={totalChanges}
-          totalAdditions={totalAdditions}
-          totalDeletions={totalDeletions}
+          {...totals}
           onManageBranches={() => setActiveTab("branches")}
-          onRefresh={refresh}
+          onRefresh={refreshView}
         />
       )}
-      {/* Commit input — uses the shadcn Input pattern (bg-input/50 +
-          focus ring) so it reads as a native form field instead of a
-          handcrafted box on the sidebar bg. */}
       <div
         className={cn(
           "git-commit-form px-3 pt-2.5 pb-2.5",
-          (appMode === "editor" || isAgent) &&
-            activeTab !== "changes" &&
-            "hidden"
+          appMode !== "design" && activeTab !== "changes" && "hidden"
         )}
       >
         <CommitBox
+          compact={isEditorSidebar}
           stagedCount={status.staged.length}
           totalChanges={totalChanges}
           commitMsg={commitMsg}
@@ -225,89 +320,77 @@ export function GitPanel({
           onCommit={handleCommit}
           onGenerateCommitMessage={handleGenerateCommitMessage}
           onStash={handleStash}
+          onStashPop={handleStashPop}
         />
-        <RemoteSyncSection
-          status={status}
-          isPushing={isPushing}
-          isPulling={isPulling}
-          isCommitting={isCommitting}
-          isFetching={isFetching}
-          lastFetchedAt={lastFetchedAt}
-          onFetch={handleFetch}
-          onPush={handlePush}
-          onPull={handlePull}
-        />
+        <RemoteTools compact={isEditorSidebar} status={status}>
+          <RemoteSyncSection
+            status={status}
+            isPushing={isPushing}
+            isPulling={isPulling}
+            isCommitting={isCommitting}
+            isFetching={isFetching}
+            lastFetchedAt={lastFetchedAt}
+            onFetch={handleFetch}
+            onPush={handlePush}
+            onPull={handlePull}
+          />
+          <PullRequestSection
+            cwd={cwd}
+            status={status}
+            totalChanges={totalChanges}
+            commitMessage={commitMsg}
+            busy={isCommitting || isPushing || isPulling}
+            onCommitted={() => {
+              setCommitMsg("")
+              void refresh()
+            }}
+          />
+        </RemoteTools>
         {remoteError && (
           <RemoteErrorAlert
             error={remoteError}
             onDismiss={() => setRemoteError(null)}
           />
         )}
-        <PullRequestSection
-          cwd={cwd}
-          status={status}
-          totalChanges={totalChanges}
-          commitMessage={commitMsg}
-          busy={isCommitting || isPushing || isPulling}
-          onCommitted={() => {
-            setCommitMsg("")
-            void refresh()
-          }}
-        />
       </div>
 
-      {/* Branch info + diff summary — monochrome, theme tokens only.
-          The +/- adopts the muted-foreground tint with a single accent
-          weight bump, no rings, no colored backgrounds. */}
       {appMode !== "editor" && !isAgent && repositorySummary}
 
-      {!isAgent && tabs}
+      {!topTabs && tabs}
 
-      {isAgent && activeTab === "changes" && totalChanges > 0 && (
-        <div className="diff-file-list-header">
-          <div className="diff-filter">
-            <SearchIcon className="size-3.5" aria-hidden="true" />
-            <input
-              aria-label="Filter changed files"
-              placeholder="Find a file..."
-              value={fileFilter}
-              onChange={(event) => setFileFilter(event.target.value)}
-            />
-          </div>
-        </div>
+      {filterEnabled && activeTab === "changes" && totalChanges > 0 && (
+        <GitChangesFilter
+          isAgent={isAgent}
+          isEditorSidebar={isEditorSidebar}
+          value={fileFilter}
+          onChange={setFileFilter}
+          visibleCount={visibleCount}
+          totalChanges={totalChanges}
+        />
       )}
-
-      {appMode === "editor" && activeTab === "changes" && totalChanges > 0 && (
-        <div className="px-3 pb-3">
-          <input
-            aria-label="Filter changed files"
-            placeholder="Filter changed files"
-            value={fileFilter}
-            onChange={(event) => setFileFilter(event.target.value)}
-            className="h-9 w-full rounded-lg border border-border/50 bg-background/50 px-2.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
+      <TabsContent value="changes" className="git-tab-content">
+        {showRecent ? (
+          <RecentCommits
+            logEntries={logEntries}
+            onViewLog={() => setActiveTab("log")}
           />
-          {fileFilter && (
-            <p role="status" className="mt-2 text-[11px] text-muted-foreground">
-              {visibleCount} of {totalChanges} files
-            </p>
-          )}
-        </div>
-      )}
-      {/* Tab content */}
-      <div className="git-tab-content overflow-y-auto border-t border-border/40">
-        {activeTab === "changes" && (
+        ) : (
           <ChangesSection
             staged={visibleFiles(status.staged)}
             modified={visibleFiles(status.modified)}
             untracked={visibleFiles(status.untracked)}
             stagedTotal={status.staged.length}
+            quickStage={isEditorSidebar}
+            canStage={
+              !isEditorSidebar ||
+              status.modified.length > 0 ||
+              status.untracked.length > 0
+            }
             totalChanges={totalChanges}
             visibleCount={visibleCount}
             diffStats={diffStats}
             editorMode={appMode === "editor"}
-            showFilterEmptyState={
-              (appMode === "editor" || isAgent) && Boolean(fileFilter)
-            }
+            showFilterEmptyState={filterEnabled && Boolean(fileFilter)}
             stagedOpen={stagedOpen}
             onStagedOpenChange={setStagedOpen}
             changesOpen={changesOpen}
@@ -323,20 +406,18 @@ export function GitPanel({
             onDiscard={handleDiscard}
           />
         )}
-
-        {activeTab === "log" && <HistorySection logEntries={logEntries} />}
-
-        {activeTab === "branches" && (
-          <BranchesSection
-            branches={branches}
-            currentBranch={currentBranch}
-            newBranchName={newBranchName}
-            onNewBranchNameChange={setNewBranchName}
-            onCreateBranch={handleCreateBranch}
-            onCheckout={handleCheckout}
-          />
-        )}
-      </div>
+      </TabsContent>
+      <TabsContent value="log" className="git-tab-content">
+        <HistorySection logEntries={logEntries} />
+      </TabsContent>
+      <TabsContent value="branches" className="git-tab-content">
+        <BranchesSection
+          key={cwd}
+          branches={branches}
+          currentBranch={currentBranch}
+          {...branchActions}
+        />
+      </TabsContent>
 
       {isAgent && activeTab === "changes" && (
         <div className="diff-file-count">
@@ -350,6 +431,6 @@ export function GitPanel({
         confirmAction={confirmAction}
         onClose={() => setConfirmAction(null)}
       />
-    </div>
+    </Tabs>
   )
 }

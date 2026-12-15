@@ -1,8 +1,11 @@
 import { normalizeThinkingModeValue } from "@betterc0de/schema"
+import { affectUI } from "@/lib/ui-preview"
 
 /** Stable effort identities; contrast variants follow the resolved theme mode. */
 export function reasoningColorClass(mode: string | null): string {
   switch (normalizeThinkingModeValue(mode ?? "off")) {
+    case "medium":
+      return affectUI ? "text-green-700 dark:text-green-400" : "text-primary"
     case "high":
       return "text-orange-700 dark:text-orange-400"
     case "xhigh":
@@ -14,6 +17,6 @@ export function reasoningColorClass(mode: string | null): string {
     case "ultracode":
       return "text-purple-700 dark:text-purple-400"
     default:
-      return "text-primary"
+      return affectUI ? "text-muted-foreground" : "text-primary"
   }
 }

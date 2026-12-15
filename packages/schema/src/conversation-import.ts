@@ -2,15 +2,19 @@ import { z } from "zod"
 import type { RecordSchema } from "./http-endpoint"
 
 /**
- * Importing earlier Claude Code and Codex conversations (desktop only). The
- * backend reads the sessions those CLIs keep on this computer, offers them
+ * Importing T3 Code, Codex and Claude Code conversations (desktop only). The
+ * backend reads the sessions those apps keep on this computer, offers them
  * as candidates and copies the chosen ones into BetterC0de chats
  * (`GET` and `POST /conversation-imports`,
  * apps/backend/src/http/routes/conversationImport.ts). A client names a
  * session by provider and id only; the backend finds the file itself.
  */
 
-export const CONVERSATION_IMPORT_PROVIDERS = ["claude", "codex"] as const
+export const CONVERSATION_IMPORT_PROVIDERS = [
+  "t3code",
+  "codex",
+  "claude",
+] as const
 
 export type ConversationImportProvider =
   (typeof CONVERSATION_IMPORT_PROVIDERS)[number]
@@ -22,7 +26,7 @@ export const conversationImportProviderSchema = z.enum(
 /** The most sessions one import request may name; clients send batches. */
 export const CONVERSATION_IMPORT_MAX_BATCH = 25
 
-/** Both CLIs name a session with a UUID; nothing path-like is accepted. */
+/** Local identifiers only. Long or composite T3 ids use a digest. */
 export const conversationImportSessionIdSchema = z
   .string()
   .regex(/^[A-Za-z0-9._-]{1,128}$/, "Invalid session id")
@@ -33,8 +37,11 @@ export const conversationImportSessionIdSchema = z
  * and the transcript shows its origin.
  */
 export interface ThreadImportSource {
-  provider: ConversationImportProvider
-  /** The CLI's own session id (Claude Code session, Codex thread). */
+  /** Keep the paired client provider enum stable. T3 is a source, never a runner. */
+  provider: "claude" | "codex"
+  source?: "t3code"
+  nativeSessionId?: string
+  /** The source application's own session or thread id. */
   sessionId: string
   /** The session file the chat was read from. */
   filePath: string
@@ -50,7 +57,9 @@ export interface ThreadImportSource {
 
 export const threadImportSourceSchema: RecordSchema<ThreadImportSource> = z
   .object({
-    provider: conversationImportProviderSchema,
+    provider: z.enum(["claude", "codex"]),
+    source: z.literal("t3code").optional(),
+    nativeSessionId: conversationImportSessionIdSchema.optional(),
     sessionId: z.string().min(1).max(256),
     filePath: z.string().max(32_768),
     importedAt: z.string().min(1).max(64),
@@ -62,6 +71,10 @@ export const threadImportSourceSchema: RecordSchema<ThreadImportSource> = z
 /** One earlier session, as `GET /conversation-imports` lists it. */
 export interface ConversationImportCandidate {
   provider: ConversationImportProvider
+  originProvider?: "claude" | "codex"
+  nativeSessionId?: string
+  model?: string
+  branch?: string
   sessionId: string
   /** The folder the session ran in, as the CLI recorded it; null if unknown. */
   projectPath: string | null
@@ -107,6 +120,10 @@ const conversationImportCandidateSchema: RecordSchema<ConversationImportCandidat
   z
     .object({
       provider: conversationImportProviderSchema,
+      originProvider: z.enum(["codex", "claude"]).optional(),
+      nativeSessionId: conversationImportSessionIdSchema.optional(),
+      model: z.string().max(256).optional(),
+      branch: z.string().max(1024).optional(),
       sessionId: z.string(),
       projectPath: z.string().nullable(),
       projectName: z.string().nullable(),

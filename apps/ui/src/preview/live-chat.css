@@ -1,0 +1,342 @@
+/* The live transcript shares the sample's typography and surfaces. Keep the
+   editor's dense layout and the user's message size and width preferences. */
+[data-ui="affect"] [data-live-transcript] {
+  &:not(.chat-prose--editor) {
+    padding-block: clamp(1.44rem, 4.4cqi, 2.4rem) 1rem;
+    row-gap: 1.4rem;
+  }
+  &.chat-prose .is-user {
+    max-width: min(86%, 32rem);
+    gap: 0.4rem;
+    > [data-message-content] {
+      padding: 0;
+      border-radius: 0;
+      background: transparent;
+      align-items: flex-end;
+    }
+  }
+  [data-user-bubble] {
+    border-radius: 1.13rem 1.13rem 0.38rem 1.13rem;
+    background: color-mix(in srgb, var(--foreground) 7%, var(--background));
+    padding: 0.74rem 1rem;
+    overflow-wrap: anywhere;
+    line-height: 1.55;
+    letter-spacing: -0.009em;
+  }
+  [data-prompt-author] {
+    font-size: var(--transcript-meta);
+    color: var(--muted-foreground);
+  }
+  .is-assistant > [data-message-content] {
+    width: 100%;
+    min-width: 0;
+  }
+  [data-answer-heading] {
+    display: flex;
+    align-items: center;
+    gap: 0.48rem;
+    font-size: var(--transcript-heading);
+    font-weight: 580;
+    :is(img, svg) {
+      flex: none;
+      width: 1.14rem;
+      height: 1.14rem;
+      color: var(--sample-amber);
+    }
+    span {
+      color: var(--muted-foreground);
+      background: var(--muted);
+      border-radius: 0.32rem;
+      padding: 0.07rem 0.32rem;
+      font-size: var(--transcript-meta);
+      font-weight: 460;
+    }
+  }
+  .message-response {
+    --response-leading: 1.62;
+    --response-ink: color-mix(
+      in oklab,
+      var(--foreground) 70%,
+      var(--muted-foreground)
+    );
+    font-weight: 405;
+    word-spacing: normal;
+    letter-spacing: -0.012em;
+    h2 {
+      padding-inline-start: 0;
+      &::before {
+        display: none;
+      }
+    }
+    :is(strong, b, [data-streamdown="strong"]) {
+      font-weight: 605;
+    }
+  }
+  [data-answer-toolbar] {
+    margin-top: 0.28rem;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    > span {
+      flex-wrap: wrap;
+      font-size: var(--transcript-meta);
+      flex-shrink: 1;
+    }
+    button svg {
+      width: 0.9rem;
+      height: 0.9rem;
+    }
+  }
+  [data-slot="live-working-timer"] {
+    font-size: var(--transcript-meta);
+    color: var(--muted-foreground);
+  }
+
+  :is([data-turn-tasks], [data-turn-panel]) {
+    margin: 0.54rem 0 0.55rem;
+    border: 1px solid var(--sample-edge);
+    border-radius: var(--radius-xl);
+    background: var(--ui-inset);
+    box-shadow: var(--ui-lift);
+  }
+  [data-turn-panel="approval"] {
+    border-color: color-mix(
+      in srgb,
+      var(--sample-amber) 38%,
+      var(--sample-edge)
+    );
+    gap: 0.75rem;
+    padding-block: 0.78rem;
+  }
+  [data-agent-job] {
+    gap: 0.72rem;
+    padding: 0.65rem 0.88rem;
+    &[data-agent-job="completed"] > span:last-of-type {
+      color: var(--sample-green);
+    }
+    &[data-agent-job="failed"] > span:last-of-type {
+      color: var(--destructive);
+    }
+    &[data-agent-job="running"] > span:last-of-type {
+      color: var(--sample-amber);
+    }
+  }
+  :is([data-code-preview], [data-step-output]) pre {
+    margin: 0;
+  }
+  [data-code-preview] {
+    font-size: 0.8rem;
+    line-height: 1.6;
+    > div:first-child {
+      background: var(--ui-inset);
+      border-color: var(--sample-edge);
+      > span,
+      > button {
+        font-size: 0.74rem;
+      }
+    }
+    > button {
+      > div {
+        overflow: hidden;
+      }
+      pre,
+      code {
+        padding: 0;
+        font-size: 0.77rem;
+        line-height: 1.6;
+      }
+    }
+  }
+  :is(button, [tabindex="0"]):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+  }
+}
+
+[data-ui="affect"] [data-turn-questions] {
+  border-color: var(--sample-edge);
+  border-radius: var(--radius-xl);
+  background: var(--ui-inset);
+  box-shadow: var(--ui-lift);
+  overflow-wrap: anywhere;
+}
+
+[data-ui="affect"] [data-approval-context] {
+  p,
+  pre {
+    margin: 0;
+    font-size: 0.77rem;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+  pre {
+    overscroll-behavior: contain;
+    flex-shrink: 0;
+  }
+  pre[role="region"] {
+    background: var(--demo-well);
+    border-color: var(--sample-edge);
+  }
+  [tabindex]:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+  }
+}
+
+[data-ui="affect"] :is([data-approval-dialog], [data-output-dialog]) {
+  overflow-wrap: anywhere;
+  border-color: var(--sample-edge);
+  border-radius: var(--radius-xl);
+}
+
+[data-ui="affect"] [data-live-actions] {
+  scroll-padding-inline: 0.8rem;
+  overscroll-behavior-inline: contain;
+  button {
+    flex: none;
+    height: auto;
+    min-height: 1.96rem;
+    border-radius: 2rem;
+    border: 1px solid var(--sample-edge);
+    font-weight: 450;
+    box-shadow: none;
+    &:hover {
+      border-color: var(--ui-line);
+      background: var(--card);
+    }
+  }
+}
+
+/* A split pane can be narrower than the row of shortcuts. Keep the primary
+   actions labelled and let the remaining buttons use their accessible icons. */
+@container chat (width < 39rem) {
+  [data-ui="affect"] [data-live-actions] button:nth-child(n + 3),
+  [data-ui="affect"] [data-live-actions] button:only-child {
+    width: 2rem;
+    padding-inline: 0;
+    justify-content: center;
+    span {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      clip-path: inset(50%);
+      overflow: hidden;
+    }
+  }
+}
+@container chat (width < 26rem) {
+  [data-ui="affect"] [data-live-actions] button {
+    width: 2rem;
+    padding-inline: 0;
+    justify-content: center;
+    span {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      clip-path: inset(50%);
+      overflow: hidden;
+    }
+  }
+}
+@container chat (width < 32rem) {
+  [data-ui="affect"] [data-live-transcript] {
+    &.chat-prose .is-user {
+      max-width: 94%;
+    }
+  }
+}
+@container chat (height < 48rem) {
+  [data-ui="affect"] [data-live-transcript]:not(.chat-prose--editor) {
+    row-gap: 1.2rem;
+    padding-block: 1.28rem 0.42rem;
+  }
+}
+[data-ui="affect"]
+  :is(
+    .compact-mode [data-live-transcript],
+    [data-live-transcript].chat-prose--editor
+  ) {
+  row-gap: 0.5rem;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-ui="affect"] [data-live-transcript] .betterc0de-tool-row {
+    animation: none;
+  }
+}
+
+/* Output, approval and turn previews share the review panel's line renderer. */
+[data-ui="affect"] {
+  .inline-patch.live-review {
+    container: review / inline-size;
+    background: var(--demo-well);
+    min-width: 0;
+    padding: 0;
+    flex-shrink: 0;
+    .diff-code-lines {
+      font-size: var(--code-font-size, 0.758rem);
+      line-height: 1.75;
+      padding-block: 0.42rem;
+    }
+    .diff-code-text {
+      background: none;
+      border: 0;
+      border-radius: 0;
+      padding-block: 0;
+      letter-spacing: 0;
+      font-size: inherit;
+    }
+    &[data-snippet="true"] .diff-code-line[data-side="unified"] {
+      grid-template-columns: 2.15em minmax(0, 1fr);
+      .diff-line-number {
+        display: none;
+      }
+    }
+    &[data-snippet="true"]
+      .diff-code-line:is([data-side="old"], [data-side="new"]) {
+      grid-template-columns: 2.15em minmax(0, 1fr);
+      .diff-line-number {
+        display: none;
+      }
+    }
+    .inline-patch-title {
+      display: flex;
+      align-items: center;
+      padding: 0.5rem 0.76rem;
+      gap: 0.5rem;
+      font: inherit;
+      font-size: 0.78rem;
+      font-weight: 520;
+      background: var(--demo-tile);
+      border-bottom: 1px solid var(--sample-edge);
+      .patch-delta {
+        margin-left: auto;
+      }
+    }
+    .inline-patch-location {
+      overflow-wrap: anywhere;
+      white-space: pre-wrap;
+      font-family: var(--font-mono);
+      color: var(--muted-foreground);
+      font-size: 0.71rem;
+      background: var(--demo-face);
+      padding: 0.29rem 0.72rem;
+    }
+  }
+  .inline-patch-mode {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.72rem;
+    color: var(--muted-foreground);
+    padding: 0.3rem 0.6rem 0.3rem 0.73rem;
+    background: var(--demo-face);
+  }
+  [data-approval-context] .inline-patch {
+    border: 1px solid var(--sample-edge);
+    border-radius: 0.64rem;
+    overflow: hidden;
+  }
+  [data-output-dialog] .inline-patch .diff-code-lines {
+    font-size: var(--code-font-size, 0.81rem);
+  }
+}

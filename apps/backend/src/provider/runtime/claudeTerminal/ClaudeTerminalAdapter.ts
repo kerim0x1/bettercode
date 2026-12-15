@@ -1,5 +1,13 @@
-import { asRecord, readNumber, readString } from "@betterc0de/schema"
+import { asRecord, readString } from "@betterc0de/schema"
+import {
+  claudeResultUsage,
+  type ClaudeResultUsage,
+} from "../claude/claudeResultUsage"
 import { toolNameCategory } from "../tool-name-category"
+import {
+  observeClaudeRuntimeConnectors,
+  type RuntimeConnectorSnapshot,
+} from "../providerConnectorObservations"
 import { randomUUID } from "node:crypto"
 import { EventEmitter } from "node:events"
 import fs from "node:fs"
@@ -38,6 +46,13 @@ import {
   ClaudeAdapter,
   resolveClaudeRuntimeModelId,
 } from "../claude/ClaudeAdapter"
+import {
+  type ActiveClaudeTool,
+  ClaudeToolBlocks,
+  claudeCommandOutput,
+  isClaudeToolBlockType,
+  isClaudeToolResult,
+} from "../claude/claudeToolBlocks"
 import {
   probeNativePtySupport,
   spawnNativePtyAsync,
@@ -105,15 +120,11 @@ interface SessionContext {
   activeTurnId: string | null
   activeDispatchTurnId: string | null
   assistantTextByKey: Map<string, string>
-  toolsById: Map<string, ActiveClaudeTerminalTool>
+  tools: ClaudeToolBlocks
+  sawAssistantText: boolean
+  resultFailed: boolean
+  resultUsage?: ClaudeResultUsage
   emittedPlanText: string
-}
-
-interface ActiveClaudeTerminalTool {
-  id: string
-  name: string
-  input: Record<string, unknown>
-  started: boolean
 }
 
 interface ClaudeTerminalResumeCursor {
@@ -245,6 +256,12 @@ export class ClaudeTerminalAdapter implements ProviderAdapterShape {
     return this.modelCatalog.availableModels()
   }
 
+  listAccountConnectors(
+    input: { readonly force?: boolean } = {}
+  ): Promise<RuntimeConnectorSnapshot> {
+    return this.modelCatalog.listAccountConnectors(input)
+  }
+
   async availableSkills(): Promise<ReadonlyArray<ProviderSkill>> {
     const skillsDir = path.join(this.claudeConfigDir(), "skills")
     let entries: fs.Dirent[]
@@ -318,7 +335,9 @@ export class ClaudeTerminalAdapter implements ProviderAdapterShape {
       activeTurnId: null,
       activeDispatchTurnId: null,
       assistantTextByKey: new Map(),
-      toolsById: new Map(),
+      tools: new ClaudeToolBlocks(),
+      sawAssistantText: false,
+      resultFailed: false,
       emittedPlanText: "",
     })
     return session
@@ -378,6 +397,7 @@ export class ClaudeTerminalAdapter implements ProviderAdapterShape {
       await this.runTurn(ctx, input, admission)
     } finally {
       admission.finishPreparation()
+      ctx.assistantTextByKey.clear()
       if (ctx.pendingTurn === admission) ctx.pendingTurn = null
       if (!admission.cancellation.signal.aborted && !ctx.child) {
         ctx.activeDispatchTurnId = null
@@ -396,8 +416,10 @@ export class ClaudeTerminalAdapter implements ProviderAdapterShape {
     const turnId = randomUUID()
     ctx.activeTurnId = turnId
     ctx.activeDispatchTurnId = input.dispatchTurnId ?? null
-    ctx.assistantTextByKey.clear()
-    ctx.toolsById.clear()
+    ctx.tools = new ClaudeToolBlocks()
+    ctx.sawAssistantText = false
+    ctx.resultFailed = false
+    ctx.resultUsage = undefined
     ctx.emittedPlanText = ""
     const rawModelId = resolveTurnModelId(input)
     const modelId = resolveClaudeRuntimeModelId(rawModelId)
@@ -572,7 +594,7 @@ export class ClaudeTerminalAdapter implements ProviderAdapterShape {
         !admission.cancellation.signal.aborted &&
         ctx.activeTurnId === turnId
       ) {
-        if (exit.exitCode === 0) {
+        if (exit.exitCode === 0 && !ctx.resultFailed) {
           if (isPlanMode && ctx.emittedPlanText.trim()) {
             this.emitEvent({
               ...eventBase(threadId, this.options.providerInstanceId),
@@ -590,6 +612,7 @@ export class ClaudeTerminalAdapter implements ProviderAdapterShape {
             status: "completed",
             payload: {
               state: "completed",
+              ...(ctx.resultUsage ? { usage: ctx.resultUsage } : {}),
               ...(input.dispatchTurnId
                 ? { dispatchTurnId: input.dispatchTurnId }
                 : {}),
@@ -605,14 +628,24 @@ export class ClaudeTerminalAdapter implements ProviderAdapterShape {
           })
           this.persistSession(threadId, ctx)
         } else {
-          this.emitRuntimeError(threadId, turnId, input.dispatchTurnId)
+          this.emitRuntimeError(
+            threadId,
+            turnId,
+            input.dispatchTurnId,
+            ctx.resultUsage
+          )
         }
       }
     } catch {
       abortTail.abort()
       await tailPromise
       if (!admission.cancellation.signal.aborted) {
-        this.emitRuntimeError(threadId, turnId, input.dispatchTurnId)
+        this.emitRuntimeError(
+          threadId,
+          turnId,
+          input.dispatchTurnId,
+          ctx.resultUsage
+        )
         ctx.activeDispatchTurnId = null
         this.setSessionRuntime(ctx, { status: "error", activeTurnId: null })
       }
@@ -662,6 +695,7 @@ export class ClaudeTerminalAdapter implements ProviderAdapterShape {
           status: "interrupted",
           payload: {
             state: "interrupted",
+            ...(ctx.resultUsage ? { usage: ctx.resultUsage } : {}),
             ...(ctx.activeDispatchTurnId
               ? { dispatchTurnId: ctx.activeDispatchTurnId }
               : {}),
@@ -780,9 +814,10 @@ export class ClaudeTerminalAdapter implements ProviderAdapterShape {
   async stopAll(): Promise<void> {
     this.stoppingAll = true
     const keys = Array.from(this.sessions.keys())
-    const results = await Promise.allSettled(
-      keys.map((key) => this.stopSession(key as ThreadId))
-    )
+    const results = await Promise.allSettled([
+      ...keys.map((key) => this.stopSession(key as ThreadId)),
+      this.modelCatalog.stopAll(),
+    ])
     const failures = results.flatMap((result) =>
       result.status === "rejected" ? [result.reason] : []
     )
@@ -804,6 +839,7 @@ export class ClaudeTerminalAdapter implements ProviderAdapterShape {
       readonly isPlanMode: boolean
     }
   ): void {
+    observeClaudeRuntimeConnectors(this, input.message)
     const sessionId = readString(input.message, "session_id", "sessionId")
     if (
       sessionId &&
@@ -829,7 +865,8 @@ export class ClaudeTerminalAdapter implements ProviderAdapterShape {
   private emitRuntimeError(
     threadId: string,
     turnId: string,
-    dispatchTurnId?: string | null
+    dispatchTurnId?: string | null,
+    usage?: ClaudeResultUsage
   ): void {
     const message = "Claude Terminal provider failed."
     this.emitEvent({
@@ -847,6 +884,7 @@ export class ClaudeTerminalAdapter implements ProviderAdapterShape {
       payload: {
         state: "failed",
         errorMessage: message,
+        ...(usage ? { usage } : {}),
         ...(dispatchTurnId ? { dispatchTurnId } : {}),
       },
     })
@@ -989,93 +1027,130 @@ function translateClaudeTerminalMessage(input: {
   const messageType = readString(input.message, "type")
   const out: ProviderRuntimeEvent[] = []
 
-  if (messageType === "assistant") {
+  const parentToolId = readString(
+    input.message,
+    "parent_tool_use_id",
+    "parentToolUseId"
+  )
+  if (messageType === "assistant" || messageType === "user") {
     const message = asRecord(input.message.message)
     const blocks = Array.isArray(message.content) ? message.content : []
+    const commandOutput =
+      messageType === "user"
+        ? claudeCommandOutput(input.message, blocks)
+        : undefined
     const assistantKey =
       readString(input.message, "uuid") ??
       readString(message, "id") ??
       `assistant:${input.turnId}`
-    for (const blockValue of blocks) {
-      const block = asRecord(blockValue)
+    for (const [index, value] of blocks.entries()) {
+      const block = asRecord(value)
+      if (isClaudeToolResult(block)) {
+        const result = input.ctx.tools.finish(
+          block,
+          parentToolId,
+          readClaudeToolResult,
+          commandOutput
+        )
+        if (!result) continue
+        const { toolId, toolName, output, error } = result
+        const base = {
+          ...eventBase(input.threadId, input.providerInstanceId),
+          turnId: input.turnId,
+          ...(result.parentToolId ? { parentToolId: result.parentToolId } : {}),
+        }
+        if (error) {
+          const durable = evaluateConfiguredAgentToolPermission({
+            threadId: input.threadId,
+            toolName,
+            toolInput: result.input,
+          })
+          if (
+            durable &&
+            durable.source !== "default" &&
+            durable.decision === "deny"
+          ) {
+            out.push({
+              ...base,
+              type: "tool.denied",
+              payload: { toolUseId: toolId, toolName, reason: durable.reason },
+            })
+          }
+          out.push({
+            ...base,
+            eventId: randomUUID(),
+            type: "tool.failed",
+            toolId,
+            toolName,
+            error,
+            output,
+          })
+        } else {
+          out.push({
+            ...base,
+            type: "tool.completed",
+            toolId,
+            toolName,
+            output,
+          })
+        }
+        continue
+      }
+
+      if (messageType !== "assistant") continue
       const type = readString(block, "type")
-      if (type === "text") {
-        const text = readString(block, "text") ?? ""
+      if (!parentToolId && (type === "text" || type === "thinking")) {
+        const text = readString(block, type)
         if (!text) continue
-        const previous = input.ctx.assistantTextByKey.get(assistantKey) ?? ""
+        const key = `${assistantKey}:${type}:${index}`
+        const previous = input.ctx.assistantTextByKey.get(key) ?? ""
         const delta = text.startsWith(previous)
           ? text.slice(previous.length)
           : text
-        input.ctx.assistantTextByKey.set(assistantKey, text)
+        input.ctx.assistantTextByKey.set(key, text)
         if (!delta) continue
-        if (input.isPlanMode) {
-          input.ctx.emittedPlanText += delta
+        const base = {
+          ...eventBase(input.threadId, input.providerInstanceId),
+          turnId: input.turnId,
+        }
+        if (type === "thinking") {
           out.push({
-            ...eventBase(input.threadId, input.providerInstanceId),
-            type: "turn.proposed.delta",
-            turnId: input.turnId,
-            payload: { delta },
+            ...base,
+            type: "reasoning.delta",
+            streamKind: "reasoning_text",
+            delta,
           })
+        } else if (input.isPlanMode) {
+          input.ctx.emittedPlanText += delta
+          out.push({ ...base, type: "turn.proposed.delta", payload: { delta } })
         } else {
+          input.ctx.sawAssistantText = true
           out.push({
-            ...eventBase(input.threadId, input.providerInstanceId),
+            ...base,
             type: "content.delta",
             streamKind: "assistant_text",
             delta,
-            turnId: input.turnId,
           })
         }
         continue
       }
-      if (type === "thinking") {
-        const text = readString(block, "thinking") ?? ""
-        if (text) {
-          out.push({
-            ...eventBase(input.threadId, input.providerInstanceId),
-            type: "reasoning.delta",
-            streamKind: "reasoning_text",
-            delta: text,
-            turnId: input.turnId,
-          })
-        }
-        continue
-      }
+
       if (isClaudeToolBlockType(type)) {
-        const toolId = readString(block, "id") ?? randomUUID()
-        const toolName = readString(block, "name") ?? "unknown"
-        const tool: ActiveClaudeTerminalTool = input.ctx.toolsById.get(
-          toolId
-        ) ?? {
-          id: toolId,
-          name: toolName,
-          input: asRecord(block.input),
-          started: false,
-        }
-        tool.input = asRecord(block.input)
-        input.ctx.toolsById.set(toolId, tool)
-        if (!tool.started) {
-          tool.started = true
-          out.push(
-            makeToolStartedEvent(
-              input.threadId,
-              input.turnId,
-              tool,
-              input.providerInstanceId
-            )
+        const observed = input.ctx.tools.observe(block, parentToolId)
+        if (!observed || observed.phase === "unchanged") continue
+        const { tool, phase } = observed
+        const toolEvent =
+          phase === "start" ? makeToolStartedEvent : makeToolUpdatedEvent
+        out.push(
+          toolEvent(
+            input.threadId,
+            input.turnId,
+            tool,
+            input.providerInstanceId
           )
-        } else {
-          out.push(
-            makeToolUpdatedEvent(
-              input.threadId,
-              input.turnId,
-              tool,
-              input.providerInstanceId
-            )
-          )
-        }
-        const plan = isTodoTool(tool.name)
-          ? extractPlanStepsFromTodoInput(tool.input)
-          : []
+        )
+        if (tool.parentToolId || !isTodoTool(tool.name)) continue
+        const plan = extractPlanStepsFromTodoInput(tool.input)
         if (plan.length > 0) {
           out.push({
             ...eventBase(input.threadId, input.providerInstanceId),
@@ -1084,65 +1159,6 @@ function translateClaudeTerminalMessage(input: {
             payload: { plan },
           })
         }
-      }
-    }
-    return out
-  }
-
-  if (messageType === "user") {
-    const message = asRecord(input.message.message)
-    const blocks = Array.isArray(message.content) ? message.content : []
-    for (const blockValue of blocks) {
-      const block = asRecord(blockValue)
-      if (readString(block, "type") !== "tool_result") continue
-      const toolId =
-        readString(block, "tool_use_id", "toolUseId") ?? randomUUID()
-      const knownTool = input.ctx.toolsById.get(toolId)
-      const toolName =
-        readString(block, "name", "tool_name", "toolName") ??
-        knownTool?.name ??
-        "unknown"
-      const error = readClaudeToolError(block)
-      if (error) {
-        const durable = evaluateConfiguredAgentToolPermission({
-          threadId: input.threadId,
-          toolName,
-          toolInput: knownTool?.input,
-        })
-        if (
-          durable &&
-          durable.source !== "default" &&
-          durable.decision === "deny"
-        ) {
-          out.push({
-            ...eventBase(input.threadId, input.providerInstanceId),
-            type: "tool.denied",
-            turnId: input.turnId,
-            payload: {
-              toolUseId: toolId,
-              toolName,
-              reason: durable.reason,
-            },
-          })
-        }
-        out.push({
-          ...eventBase(input.threadId, input.providerInstanceId),
-          type: "tool.failed",
-          toolId,
-          toolName,
-          turnId: input.turnId,
-          error,
-          output: readClaudeToolResult(block),
-        })
-      } else {
-        out.push({
-          ...eventBase(input.threadId, input.providerInstanceId),
-          type: "tool.completed",
-          toolId,
-          toolName,
-          turnId: input.turnId,
-          output: readClaudeToolResult(block),
-        })
       }
     }
     return out
@@ -1165,38 +1181,40 @@ function translateClaudeTerminalMessage(input: {
     return out
   }
 
-  if (messageType === "result") {
-    const resultText = readString(input.message, "result")
-    if (resultText && !input.isPlanMode) {
-      const assistantKey = `result:${input.turnId}`
-      const previous = input.ctx.assistantTextByKey.get(assistantKey) ?? ""
-      const delta = resultText.startsWith(previous)
-        ? resultText.slice(previous.length)
-        : resultText
-      input.ctx.assistantTextByKey.set(assistantKey, resultText)
-      if (delta) {
-        out.push({
-          ...eventBase(input.threadId, input.providerInstanceId),
-          type: "content.delta",
-          streamKind: "assistant_text",
-          delta,
-          turnId: input.turnId,
-        })
-      }
+  if (messageType === "result" && !parentToolId) {
+    const subtype = readString(input.message, "subtype")
+    if (
+      input.message.is_error === true ||
+      subtype === "failure" ||
+      subtype === "error" ||
+      subtype?.startsWith("error_")
+    ) {
+      input.ctx.resultFailed = true
     }
-    const usage = asRecord(input.message.usage)
-    const inputTokens = readNumber(usage, "input_tokens", "inputTokens") ?? 0
-    const outputTokens = readNumber(usage, "output_tokens", "outputTokens") ?? 0
-    if (inputTokens + outputTokens > 0) {
+    const resultText = readString(input.message, "result")
+    if (
+      resultText &&
+      !input.isPlanMode &&
+      !input.ctx.sawAssistantText &&
+      !input.ctx.resultFailed
+    ) {
+      input.ctx.sawAssistantText = true
+      out.push({
+        ...eventBase(input.threadId, input.providerInstanceId),
+        type: "content.delta",
+        streamKind: "assistant_text",
+        delta: resultText,
+        turnId: input.turnId,
+      })
+    }
+    const usage = claudeResultUsage(input.message)
+    if (usage) input.ctx.resultUsage = usage
+    if (usage && usage.totalTokens > 0) {
       out.push({
         ...eventBase(input.threadId, input.providerInstanceId),
         type: "token.usage",
         turnId: input.turnId,
-        usage: {
-          inputTokens,
-          outputTokens,
-          totalTokens: inputTokens + outputTokens,
-        },
+        usage,
       })
     }
   }
@@ -1216,12 +1234,13 @@ function eventBase(threadId: string, providerInstanceId?: string) {
 function makeToolStartedEvent(
   threadId: string,
   turnId: string,
-  tool: ActiveClaudeTerminalTool,
+  tool: ActiveClaudeTool,
   providerInstanceId?: string
 ): ProviderRuntimeEvent {
   return {
     ...eventBase(threadId, providerInstanceId),
     type: "tool.started",
+    ...(tool.parentToolId ? { parentToolId: tool.parentToolId } : {}),
     toolId: tool.id,
     toolName: tool.name,
     turnId,
@@ -1233,12 +1252,13 @@ function makeToolStartedEvent(
 function makeToolUpdatedEvent(
   threadId: string,
   turnId: string,
-  tool: ActiveClaudeTerminalTool,
+  tool: ActiveClaudeTool,
   providerInstanceId?: string
 ): ProviderRuntimeEvent {
   return {
     ...eventBase(threadId, providerInstanceId),
     type: "item.updated",
+    ...(tool.parentToolId ? { parentToolId: tool.parentToolId } : {}),
     itemId: tool.id,
     kind: `tool:${tool.name}`,
     turnId,
@@ -1837,23 +1857,6 @@ function readClaudeToolResult(block: Record<string, unknown>): unknown {
       .join("\n")
   }
   return block
-}
-
-function readClaudeToolError(block: Record<string, unknown>): string | null {
-  if (block.is_error === true || block.isError === true) {
-    const result = readClaudeToolResult(block)
-    return typeof result === "string" && result ? result : "Tool failed"
-  }
-  const error = block.error
-  if (typeof error === "string" && error) return error
-  const message = asRecord(error).message
-  return typeof message === "string" && message ? message : null
-}
-
-function isClaudeToolBlockType(type: string | undefined): boolean {
-  return (
-    type === "tool_use" || type === "server_tool_use" || type === "mcp_tool_use"
-  )
 }
 
 function claudeToolItemType(toolName: string): string {

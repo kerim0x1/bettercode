@@ -19,18 +19,20 @@ export function loadProjectsCached(
   options: { force?: boolean } = {}
 ): Promise<ProjectSummary[]> {
   const { force = false } = options
+  if (inFlight && !force) return inFlight
   if (
     !force &&
     cachedProjects !== null &&
+    cachedAt > 0 &&
     Date.now() - cachedAt < PROJECTS_CACHE_TTL_MS
   ) {
     return Promise.resolve(cachedProjects)
   }
-  if (inFlight && !force) return inFlight
-
-  const run = listProjects()
+  const run: Promise<ProjectSummary[]> = listProjects()
     .then((rows) => {
       const normalized = Array.isArray(rows) ? rows : []
+      // Only the most recent request can publish after a refresh or reset.
+      if (inFlight !== run) return inFlight ?? cachedProjects ?? normalized
       cachedProjects = normalized
       cachedAt = Date.now()
       return normalized
@@ -44,6 +46,7 @@ export function loadProjectsCached(
 
 /** Drop freshness so the next consumer reloads projects from the backend. */
 export function invalidateProjectsCache(): void {
+  inFlight = null
   cachedAt = 0
 }
 

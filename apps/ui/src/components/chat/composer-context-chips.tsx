@@ -1,13 +1,17 @@
 import {
+  createContext,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
   useState,
   type ComponentProps,
+  type ReactElement,
 } from "react"
 import {
   CheckIcon,
+  ChevronDownIcon,
   CloudOffIcon,
   FolderIcon,
   GitBranchIcon,
@@ -18,6 +22,10 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
+import { useDemoChat } from "@/preview/demo"
+import { affectUI } from "@/lib/ui-preview"
+import { FileGlyph } from "@/preview/patch-ui"
+import { Button } from "@/components/ui/button"
 import {
   Command,
   CommandEmpty,
@@ -29,6 +37,7 @@ import {
 } from "@/components/ui/command"
 import {
   Popover,
+  PopoverAnchor,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
@@ -41,7 +50,10 @@ import {
 } from "@/lib/chat-store"
 
 const EMPTY_THREADS: ChatThread[] = []
-import { resolveThreadRuntimePath } from "@/lib/thread-context"
+import {
+  resolveNewThreadContext,
+  resolveThreadRuntimePath,
+} from "@/lib/thread-context"
 import {
   createThreadWorktree,
   removeThreadWorktree,
@@ -52,7 +64,8 @@ import {
   useWorkspaceGit,
 } from "@/lib/workspace-git-store"
 import { getCachedProjects, loadProjectsCached } from "@/lib/projects-store"
-import { pickFolder } from "@/services/backend/runtime"
+import { checkoutKey } from "@/lib/checkout-path"
+import { useProjectFolderPicker } from "@/hooks/use-project-folder-picker"
 import {
   MENU_BUTTON,
   MENU_HEADING,
@@ -108,29 +121,127 @@ function ChipButton({
       )}
       {...props}
     >
-      <Icon className="size-3.5 shrink-0" strokeWidth={1.75} />
+      {affectUI && Icon === FolderIcon ? (
+        <FileGlyph name={props.title ?? label} root size={16} />
+      ) : (
+        <Icon className="size-3.5 shrink-0" strokeWidth={1.75} />
+      )}
       <span className="truncate">{label}</span>
     </button>
   )
 }
 
+type ProjectTrigger =
+  | ReactElement
+  | ((openProjects: () => void) => ReactElement)
+
+/** Simple uses the same project list without starting the strip's Git probe. */
+export function ComposerProjectPicker({
+  startNew = false,
+  threadId,
+  activatePane,
+  children,
+}: {
+  children?: ProjectTrigger
+  startNew?: boolean
+  threadId?: string | null
+  activatePane?: () => void
+}) {
+  const thread = useThreadMetaById(threadId)
+  const demo = useDemoChat(threadId)
+  const projectName = thread?.projectName || (demo ? "Pulse" : "Project")
+  const projectPath = thread?.projectPath?.trim() || null
+  if (typeof children === "function") {
+    return (
+      <ProjectChip
+        threadId={threadId}
+        startNew={startNew}
+        activatePane={activatePane}
+        projectName={projectName}
+        projectPath={projectPath}
+      >
+        {children}
+      </ProjectChip>
+    )
+  }
+  return (
+    <div data-project-picker="" className="flex items-center gap-1">
+      <span aria-hidden className="h-4 w-px bg-border" />
+      <ProjectChip
+        threadId={threadId}
+        startNew={startNew}
+        activatePane={activatePane}
+        projectName={projectName}
+        projectPath={projectPath}
+      >
+        {children ?? (
+          <Button
+            variant="ghost"
+            size="sm"
+            type="button"
+            title={projectPath ?? "Choose project"}
+            aria-label={
+              projectPath ? `Project: ${projectName}` : "Choose project"
+            }
+            className="gap-1.5 rounded-lg px-2 text-[13px] text-muted-foreground @max-[640px]:px-1.5"
+          >
+            {affectUI && projectPath ? (
+              <FileGlyph name={projectPath} root size={18} />
+            ) : projectPath || affectUI ? (
+              <svg
+                aria-hidden
+                className="size-5 rounded-[4px]"
+                viewBox="0 0 16 16"
+              >
+                {/* Small landscape illustration for a project with a folder. */}
+                <path fill="#66c9ff" d="M0 0h16v16H0z" />
+                <path
+                  fill="#d4f5ff"
+                  d="M0 4h2V3h3v1h2v1H0zm10-1h2V2h2v1h2v1h-6z"
+                />
+                <path fill="#69bf57" d="m0 7 3-1 6 3 7-4v11H0z" />
+                <path fill="#b9ee71" d="m0 8 7 2 9-2v8H0z" />
+                <path fill="#9ae2f7" d="m6 9 6 2-4 2 5 3H6l-2-3 5-2z" />
+              </svg>
+            ) : (
+              <FolderIcon className="size-4" />
+            )}
+            <span className="max-w-28 truncate @max-[640px]:hidden">
+              {projectName}
+            </span>
+            <ChevronDownIcon className="size-3.5 opacity-60 @max-[640px]:hidden" />
+          </Button>
+        )}
+      </ProjectChip>
+    </div>
+  )
+}
+
+// The Add menu and the link below a new chat belong to the same pane. A
+// folder choice creates a new thread, but the unsent draft is still its own.
+export const NewChatProjectContext = createContext<{
+  target: string | null
+  assign: (id: string) => void
+} | null>(null)
+
 function ProjectChip({
+  threadId,
+  startNew,
   activatePane,
   projectName,
   projectPath,
+  children,
 }: {
   activatePane?: () => void
   projectName: string
   projectPath: string | null
+  threadId?: string | null
+  startNew?: boolean
+  children?: ProjectTrigger
 }) {
   const [open, setOpen] = useState(false)
-  const mounted = useRef(false)
-  useEffect(() => {
-    mounted.current = true
-    return () => {
-      mounted.current = false
-    }
-  }, [])
+  const projectDraft = useContext(NewChatProjectContext)
+  const anchor = useRef<HTMLDivElement>(null)
   const [known, setKnown] = useState<Array<{ name: string; path: string }>>(
     () =>
       getCachedProjects()
@@ -188,14 +299,16 @@ function ProjectChip({
       { path: string; name: string; threadId?: string; updatedAt: string }
     >()
     for (const project of known) {
-      byPath.set(project.path, { ...project, updatedAt: "" })
+      const key = checkoutKey(project.path)
+      if (!byPath.has(key)) byPath.set(key, { ...project, updatedAt: "" })
     }
     for (const thread of threads) {
       const path = thread.projectPath?.trim()
       if (!path || !thread.projectName) continue
-      const existing = byPath.get(path)
+      const key = checkoutKey(path)
+      const existing = byPath.get(key)
       if (!existing?.threadId || thread.updatedAt > existing.updatedAt) {
-        byPath.set(path, {
+        byPath.set(key, {
           path,
           name: thread.projectName,
           threadId: thread.id,
@@ -232,21 +345,50 @@ function ProjectChip({
     (name: string, path: string) => {
       activatePane?.()
       const id = useChatStore.getState().createThread("New Task", name, path)
+      if (startNew) projectDraft?.assign(id)
       openThread(id, "New Task")
     },
-    [openThread, activatePane]
+    [openThread, activatePane, projectDraft, startNew]
+  )
+
+  const { browse, picking, browser } = useProjectFolderPicker(
+    (folder) => {
+      const { projectName } = resolveNewThreadContext({ selectedPath: folder })
+      startThread(projectName, folder)
+    },
+    threadId,
+    projectPath ?? undefined
   )
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <ChipButton
-          icon={FolderIcon}
-          label={projectName}
-          title={projectPath ?? projectName}
-        />
-      </PopoverTrigger>
-      <PopoverContent align="start" className={cn(MENU_WIDTH_MD, MENU_PANEL)}>
+      {typeof children === "function" ? (
+        <PopoverAnchor asChild ref={anchor}>
+          {children(() => setOpen(true))}
+        </PopoverAnchor>
+      ) : (
+        <PopoverTrigger asChild>
+          {children ?? (
+            <ChipButton
+              icon={FolderIcon}
+              label={projectName}
+              title={projectPath ?? projectName}
+            />
+          )}
+        </PopoverTrigger>
+      )}
+      <PopoverContent
+        align={
+          typeof children === "function" ? "start" : children ? "end" : "start"
+        }
+        side={children ? "top" : "bottom"}
+        className={cn(
+          MENU_WIDTH_MD,
+          MENU_PANEL,
+          affectUI && "w-[min(22rem,calc(100vw-1.5rem))]"
+        )}
+        onEscapeKeyDown={() => anchor.current?.querySelector("button")?.focus()}
+      >
         <Command>
           <CommandInput className={MENU_INPUT} placeholder="Search projects" />
           <CommandList className={MENU_LIST}>
@@ -254,44 +396,51 @@ function ProjectChip({
               No projects yet.
             </CommandEmpty>
             <CommandGroup>
-              {projects.map((project) => (
-                <CommandItem
-                  className={MENU_ITEM}
-                  key={project.path}
-                  value={`${project.name} ${project.path}`}
-                  title={project.path}
-                  onSelect={() =>
-                    project.threadId
-                      ? openThread(project.threadId, project.name)
-                      : // Known folder with nothing in it yet — open a fresh
-                        // task there rather than doing nothing.
-                        startThread(project.name, project.path)
-                  }
-                >
-                  <FolderIcon className="size-3.5" strokeWidth={1.75} />
-                  <span className="flex-1 truncate">{project.name}</span>
-                  {project.path === projectPath && (
-                    <CheckIcon className="size-3.5 text-primary" />
-                  )}
-                </CommandItem>
-              ))}
+              {projects.map((project) => {
+                const current =
+                  checkoutKey(project.path) === checkoutKey(projectPath)
+                return (
+                  <CommandItem
+                    className={MENU_ITEM}
+                    key={project.path}
+                    value={`${project.name} ${project.path}`}
+                    aria-current={current ? "true" : undefined}
+                    title={project.path}
+                    onSelect={() =>
+                      project.threadId && !startNew
+                        ? openThread(project.threadId, project.name)
+                        : // Known folder with nothing in it yet — open a fresh
+                          // task there rather than doing nothing.
+                          startThread(project.name, project.path)
+                    }
+                  >
+                    {affectUI ? (
+                      <FileGlyph name={project.path} root expanded={current} />
+                    ) : (
+                      <FolderIcon className="size-3.5" strokeWidth={1.75} />
+                    )}
+                    <span className="min-w-0 flex-1 truncate">
+                      {project.name}
+                      {affectUI && (
+                        <span className={MENU_ITEM_HINT}>
+                          <bdi>{project.path}</bdi>
+                        </span>
+                      )}
+                    </span>
+                    {current && <CheckIcon className="size-3.5 text-primary" />}
+                  </CommandItem>
+                )
+              })}
             </CommandGroup>
             <CommandSeparator className={MENU_SEPARATOR} />
             <CommandGroup>
               <CommandItem
                 className={MENU_ITEM}
                 value="new project open folder"
+                disabled={picking}
                 onSelect={() => {
-                  void (async () => {
-                    const folder = await pickFolder()
-                    if (!folder || !mounted.current) return
-                    const name =
-                      folder
-                        .replace(/[/\\]+$/, "")
-                        .split(/[/\\]/)
-                        .pop() || folder
-                    startThread(name, folder)
-                  })()
+                  setOpen(false)
+                  browse()
                 }}
               >
                 <PlusIcon className="size-3.5" strokeWidth={1.75} />
@@ -303,10 +452,7 @@ function ProjectChip({
                 onSelect={() => {
                   // No folder: the backend gives the thread a scratch
                   // workspace so the agent still has a real cwd.
-                  const id = useChatStore
-                    .getState()
-                    .createThread("New Task", "", "")
-                  openThread(id, "New Task")
+                  startThread("", "")
                 }}
               >
                 <XIcon className="size-3.5" strokeWidth={1.75} />
@@ -316,6 +462,7 @@ function ProjectChip({
           </CommandList>
         </Command>
       </PopoverContent>
+      {browser}
     </Popover>
   )
 }
@@ -618,6 +765,7 @@ export function ComposerContextChips({
     // right of the "+" button in the recessed input below it.
     <div className="flex w-full items-center gap-4 px-4 pt-1.5 pb-2.5 text-[11.5px] text-muted-foreground/70">
       <ProjectChip
+        threadId={threadId}
         activatePane={activatePane}
         projectName={thread.projectName}
         projectPath={thread.projectPath?.trim() || null}

@@ -142,7 +142,12 @@ export function buildModelSelection(input: {
   }
   const selectedOptions = mergeProviderOptionSelections(
     options,
-    input.optionSelections
+    // A stored advanced option must not turn paid Fast mode back on after
+    // the composer toggle was explicitly switched off (or vice versa).
+    typeof input.fastMode === "boolean" &&
+      skillScopeProviderKey(input.providerKind) === "claude"
+      ? input.optionSelections?.filter((option) => option.id !== "fastMode")
+      : input.optionSelections
   )
   const descriptorOptions = input.capabilities
     ? buildProviderOptionSelectionsFromDescriptors(

@@ -12,8 +12,21 @@ the app is open; a paired phone or browser cannot see or change them.
 
 1. Click **Scheduled** at the top of the Agent sidebar, or press
    **Ctrl+Shift+A** (**Cmd+Shift+A** on macOS).
-2. Choose **New automation**.
-3. Fill in:
+2. Choose **New automation**. Describe what you want the agent to do and
+   when it should run. You can also pick an example and edit it.
+3. Optionally select **Add chat context** and search by chat title or project.
+   **Generate draft** sends your description and recent text from the selected
+   chat to the text generation model. BetterC0de looks at the last 16 messages
+   and includes up to 12,000 characters of user and assistant text. Attachments
+   and tool results are excluded. The chat's project becomes the suggested
+   folder. Future runs use the saved prompt in a new chat.
+4. Choose **Generate draft** or press **Ctrl+Enter** (**Cmd+Enter** on macOS).
+   The agent proposes a name, prompt and trigger. With no timing specified,
+   the suggested schedule is weekdays at 09:00 local time. **Set up manually**
+   opens the editor with your description as the prompt without contacting a model.
+5. Review the fields below. **Describe** takes you back to your request.
+   **Return to draft** keeps your edits. Generating a new draft replaces them.
+
    - **Name**: used for the run chats ("Nightly triage · 2026-10-20 09:00").
    - **Project**: one of your projects or any folder. Automations only run in
      a project you trusted. If it isn't trusted yet, **Trust project** asks
@@ -29,7 +42,7 @@ the app is open; a paired phone or browser cannot see or change them.
      run, made from the project's current branch so runs never touch your
      working copy. Worktree runs need a Git repository.
    - **Trigger**: a schedule or a webhook (below).
-4. Choose **Create automation**.
+6. Choose **Create automation** to save and enable it.
 
 The automation's page shows the next run, the last run's status and the last
 50 runs. **Run now** starts a run straight away, **Pause** stops scheduled

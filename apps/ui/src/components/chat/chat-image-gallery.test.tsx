@@ -48,6 +48,22 @@ describe("ChatImageGallery", () => {
     expect(html).toContain("cover.png")
   })
 
+  it("keeps storage IDs out of the visible caption and offers a retry for an unavailable image", () => {
+    const file = "exec-58f79952-50ac-4387-8005-0016c6f98c53.png"
+    const html = renderToStaticMarkup(
+      <ChatImageGallery
+        images={[
+          { id: "1", role: "generated", url: "https://example.com/" + file },
+          { id: "2", role: "generated" },
+        ]}
+      />
+    )
+    expect(html.replace(/<[^>]+>/g, "")).not.toContain(file)
+    expect(html).toContain("Image unavailable")
+    expect(html).toContain("Retry")
+    expect(html).toContain("PNG")
+  })
+
   it("switches to a responsive multi-column grid for multiple images", () => {
     const html = renderToStaticMarkup(
       <ChatImageGallery
@@ -65,7 +81,8 @@ describe("ChatImageGallery", () => {
         ]}
       />
     )
-    expect(html).toContain("grid-cols-2")
+    expect(html).toContain("grid gap-2.5")
+    expect(html.match(/data-slot="chat-image-card"/g)).toHaveLength(2)
     expect(html).toContain("one.png")
     expect(html).toContain("two.png")
     expect(html).toContain("Generated")

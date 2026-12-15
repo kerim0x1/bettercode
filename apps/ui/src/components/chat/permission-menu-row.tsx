@@ -1,53 +1,67 @@
+import { useId, useState } from "react"
 import {
   CheckIcon,
-  CircleHelpIcon,
+  CircleCheckIcon,
   EyeIcon,
+  HandIcon,
   PencilIcon,
-  ShieldOffIcon,
-  SlidersHorizontalIcon,
+  ShieldAlertIcon,
 } from "lucide-react"
+import { PromptInputButton } from "@/components/ai-elements/prompt-input"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { cn } from "@/lib/utils"
-import type { PermissionLevelOption } from "@/components/chat/composer-mode-tables"
+import {
+  PERMISSION_LEVELS,
+  type PermissionLevelOption,
+} from "@/components/chat/composer-mode-tables"
+import "./approval-picker.css"
 
-/**
- * One row of the permission menu, shared by both composer footers.
- *
- * Lives here rather than in each footer because the two copies had already
- * drifted once into describing the same setting differently.
- *
- * Two lines, one accent. The names alone cannot carry the distinction that
- * matters most — "Auto-edit" and "Adaptive" both sound permissive, and only
- * the second line says which one still stops for a command. Everything else
- * stays in the menu's own greys: an earlier version tinted each row a
- * different colour, which made a five-item picker louder than the app around
- * it. The destructive colour is reserved for the one preset that removes the
- * guardrails, so it still means something when it appears.
- */
+type Permission = PermissionLevelOption["id"]
 
-/**
- * Plain line icons, one shape per idea, no decoration.
- *
- * Exported so the composer chip can show the icon of the preset that is
- * actually active. It used to show a generic shield for all five, which meant
- * the chip and the checked row in its own menu disagreed about what the
- * setting looks like.
- */
-export function permissionIcon(id: string) {
-  switch (id) {
-    // A question: this mode stops and asks.
+// Display names only. In particular, "default" delegates decisions to the
+// provider. It does not promise that any specific command will be approved.
+const APPROVAL_OPTIONS = PERMISSION_LEVELS.map((option) => {
+  switch (option.id) {
     case "ask-on-edit":
-      return CircleHelpIcon
-    // A pencil: edits land by themselves.
+      return {
+        ...option,
+        label: "Request approval",
+        desc: "Ask before editing files or running commands",
+      }
+    case "default":
+      return {
+        ...option,
+        label: "Approve for me",
+        desc: "Let the provider decide which actions need approval",
+      }
+    case "bypass":
+      return {
+        ...option,
+        label: "Full access",
+        desc: "Allow file changes and commands without asking",
+      }
+    default:
+      return option
+  }
+})
+
+export function permissionIcon(id: Permission) {
+  switch (id) {
+    case "ask-on-edit":
+      return HandIcon
     case "allow-edits":
       return PencilIcon
     case "read-only":
       return EyeIcon
-    // A shield switched off — the guardrails are gone, not merely loosened.
     case "bypass":
-      return ShieldOffIcon
-    // Sliders: the provider tunes it per action.
-    default:
-      return SlidersHorizontalIcon
+      return ShieldAlertIcon
+    case "default":
+      return CircleCheckIcon
   }
 }
 
@@ -64,40 +78,126 @@ export function PermissionMenuRow({
   return (
     <>
       <Icon
-        className={cn(
-          "mt-0.5 size-4 shrink-0 self-start",
-          danger ? "text-destructive" : "text-muted-foreground"
-        )}
+        aria-hidden="true"
+        className={cn("size-4 shrink-0", danger && "text-destructive")}
         strokeWidth={1.75}
       />
 
       <span className="min-w-0 flex-1">
         <span
-          className={cn(
-            "block text-[13px] leading-tight font-medium",
-            danger ? "text-destructive" : "text-foreground/95"
-          )}
+          data-approval-name=""
+          className={cn(danger && "text-destructive")}
         >
           {option.label}
         </span>
-        <span
-          className={cn(
-            "mt-0.5 block text-[11.5px] leading-snug",
-            danger ? "text-destructive/75" : "text-muted-foreground"
-          )}
-        >
-          {option.desc}
-        </span>
+        <span data-approval-description="">{option.desc}</span>
       </span>
 
       <CheckIcon
-        className={cn(
-          "size-3.5 shrink-0 self-center",
-          danger ? "text-destructive" : "text-primary",
-          active ? "opacity-100" : "opacity-0"
-        )}
-        strokeWidth={2.5}
+        aria-hidden="true"
+        className={cn("size-4 shrink-0", active ? "opacity-100" : "opacity-0")}
+        strokeWidth={2}
       />
     </>
+  )
+}
+
+function additional(id: Permission) {
+  return id === "allow-edits" || id === "read-only"
+}
+
+/** Both footers keep their existing provider checks and bypass confirmation. */
+export function PermissionPicker({
+  value,
+  onChoose,
+  compact,
+  minimal,
+}: {
+  value: Permission
+  onChoose: (id: Permission) => void
+  compact?: boolean
+  minimal?: boolean
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const titleId = useId()
+  const helpId = useId()
+  const current =
+    APPROVAL_OPTIONS.find((option) => option.id === value) ??
+    APPROVAL_OPTIONS[0]
+  const Icon = permissionIcon(current.id)
+  return (
+    <DropdownMenu
+      onOpenChange={(open) => {
+        if (open) setExpanded(false)
+      }}
+    >
+      <DropdownMenuTrigger asChild>
+        <PromptInputButton
+          data-approval-trigger={current.id}
+          tooltip={`Permissions · ${current.label}`}
+          aria-label={current.label}
+          size={minimal ? "xs" : "sm"}
+          className={cn(
+            "gap-1.5 rounded-md text-muted-foreground",
+            minimal && "px-1.5 text-[12.5px]"
+          )}
+        >
+          <Icon aria-hidden="true" className="size-4" strokeWidth={1.75} />
+          {!compact && (
+            <span className="text-[12.5px] @max-[496px]:hidden">
+              {current.label}
+            </span>
+          )}
+        </PromptInputButton>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        data-approval-picker=""
+        aria-labelledby={titleId}
+        side="top"
+        align="start"
+        sideOffset={6}
+        collisionPadding={8}
+      >
+        <div data-approval-heading="">
+          <span id={titleId}>How should actions be approved?</span>
+          <DropdownMenuItem
+            aria-expanded={expanded}
+            aria-controls={expanded ? helpId : undefined}
+            onSelect={(event) => {
+              event.preventDefault()
+              setExpanded(!expanded)
+            }}
+          >
+            {expanded ? "Show less" : "Learn more"}
+          </DropdownMenuItem>
+        </div>
+        {expanded && (
+          <p id={helpId} data-approval-help="">
+            Your provider and workspace rules still apply. Auto-edit and
+            Read-only give you more control over file changes. Full access uses
+            Bypass Permission. Only enable it in a trusted workspace.
+          </p>
+        )}
+        <div role="presentation">
+          {APPROVAL_OPTIONS.map((option) => {
+            if (additional(option.id) && !expanded && !additional(current.id))
+              return null
+            const active = current.id === option.id
+            return (
+              <DropdownMenuItem
+                key={option.id}
+                role="menuitemradio"
+                aria-checked={active}
+                data-approval-option={option.id}
+                textValue={option.label}
+                onSelect={() => onChoose(option.id)}
+              >
+                <PermissionMenuRow option={option} active={active} />
+              </DropdownMenuItem>
+            )
+          })}
+        </div>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }

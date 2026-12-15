@@ -3,6 +3,7 @@ import { ImportIcon, MonitorIcon } from "lucide-react"
 import { SettingsRow } from "@/components/settings/atoms"
 import { BrandMarks } from "@/components/settings/brand-mark"
 import { Button } from "@/components/ui/button"
+import { IMPORT_SOURCES } from "@/lib/conversation-import"
 import { isRemoteRuntime } from "@/services/backend/runtime"
 import { hasElectronApi } from "@/services/ipc-facade"
 import { ConversationImportDialog } from "./conversation-import-dialog"
@@ -20,7 +21,7 @@ export function ConversationImportSettingsRow() {
     return (
       <SettingsRow
         icon={<MonitorIcon />}
-        label="Import from Claude Code and Codex"
+        label="Import chats from T3 Code, Codex and Claude Code"
         description="Managed in the BetterC0de desktop app."
       >
         {null}
@@ -31,18 +32,17 @@ export function ConversationImportSettingsRow() {
   return (
     <SettingsRow
       icon={<ImportIcon />}
-      label="Import from Claude Code and Codex"
+      label="Import chats"
       description={
         <>
-          Bring earlier conversations from this computer into BetterC0de. Each
-          joins the project of its folder; continuing it resumes the original
-          session where the CLI allows.
-          <BrandMarks ids={["claude", "codex"]} className="mt-1.5 flex" />
+          Choose local chats from T3 Code, Codex and Claude Code, or
+          automatically import new ones.
+          <BrandMarks ids={IMPORT_SOURCES} className="mt-1.5 flex gap-2" />
         </>
       }
     >
       <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
-        Choose chats…
+        Import chats…
       </Button>
       <ConversationImportDialog open={open} onOpenChange={setOpen} />
     </SettingsRow>

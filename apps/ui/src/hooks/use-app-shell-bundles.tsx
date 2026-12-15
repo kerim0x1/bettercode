@@ -1,3 +1,6 @@
+import { affectUI } from "@/lib/ui-preview"
+import { openLivePage } from "@/preview/live-navigation"
+import { useDemo, showDirectory } from "@/preview/demo"
 import { useCallback, useEffect } from "react"
 import { displayModelName } from "@/lib/model-display-name"
 import { AppModals } from "@/components/layout/app-modals"
@@ -30,6 +33,7 @@ import { useApprovalAttention } from "@/hooks/use-approval-attention"
 import { useAttentionNotifications } from "@/hooks/use-attention-notifications"
 import { useNativeNotifications } from "@/hooks/use-native-notifications"
 import { useCliAutoSync } from "@/hooks/use-cli-auto-sync"
+import { useAutoConversationImport } from "@/hooks/use-conversation-import"
 import { usePersistedThreads } from "@/hooks/use-persisted-threads"
 import { useProvidersWithLmStudio } from "@/hooks/use-providers-with-lm-studio"
 import { useRightSidebarResize } from "@/hooks/use-right-sidebar-resize"
@@ -125,6 +129,7 @@ export function useAppShellBundles() {
   // once on first mount. Lives here rather than in App.tsx because the
   // history hydration must finish before choosing a conversation.
   const threadsReady = usePersistedThreads()
+  useAutoConversationImport(threadsReady)
   useApplyLaunchParams({ threadsReady })
   useEditorWorkspace(appMode, threadsReady)
 
@@ -348,6 +353,8 @@ export function useAppShellBundles() {
     },
     onNewProject: openNewProjectWizard,
     onOpenMarketplace: () => {
+      if (useDemo.getState().enabled) return showDirectory("integrations")
+      if (affectUI) return openLivePage("integrations")
       setMarketplaceOpen(true)
     },
     onOpenAutomations: openAutomationsPage,

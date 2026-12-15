@@ -2,6 +2,8 @@ import { copyText } from "@/lib/clipboard"
 import { useState } from "react"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
+import { affectUI } from "@/lib/ui-preview"
+import { ThemeSample } from "@/preview/settings-preview"
 import {
   SettingsSection,
   SettingsRow,
@@ -123,11 +125,15 @@ export function SettingsAppearanceSection({
             })}
           </div>
         </SettingsRow>
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(112px,1fr))] gap-2 px-4 py-3">
+        <div
+          data-theme-samples={affectUI ? "" : undefined}
+          className="grid grid-cols-[repeat(auto-fill,minmax(112px,1fr))] gap-2 px-4 py-3"
+        >
           {SELECTABLE_THEME_TEMPLATES.map((tmpl) => (
             <button
               key={tmpl.id}
               type="button"
+              aria-pressed={a.template === tmpl.id}
               onClick={() => {
                 a.applyTemplate(tmpl.id)
                 // Keep the mode with the theme, unless it follows the system.
@@ -140,22 +146,27 @@ export function SettingsAppearanceSection({
                   : "border-transparent hover:bg-muted/50"
               )}
             >
-              {/* Color preview */}
-              <div className="flex h-8 w-full gap-1 overflow-hidden rounded-lg">
-                <div
-                  className="flex-[3]"
-                  style={{ background: tmpl.preview.bg }}
-                />
-                <div
-                  className="flex-[1]"
-                  style={{ background: tmpl.preview.sidebar }}
-                />
-                <div
-                  className="w-1.5 rounded-full"
-                  style={{ background: tmpl.preview.accent }}
-                />
-              </div>
-              <span className="text-[10px] font-medium">{tmpl.name}</span>
+              {affectUI ? (
+                <ThemeSample theme={tmpl} selected={a.template === tmpl.id} />
+              ) : (
+                <>
+                  <div className="flex h-8 w-full gap-1 overflow-hidden rounded-lg">
+                    <div
+                      className="flex-[3]"
+                      style={{ background: tmpl.preview.bg }}
+                    />
+                    <div
+                      className="flex-[1]"
+                      style={{ background: tmpl.preview.sidebar }}
+                    />
+                    <div
+                      className="w-1.5 rounded-full"
+                      style={{ background: tmpl.preview.accent }}
+                    />
+                  </div>
+                  <span className="text-[10px] font-medium">{tmpl.name}</span>
+                </>
+              )}
             </button>
           ))}
         </div>
@@ -187,6 +198,7 @@ export function SettingsAppearanceSection({
                 "[&_[data-slot=slider-track]]:bg-gradient-to-r [&_[data-slot=slider-track]]:from-red-500 [&_[data-slot=slider-track]]:via-blue-500 [&_[data-slot=slider-track]]:via-cyan-500 [&_[data-slot=slider-track]]:via-green-500 [&_[data-slot=slider-track]]:via-purple-500 [&_[data-slot=slider-track]]:via-yellow-500 [&_[data-slot=slider-track]]:to-red-500"
               )}
             />
+            {affectUI && <span>{a.hue}°</span>}
           </div>
         </SettingsRow>
         <SettingsRow
@@ -293,7 +305,9 @@ export function SettingsAppearanceSection({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="__system">Figtree (default)</SelectItem>
+              <SelectItem value="__system">
+                {affectUI ? "Inter (default)" : "Figtree (default)"}
+              </SelectItem>
               <SelectItem value="Inter">Inter</SelectItem>
               <SelectItem value="Geist">Geist</SelectItem>
               <SelectItem value="SF Pro Display">SF Pro</SelectItem>

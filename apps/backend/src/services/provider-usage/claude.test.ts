@@ -1,9 +1,22 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { measureStatsScale, scanClaudeTranscript } from "./claude"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  collectClaudeUsage,
+  measureStatsScale,
+  scanClaudeTranscript,
+} from "./claude"
 import { localDay } from "./shared"
+
+vi.mock("../../cli/detect", () => ({
+  detectCliAsync: async () => ({
+    installed: false,
+    authenticated: false,
+    version: null,
+  }),
+  isClaudeCliAuthenticatedAsync: async () => false,
+}))
 
 const STAMP = "2026-11-16T10:00:00.000Z"
 const MODEL = "claude-opus-5-5"
@@ -114,6 +127,117 @@ describe("scanClaudeTranscript", () => {
     const scan = await scanClaudeTranscript(file, null)
     expect(scan!.value.messages).toBe(4)
     expect(scan!.value.days[day]?.[3]).toBe(18)
+  })
+})
+
+describe("Claude history coverage", () => {
+  let home = ""
+  const day = localDay(Date.parse(STAMP))
+  const yesterday = localDay(Date.parse(STAMP) - 86_400_000)
+
+  beforeEach(() => {
+    home = fs.mkdtempSync(path.join(os.tmpdir(), "usage-history-"))
+    vi.spyOn(os, "homedir").mockReturnValue(home)
+    fs.mkdirSync(path.join(home, ".claude", "projects"), { recursive: true })
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    fs.rmSync(home, { recursive: true, force: true })
+  })
+
+  const collect = (rows: string[], stats?: object) => {
+    fs.writeFileSync(
+      path.join(home, ".claude", "projects", "chat.jsonl"),
+      rows.join("\n") + "\n"
+    )
+    if (stats)
+      fs.writeFileSync(
+        path.join(home, ".claude", "stats-cache.json"),
+        JSON.stringify(stats)
+      )
+    return collectClaudeUsage({ dataDir: null, refresh: false })
+  }
+
+  it("counts a missing model ID without assigning a price", async () => {
+    const unknown = JSON.parse(reply("unknown", 5))
+    delete unknown.message.model
+    const result = await collect([reply("known", 5), JSON.stringify(unknown)])
+    expect(result.summary.totalTokens).toBe(230)
+    expect(result.daily[0]?.tokens).toBe(230)
+    expect(result.pricing?.pricedTokens).toBe(115)
+    expect(result.models).toMatchObject([{ id: MODEL, value: 115 }])
+  })
+
+  it("keeps unpriced daily totals and retained transcript usage when the cache lacks a lifetime count", async () => {
+    const result = await collect([reply("a", 5), reply("b", 7)], {
+      lastComputedDate: day,
+      dailyModelTokens: [
+        { date: yesterday, tokensByModel: { [MODEL]: 100 } },
+        { date: day, tokensByModel: { [MODEL]: 232 } },
+      ],
+    })
+    expect(result.summary.totalTokens).toBe(332)
+    expect(result.daily.map((d) => d.tokens)).toEqual([100, 232])
+    expect(result.pricing?.pricedTokens).toBe(232)
+    expect(result.models).toMatchObject([{ id: MODEL, value: 332 }])
+    expect(result.daily[0]?.cost).toBeUndefined()
+    expect(result.daily[1]?.cost).toBeCloseTo(result.pricing!.total, 9)
+  })
+
+  it("merges a missing model while counting a cached alias only once", async () => {
+    const second = reply("b", 7).replace(MODEL, "claude-haiku-4-5")
+    const result = await collect([reply("a", 5), second], {
+      lastComputedDate: day,
+      modelUsage: {
+        [MODEL + "-20261116"]: {
+          inputTokens: 10,
+          outputTokens: 5,
+          cacheReadInputTokens: 100,
+        },
+      },
+    })
+    expect(result.summary.totalTokens).toBe(232)
+    expect(result.pricing?.pricedTokens).toBe(232)
+    expect(result.models.map((m) => m.value)).toEqual([117, 115])
+  })
+
+  it("uses the last known cache day when a stats cache omits its cutoff", async () => {
+    const result = await collect([reply("a", 5)], {
+      modelUsage: {
+        [MODEL]: {
+          inputTokens: 10,
+          outputTokens: 5,
+          cacheReadInputTokens: 100,
+        },
+      },
+      dailyModelTokens: [{ date: day, tokensByModel: { [MODEL]: 115 } }],
+    })
+    expect(result.summary.totalTokens).toBe(115)
+    expect(result.pricing?.pricedTokens).toBe(115)
+  })
+
+  it("counts odd lifetime cache-write totals once when splitting between rates", async () => {
+    const row = JSON.parse(reply("a", 5))
+    row.message.usage.cache_creation_input_tokens = 2
+    row.message.usage.cache_creation = {
+      ephemeral_1h_input_tokens: 1,
+      ephemeral_5m_input_tokens: 1,
+    }
+    const result = await collect([JSON.stringify(row)], {
+      lastComputedDate: day,
+      modelUsage: {
+        [MODEL]: {
+          inputTokens: 10,
+          outputTokens: 5,
+          cacheReadInputTokens: 100,
+          cacheCreationInputTokens: 3,
+        },
+      },
+    })
+    expect(result.summary.tokens.cacheWrite).toBe(3)
+    expect(result.summary.totalTokens).toBe(118)
+    expect(result.pricing?.pricedTokens).toBe(118)
   })
 })
 

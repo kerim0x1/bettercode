@@ -1,4 +1,6 @@
 import { useMemo, useState } from "react"
+import { affectUI } from "@/lib/ui-preview"
+import { FileGlyph } from "@/preview/patch-ui"
 import type {
   WorkspaceContextSource,
   WorkspaceContextSourceKind,
@@ -141,7 +143,13 @@ function ContextTreeNode({
           <span aria-hidden="true" className="size-5 shrink-0" />
         )}
 
-        <ContextKindIcon kind={source.kind} />
+        {affectUI &&
+        (source.kind === "attachment" ||
+          (source.sourcePath && !/^https?:\/\//i.test(source.sourcePath))) ? (
+          <FileGlyph name={source.sourcePath || source.label} size={16} />
+        ) : (
+          <ContextKindIcon kind={source.kind} />
+        )}
 
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-start justify-between gap-3">

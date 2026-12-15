@@ -1,7 +1,15 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from "react"
 import {
   ArrowLeftIcon,
   CalendarClockIcon,
+  ChevronDownIcon,
   MonitorIcon,
   PlusIcon,
   RefreshCwIcon,
@@ -14,6 +22,13 @@ import {
   type AutomationWebhookEndpointsResponse,
 } from "@betterc0de/schema"
 import { Button } from "@/components/ui/button"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { Spinner } from "@/components/ui/spinner"
 import {
   ensureAutomationChats,
@@ -28,6 +43,7 @@ import {
 } from "@/lib/automations"
 import { useChatStore } from "@/lib/chat-store"
 import { toast } from "@/lib/toast"
+import { affectUI } from "@/lib/ui-preview"
 import { cn } from "@/lib/utils"
 import {
   getAutomationWebhookEndpoints,
@@ -38,6 +54,7 @@ import { isRemoteRuntime } from "@/services/backend/runtime"
 import { AutomationDetail } from "./automation-detail"
 import { AutomationEditor } from "./automation-editor"
 import { AutomationRunStatus } from "./automation-run-history"
+import "./automations.css"
 
 const HEADER_BUTTON =
   "flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] text-muted-foreground transition-colors duration-150 hover:bg-sidebar-accent hover:text-foreground active:scale-[0.96] disabled:opacity-50 motion-reduce:transition-none"
@@ -148,9 +165,103 @@ function AutomationListRow({
   )
 }
 
-function EmptyState({ onCreate }: { onCreate: () => void }) {
+function AutomationPicker({
+  items,
+  value,
+  workflow,
+  onSelect,
+}: {
+  items: AutomationView[]
+  value?: string
+  workflow: boolean
+  onSelect: (id: string) => void
+}) {
+  const label = workflow ? "workflow" : "automation"
   return (
-    <div className="mx-auto flex max-w-md flex-col items-center gap-3 px-6 py-16 text-center">
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="outline"
+          size="sm"
+          data-automation-picker=""
+          aria-label={`Choose ${label}`}
+        >
+          {items.length} {label}
+          {items.length !== 1 && "s"}
+          <ChevronDownIcon />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        collisionPadding={8}
+        className="w-72 max-w-[calc(100vw-1rem)]"
+      >
+        <DropdownMenuRadioGroup value={value ?? ""} onValueChange={onSelect}>
+          {items.map((item) => {
+            const webhook = item.trigger.type === "webhook"
+            const Icon = webhook ? WebhookIcon : CalendarClockIcon
+            return (
+              <DropdownMenuRadioItem
+                key={item.id}
+                value={item.id}
+                textValue={item.name}
+              >
+                <Icon />
+                <span className="grid min-w-0 gap-0.5">
+                  <span className="font-medium wrap-anywhere">{item.name}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {!item.enabled && "Paused · "}
+                    {item.trigger.type === "webhook"
+                      ? "Webhook"
+                      : describeAutomationSchedule(item.trigger.schedule)}
+                    {" · "}
+                    {projectFolderName(item.projectPath)}
+                  </span>
+                </span>
+              </DropdownMenuRadioItem>
+            )
+          })}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+function ScheduleHeading({ onClose }: { onClose: () => void }) {
+  return (
+    <div className="flex items-center gap-2.5">
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        onClick={onClose}
+        aria-label="Back to chat"
+        className="flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-sidebar-accent hover:text-foreground active:scale-[0.96]"
+      >
+        <ArrowLeftIcon className="size-3.5" strokeWidth={1.5} />
+      </Button>
+      <div className="flex items-center gap-2">
+        <CalendarClockIcon
+          aria-hidden="true"
+          className="size-3.5 text-muted-foreground"
+          strokeWidth={1.5}
+        />
+        <h1 className="text-[12px] font-medium">Automations</h1>
+      </div>
+    </div>
+  )
+}
+
+function EmptyState({
+  onCreate,
+  workflow,
+}: {
+  onCreate: () => void
+  workflow: boolean
+}) {
+  return (
+    <div
+      data-empty-schedule=""
+      className="mx-auto flex max-w-md flex-col items-center gap-3 px-6 py-16 text-center"
+    >
       <span className="flex size-11 items-center justify-center rounded-xl bg-primary/12">
         <CalendarClockIcon
           aria-hidden="true"
@@ -173,7 +284,7 @@ function EmptyState({ onCreate }: { onCreate: () => void }) {
         onClick={onCreate}
       >
         <PlusIcon aria-hidden="true" className="size-3.5" />
-        New automation
+        {workflow ? "New workflow" : "New automation"}
       </Button>
     </div>
   )
@@ -184,7 +295,20 @@ function EmptyState({ onCreate }: { onCreate: () => void }) {
  * automations on the left, the selected one (or the editor) on the right.
  * Opened by the sidebar's Scheduled action and Ctrl+Shift+A.
  */
-export function AutomationsPage({ onClose }: { onClose: () => void }) {
+export function AutomationsPage({
+  onClose,
+  navigation,
+  Workflow,
+}: {
+  onClose: () => void
+  navigation?: ReactNode
+  Workflow?: ComponentType<{
+    automation: AutomationView
+    now: Date
+    onEdit: () => void
+    onOpenChat: (run: AutomationRun) => void
+  }>
+}) {
   const remote = isRemoteRuntime()
   const now = useClock(30_000)
   const [automations, setAutomations] = useState<AutomationView[] | null>(null)
@@ -244,6 +368,10 @@ export function AutomationsPage({ onClose }: { onClose: () => void }) {
     automations?.find((automation) => automation.id === selectedId) ??
     automations?.[0] ??
     null
+  const selectAutomation = (id: string) => {
+    setEditor(null)
+    setSelectedId(id)
+  }
 
   const openCreate = () =>
     setEditor({
@@ -313,10 +441,13 @@ export function AutomationsPage({ onClose }: { onClose: () => void }) {
       </p>
     )
   } else if (automations.length === 0 && !editor) {
-    body = <EmptyState onCreate={openCreate} />
+    body = <EmptyState onCreate={openCreate} workflow={!!Workflow} />
   } else {
     body = (
-      <div className="grid h-full min-h-0 grid-rows-[minmax(0,auto)_minmax(0,1fr)] @[860px]/automations:grid-cols-[300px_minmax(0,1fr)] @[860px]/automations:grid-rows-1">
+      <div
+        data-automation-layout=""
+        className="grid h-full min-h-0 grid-rows-[minmax(0,auto)_minmax(0,1fr)] @[860px]/automations:grid-cols-[300px_minmax(0,1fr)] @[860px]/automations:grid-rows-1"
+      >
         <nav
           aria-label="Automations"
           className="max-h-[40vh] min-h-0 overflow-y-auto border-b border-border/40 p-2 @[860px]/automations:max-h-none @[860px]/automations:border-r @[860px]/automations:border-b-0"
@@ -328,19 +459,21 @@ export function AutomationsPage({ onClose }: { onClose: () => void }) {
                   automation={automation}
                   selected={!editor && automation.id === selected?.id}
                   now={now}
-                  onSelect={() => {
-                    setEditor(null)
-                    setSelectedId(automation.id)
-                  }}
+                  onSelect={() => selectAutomation(automation.id)}
                 />
               </li>
             ))}
           </ul>
         </nav>
-        <div className="@container/automation min-h-0 overflow-y-auto">
+        <div
+          data-automation-body=""
+          key={editor ? "editor-" + editor.mode : "detail-" + selected?.id}
+          className="@container/automation min-h-0 overflow-y-auto"
+        >
           <div className="mx-auto w-full max-w-[880px] px-6 py-6 @[640px]/automation:px-10">
             {editor ? (
               <AutomationEditor
+                workflow={!!Workflow}
                 key={editor.mode === "edit" ? editor.id : "new"}
                 mode={editor.mode}
                 automationId={editor.mode === "edit" ? editor.id : null}
@@ -365,6 +498,16 @@ export function AutomationsPage({ onClose }: { onClose: () => void }) {
             ) : selected ? (
               <AutomationDetail
                 key={selected.id}
+                workflow={
+                  Workflow && (
+                    <Workflow
+                      automation={selected}
+                      now={now}
+                      onEdit={() => openEdit(selected)}
+                      onOpenChat={openChat}
+                    />
+                  )
+                }
                 automation={selected}
                 endpoints={endpoints?.endpoints ?? null}
                 remoteAccessEnabled={endpoints?.remoteAccessEnabled ?? null}
@@ -391,29 +534,29 @@ export function AutomationsPage({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
+    <main
+      data-automations={Workflow ? "workflow" : "schedule"}
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground"
+    >
       <header className="flex h-10 shrink-0 items-center justify-between border-b border-border/40 bg-background px-3">
-        <div className="flex items-center gap-2.5">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            onClick={onClose}
-            aria-label="Back to chat"
-            className="flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-sidebar-accent hover:text-foreground active:scale-[0.96]"
-          >
-            <ArrowLeftIcon className="size-3.5" strokeWidth={1.5} />
-          </Button>
-          <div className="flex items-center gap-2">
-            <CalendarClockIcon
-              aria-hidden="true"
-              className="size-3.5 text-muted-foreground"
-              strokeWidth={1.5}
-            />
-            <h1 className="text-[12px] font-medium">Automations</h1>
-          </div>
-        </div>
+        {Workflow ? (
+          <>
+            {navigation}
+            <h1 className={navigation ? "sr-only" : undefined}>Workflows</h1>
+          </>
+        ) : (
+          <ScheduleHeading onClose={onClose} />
+        )}
         {!remote ? (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {affectUI && automations && automations.length > 0 && (
+              <AutomationPicker
+                items={automations}
+                value={editor ? undefined : selected?.id}
+                workflow={!!Workflow}
+                onSelect={selectAutomation}
+              />
+            )}
             {loading && automations !== null ? (
               <Spinner
                 aria-hidden="true"
@@ -438,16 +581,20 @@ export function AutomationsPage({ onClose }: { onClose: () => void }) {
                 )}
                 strokeWidth={1.5}
               />
-              Refresh
+              <span>Refresh</span>
             </Button>
             <Button
               size="sm"
               className="h-7 rounded-md px-2.5 text-[11.5px]"
-              disabled={automations === null}
+              disabled={
+                automations === null || (!Workflow && editor?.mode === "create")
+              }
               onClick={openCreate}
             >
               <PlusIcon aria-hidden="true" className="size-3.5" />
-              New automation
+              <span>
+                New<span>{Workflow ? " workflow" : " automation"}</span>
+              </span>
             </Button>
           </div>
         ) : null}

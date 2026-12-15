@@ -12,6 +12,7 @@ import {
   record,
   stringOf,
   stripTagBlocks,
+  titleFromPrompt,
 } from "./transcript-builder"
 
 /**
@@ -153,6 +154,9 @@ export class ClaudeTranscriptParser implements TranscriptParser {
   private leaf: string | null = null
   private sessionId: string | null = null
   private cwd: string | null = null
+  private model: string | null = null
+  private branch: string | null = null
+  private customTitle: string | null = null
   private pendingCommand: { text: string; at: string } | null = null
 
   constructor(private readonly options: ParserOptions) {
@@ -185,9 +189,11 @@ export class ClaudeTranscriptParser implements TranscriptParser {
     const built = this.builder.finish()
     return {
       provider: "claude",
+      ...(this.model && { model: this.model.slice(0, 256) }),
+      ...(this.branch && { branch: this.branch.slice(0, 1024) }),
       sessionId: this.sessionId,
       cwd: this.cwd,
-      title: built.title,
+      title: this.customTitle ?? built.title,
       startedAt: built.startedAt,
       endedAt: built.endedAt,
       messages: built.messages,
@@ -199,6 +205,12 @@ export class ClaudeTranscriptParser implements TranscriptParser {
 
   private read(row: Record<string, unknown>): void {
     if (row.isSidechain === true) return
+    if (row.type === "custom-title") {
+      const title = stringOf(row.customTitle)?.trim()
+      this.customTitle = title ? titleFromPrompt(title) : null
+      return
+    }
+    this.branch = stringOf(row.gitBranch) ?? this.branch
     this.sessionId ??= stringOf(row.sessionId)
     const uuid = stringOf(row.uuid)
     if (uuid && this.options.keepMessages) {
@@ -314,6 +326,7 @@ export class ClaudeTranscriptParser implements TranscriptParser {
     const model = stringOf(message.model)
     // The CLI's own notices ("No response requested.") are not replies.
     if (model === "<synthetic>") return null
+    this.model = model ?? this.model
     const blocks: ReplyBlock[] = []
     const content = message.content
     if (typeof content === "string") {

@@ -1,0 +1,590 @@
+import { lazy, Suspense, useMemo, useState } from "react"
+import { useShallow } from "zustand/react/shallow"
+import {
+  Activity,
+  ArrowUpRight,
+  Check,
+  ChevronRight,
+  Clock3,
+  Layers,
+  ListChecks,
+  RotateCw,
+  Wrench,
+} from "lucide-react"
+import type { ChatThread, OrchestratorSession } from "@betterc0de/schema"
+import { WorkspaceSources } from "@/components/layout/workspace-overview-card"
+import { ProviderIcon } from "@/components/provider-icon"
+import { Button } from "@/components/ui/button"
+import { useProviders } from "@/hooks/use-providers"
+import { useVisibilityInterval } from "@/hooks/use-visibility-interval"
+import { useThreadAttention } from "@/lib/attention-store"
+import { useThreadLimitLabel } from "@/lib/chat-resume-store"
+import {
+  getThreadStream,
+  useChatStore,
+  useThreadActivities,
+  useThreadById,
+} from "@/lib/chat-store"
+import { openChatFromList } from "@/lib/chat-list-nav"
+import { lastRecordedModelId } from "@/lib/chat/pure-helpers"
+import {
+  formatContextTokens,
+  latestContextActivity,
+  readContextUsage,
+} from "@/lib/context-usage"
+import { formatDuration } from "@/lib/format-duration"
+import { adoptOrchestratorChat } from "@/lib/orchestrator"
+import { isLiveJob, workerPrefix } from "@/lib/worker-chats"
+import { usePendingDeletesStore } from "@/lib/pending-thread-deletes"
+import type { UiProvider } from "@/lib/provider-types"
+import type { WorkspaceTab } from "@/lib/preferences-store"
+import { useSettingsStore } from "@/lib/settings-store"
+import { toast } from "@/lib/toast"
+import { compactStatus, lastTurnSignal, statusLabels } from "./compact-status"
+import { compactModel } from "./compact-info"
+import { useLiveChatBranches } from "./live-fleet-data"
+import { closeLivePage, openLivePage } from "./live-navigation"
+import { useLiveOrchestration } from "./live-orchestration"
+import { ActivityLog } from "./live-workspace-activity"
+import {
+  WorkspaceChanges,
+  type WorkspaceFileActions,
+} from "./live-workspace-changes"
+import { WorkspaceFolder } from "./live-workspace-folder"
+import { workspaceTurn } from "./live-workspace-run"
+import { workspaceWorkers, WorkspaceWorkers } from "./live-workspace-workers"
+
+const ToolCallGroup = lazy(() =>
+  import("@/components/chat/tool-call-group").then((module) => ({
+    default: module.ToolCallGroup,
+  }))
+)
+
+type OverviewProps = Omit<WorkspaceFileActions, "projectPath"> & {
+  tab: WorkspaceTab
+  threadId: string
+  projectPath: string | null
+  setWorkspaceTab: (tab: WorkspaceTab) => void
+  emptyFolder: React.ReactNode
+}
+
+interface Lane {
+  id: string
+  icon: UiProvider
+  title: string
+  detail: string
+  time: number | null
+  start: number | null
+  tokens?: number
+}
+
+function AgentChart({
+  rows,
+  onSelect,
+}: {
+  rows: Lane[]
+  onSelect: (id: string) => void
+}) {
+  const [tokens, setTokens] = useState(false)
+  const value = (row: Lane) => (tokens ? row.tokens : row.time)
+  // Sessions may retain work from earlier turns. Only show relative start
+  // times when all of the jobs overlap the current turn.
+  const start = rows[0]?.start
+  const duration = rows[0]?.time
+  const timeline =
+    !tokens &&
+    start != null &&
+    duration != null &&
+    rows.length > 1 &&
+    rows.every(
+      (row) =>
+        row.start != null &&
+        row.time != null &&
+        row.start >= start &&
+        row.start < start + duration
+    )
+  const offset = (row: Lane) =>
+    timeline && row.start != null ? row.start - start : 0
+  const max = Math.max(0, ...rows.map((row) => offset(row) + (value(row) ?? 0)))
+  const format = (count: number) =>
+    tokens ? formatContextTokens(count) : formatDuration(count)
+  return (
+    <div className="run-chart">
+      <div className="run-chart-title">
+        <span>
+          {tokens
+            ? "Context tokens"
+            : timeline
+              ? "Run timeline"
+              : "Run duration"}
+        </span>
+        <div role="group" aria-label="Agent metric">
+          <button
+            type="button"
+            aria-pressed={!tokens}
+            onClick={() => setTokens(false)}
+          >
+            Time
+          </button>
+          <button
+            type="button"
+            aria-pressed={tokens}
+            onClick={() => setTokens(true)}
+          >
+            Tokens
+          </button>
+        </div>
+      </div>
+      <div className="run-lanes">
+        {rows.map((row, i) => {
+          const amount = value(row)
+          const label = amount == null ? "—" : format(amount)
+          const description =
+            amount == null
+              ? "Not reported"
+              : tokens
+                ? amount.toLocaleString() + " context tokens"
+                : label
+          return (
+            <button
+              type="button"
+              key={row.id}
+              data-worker={i % 3}
+              aria-label={`${row.title} · ${row.detail} · ${description}`}
+              title={`${row.title} · ${row.detail} · ${description}`}
+              onClick={() => onSelect(row.id)}
+            >
+              <span className="run-role">
+                <span aria-hidden="true">
+                  <ProviderIcon provider={row.icon} className="size-3.5" />
+                </span>
+                <span>
+                  <span className="block truncate">{row.title}</span>
+                </span>
+              </span>
+              <span className="run-track" aria-hidden="true">
+                {amount != null && amount > 0 && (
+                  <span
+                    style={{
+                      left: (100 * offset(row)) / max + "%",
+                      width: (100 * amount) / max + "%",
+                    }}
+                  >
+                    <i />
+                  </span>
+                )}
+              </span>
+              <span className="run-value">{label}</span>
+              <ChevronRight />
+            </button>
+          )
+        })}
+        {max > 0 && (
+          <div className="run-ticks" aria-hidden="true">
+            <div>
+              {[0, 0.25, 0.5, 0.75, 1].map((share) => (
+                <span key={share}>
+                  {share === 0 ? "0" : format(max * share)}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+        {tokens && rows.every((row) => row.tokens == null) && (
+          <p className="px-1 pt-1 text-xs text-muted-foreground" role="status">
+            No context usage reported.
+          </p>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function AgentSummary({
+  thread,
+  turn,
+  status,
+  model,
+  session,
+  context,
+  openActivity,
+  showFiles,
+  cwd,
+  expanded,
+  showAgents,
+}: {
+  thread: ChatThread
+  turn: ReturnType<typeof workspaceTurn>
+  status: string
+  model?: string
+  session: OrchestratorSession | null
+  context?: number
+  openActivity: () => void
+  showFiles: () => void
+  cwd: string | null
+  expanded: boolean
+  showAgents: () => void
+}) {
+  const providers = useProviders(thread.worktreePath || thread.projectPath)
+  const branches = useLiveChatBranches(providers)
+  const chats = useMemo(
+    () =>
+      new Map(
+        branches
+          .flatMap((lead) => [lead, ...lead.children])
+          .map((chat) => [chat.id, chat])
+      ),
+    [branches]
+  )
+  const archived = useSettingsStore((state) => state.archivedThreadIds)
+  const pending = usePendingDeletesStore((state) => state.hidden)
+  const team = useMemo(() => {
+    if (session?.threadId !== thread.id) return null
+    return {
+      ...session,
+      jobs: session.jobs.filter(
+        (job) => !archived.includes(job.threadId) && !pending[job.threadId]
+      ),
+    }
+  }, [session, thread.id, archived, pending])
+  const [showEarlier, setShowEarlier] = useState(false)
+  const [now, setNow] = useState(() => Date.now())
+  useVisibilityInterval(() => setNow(Date.now()), 1000, {
+    enabled:
+      !!turn.startedAt ||
+      !!team?.jobs.some(
+        (job) => isLiveJob(job) || chats.get(job.threadId)?.signal === "working"
+      ),
+    runOnVisible: true,
+  })
+  const workers = workspaceWorkers(team, chats, now)
+  const agentCount = 1 + workers.primary.length + workers.earlier.length
+  const jobs = showEarlier
+    ? [...workers.primary, ...workers.earlier]
+    : workers.primary
+  const current = chats.get(thread.id)
+  const lead = compactModel(
+    model,
+    thread.session?.providerKind ?? team?.team?.main.providerKind
+  )
+  const title = model ? lead.name : current?.model || "Current chat"
+  const icon =
+    model && lead.icon.logo ? lead.icon : (current?.icon ?? lead.icon)
+  const open = (id: string) => {
+    if (thread.id === id || !session) return openActivity()
+    const workerId = id !== session.threadId ? id : undefined
+    try {
+      if (!useChatStore.getState().threads.some((t) => t.id === id))
+        adoptOrchestratorChat(session, providers, workerId)
+      const target = useChatStore.getState().threads.find((t) => t.id === id)
+      closeLivePage()
+      openChatFromList(id, target?.title)
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Could not open this agent."
+      )
+    }
+  }
+  const elapsed = turn.startedAt
+    ? Math.max(0, now - turn.startedAt)
+    : turn.durationMs
+  const rows: Lane[] = [
+    {
+      id: thread.id,
+      title,
+      icon,
+      detail: "Latest turn",
+      time: elapsed,
+      start: turn.startedAt ?? turn.recordedStart,
+      tokens: context,
+    },
+  ]
+  for (const worker of jobs) {
+    rows.push({
+      ...worker,
+      detail: [worker.status, worker.detail].filter(Boolean).join(" · "),
+    })
+  }
+  return (
+    <>
+      {cwd && (
+        <WorkspaceFolder
+          key={thread.id + ":" + cwd}
+          cwd={cwd}
+          thread={thread}
+          providers={providers}
+          session={session}
+          chats={chats}
+          initiallyOpen={!expanded && jobs.length === 0}
+          showFiles={showFiles}
+        />
+      )}
+      {session && session.threadId !== thread.id && (
+        <Button
+          className="mt-2"
+          variant="ghost"
+          size="sm"
+          onClick={() => open(session.threadId)}
+        >
+          Open main chat <ArrowUpRight />
+        </Button>
+      )}
+      {team && (expanded || !!jobs.length) && (
+        <WorkspaceWorkers
+          groups={workers}
+          permission={team.permissionLevel}
+          expanded={showEarlier}
+          setExpanded={setShowEarlier}
+          open={open}
+        />
+      )}
+      <div className="desk-heading">
+        <h3>Agent overview</h3>
+        <Button size="xs" variant="ghost" onClick={showAgents}>
+          {expanded ? "All agents" : "Agents"} <ArrowUpRight />
+        </Button>
+      </div>
+      <section
+        className="sample-agents workspace-run"
+        aria-label="Agent overview"
+      >
+        <div className="run-top">
+          <span className="run-symbol" aria-hidden="true">
+            <ProviderIcon provider={icon} className="size-4" />
+          </span>
+          <div>
+            <strong title={thread.title}>{thread.title || "New chat"}</strong>
+            <small>{title}</small>
+          </div>
+          <span className="run-state" data-done={status === "Done"}>
+            {status === "Done" && <Check />}
+            {status}
+          </span>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label="Show activity"
+            title="Show activity"
+            onClick={openActivity}
+          >
+            <Activity />
+          </Button>
+        </div>
+        <div className="run-core">
+          <div className="run-metrics">
+            <div>
+              <span>
+                <Layers />
+                Agents
+              </span>
+              <strong>
+                {turn.hasTurn || jobs.length ? agentCount : "—"}
+                {workers.earlier.length > 0 && (
+                  <small>{workers.earlier.length} earlier</small>
+                )}
+              </strong>
+            </div>
+            <div>
+              <span>
+                <Wrench />
+                Tool calls
+              </span>
+              <strong>{turn.hasTurn ? turn.calls : "—"}</strong>
+            </div>
+            <div>
+              <span>
+                <Clock3 />
+                {turn.startedAt ? "Current turn" : "Last turn"}
+              </span>
+              <strong>{elapsed == null ? "—" : formatDuration(elapsed)}</strong>
+            </div>
+          </div>
+          {turn.hasTurn || jobs.length ? (
+            <AgentChart
+              rows={expanded ? rows : rows.slice(0, 4)}
+              onSelect={open}
+            />
+          ) : (
+            <p className="p-3 text-xs text-muted-foreground">
+              Send a message to see agent activity.
+            </p>
+          )}
+        </div>
+      </section>
+    </>
+  )
+}
+
+export default function LiveWorkspaceOverview({
+  threadId,
+  tab,
+  projectPath,
+  review,
+  openFile,
+  setWorkspaceTab,
+  emptyFolder,
+}: OverviewProps) {
+  const thread = useThreadById(threadId)
+  const events = useThreadActivities(threadId)
+  const attention = useThreadAttention(threadId)
+  const limited = useThreadLimitLabel(threadId)
+  const settings = useChatStore((state) => state.settingsByThread[threadId])
+  const historyError = useChatStore(
+    (state) => state.messageHydrationErrorsByThread[threadId]
+  )
+  const stream = useChatStore(
+    useShallow((state) => {
+      const live = getThreadStream(state, threadId)
+      return {
+        running: live.isStreaming || !!thread?.session?.activeTurnId,
+        turnId: live.activeTurnId ?? thread?.session?.activeTurnId,
+        startedAt: live.turnStartedAt,
+        tools: live.streamingTools,
+        model: live.streamingModelId,
+        question: !!live.pendingQuestions.length,
+      }
+    })
+  )
+  const turn = useMemo(
+    () => workspaceTurn(thread?.messages ?? [], events, stream),
+    [thread?.messages, events, stream]
+  )
+  const worker =
+    settings?.orchestrationWorker || (thread && workerPrefix.test(thread.title))
+  const root =
+    worker && thread?.parentThreadId ? thread.parentThreadId : threadId
+  const showTeam =
+    worker || settings?.orchestration?.enabled || tab === "agents"
+  const team = useLiveOrchestration(
+    showTeam && tab !== "activity" ? root : null,
+    stream.running
+  )
+  const showGenericOutput = useSettingsStore(
+    (state) => state.showGenericToolOutput
+  )
+  if (!thread)
+    return (
+      <p className="p-4 text-xs text-muted-foreground">
+        Choose a chat to see activity.
+      </p>
+    )
+  const signal = compactStatus({
+    thread,
+    signal: lastTurnSignal(events),
+    attention,
+    running: stream.running,
+    limited: !!limited,
+    question: stream.question,
+  })
+  const model =
+    stream.model ||
+    turn.modelId ||
+    lastRecordedModelId(thread) ||
+    settings?.selectedModel
+  const context =
+    readContextUsage(latestContextActivity(events)?.payload) ??
+    readContextUsage(thread.usage)
+  const compact = tab === "overview"
+  const openActivity = () => setWorkspaceTab("activity")
+  return (
+    <div key={tab} className="inspect-panel h-full">
+      {historyError && (
+        <div className="mb-3 space-y-2 text-xs text-destructive" role="alert">
+          <p className="break-words">Could not load messages. {historyError}</p>
+          <Button
+            variant="outline"
+            size="xs"
+            onClick={() =>
+              void useChatStore.getState().hydrateThreadMessages(threadId, true)
+            }
+          >
+            <RotateCw /> Retry
+          </Button>
+        </div>
+      )}
+      {tab !== "activity" && (!historyError || turn.hasTurn) && (
+        <>
+          <AgentSummary
+            key={thread.id}
+            thread={thread}
+            turn={turn}
+            status={
+              signal === "idle" && (attention?.questions || stream.question)
+                ? "Needs input"
+                : statusLabels[signal]
+            }
+            model={model}
+            showAgents={() =>
+              compact ? setWorkspaceTab("agents") : openLivePage("agents")
+            }
+            session={team.session}
+            context={context?.usedTokens}
+            openActivity={openActivity}
+            cwd={projectPath}
+            showFiles={() => setWorkspaceTab("files")}
+            expanded={!compact}
+          />
+          {team.error && (
+            <div
+              className="mt-2 flex justify-between text-xs text-muted-foreground"
+              role="status"
+            >
+              {team.error}{" "}
+              <Button size="xs" variant="ghost" onClick={team.refresh}>
+                <RotateCw />
+                Retry
+              </Button>
+            </div>
+          )}
+        </>
+      )}
+      {compact &&
+        (projectPath ? (
+          <WorkspaceChanges
+            projectPath={projectPath}
+            review={review}
+            openFile={openFile}
+            setWorkspaceTab={setWorkspaceTab}
+          />
+        ) : (
+          emptyFolder
+        ))}
+      {tab === "activity" && !!turn.tools.length && (
+        <>
+          <div className="desk-heading">
+            <h3>{stream.running ? "Current turn" : "Last turn"}</h3>
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={() => setWorkspaceTab("plan")}
+            >
+              <ListChecks />
+              Plan
+            </Button>
+          </div>
+          <Suspense fallback={<p role="status">Loading tools…</p>}>
+            <ToolCallGroup
+              key={`${threadId}:${turn.turnId ?? turn.startedAt}`}
+              className="workspace-turn-tools"
+              tools={turn.tools}
+              streaming={stream.running}
+              showGenericOutput={showGenericOutput}
+              workspaceRoot={projectPath}
+            />
+          </Suspense>
+        </>
+      )}
+      {tab !== "agents" && (
+        <ActivityLog events={events} compact={compact} open={openActivity} />
+      )}
+      {compact && (
+        <WorkspaceSources
+          threadId={threadId}
+          projectPath={projectPath}
+          openFile={openFile}
+          setWorkspaceTab={setWorkspaceTab}
+        />
+      )}
+    </div>
+  )
+}

@@ -1,11 +1,6 @@
-import {
-  CHECKPOINT_RESTORE_BODY,
-  CHECKPOINT_RESTORE_TITLE,
-} from "@betterc0de/schema/chat-controls"
 import { copyText } from "@/lib/clipboard"
 import React from "react"
 import {
-  BotIcon,
   BrainIcon,
   ClockIcon,
   CopyIcon,
@@ -13,14 +8,9 @@ import {
   RefreshCwIcon,
   UndoIcon,
 } from "lucide-react"
-import { logoNeedsDarkInvert } from "@/lib/logo-invert"
+import { openChatFromList } from "@/lib/chat-list-nav"
 import { parseCrossChatMessage } from "@/lib/cross-chat-message"
-import {
-  CrossChatMessageCard,
-  crossChatModelDisplayName,
-  crossChatProviderDisplayName,
-  crossChatSenderLogo,
-} from "@/components/chat/cross-chat-message-card"
+import { CrossChatMessageCard } from "@/components/chat/cross-chat-message-card"
 import { cn } from "@/lib/utils"
 import { MessageAttachments } from "@/components/chat/message-attachments"
 import { readBrowserElementAttachment } from "@betterc0de/schema"
@@ -31,7 +21,6 @@ import {
   MessageAction,
   MessageActions,
   MessageContent,
-  MessageResponse,
   MessageToolbar,
 } from "@/components/ai-elements/message"
 import {
@@ -45,11 +34,7 @@ import {
   extractImagesFromTools,
   extractMarkdownImageKeys,
 } from "@/lib/chat-images"
-import {
-  Checkpoint,
-  CheckpointIcon,
-  CheckpointTrigger,
-} from "@/components/ai-elements/checkpoint"
+import { Checkpoint } from "@/components/ai-elements/checkpoint"
 import { formatTime } from "@/lib/format"
 import { getModelInfo } from "@/lib/get-model-info"
 import {
@@ -69,19 +54,16 @@ import {
 import { useChatStore, type ChatMessage } from "@/lib/chat-store"
 import { displayUserMessageText } from "@/lib/user-message-display"
 import { ClampedUserText } from "@/components/chat/clamped-user-text"
+import { AnswerHeading, turnProvider } from "./answer-heading"
+import { AssistantResponse } from "./assistant-response"
+import { TurnThinking } from "./turn-thinking"
+import { affectUI } from "@/lib/ui-preview"
+import type { ToolCallGroupWorkEntry } from "./tool-call-group"
 import {
-  useCheckpointStore,
-  type Checkpoint as StoredCheckpoint,
-} from "@/lib/checkpoint-store"
-import {
-  revertThreadCheckpoint,
-  truncateThreadMessages,
-} from "@/services/backend/coreApi"
-import { rollbackProviderConversation } from "@/services/backend/providersApi"
-import {
-  ToolCallGroup,
-  type ToolCallGroupWorkEntry,
-} from "@/components/chat/tool-call-group"
+  layoutTurnTools,
+  recordedTurnTools,
+  TurnToolSequence,
+} from "./turn-tool-sequence"
 import { InlineEditMessageCard } from "@/components/chat/inline-edit-message-card"
 import {
   InlineMessageEditor,
@@ -101,89 +83,6 @@ import {
   type ToolCallData,
 } from "@/components/chat/tool-call-item"
 import { handleError } from "@/lib/errors"
-import { getElectronApi } from "@/services/ipc-facade"
-
-function countAssistantTurnsAfter(
-  messages: readonly ChatMessage[],
-  index: number
-): number {
-  return messages
-    .slice(index + 1)
-    .filter((message) => message.role === "assistant").length
-}
-
-function latestCheckpointTurnNumber(
-  checkpoints: readonly StoredCheckpoint[]
-): number | null {
-  const values = checkpoints
-    .map((checkpoint) => checkpoint.turnNumber)
-    .filter((value): value is number => typeof value === "number")
-  return values.length > 0 ? Math.max(...values) : null
-}
-
-async function rollbackProviderConversationAfter(
-  threadId: string | null,
-  messages: readonly ChatMessage[],
-  index: number,
-  checkpoints: readonly StoredCheckpoint[] = [],
-  targetTurnNumber?: number
-): Promise<void> {
-  if (!threadId) return
-  const latestTurnNumber = latestCheckpointTurnNumber(checkpoints)
-  const numTurns =
-    typeof targetTurnNumber === "number" && latestTurnNumber !== null
-      ? Math.max(0, latestTurnNumber - targetTurnNumber)
-      : countAssistantTurnsAfter(messages, index)
-  if (numTurns <= 0) return
-
-  const thread = useChatStore
-    .getState()
-    .threads.find((candidate) => candidate.id === threadId)
-  const result = await rollbackProviderConversation(threadId, numTurns, {
-    providerKind: thread?.session?.providerKind ?? null,
-    providerInstanceId: thread?.session?.providerInstanceId ?? null,
-  })
-  if (!result.rolledBack) {
-    throw new Error("Provider conversation could not be rolled back.")
-  }
-}
-
-async function persistThreadTruncation(
-  threadId: string | null,
-  messageId: string
-): Promise<void> {
-  if (!threadId) return
-  await truncateThreadMessages(threadId, messageId)
-}
-
-function replaceThreadMessages(
-  threadId: string | null,
-  messages: readonly ChatMessage[]
-): void {
-  if (!threadId) return
-  const keep = [...messages]
-  useChatStore.setState((s) => ({
-    threads: s.threads.map((t) =>
-      t.id === threadId
-        ? {
-            ...t,
-            messages: keep,
-            // Older pages may not be loaded, so count what was removed
-            // rather than what is left in memory.
-            messageCount:
-              t.messageCount === undefined
-                ? keep.length
-                : Math.max(
-                    keep.length,
-                    t.messageCount -
-                      Math.max(0, t.messages.length - keep.length)
-                  ),
-            updatedAt: new Date().toISOString(),
-          }
-        : t
-    ),
-  }))
-}
 
 /**
  * The transcript as it is when the user clicks. The memoized item can hold a
@@ -205,22 +104,6 @@ function freshTranscript(
     : { messages: fallback, index: fallbackIndex }
 }
 
-function pruneCheckpointsAfter(
-  threadId: string | null,
-  messages: readonly ChatMessage[],
-  index: number,
-  targetTurnNumber?: number
-): void {
-  if (!threadId) return
-  const deletedMessageIds = messages
-    .slice(index + 1)
-    .map((message) => message.id)
-  useCheckpointStore.getState().deleteCheckpointsAfter(threadId, {
-    messageIds: deletedMessageIds,
-    turnNumber: targetTurnNumber,
-  })
-}
-
 /**
  * Single chat message in the conversation transcript — renders the whole
  * vertical stack for one `msg` in a fixed turn anatomy so every exchange
@@ -232,23 +115,17 @@ function pruneCheckpointsAfter(
  *   assistant: thinking → tool steps → diffs → body
  *              → toolbar (copy / retry / fork / revert · duration)
  *
- * The turn is headed by exactly one meta row, above the user bubble, carrying
- * the model that answers it — the assistant block has no meta row of its own
- * (mid-chat model changes surface via ModelSwitchNotice).
+ * In the redesigned transcript, the prompt names the writer and the
+ * answer names its recorded model. ModelSwitchNotice marks a change.
  * Activity-derived tool calls (`activityTools`/`activityWork`, supplied by
  * chat-transcript) render inside the assistant block after the thinking row,
- * matching the streaming twin's order, instead of floating above the
- * message. For assistant messages that aren't the last one, a quiet
- * checkpoint divider is appended below as the turn boundary.
+ * matching the streaming twin's order. Earlier local answers include
+ * Restore checkpoint in the same toolbar.
  *
  * State access:
  *  - `msg` + derived state comes in by prop (pure render).
- *  - The retry / revert / restore-checkpoint callbacks need thread context
- *    (active thread, all messages, message index) — those are threaded
- *    through as props rather than reading the store again, so the item
- *    stays a dumb renderer.
- *  - Store writes for revert/restore go through `useChatStore.setState`
- *    directly; those are conceptually global ops, not per-pane.
+ *  - Retry looks up the current history. Both restore entry points send
+ *    the IDs of this pane's thread and answer to the same scope picker.
  *
  * [PERF] Exported via `React.memo` with a custom comparator so streaming
  * deltas on a fresh assistant message don't cause the entire history to
@@ -292,7 +169,7 @@ function ChatMessageItemInner({
   isLastMessage?: boolean
   /**
    * Imported from another CLI's session: its turn left no checkpoint here,
-   * so it gets no Restore checkpoint divider.
+   * so it gets no Restore checkpoint action.
    */
   imported?: boolean
   /** Turn time in ms (null: not measurable); derived from `messages` when omitted. */
@@ -321,34 +198,13 @@ function ChatMessageItemInner({
   showGenericToolOutput?: boolean
   concealCodeBlocks?: boolean
 }) {
-  // One meta header per turn, above the user's message: who wrote it (their
-  // GitHub picture and login, else the Git name) · time · task badge, with
-  // the model it went to as the row's tooltip. The assistant block renders
-  // no meta row of its own — its machinery starts directly with
-  // thinking/steps, and mid-chat model changes are announced by the
-  // ModelSwitchNotice divider instead. The row is `not-prose`: the
+  // The prompt identifies its writer and carries the requested model in
+  // its tooltip. A provider may answer with another model. The row is `not-prose`: the
   // transcript's image rule (margins, auto height) is for pictures in
   // messages and squashed the avatar to nothing.
   const modelInfo = msg.role === "user" ? getModelInfo(msg.modelId) : null
   const crossChatMessage =
     msg.role === "user" ? parseCrossChatMessage(msg.content) : null
-  const crossChatLogo = crossChatMessage
-    ? crossChatSenderLogo(
-        crossChatMessage.fromProviderKind,
-        crossChatMessage.fromProviderLabel
-      )
-    : undefined
-  const crossChatSenderLabel = crossChatMessage
-    ? [
-        crossChatModelDisplayName(crossChatMessage.fromModelId),
-        crossChatProviderDisplayName(
-          crossChatMessage.fromProviderKind,
-          crossChatMessage.fromProviderLabel
-        ),
-      ]
-        .filter(Boolean)
-        .join(" · ") || crossChatMessage.fromTitle
-    : null
   const githubUser = useUserIdentityStore((state) => state.githubUser)
   const gitName = useUserIdentityStore((state) => state.name)
   const authorName = githubUser || gitName || "You"
@@ -377,11 +233,36 @@ function ChatMessageItemInner({
   // Prefer the activity-derived tool timeline (durations, provider badges,
   // work entries) over the persisted msg.toolCalls snapshot when both exist.
   const allTurnTools = React.useMemo(
-    () => (activityTools.length > 0 ? activityTools : (msg.toolCalls ?? [])),
+    () => recordedTurnTools(activityTools, msg.toolCalls),
     [activityTools, msg.toolCalls]
   )
   const renderedTools = hideToolCalls ? [] : allTurnTools
+  const providerKind =
+    msg.providerKind ?? turnProvider(allTurnTools, activityWork)
   const renderedWork = hideToolCalls ? [] : activityWork
+  const structuredPlan =
+    msg.role === "assistant" && isStructuredPlanMarkdown(msg.content)
+  const { sections, remaining } = layoutTurnTools(
+    msg.content,
+    renderedTools,
+    renderedWork,
+    !structuredPlan && !msg.questions?.length
+  )
+  const workedMs =
+    turnDuration !== undefined
+      ? turnDuration
+      : msg.role === "assistant"
+        ? turnDurationMs(messages, idx)
+        : null
+  // Older chats can include launch time in the local Thinking estimate even
+  // though the CLI reports a shorter turn. Only show comparable durations.
+  const thinkMs =
+    typeof msg.reasoningDurationMs === "number" &&
+    Number.isFinite(msg.reasoningDurationMs) &&
+    msg.reasoningDurationMs > 0 &&
+    (!msg.usage?.durationMs || msg.reasoningDurationMs <= msg.usage.durationMs)
+      ? msg.reasoningDurationMs
+      : null
   const surfacedImages = React.useMemo(() => {
     if (msg.role !== "assistant" || allTurnTools.length === 0) return []
     const candidates = extractImagesFromTools(allTurnTools, workspaceRoot, {
@@ -401,6 +282,16 @@ function ChatMessageItemInner({
   }
   // Edit and resend: the inline editor replaces the user's bubble.
   const [editing, setEditing] = React.useState(false)
+  const openRestore = (initialScope: "chat" | "both") => {
+    if (!activeThreadId) return
+    onOpenConfirm({
+      kind: "restore-point",
+      threadId: activeThreadId,
+      messageId: msg.id,
+      imported: Boolean(imported),
+      initialScope,
+    })
+  }
   const canEdit =
     msg.role === "user" &&
     !crossChatMessage &&
@@ -409,76 +300,42 @@ function ChatMessageItemInner({
   return (
     <React.Fragment>
       <Message from={msg.role as "user" | "assistant"}>
-        {/* Timestamp + Model meta */}
-        {showMeta && (
+        {affectUI && msg.role === "assistant" && !hidePlanCard && (
+          <AnswerHeading modelId={msg.modelId} providerKind={providerKind} />
+        )}
+        {showMeta && !crossChatMessage && (
           <span
+            data-prompt-author=""
             className="not-prose inline-flex items-center gap-1.5 text-[10.5px] leading-none whitespace-nowrap text-muted-foreground/60"
-            title={
-              crossChatMessage
-                ? `${crossChatMessage.isReply ? "Agent reply" : "Cross-chat message"} from "${crossChatMessage.fromTitle}"${modelInfo ? ` · Target: ${modelInfo.name}` : ""}`
-                : modelInfo
-                  ? `Sent to ${modelInfo.name}`
-                  : undefined
-            }
+            title={modelInfo ? `Sent to ${modelInfo.name}` : undefined}
           >
-            {crossChatMessage ? (
+            <Avatar className="size-4 after:hidden">
+              {githubUser ? (
+                <AvatarImage src={githubAvatarUrl(githubUser, 16)} alt="" />
+              ) : null}
+              <AvatarFallback className="text-[7px] font-semibold">
+                {identityInitials(authorName)}
+              </AvatarFallback>
+            </Avatar>
+            <span className="font-medium text-foreground/80">{authorName}</span>
+            {(showTimestamp || showTaskCategory) && (
+              <span className="text-muted-foreground/30">·</span>
+            )}
+            {showTimestamp && <span>{formatTime(msg.createdAt)}</span>}
+            {showTaskCategory && taskCategory ? (
               <>
-                {crossChatLogo ? (
-                  <img
-                    src={crossChatLogo}
-                    alt=""
-                    className={cn(
-                      "size-3.5 shrink-0 object-contain",
-                      logoNeedsDarkInvert(crossChatLogo) && "dark:invert"
-                    )}
-                  />
-                ) : (
-                  <BotIcon
-                    className="size-3.5 shrink-0 text-primary"
-                    aria-hidden="true"
-                  />
-                )}
-                <span className="font-medium text-foreground/85">
-                  {crossChatSenderLabel}
-                </span>
                 {showTimestamp && (
                   <span className="text-muted-foreground/30">·</span>
                 )}
-                {showTimestamp && <span>{formatTime(msg.createdAt)}</span>}
-              </>
-            ) : (
-              <>
-                <Avatar className="size-4 after:hidden">
-                  {githubUser ? (
-                    <AvatarImage src={githubAvatarUrl(githubUser, 16)} alt="" />
-                  ) : null}
-                  <AvatarFallback className="text-[7px] font-semibold">
-                    {identityInitials(authorName)}
-                  </AvatarFallback>
-                </Avatar>
-                <span className="font-medium text-foreground/80">
-                  {authorName}
-                </span>
-                {(showTimestamp || showTaskCategory) && (
-                  <span className="text-muted-foreground/30">·</span>
-                )}
-                {showTimestamp && <span>{formatTime(msg.createdAt)}</span>}
-                {showTaskCategory && taskCategory ? (
-                  <>
-                    {showTimestamp && (
-                      <span className="text-muted-foreground/30">·</span>
-                    )}
-                    {/* Deliberately NOT `getCategoryColor` here. The meta line is
+                {/* Deliberately NOT `getCategoryColor` here. The meta line is
                         model · time · category; giving one of the three a
                         saturated hue made an automatic classification the loudest
                         thing above the user's own message. */}
-                    <span className="font-medium">
-                      {getCategoryLabel(taskCategory.category)}
-                    </span>
-                  </>
-                ) : null}
+                <span className="font-medium">
+                  {getCategoryLabel(taskCategory.category)}
+                </span>
               </>
-            )}
+            ) : null}
           </span>
         )}
 
@@ -498,56 +355,107 @@ function ChatMessageItemInner({
           {msg.role === "assistant" && msg.transcriptTruncated ? (
             <div
               role="status"
-              className="mb-3 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300"
+              className="mb-3 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning"
             >
               This response exceeded the local transcript limit and was saved in
               truncated form.
             </div>
           ) : null}
 
-          {msg.role === "assistant" && showThinking && msg.reasoning && (
-            <Reasoning isStreaming={false} defaultOpen={false}>
-              <ReasoningTrigger
-                getThinkingMessage={() => {
-                  // Prefer the persisted wall-clock thinking time; older
-                  // messages (saved before the field existed) fall back to
-                  // the vague "a few seconds" label.
-                  const duration =
-                    typeof msg.reasoningDurationMs === "number" &&
-                    msg.reasoningDurationMs > 0
-                      ? formatDuration(msg.reasoningDurationMs)
-                      : null
-                  const summary = showReasoningSummaries
-                    ? buildReasoningSummary(msg.reasoning ?? "")
-                    : null
-                  const base =
-                    summary ??
-                    (duration
-                      ? `Thought for ${duration}`
-                      : "Thought for a few seconds")
-                  return (
-                    <span>
-                      {base}
-                      {summary && duration ? (
-                        <span className="text-muted-foreground/60">
-                          {" · "}
-                          {duration}
-                        </span>
-                      ) : null}
-                    </span>
-                  )
-                }}
+          {affectUI &&
+            msg.role === "assistant" &&
+            showThinking &&
+            !hidePlanCard && (
+              <TurnThinking
+                text={msg.reasoning ?? ""}
+                tools={renderedTools}
+                work={renderedWork}
+                durationMs={workedMs ?? thinkMs}
+                showSummary={showReasoningSummaries}
+                answering={!!msg.content}
+                stopped={
+                  msg.turnStatus === "interrupted" ||
+                  msg.turnStatus === "cancelled"
+                }
+                failed={
+                  msg.turnStatus === "failed" ||
+                  msg.dispatchFailed ||
+                  msg.dispatchStatus === "failed"
+                }
               />
-              <ReasoningContent>{msg.reasoning || ""}</ReasoningContent>
-            </Reasoning>
-          )}
+            )}
+          {msg.role === "assistant" &&
+            !showThinking &&
+            !hidePlanCard &&
+            msg.reasoning?.trim() &&
+            !msg.content.trim() &&
+            !msg.questions?.length &&
+            !msg.diffs?.length &&
+            !surfacedImages.length &&
+            !visibleAttachments?.length &&
+            !renderedTools.length &&
+            !renderedWork.length && (
+              <span className="text-sm text-muted-foreground" role="status">
+                {msg.turnStatus === "interrupted" ||
+                msg.turnStatus === "cancelled"
+                  ? "Stopped before answering."
+                  : msg.turnStatus === "failed"
+                    ? "The provider stopped before sending a reply."
+                    : "Thinking is hidden. No answer was returned."}
+              </span>
+            )}
+          {!affectUI &&
+            msg.role === "assistant" &&
+            showThinking &&
+            msg.reasoning && (
+              <Reasoning
+                data-slot="turn-reasoning"
+                isStreaming={false}
+                defaultOpen={false}
+              >
+                <ReasoningTrigger
+                  getThinkingMessage={() => {
+                    // Prefer the persisted wall-clock thinking time; older
+                    // messages (saved before the field existed) fall back to
+                    // the vague "a few seconds" label.
+                    const duration =
+                      thinkMs !== null ? formatDuration(thinkMs) : null
+                    const summary = showReasoningSummaries
+                      ? buildReasoningSummary(msg.reasoning ?? "")
+                      : null
+                    const base =
+                      summary ??
+                      (duration
+                        ? `Thought for ${duration}`
+                        : "Thought for a few seconds")
+                    return (
+                      <span>
+                        {base}
+                        {summary && duration ? (
+                          <span className="text-muted-foreground/60">
+                            {" · "}
+                            {duration}
+                          </span>
+                        ) : null}
+                      </span>
+                    )
+                  }}
+                />
+                <ReasoningContent>{msg.reasoning || ""}</ReasoningContent>
+              </Reasoning>
+            )}
 
           {msg.role === "assistant" &&
           (renderedTools.length > 0 || renderedWork.length > 0) ? (
-            <ToolCallGroup
-              tools={renderedTools}
-              work={renderedWork}
-              defaultOpen={showToolDetails}
+            <TurnToolSequence
+              sections={sections}
+              response={{
+                modelId: msg.modelId,
+                providerKind,
+                concealCodeBlocks,
+                workspaceRoot,
+              }}
+              showToolDetails={showToolDetails}
               shellToolPartsExpanded={shellToolPartsExpanded}
               editToolPartsExpanded={editToolPartsExpanded}
               showGenericOutput={showGenericToolOutput}
@@ -573,19 +481,21 @@ function ChatMessageItemInner({
             />
           )}
 
-          {msg.role === "assistant" &&
-          isStructuredPlanMarkdown(msg.content) ? null : msg.role ===
+          {structuredPlan ||
+          (msg.role === "assistant" && !remaining) ? null : msg.role ===
             "assistant" ? (
             // `contents`: no box of its own; find in chat reads its text.
             <div className="contents" data-chat-find-text="true">
-              <MessageResponse
+              <AssistantResponse
+                modelId={msg.modelId}
+                providerKind={providerKind}
                 concealCodeBlocks={concealCodeBlocks}
                 workspaceRoot={workspaceRoot}
               >
                 {msg.questions?.length
-                  ? stripQuestionLines(msg.content, msg.questions)
-                  : msg.content}
-              </MessageResponse>
+                  ? stripQuestionLines(remaining, msg.questions)
+                  : remaining}
+              </AssistantResponse>
             </div>
           ) : msg.answeredQuestions?.length ? (
             <AnsweredQuestionsSummary questions={msg.answeredQuestions} />
@@ -594,9 +504,13 @@ function ChatMessageItemInner({
               <CrossChatMessageCard
                 message={crossChatMessage}
                 workspaceRoot={workspaceRoot}
-                onOpenThread={(targetId) => {
-                  useChatStore.getState().setActiveThread(targetId)
-                }}
+                timestamp={
+                  showTimestamp ? formatTime(msg.createdAt) : undefined
+                }
+                targetModel={modelInfo?.name}
+                onOpenThread={(targetId) =>
+                  openChatFromList(targetId, crossChatMessage.fromTitle)
+                }
               />
             </div>
           ) : (
@@ -658,18 +572,12 @@ function ChatMessageItemInner({
             on touch screens. The duration comes first so it lines up with the
             message text. */}
         {msg.role === "assistant" && (
-          <MessageToolbar className="mt-1 justify-start gap-2">
+          <MessageToolbar
+            data-answer-toolbar=""
+            className="@container/answer mt-1 flex-wrap justify-start gap-2"
+          >
             {(() => {
-              const ms =
-                turnDuration !== undefined
-                  ? turnDuration
-                  : turnDurationMs(messages, idx)
-              const thinkMs =
-                typeof msg.reasoningDurationMs === "number" &&
-                Number.isFinite(msg.reasoningDurationMs) &&
-                msg.reasoningDurationMs > 0
-                  ? msg.reasoningDurationMs
-                  : null
+              const ms = workedMs
               if (ms === null && thinkMs === null) return null
               const tooltipParts = ["Total time for this turn"]
               if (ms !== null) tooltipParts.push(`Worked ${formatDuration(ms)}`)
@@ -710,7 +618,7 @@ function ChatMessageItemInner({
                 </span>
               )
             })()}
-            <MessageActions>
+            <MessageActions className="flex-auto flex-wrap">
               <MessageAction
                 tooltip="Copy"
                 className="text-muted-foreground hover:text-foreground"
@@ -743,167 +651,21 @@ function ChatMessageItemInner({
               <MessageAction
                 tooltip="Revert to here"
                 className="text-muted-foreground hover:text-foreground"
-                onClick={() =>
-                  onOpenConfirm({
-                    title: "Revert to here?",
-                    description:
-                      "All messages after this point will be permanently deleted.",
-                    action: async () => {
-                      try {
-                        const fresh = freshTranscript(
-                          activeThreadId,
-                          msg.id,
-                          messages,
-                          idx
-                        )
-                        await rollbackProviderConversationAfter(
-                          activeThreadId,
-                          fresh.messages,
-                          fresh.index
-                        )
-                        const keep = fresh.messages.slice(0, fresh.index + 1)
-                        await persistThreadTruncation(activeThreadId, msg.id)
-                        pruneCheckpointsAfter(
-                          activeThreadId,
-                          fresh.messages,
-                          fresh.index
-                        )
-                        replaceThreadMessages(activeThreadId, keep)
-                      } catch (error) {
-                        handleError(error, { source: "message-revert" })
-                      }
-                    },
-                  })
-                }
+                disabled={!activeThreadId}
+                onClick={() => openRestore("chat")}
               >
                 <UndoIcon className="size-3.5" />
               </MessageAction>
+              {!imported && !(isLastMessage ?? idx >= messages.length - 1) && (
+                <Checkpoint
+                  disabled={!activeThreadId}
+                  onClick={() => openRestore("both")}
+                />
+              )}
             </MessageActions>
           </MessageToolbar>
         )}
       </Message>
-
-      {msg.role === "assistant" &&
-        !imported &&
-        !(isLastMessage ?? idx >= messages.length - 1) && (
-          <Checkpoint>
-            <CheckpointIcon />
-            <CheckpointTrigger
-              tooltip="Restore to this point (messages + files)"
-              onClick={() =>
-                onOpenConfirm({
-                  title: CHECKPOINT_RESTORE_TITLE,
-                  // Say what this actually does. `restoreCheckpoint` runs
-                  // `git restore --worktree --staged -- .` followed by
-                  // `git clean -fd -- .` across the WHOLE worktree: it reverts
-                  // every tracked file (not only the ones the agent touched, so
-                  // edits you made by hand while it ran are discarded too) and
-                  // deletes every untracked file created since this point.
-                  // BetterC0de snapshots the current worktree first so the
-                  // operation can be undone, but the old wording ("file changes
-                  // will be reverted") did not describe deletion at all.
-                  description: CHECKPOINT_RESTORE_BODY,
-                  action: async () => {
-                    try {
-                      const fresh = freshTranscript(
-                        activeThreadId,
-                        msg.id,
-                        messages,
-                        idx
-                      )
-                      // 1. Find the user message before this assistant message (for SDK rewindFiles)
-                      const userMsgBefore = previousVisibleUserMessage(
-                        fresh.messages,
-                        fresh.index
-                      )
-
-                      // 2. Try checkpoint-store first, then SDK plugin
-                      const cpStore = useCheckpointStore.getState()
-                      const msgCheckpoints = cpStore.getCheckpointsForThread(
-                        activeThreadId || ""
-                      )
-                      const matchingCp =
-                        msgCheckpoints.find(
-                          (cp) => cp.messageId === msg.id && cp.checkpointRef
-                        ) ??
-                        msgCheckpoints.find((cp) => cp.messageId === msg.id)
-                      let serverReverted = false
-                      if (
-                        activeThreadId &&
-                        matchingCp?.checkpointRef &&
-                        typeof matchingCp.turnNumber === "number"
-                      ) {
-                        const result = await revertThreadCheckpoint(
-                          activeThreadId,
-                          matchingCp.turnNumber
-                        )
-                        if (!result.reverted) {
-                          throw new Error(
-                            result.reason ??
-                              `Checkpoint turn ${matchingCp.turnNumber} could not be restored.`
-                          )
-                        }
-                        serverReverted = true
-                      }
-
-                      if (!serverReverted) {
-                        const desktopBridge = getElectronApi()
-                        if (matchingCp?.checkpointRef) {
-                          throw new Error(
-                            "This Git checkpoint has no server turn boundary and cannot be restored safely."
-                          )
-                        } else if (matchingCp) {
-                          await cpStore.restoreCheckpoint(matchingCp.id)
-                        } else if (
-                          userMsgBefore &&
-                          activeThreadId &&
-                          desktopBridge?.rewindFiles
-                        ) {
-                          await desktopBridge.rewindFiles(
-                            "claude",
-                            activeThreadId,
-                            userMsgBefore.id
-                          )
-                        } else {
-                          throw new Error(
-                            "No restorable filesystem checkpoint is available for this message."
-                          )
-                        }
-                      }
-
-                      if (!serverReverted) {
-                        await rollbackProviderConversationAfter(
-                          activeThreadId,
-                          fresh.messages,
-                          fresh.index,
-                          msgCheckpoints,
-                          matchingCp?.turnNumber
-                        )
-                      }
-
-                      // 3. Remove messages after checkpoint
-                      const keep = fresh.messages.slice(0, fresh.index + 1)
-                      if (!serverReverted) {
-                        await persistThreadTruncation(activeThreadId, msg.id)
-                      }
-                      pruneCheckpointsAfter(
-                        activeThreadId,
-                        fresh.messages,
-                        fresh.index,
-                        matchingCp?.turnNumber
-                      )
-                      replaceThreadMessages(activeThreadId, keep)
-                    } catch (error) {
-                      handleError(error, { source: "checkpoint-revert" })
-                    }
-                  },
-                })
-              }
-            >
-              Restore checkpoint
-            </CheckpointTrigger>
-          </Checkpoint>
-        )}
     </React.Fragment>
   )
 }
@@ -916,6 +678,19 @@ function ChatMessageItemInner({
  * actually change (state / completion / error / output size) is both correct
  * and O(n) over a handful of rows.
  */
+function sameActivitySource(
+  a: ToolCallData | ToolCallGroupWorkEntry,
+  b: ToolCallData | ToolCallGroupWorkEntry
+) {
+  return (
+    a.providerKind === b.providerKind &&
+    a.providerInstanceId === b.providerInstanceId &&
+    a.parentAgentId === b.parentAgentId &&
+    a.parentTaskId === b.parentTaskId &&
+    a.parentToolId === b.parentToolId
+  )
+}
+
 function sameActivityTools(
   a: ToolCallData[] | undefined,
   b: ToolCallData[] | undefined
@@ -927,9 +702,19 @@ function sameActivityTools(
     const y = b[i]
     if (
       x.id !== y.id ||
+      !sameActivitySource(x, y) ||
+      x.name !== y.name ||
+      x.title !== y.title ||
+      x.kind !== y.kind ||
+      x.assistantTextOffset !== y.assistantTextOffset ||
+      x.progress !== y.progress ||
       x.state !== y.state ||
+      x.startedAt !== y.startedAt ||
       x.completedAt !== y.completedAt ||
       x.error !== y.error ||
+      x.outputPreview !== y.outputPreview ||
+      x.outputBounded !== y.outputBounded ||
+      x.fullOutput?.activityId !== y.fullOutput?.activityId ||
       x.outputBytes !== y.outputBytes
     ) {
       return false
@@ -947,7 +732,15 @@ function sameActivityWork(
   for (let i = 0; i < a.length; i++) {
     const x = a[i]
     const y = b[i]
-    if (x.id !== y.id || x.label !== y.label || x.tone !== y.tone) {
+    if (
+      x.id !== y.id ||
+      !sameActivitySource(x, y) ||
+      x.label !== y.label ||
+      x.detail !== y.detail ||
+      x.diagnostics !== y.diagnostics ||
+      x.kind !== y.kind ||
+      x.tone !== y.tone
+    ) {
       return false
     }
   }
@@ -1004,6 +797,7 @@ export function chatMessageItemPropsEqual(
   if (!sameActivityWork(prev.activityWork, next.activityWork)) return false
   if (prev.hideToolCalls !== next.hideToolCalls) return false
   if (prev.hidePlanCard !== next.hidePlanCard) return false
+  if (prev.compact !== next.compact) return false
   if (prev.showTimestamp !== next.showTimestamp) return false
   if (prev.showThinking !== next.showThinking) return false
   if (prev.showReasoningSummaries !== next.showReasoningSummaries) {

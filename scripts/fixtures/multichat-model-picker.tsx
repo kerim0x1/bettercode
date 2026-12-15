@@ -2,7 +2,11 @@ import { createElement, StrictMode, useState, type ComponentProps } from "react"
 import { createRoot } from "react-dom/client"
 import { ConfirmProvider } from "@/components/dialogs/confirm-provider"
 import { TooltipProvider } from "@/components/ui/tooltip"
-import { ChatColumn } from "@/components/layout/chat-column"
+import {
+  ChatColumn,
+  type ChatColumnProps,
+} from "@/components/layout/chat-column"
+import { useAppUiStore } from "@/lib/app-ui-store"
 import { useChatStore } from "@/lib/chat-store"
 import { usePreferencesStore } from "@/lib/preferences-store"
 import { useSettingsStore } from "@/lib/settings-store"
@@ -39,6 +43,61 @@ const providers: UiProvider[] = [
   },
 ]
 const noop = () => {}
+const deepgram: ChatColumnProps["deepgram"] = {
+  isRecording: false,
+  isFinalizing: false,
+  phase: "idle",
+  recordingInputId: undefined,
+  release: noop,
+  subscribeLevel: () => noop,
+  error: null,
+  notice: null,
+  start: async () => {},
+  stop: noop,
+  cancel: noop,
+  clearError: noop,
+}
+const composerProps: ChatColumnProps["composerProps"] = {
+  providers,
+  favoriteEntries: [],
+  isFavorite: () => false,
+  toggleFavorite: noop,
+  deepgram,
+  voiceSetupComplete: false,
+  handleStop: noop,
+  handleVoiceClick: noop,
+  handleVoiceContextMenu: noop,
+  handleSubmit: async () => true,
+  minimalChat: true,
+  thinkingMode: null,
+  setThinkingMode: noop,
+  chatMode: "agent",
+  setChatMode: noop,
+  specialMode: null,
+  permissionLevel: "read-only",
+  setPermissionLevel: noop,
+  contextWindow: "1m",
+  setContextWindow: noop,
+  fastMode: false,
+  setFastMode: noop,
+  currentModelName: "Astra",
+  currentProvider: providers[0],
+  selectedProvider: providers[0],
+  selectedProviderId: "codex",
+  selectedModel: "gpt-6-astra",
+  setSelectedModel: noop,
+  setSelectedProviderId: noop,
+  isLmStudio: false,
+  isStreaming: false,
+  checkSlash: noop,
+  checkMention: noop,
+  setTerminalOpen: noop,
+  setVoiceModalOpen: noop,
+  setAutonomousDialogOpen: noop,
+}
+function openModelPicker() {
+  useAppUiStore.getState().setModelModalOpen(true)
+}
 const ignoredLayoutProps = {
   appMode: "agent",
   sidebarOpen: false,
@@ -53,15 +112,8 @@ const ignoredLayoutProps = {
   thinkingMode: null,
   specialMode: null,
   permissionLevel: "read-only",
-  mentionQuery: "",
-  mentionActive: false,
-  slashActive: false,
-  slashQuery: "",
-  slashTrigger: "/",
-  closeMention: noop,
-  closeSlash: noop,
-  handleSlashSelect: noop,
-  deepgram: { error: null },
+  deepgram,
+  composerProps,
   terminalOpen: false,
   setTerminalOpen: noop,
   diffOpen: false,
@@ -72,10 +124,18 @@ const ignoredLayoutProps = {
 // subscriptions, provider processes or user profile are reachable.
 const modelSwitchRequests: string[] = []
 window.__BETTERC0DE__ = { port: 1, mode: "electron" }
-window.fetch = async (input) => {
-  const url = String(input)
-  if (url.endsWith("/activities/model-switch")) modelSwitchRequests.push(url)
-  return url.endsWith("/activities")
+window.fetch = async (input, init) => {
+  const url = new URL(
+    input instanceof Request ? input.url : input,
+    location.href
+  )
+  const method =
+    init?.method ?? (input instanceof Request ? input.method : "GET")
+  if (url.pathname.endsWith("/activities/model-switch"))
+    modelSwitchRequests.push(url.href)
+  // Hydration sends paging options and ?light=1 on the message route.
+  return method === "GET" &&
+    (url.pathname.endsWith("/activities") || url.pathname.endsWith("/messages"))
     ? Response.json([])
     : new Response(null, { status: 204 })
 }
@@ -118,23 +178,9 @@ useChatStore.setState({
 
 function Fixture() {
   const [activePane, setActivePane] = useState("right")
-  const [externalOpen, setExternalOpen] = useState(false)
-  const composerProps = {
-    providers,
-    favoriteEntries: [],
-    isFavorite: () => false,
-    toggleFavorite: noop,
-    modelPickerOpen: externalOpen,
-    setModelPickerOpen: setExternalOpen,
-    deepgram: { isRecording: false },
-    voiceSetupComplete: false,
-    handleStop: noop,
-    handleVoiceClick: noop,
-    handleVoiceContextMenu: noop,
-  }
   return (
     <>
-      <button id="external-picker" onClick={() => setExternalOpen(true)}>
+      <button id="external-picker" onClick={openModelPicker}>
         Open picker command
       </button>
       <div
@@ -165,7 +211,6 @@ function Fixture() {
                 setActivePane(id)
                 useChatStore.getState().setActiveThread(id)
               }}
-              composerProps={composerProps}
             />
           </section>
         ))}
@@ -176,7 +221,6 @@ function Fixture() {
 
 function PaneFixture() {
   const panes = usePanes()
-  const [externalOpen, setExternalOpen] = useState(false)
   return (
     <>
       <button id="add-pane" onClick={panes.addPane}>
@@ -195,7 +239,7 @@ function PaneFixture() {
       >
         Open existing chat beside blank pane
       </button>
-      <button id="external-picker" onClick={() => setExternalOpen(true)}>
+      <button id="external-picker" onClick={openModelPicker}>
         Open picker command
       </button>
       {panes.paneLayout.panes.map((pane, index) => {
@@ -224,19 +268,6 @@ function PaneFixture() {
               threadId={tab.threadId}
               isActive={panes.paneLayout.activePaneId === pane.id}
               onActivate={() => panes.setActivePane(pane.id)}
-              composerProps={{
-                providers,
-                favoriteEntries: [],
-                isFavorite: () => false,
-                toggleFavorite: noop,
-                modelPickerOpen: externalOpen,
-                setModelPickerOpen: setExternalOpen,
-                deepgram: { isRecording: false },
-                voiceSetupComplete: false,
-                handleStop: noop,
-                handleVoiceClick: noop,
-                handleVoiceContextMenu: noop,
-              }}
             />
           </section>
         )
@@ -280,32 +311,61 @@ function click(target: HTMLElement) {
 }
 function modelTrigger(pane: string) {
   return document.querySelector<HTMLElement>(
-    `[data-pane="${pane}"] button:has(svg.lucide-chevron-down)`
+    `[data-pane="${pane}"] button[data-model-picker]`
   )
 }
-function menuControl(text: string) {
+function modelPanel() {
   return [
-    ...document.querySelectorAll<HTMLElement>(
-      "[data-simple-dropdown-panel] button, [data-simple-dropdown-panel] [role=button]"
-    ),
+    ...document.querySelectorAll<HTMLElement>("[data-simple-dropdown-panel]"),
   ].find(
-    (element) =>
-      [...element.querySelectorAll("span")].some(
-        (span) => span.textContent === text
-      ) &&
-      getComputedStyle(element.closest("[data-simple-dropdown-panel]")!)
-        .pointerEvents !== "none"
+    (panel) =>
+      panel.querySelector('[aria-label="Search models"]') &&
+      getComputedStyle(panel).pointerEvents !== "none"
   )
+}
+
+async function pickFromOpenPanel(
+  pane: string,
+  provider: string,
+  model: string
+) {
+  const panel = await eventually(modelPanel)
+  assert(
+    modelTrigger(pane)?.getAttribute("aria-expanded") === "true",
+    `Model picker must belong to ${pane}`
+  )
+  const providerId = providers.find((p) => p.name === provider)?.id
+  assert(providerId && modelIds[model], "Unknown fixture provider or model")
+  const tab = await eventually(
+    () =>
+      panel.querySelector<HTMLElement>(`[data-provider-id="${providerId}"]`) ??
+      undefined
+  )
+  click(tab)
+  const row = await eventually(
+    () =>
+      panel.querySelector<HTMLElement>(
+        `[data-model-key="${providerId}::${modelIds[model]}"]`
+      ) ?? undefined
+  )
+  assert(row.textContent?.includes(model), `Missing model label for ${model}`)
+  click(row)
+  await eventually(() =>
+    modelTrigger(pane)?.textContent?.includes(model) &&
+    row.getAttribute("aria-current") === "true"
+      ? true
+      : undefined
+  )
+  // The combined picker remains open to adjust effort and speed after a selection.
+  document.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+  )
+  await eventually(() => (modelPanel() ? undefined : true))
 }
 async function selectModel(pane: string, provider: string, model: string) {
   const trigger = await eventually(() => modelTrigger(pane) ?? undefined)
   click(trigger)
-  click(await eventually(() => menuControl("Model")))
-  click(await eventually(() => menuControl(provider)))
-  click(await eventually(() => menuControl(model)))
-  await eventually(() =>
-    modelTrigger(pane)?.textContent?.includes(model) ? true : undefined
-  )
+  await pickFromOpenPanel(pane, provider, model)
 }
 const modelIds: Record<string, string> = {
   Astra: "gpt-6-astra",
@@ -350,16 +410,13 @@ window.runMultichatSmoke = async () => {
   expectModels("Fable 5", "Astra")
   // An open picker cannot migrate to the opposite pane when focus changes.
   click(modelTrigger("left")!)
-  await eventually(() => menuControl("Model"))
+  await eventually(() => modelPanel())
   click(document.querySelector<HTMLElement>('[data-focus="right"]')!)
-  await eventually(() => (menuControl("Model") ? undefined : true))
+  await eventually(() => (modelPanel() ? undefined : true))
   expectModels("Fable 5", "Astra")
   // Slash/command-palette opening still targets the focused pane.
   click(document.getElementById("external-picker")!)
-  await eventually(() => menuControl("Model"))
-  click(await eventually(() => menuControl("Model")))
-  click(await eventually(() => menuControl("Codex")))
-  click(await eventually(() => menuControl("Sol")))
+  await pickFromOpenPanel("right", "Codex", "Sol")
   await eventually(() =>
     useChatStore.getState().settingsByThread.right?.selectedModel ===
     modelIds.Sol
@@ -436,9 +493,7 @@ window.runMultichatSmoke = async () => {
   expectModels("Astra", "Fable 5")
   click(document.querySelector<HTMLElement>('[data-focus="right"]')!)
   click(document.getElementById("external-picker")!)
-  click(await eventually(() => menuControl("Model")))
-  click(await eventually(() => menuControl("Codex")))
-  click(await eventually(() => menuControl("Sol")))
+  await pickFromOpenPanel("right", "Codex", "Sol")
   await eventually(() =>
     modelTrigger("right")?.textContent?.includes("Sol") ? true : undefined
   )
@@ -507,11 +562,11 @@ window.runMultichatSmoke = async () => {
   await runFileReviewSmoke(root)
   await runComposerSmoke()
   await runTerminalSmoke()
-  return "PASS: model dropdowns, file reviews, pane creation, composer inputs, context usage, permission confirmations and autonomous continuation remain scoped to their owning chats"
+  return "PASS: model dropdowns, file reviews, pane creation, composer inputs, context usage, permission confirmations and terminal sessions remain scoped to their owning chats"
 }
 window.runComposerSmoke = async () => {
   await runComposerSmoke()
-  return "PASS: composer drafts, history, suggestions, mentions, dictation, context usage, permission confirmation and autonomous continuation ownership"
+  return "PASS: composer drafts, history, suggestions, mentions, dictation, context usage, permission confirmation and project picker ownership"
 }
 window.runTerminalSmoke = async () => {
   await runTerminalSmoke()

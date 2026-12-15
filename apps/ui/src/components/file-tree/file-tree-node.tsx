@@ -13,6 +13,9 @@ import {
   type FolderContextAction,
 } from "@/components/file-tree/folder-context-menu"
 import { getElectronApi } from "@/services/ipc-facade"
+import { affectUI } from "@/lib/ui-preview"
+import { FileGlyph } from "@/preview/patch-ui"
+import type { ContextMenuPosition } from "@/preview/affect/context-menu"
 
 export interface TreeEntry {
   name: string
@@ -51,6 +54,7 @@ export function FileTreeNode({
   revealedPath,
   dragState,
   onFileSelect,
+  renderFileStatus,
   creating,
   renaming,
   onStartCreate,
@@ -75,6 +79,7 @@ export function FileTreeNode({
   revealedPath?: string | null
   dragState?: FileTreeDragState
   onFileSelect?: (path: string, options?: FileTreeOpenOptions) => void
+  renderFileStatus?: (relativePath: string) => React.ReactNode
   creating: { parent: string; type: "file" | "folder" } | null
   renaming: string | null
   onStartCreate: (parent: string, type: "file" | "folder") => void
@@ -109,16 +114,21 @@ export function FileTreeNode({
     onFileSelect?.(item.path, { preview: false })
   }
 
-  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null)
+  const [ctxMenu, setCtxMenu] = useState<ContextMenuPosition | null>(null)
 
   // Right-click → context menu. Suppressed during inline rename so the
   // user can still use the OS-native textbox context menu (cut/copy)
   // without our overlay stealing the click.
-  const handleContextMenu = (e: React.MouseEvent) => {
+  const handleContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
     if (isRenaming) return
     e.preventDefault()
     e.stopPropagation()
-    setCtxMenu({ x: e.clientX, y: e.clientY })
+    setCtxMenu({
+      x: e.clientX,
+      y: e.clientY,
+      target: e.currentTarget.querySelector("button") ?? e.currentTarget,
+      keyboard: false,
+    })
   }
 
   const copyToClipboard = (value: string) => {
@@ -132,7 +142,7 @@ export function FileTreeNode({
   // folder's path; files don't (yet — open-in-window for files would
   // need a separate mode that boots into a single-file editor view).
   const ctxActions: FolderContextAction[] = []
-  if (isFolder) {
+  if (isFolder && getElectronApi()?.windowOpenWith) {
     ctxActions.push({
       id: "open-in-editor",
       label: "Open in Editor Mode",
@@ -160,21 +170,22 @@ export function FileTreeNode({
     hint: absolutePath,
     onClick: () => copyToClipboard(absolutePath),
   })
-  ctxActions.push({
-    id: "open-in-os",
-    label: "Open in OS",
-    icon: isFolder ? "folder-open" : "open-external",
-    hint: isFolder
-      ? "Open folder with system default"
-      : "Open file with system default",
-    onClick: () => {
-      void getElectronApi()
-        ?.openPath?.(absolutePath)
-        .catch((err) => {
-          console.warn("[file-tree] open path failed:", err)
-        })
-    },
-  })
+  if (getElectronApi()?.openPath)
+    ctxActions.push({
+      id: "open-in-os",
+      label: "Open in OS",
+      icon: isFolder ? "folder-open" : "open-external",
+      hint: isFolder
+        ? "Open folder with system default"
+        : "Open file with system default",
+      onClick: () => {
+        void getElectronApi()
+          ?.openPath?.(absolutePath)
+          .catch((err) => {
+            console.warn("[file-tree] open path failed:", err)
+          })
+      },
+    })
   ctxActions.push({
     id: "rename",
     label: "Rename",
@@ -191,11 +202,13 @@ export function FileTreeNode({
 
   return (
     <div>
-      <FolderContextMenu
-        position={ctxMenu}
-        actions={ctxActions}
-        onClose={() => setCtxMenu(null)}
-      />
+      {ctxMenu && (
+        <FolderContextMenu
+          position={ctxMenu}
+          actions={ctxActions}
+          onClose={() => setCtxMenu(null)}
+        />
+      )}
       <div
         className={cn(
           "group/row relative flex min-h-7 cursor-pointer items-center gap-1.5 rounded px-1 py-px transition-[background-color,box-shadow,color]",
@@ -247,7 +260,14 @@ export function FileTreeNode({
         ) : (
           <span className="w-2.5 shrink-0" />
         )}
-        {isFolder ? (
+        {affectUI ? (
+          <FileGlyph
+            name={item.path}
+            folder={isFolder}
+            expanded={isFolder && isExpanded}
+            size={18}
+          />
+        ) : isFolder ? (
           <img
             src={getFolderIconUrl(isExpanded, item.path)}
             alt=""
@@ -293,9 +313,29 @@ export function FileTreeNode({
           />
         ) : (
           <>
-            <span className="flex-1 truncate text-xs leading-5 2xl:text-[13px]">
+            <button
+              type="button"
+              className="min-w-0 flex-1 truncate rounded-sm text-left text-xs leading-5 focus-visible:outline focus-visible:outline-ring 2xl:text-[13px]"
+              aria-expanded={isFolder ? isExpanded : undefined}
+              onKeyDown={(event) => {
+                if (
+                  event.key === "ContextMenu" ||
+                  (event.shiftKey && event.key === "F10")
+                ) {
+                  event.preventDefault()
+                  const rect = event.currentTarget.getBoundingClientRect()
+                  setCtxMenu({
+                    x: rect.left,
+                    y: rect.bottom,
+                    target: event.currentTarget,
+                    keyboard: true,
+                  })
+                }
+              }}
+            >
               {item.name}
-            </span>
+            </button>
+            {!isFolder && renderFileStatus?.(relativePath)}
             <div
               className={cn(
                 "flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-focus-within/row:opacity-100 group-hover/row:opacity-100",
@@ -413,6 +453,7 @@ export function FileTreeNode({
               revealedPath={revealedPath}
               dragState={dragState}
               onFileSelect={onFileSelect}
+              renderFileStatus={renderFileStatus}
               creating={creating}
               renaming={renaming}
               onStartCreate={onStartCreate}

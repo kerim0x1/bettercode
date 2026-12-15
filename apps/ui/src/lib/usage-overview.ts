@@ -117,7 +117,10 @@ export function rangeDays(
     start = first ? dayStart(first) : today
     if (!Number.isFinite(start)) start = today
   }
-  start = Math.max(start, addLocalDays(today, -(MAX_CHART_DAYS - 1)))
+  start = Math.min(
+    today,
+    Math.max(start, addLocalDays(today, -(MAX_CHART_DAYS - 1)))
+  )
   const out: string[] = []
   for (let day = start; day <= today; day = addLocalDays(day, 1)) {
     out.push(localDayKey(day))
@@ -160,8 +163,44 @@ export interface ProviderUsageTotals {
   cost: number | null
   tokens: number
   sessions: number
-  /** Days in the range that recorded tokens but no cost. */
+  /** Days in the range with missing or only partially priced tokens. */
   unpricedDays: number
+}
+
+/**
+ * An indexed total can outlive a session log. Even a priced model may
+ * therefore cover only some of that model's tokens on a given day. Older
+ * hosts without model details can only tell us whether the day was priced.
+ */
+function dayPriceGaps(point: ProviderUsageReport["daily"][number]): string[] {
+  const gaps: string[] = []
+  if (point.cost == null && !point.tokens) return gaps
+  let attributed = 0
+  for (const model of point.models ?? []) {
+    attributed += model.value
+    const split = model.breakdown
+    const name = model.label || model.id
+    if (
+      split &&
+      split.input + split.output + split.cacheRead + split.cacheWrite !==
+        model.value
+    ) {
+      gaps.push(name + " · Incomplete token split")
+    } else if (model.value > 0 && model.cost == null) {
+      gaps.push(name + (split ? " · Missing rate" : " · Missing token split"))
+    }
+  }
+  // Some indexed threads don't identify their model at all.
+  if (point.models?.length && attributed !== point.tokens)
+    gaps.push("Model totals do not match the daily total")
+  if (!gaps.length && point.cost == null) gaps.push("No daily cost recorded")
+  return gaps
+}
+
+export function incompleteDayPrice(
+  point: ProviderUsageReport["daily"][number]
+): boolean {
+  return dayPriceGaps(point).length > 0
 }
 
 /** A provider's totals for the given days, or all time when `dates` is null. */
@@ -190,13 +229,12 @@ export function providerTotals(
     if (point.cost !== undefined) {
       cost += point.cost
       priced = true
-    } else if (point.tokens > 0) {
-      unpricedDays += 1
     }
+    if (incompleteDayPrice(point)) unpricedDays += 1
   }
   return {
     provider: report.provider,
-    cost: priced ? cost : report.pricing ? 0 : null,
+    cost: priced ? cost : report.pricing && !tokens ? 0 : null,
     tokens,
     sessions,
     unpricedDays,
@@ -250,6 +288,9 @@ export interface DayUsageRow {
   date: string
   /** Null when no provider recorded a cost for the day. */
   cost: number | null
+  /** The combined daily amount omits usage from at least one provider. */
+  partialCost?: boolean
+  priceGaps?: string[]
   tokens: number
   sessions: number
   share: number
@@ -275,6 +316,12 @@ export function dayRows(
       day.tokens += point.tokens
       day.sessions += point.sessions
       if (point.cost !== undefined) day.cost = (day.cost ?? 0) + point.cost
+      const gaps = dayPriceGaps(point)
+      if (gaps.length) {
+        day.partialCost = true
+        for (const gap of gaps)
+          (day.priceGaps ??= []).push(report.label + " · " + gap)
+      }
       days.set(point.date, day)
     }
   }
@@ -394,7 +441,7 @@ export function previousPeriodTotal(
     if (!providers.includes(report.provider)) continue
     for (const point of report.daily) {
       if (point.date < from || point.date > to) continue
-      if (metric === "cost" && point.cost === undefined && point.tokens > 0) {
+      if (metric === "cost" && incompleteDayPrice(point)) {
         return null
       }
       const value = metric === "cost" ? (point.cost ?? 0) : point.tokens

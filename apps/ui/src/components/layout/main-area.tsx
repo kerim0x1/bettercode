@@ -1,6 +1,9 @@
 import { lazy, Suspense, type CSSProperties } from "react"
 import { FolderOpenIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { SampleGrid } from "@/preview/sample-grid"
+import { useDemo } from "@/preview/demo"
+import { affectUI } from "@/lib/ui-preview"
 import { useChatStore, type ThreadMeta } from "@/lib/chat-store"
 import { useThreadMessageCount } from "@/lib/chat/thread-derived"
 import { useConsoleLogStore } from "@/lib/console-log-store"
@@ -124,9 +127,8 @@ export function MainArea(props: MainAreaProps) {
     setConsolePanelOpen,
     setSystemBrowserOpen,
     setSystemBrowserIntent,
-    // AppModals rendering inside main
-    appModals,
   } = props
+  const demo = useDemo((s) => s.enabled) && !activeThreadId
 
   const activeTabIds: string[] =
     splitMode && splitTabIds && splitTabIds.length > 0
@@ -266,7 +268,6 @@ export function MainArea(props: MainAreaProps) {
             renderChatPanel={renderChatWorkbenchPanel}
           />
         </Suspense>
-        {appModals}
       </main>
     )
   }
@@ -283,7 +284,6 @@ export function MainArea(props: MainAreaProps) {
             }}
           />
         </div>
-        {appModals}
       </main>
     )
   }
@@ -333,6 +333,8 @@ export function MainArea(props: MainAreaProps) {
             <Suspense fallback={null}>
               <MultiAgentSwarmView providers={providers} />
             </Suspense>
+          ) : demo ? (
+            <SampleGrid chatBag={chatBag} />
           ) : (
             <PaneGrid
               layout={paneLayout}
@@ -350,7 +352,7 @@ export function MainArea(props: MainAreaProps) {
           {/* The panes' columns leave their inline panels off, so the
               terminal sits once under the whole grid, in the active
               thread's folder. */}
-          {appMode === "agent" && !swarmActive && (
+          {appMode === "agent" && !swarmActive && !demo && (
             <Suspense fallback={null}>
               <AgentTerminal
                 threadId={activeThreadId}
@@ -365,8 +367,6 @@ export function MainArea(props: MainAreaProps) {
         </div>
       )}
       {/* end chat column */}
-
-      {appModals}
     </main>
   )
 }
@@ -419,20 +419,24 @@ function EditorWorkspaceEmptyCanvas({
   onOpenWorkspace: () => void
 }) {
   return (
-    <div className="flex min-h-0 flex-1 items-center justify-center bg-background px-6">
+    <div
+      data-empty-editor=""
+      className="flex min-h-0 flex-1 items-center justify-center bg-background px-6"
+    >
       <div className="flex w-full max-w-[420px] flex-col items-center text-center">
-        <div className="mb-4 flex size-10 items-center justify-center rounded-md border border-sidebar-border/70 bg-sidebar-accent/35 text-sidebar-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
-          <FolderOpenIcon className="size-4" strokeWidth={1.75} />
-        </div>
-        <div className="font-mono text-[9px] tracking-[0.18em] text-muted-foreground/65 uppercase">
-          Editor Mode
-        </div>
+        {affectUI ? (
+          <span data-art="folder" aria-hidden="true" />
+        ) : (
+          <div className="mb-4 flex size-10 items-center justify-center rounded-md border border-sidebar-border/70 bg-sidebar-accent/35 text-sidebar-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
+            <FolderOpenIcon className="size-4" strokeWidth={1.75} />
+          </div>
+        )}
         <h2 className="mt-2 text-lg font-semibold tracking-normal text-sidebar-foreground">
-          Open Workspace
+          Explore your workspace
         </h2>
         <p className="mt-2 max-w-[360px] text-xs leading-5 text-muted-foreground">
-          Choose a project folder to show files, source control, terminal and
-          editor tools.
+          Open a folder to see its Repo Map, search files and review changes in
+          Git.
         </p>
         <div className="mt-5">
           <Button

@@ -160,9 +160,18 @@ const runtimeItemStatusSchema = z
 
 const itemLifecyclePayloadSchema = z.object({
   itemType: canonicalItemTypeSchema,
+  text: z.string().optional(),
+  role: z.string().optional(),
+  content: z.unknown().optional(),
+  message: z.string().optional(),
   status: runtimeItemStatusSchema.optional(),
   title: z.string().optional(),
   detail: z.string().optional(),
+  toolName: z.string().optional(),
+  input: z.unknown().optional(),
+  output: z.unknown().optional(),
+  result: z.unknown().optional(),
+  error: z.unknown().optional(),
   data: z.unknown().optional(),
 })
 
@@ -810,6 +819,7 @@ export const providerRuntimeEventSchema = z.discriminatedUnion("type", [
     toolName: z.string().optional(),
     toolKind: z.string().optional(),
     turnId: z.string().optional(),
+    input: z.unknown().optional(),
     title: z.string().optional(),
     detail: z.string().optional(),
     output: z.unknown().optional(),
@@ -820,6 +830,7 @@ export const providerRuntimeEventSchema = z.discriminatedUnion("type", [
     toolId: z.string(),
     toolName: z.string(),
     turnId: z.string().optional(),
+    input: z.unknown().optional(),
     error: z.string(),
     output: z.unknown().optional(),
   }),
@@ -831,6 +842,11 @@ export const providerRuntimeEventSchema = z.discriminatedUnion("type", [
     type: z.literal("request.opened"),
     requestId: z.string().optional(),
     kind: requestKindSchema.optional(),
+    // Applied by the host after evaluating a tool request. The journal keeps
+    // the request, but the client must not offer to answer it a second time.
+    autoDecision: z.enum(["approve", "deny"]).optional(),
+    // An adapter with an explicit project/session ask must keep the prompt.
+    requiresUserApproval: z.boolean().optional(),
     tool: z.string().optional(),
     input: z.unknown().optional(),
     questions: z.array(userInputQuestionSchema).optional(),
@@ -1276,6 +1292,18 @@ export type ProviderSteerTurnResult =
       readonly reason?: string
     }
 
+/** Only account-level app names and availability leave the provider adapter. */
+export interface ProviderAccountConnectors {
+  readonly source: "claude-ai" | "codex-app"
+  readonly observedAt: string
+  readonly items: ReadonlyArray<{
+    readonly name: string
+    readonly source: "claude-ai" | "codex-app"
+    readonly status: "available" | "disabled" | "unavailable"
+    readonly observedAt: string
+  }>
+}
+
 export interface ProviderAdapterShape {
   readonly provider: ProviderKind
   readonly displayName: string
@@ -1284,6 +1312,9 @@ export interface ProviderAdapterShape {
   availableModels(input?: {
     readonly force?: boolean
   }): Promise<ReadonlyArray<ProviderModel>>
+  listAccountConnectors?(input?: {
+    readonly force?: boolean
+  }): Promise<ProviderAccountConnectors>
   availableSkills?(input?: {
     readonly cwd?: string | null
     readonly force?: boolean

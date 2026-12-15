@@ -1,6 +1,6 @@
 import { useEffect } from "react"
 import { create } from "zustand"
-import type { SecretPatch, Settings } from "@betterc0de/schema"
+import type { SecretPatch, SecretStorage, Settings } from "@betterc0de/schema"
 import { getSettings, updateSettings } from "@/services/backend/coreApi"
 import { handleError } from "@/lib/errors"
 import { useLocalSpeechStore } from "@/lib/local-speech/speech-engine"
@@ -87,23 +87,11 @@ function detectSystemLanguage(): string {
   return "en"
 }
 
-/**
- * Built-in Deepgram API key — provides free usage for all users.
- * Users can override with their own key for additional credits.
- */
-export const BUILTIN_DEEPGRAM_KEY = ""
-
-/** Returns the active API key: user-provided key takes priority, falls back to built-in */
-export function getEffectiveApiKey(): string {
-  const { deepgramApiKey } = useVoiceStore.getState()
-  return deepgramApiKey || BUILTIN_DEEPGRAM_KEY
-}
-
 export type VoiceEngine = "local" | "deepgram"
 
 export interface VoiceState {
-  deepgramApiKey: string
   deepgramConfigured: boolean
+  deepgramStorage: SecretStorage | null
   micDeviceId: string
   voiceLanguage: string
   /** Where speech is turned into text: this device or Deepgram. */
@@ -113,22 +101,21 @@ export interface VoiceState {
   /** A Deepgram key is available, so the cloud engine can start. */
   deepgramReady: boolean
   loaded: boolean
+  loadFailed: boolean
 
   init: () => Promise<void>
-  update: (
-    patch: Partial<
-      Pick<
-        VoiceState,
-        | "deepgramApiKey"
-        | "micDeviceId"
-        | "voiceLanguage"
-        | "voiceEngine"
-        | "localModelId"
-      >
-    >
-  ) => Promise<void>
+  update: (patch: VoiceUpdate) => Promise<void>
 }
 
+type VoiceUpdate = Partial<
+  Pick<
+    VoiceState,
+    "micDeviceId" | "voiceLanguage" | "voiceEngine" | "localModelId"
+  >
+> & {
+  /** Write-only. Omit to keep the stored key, pass an empty string to remove it. */
+  deepgramApiKey?: string
+}
 type VoiceSettingsPatch = Partial<
   Pick<
     Settings,
@@ -141,91 +128,115 @@ type VoiceSettingsPatch = Partial<
   deepgram_api_key?: SecretPatch
 }
 
+/** A GET and a successful PATCH both return the redacted settings view. */
+function voiceSettings(settings: Record<string, unknown>) {
+  const stored = readSecretState(settings.deepgram_api_key)
+  const deepgramConfigured = stored?.configured === true
+  const voiceEngine: VoiceEngine =
+    settings.voice_engine === "local" || settings.voice_engine === "deepgram"
+      ? settings.voice_engine
+      : deepgramConfigured
+        ? "deepgram"
+        : "local"
+  return {
+    deepgramConfigured,
+    deepgramStorage: stored?.storage ?? null,
+    deepgramReady: deepgramConfigured,
+    micDeviceId:
+      typeof settings.voice_mic_device_id === "string"
+        ? settings.voice_mic_device_id
+        : "",
+    voiceLanguage:
+      (typeof settings.voice_language === "string" &&
+        settings.voice_language) ||
+      detectSystemLanguage(),
+    voiceEngine,
+    localModelId:
+      typeof settings.voice_local_model === "string"
+        ? settings.voice_local_model
+        : "",
+    loaded: true,
+    loadFailed: false,
+  }
+}
+
+function voicePatch(patch: VoiceUpdate): VoiceSettingsPatch {
+  const backendPatch: VoiceSettingsPatch = {}
+  if (patch.deepgramApiKey !== undefined) {
+    const key = patch.deepgramApiKey.trim()
+    backendPatch.deepgram_api_key = key ? { set: key } : { clear: true }
+  }
+  if (patch.micDeviceId !== undefined)
+    backendPatch.voice_mic_device_id = patch.micDeviceId
+  if (patch.voiceLanguage !== undefined)
+    backendPatch.voice_language = patch.voiceLanguage
+  if (patch.voiceEngine !== undefined)
+    backendPatch.voice_engine = patch.voiceEngine
+  if (patch.localModelId !== undefined)
+    backendPatch.voice_local_model = patch.localModelId
+  return backendPatch
+}
+
+let loading: Promise<void> | null = null
+let saves = Promise.resolve()
+
 export const useVoiceStore = create<VoiceState>((set, get) => ({
-  deepgramApiKey: "",
   deepgramConfigured: false,
+  deepgramStorage: null,
   micDeviceId: "",
   voiceLanguage: detectSystemLanguage(),
   voiceEngine: "local",
   localModelId: "",
-  deepgramReady: !!BUILTIN_DEEPGRAM_KEY,
+  deepgramReady: false,
   loaded: false,
+  loadFailed: false,
 
-  init: async () => {
-    if (get().loaded) return
-    try {
-      const settings = await getSettings()
-      const stored = readSecretState(settings.deepgram_api_key)
-      const customKey =
-        typeof settings.deepgram_api_key === "string"
-          ? settings.deepgram_api_key
-          : ""
-      const deepgramConfigured =
-        stored?.configured === true || customKey.length > 0
-      set({
-        deepgramApiKey: customKey,
-        deepgramConfigured,
-        micDeviceId: (settings.voice_mic_device_id as string) || "",
-        voiceLanguage:
-          (settings.voice_language as string) || detectSystemLanguage(),
-        // Users who set Deepgram up before the local engine existed keep it.
-        voiceEngine:
-          settings.voice_engine === "local" ||
-          settings.voice_engine === "deepgram"
-            ? settings.voice_engine
-            : deepgramConfigured
-              ? "deepgram"
-              : "local",
-        localModelId:
-          typeof settings.voice_local_model === "string"
-            ? settings.voice_local_model
-            : "",
-        deepgramReady: deepgramConfigured || !!BUILTIN_DEEPGRAM_KEY,
-        loaded: true,
+  init: () => {
+    if (get().loaded) return Promise.resolve()
+    if (loading) return loading
+    set({ loadFailed: false })
+    loading = getSettings()
+      .then(
+        (settings) => {
+          // A save that finished while this older read was in flight wins.
+          if (!get().loaded) set(voiceSettings(settings))
+        },
+        () => {
+          if (!get().loaded) set({ loadFailed: true })
+        }
+      )
+      .finally(() => {
+        loading = null
       })
-    } catch {
-      set({ loaded: true })
-    }
+    return loading
   },
 
-  update: async (patch) => {
-    const previous = get()
-    const next: Partial<VoiceState> = { ...patch }
-    if (patch.deepgramApiKey !== undefined) {
-      next.deepgramReady = !!(patch.deepgramApiKey || BUILTIN_DEEPGRAM_KEY)
-      next.deepgramConfigured = patch.deepgramApiKey.length > 0
-    }
-    set(next)
-
-    const backendPatch: VoiceSettingsPatch = {}
-    if (patch.deepgramApiKey !== undefined) {
-      backendPatch.deepgram_api_key = patch.deepgramApiKey
-        ? { set: patch.deepgramApiKey }
-        : { clear: true }
-    }
-    if (patch.micDeviceId !== undefined)
-      backendPatch.voice_mic_device_id = patch.micDeviceId
-    if (patch.voiceLanguage !== undefined)
-      backendPatch.voice_language = patch.voiceLanguage
-    if (patch.voiceEngine !== undefined)
-      backendPatch.voice_engine = patch.voiceEngine
-    if (patch.localModelId !== undefined)
-      backendPatch.voice_local_model = patch.localModelId
-    try {
-      await updateSettings(backendPatch)
-    } catch (e) {
-      set({
-        deepgramApiKey: previous.deepgramApiKey,
-        deepgramConfigured: previous.deepgramConfigured,
-        micDeviceId: previous.micDeviceId,
-        voiceLanguage: previous.voiceLanguage,
-        voiceEngine: previous.voiceEngine,
-        localModelId: previous.localModelId,
-        deepgramReady: previous.deepgramReady,
-      })
-      handleError(e, { source: "voice-settings-save" })
-      throw e
-    }
+  update: (patch) => {
+    // Serialize writes so closing and reopening the dialog cannot let an old
+    // request overwrite a later replacement or removal on disk.
+    const request = voicePatch(patch)
+    const pending = saves.then(async () => {
+      try {
+        const saved = voiceSettings(await updateSettings(request))
+        set(saved)
+        const key = request.deepgram_api_key
+        const requiresKey = key
+          ? "set" in key
+          : request.voice_engine === "deepgram"
+        if ((key || requiresKey) && saved.deepgramConfigured !== requiresKey) {
+          throw new Error("Deepgram key change was not confirmed")
+        }
+      } catch {
+        // Never forward a request body or a secret echoed by a failed transport.
+        const error = new Error(
+          "Voice settings could not be saved. Please try again."
+        )
+        handleError(error, { source: "voice-settings-save" })
+        throw error
+      }
+    })
+    saves = pending.catch(() => {})
+    return pending
   },
 }))
 

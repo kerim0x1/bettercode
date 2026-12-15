@@ -1,9 +1,14 @@
-import type { ConversationImportProvider } from "@betterc0de/schema"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { expandHomePath } from "../../pathExpansion"
-import { IMPORT_LIMITS } from "./types"
+import { readJsonlLines } from "./jsonl"
+import {
+  parseJsonRecord,
+  stringOf,
+  titleFromPrompt,
+} from "./transcript-builder"
+import { IMPORT_LIMITS, type NativeProvider } from "./types"
 
 /**
  * Where the CLIs keep their sessions, and which files are there.
@@ -18,7 +23,7 @@ import { IMPORT_LIMITS } from "./types"
  */
 
 export interface SessionFile {
-  provider: ConversationImportProvider
+  provider: NativeProvider
   path: string
   size: number
   mtimeMs: number
@@ -26,9 +31,12 @@ export interface SessionFile {
   archived: boolean
   /** The session id in the file name. */
   idHint: string | null
+  /** Latest title in Codex's session index. Never used to locate a file. */
+  title?: string
 }
 
 export interface SessionRoots {
+  t3code?: string
   claude: string
   codex: string
 }
@@ -39,7 +47,9 @@ export function defaultSessionRoots(
 ): SessionRoots {
   const claude = env.CLAUDE_CONFIG_DIR?.trim()
   const codex = env.CODEX_HOME?.trim()
+  const t3 = env.T3CODE_HOME?.trim()
   return {
+    t3code: t3 ? path.resolve(expandHomePath(t3)) : path.join(home, ".t3"),
     claude: claude
       ? path.resolve(expandHomePath(claude))
       : path.join(home, ".claude"),
@@ -105,7 +115,7 @@ async function isDirectory(target: string): Promise<boolean> {
 }
 
 async function statFile(
-  provider: ConversationImportProvider,
+  provider: NativeProvider,
   file: string,
   archived: boolean,
   idHint: string | null
@@ -207,6 +217,22 @@ export async function listCodexSessionFiles(
       if (entry.isFile())
         await add(path.join(archive, entry.name), entry.name, true)
     }
+  }
+  const byId = new Map(files.map((file) => [file.idHint, file]))
+  const index = path.join(codexHome, "session_index.jsonl")
+  const stat = await fs.promises.lstat(index).catch(() => null)
+  if (stat?.isFile() && stat.size <= IMPORT_LIMITS.maxFileBytes) {
+    await readJsonlLines(
+      index,
+      (line) => {
+        const row = parseJsonRecord(line)
+        const id = stringOf(row?.id)
+        const file = id && byId.get(id)
+        const title = stringOf(row?.thread_name)?.trim()
+        if (file && title) file.title = titleFromPrompt(title)
+      },
+      { limitBytes: IMPORT_LIMITS.maxFileBytes }
+    )
   }
   return { found: true, files: newestFirst(files) }
 }

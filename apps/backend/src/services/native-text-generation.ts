@@ -49,6 +49,7 @@ import {
 import { createBetterC0deCompatHttpClient } from "../provider/runtime/BetterC0deCompatHttpClient"
 import { parseBetterC0deModelSlug } from "../provider/runtime/betterc0deCompat/BetterC0deCompatRuntimeSupport"
 import { extractJsonObject } from "./text-generation"
+import { automationDraftOutputSchema } from "./automations/draft"
 import { logger } from "../observability/logger"
 import {
   isNoSuchProcessError,
@@ -68,6 +69,7 @@ export type NativeTextGenerationSchemaName =
   | "threadTitle"
   | "threadContextSummary"
   | "skillContent"
+  | "automationDraft"
 
 export interface NativeTextGenerationInput {
   readonly settings: Settings
@@ -1909,6 +1911,8 @@ function jsonSchemaFor(schemaName: NativeTextGenerationSchemaName): unknown {
       return objectSchema(["summary"])
     case "skillContent":
       return objectSchema(["content"])
+    case "automationDraft":
+      return automationDraftOutputSchema()
   }
 }
 

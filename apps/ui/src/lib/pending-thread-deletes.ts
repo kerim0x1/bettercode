@@ -25,8 +25,8 @@ interface PendingDeletesState {
 
 export interface PendingThreadDeletes {
   store: UseBoundStore<StoreApi<PendingDeletesState>>
-  /** Hides the chats and deletes them after the delay; returns a batch id. */
-  schedule: (threadIds: readonly string[]) => string
+  /** Hide immediately. A folder save must succeed before its chats can be deleted. */
+  schedule: (threadIds: readonly string[], folderSave?: Promise<void>) => string
   /** Cancels a batch that has not run yet; false when it already ran. */
   cancel: (batchId: string) => boolean
   /** Runs every waiting deletion now (window closing). */
@@ -67,7 +67,7 @@ function writeJournal(
 }
 
 export function createPendingThreadDeletes(deps: {
-  commit: (threadId: string) => void
+  commit: (threadId: string) => void | Promise<boolean>
   storage: JournalStorage | null
   delayMs?: number
 }): PendingThreadDeletes {
@@ -75,7 +75,7 @@ export function createPendingThreadDeletes(deps: {
   const store = create<PendingDeletesState>(() => ({ hidden: {} }))
   const batches = new Map<
     string,
-    { ids: string[]; timer: ReturnType<typeof setTimeout> }
+    { ids: string[]; timer?: ReturnType<typeof setTimeout>; flush?: boolean }
   >()
   let sequence = 0
 
@@ -101,44 +101,75 @@ export function createPendingThreadDeletes(deps: {
     )
   }
 
+  const commit = (id: string) => {
+    const result = deps.commit(id)
+    if (result) {
+      void result.then(
+        (deleted) => {
+          if (!deleted) unhide([id])
+        },
+        () => unhide([id])
+      )
+    }
+  }
+
   const run = (batchId: string) => {
     const batch = batches.get(batchId)
     if (!batch) return
+    // Closing a window may request a flush while its folder is still saving.
+    if (batch.timer === undefined) {
+      batch.flush = true
+      return
+    }
     clearTimeout(batch.timer)
     batches.delete(batchId)
-    for (const id of batch.ids) deps.commit(id)
+    for (const id of batch.ids) commit(id)
     forget(batch.ids)
+  }
+
+  const cancel = (batchId: string) => {
+    const batch = batches.get(batchId)
+    if (!batch) return false
+    clearTimeout(batch.timer)
+    batches.delete(batchId)
+    forget(batch.ids)
+    unhide(batch.ids)
+    return true
   }
 
   return {
     store,
 
-    schedule: (threadIds) => {
+    schedule: (threadIds, folderSave) => {
       const ids = [...new Set(threadIds)]
       sequence += 1
       const batchId = `delete-${Date.now().toString(36)}-${sequence}`
       if (ids.length === 0) return batchId
       hide(ids)
       const at = Date.now() + delayMs
-      const removing = new Set(ids)
-      writeJournal(deps.storage, [
-        ...readJournal(deps.storage).filter((entry) => !removing.has(entry.id)),
-        ...ids.map((id) => ({ id, at })),
-      ])
-      const timer = setTimeout(() => run(batchId), delayMs)
-      batches.set(batchId, { ids, timer })
+      batches.set(batchId, { ids })
+      const start = () => {
+        const batch = batches.get(batchId)
+        if (!batch) return // Undone while the settings write was pending.
+        const removing = new Set(ids)
+        writeJournal(deps.storage, [
+          ...readJournal(deps.storage).filter(
+            (entry) => !removing.has(entry.id)
+          ),
+          ...ids.map((id) => ({ id, at })),
+        ])
+        batch.timer = setTimeout(
+          () => run(batchId),
+          Math.max(0, at - Date.now())
+        )
+        if (batch.flush) run(batchId)
+      }
+      if (folderSave) void folderSave.then(start, () => cancel(batchId))
+      else start()
       return batchId
     },
 
-    cancel: (batchId) => {
-      const batch = batches.get(batchId)
-      if (!batch) return false
-      clearTimeout(batch.timer)
-      batches.delete(batchId)
-      forget(batch.ids)
-      unhide(batch.ids)
-      return true
-    },
+    cancel,
 
     flush: () => {
       for (const batchId of [...batches.keys()]) run(batchId)
@@ -150,7 +181,7 @@ export function createPendingThreadDeletes(deps: {
       const ids = [...new Set(due.map((entry) => entry.id))]
       if (ids.length === 0) return []
       hide(ids)
-      for (const id of ids) deps.commit(id)
+      for (const id of ids) commit(id)
       forget(ids)
       return ids
     },

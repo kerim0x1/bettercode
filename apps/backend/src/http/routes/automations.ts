@@ -98,6 +98,24 @@ export function registerAutomationRoutes(api: Hono, state: AppState): void {
     contractJson(c, "automationGet", service(c).detail(automationId(c)))
   )
 
+  api.post("/automations/draft", (c) =>
+    handleHttpContract(
+      c,
+      "automationDraft",
+      async (body, context) => {
+        service(context)
+        const messages = body.threadId
+          ? state.threads.listMessages(body.threadId, {
+              limit: 16,
+              light: true,
+            })
+          : undefined
+        return state.chatHelpers.generateAutomationDraft(body.request, messages)
+      },
+      { operation: "automation draft" }
+    )
+  )
+
   api.post("/automations", (c) =>
     handleHttpContract(
       c,

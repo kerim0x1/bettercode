@@ -19,7 +19,7 @@ function messageIdParam(raw: string | undefined): string {
 }
 
 /**
- * Edit and resend (`services/thread-rewind.ts`). Registered after the thread
+ * Edit and resend and chat-only restore. Registered after the thread
  * routes, so the checkpoint recovery fence on `/threads/:id/*` refuses a
  * rewind while a restore is still being recovered. A paired device with full
  * access may rewind like it may restore a checkpoint; read-only sessions are
@@ -43,6 +43,8 @@ export function registerThreadRewindRoutes(api: Hono, state: AppState): void {
         rewindThreadToMessage(state, {
           threadId: ctx.req.param("id")!,
           messageId: messageIdParam(ctx.req.param("messageId")),
+          anchor: body.anchor,
+          expectedLastMessageId: body.expectedLastMessageId,
           revertFiles: body.revertFiles,
           updatedAt: body.updatedAt ?? new Date().toISOString(),
         }),

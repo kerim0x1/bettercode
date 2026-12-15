@@ -322,9 +322,11 @@ export type {
   WorkspaceSearchEntry,
 } from "./workspace-records"
 import {
+  assistantTurnStatusSchema,
   threadCheckpointRevertSchema,
   threadMessageSchema,
   threadRenameSchema,
+  threadSaveMessageSchema,
   threadSaveSchema,
   threadSettingsSchema,
   threadUpdateSchema,
@@ -400,6 +402,15 @@ const questionSchema = z
   })
   .passthrough()
 
+const dispatchStatusSchema = z.enum([
+  "pending",
+  "accepted",
+  "completed",
+  "failed",
+  "uncertain",
+  "reverted",
+])
+
 /** Rich read model; write schemas intentionally retain legacy free-form fields. */
 export const chatMessageResponseSchema: z.ZodType<ChatMessage> = z
   .object({
@@ -408,6 +419,7 @@ export const chatMessageResponseSchema: z.ZodType<ChatMessage> = z
     content: text,
     createdAt: text,
     turnId: text.nullish(),
+    turnStatus: assistantTurnStatusSchema.optional(),
     reasoning: text.optional(),
     reasoningDurationMs: count.optional(),
     toolCalls: z.array(toolCallSchema).optional(),
@@ -433,22 +445,14 @@ export const chatMessageResponseSchema: z.ZodType<ChatMessage> = z
     attachments: z.array(chatMessageAttachmentSchema).optional(),
     usage: usageSchema.optional(),
     modelId: text.optional(),
+    providerKind: text.optional(),
     systemInstructionCharacters: count.optional(),
     compactedContext: z.boolean().optional(),
     internalContext: z.literal("provider-handoff").optional(),
     automatic: automaticMessageKindSchema.optional(),
     compactionGeneration: count.optional(),
     transcriptTruncated: z.boolean().optional(),
-    dispatchStatus: z
-      .enum([
-        "pending",
-        "accepted",
-        "completed",
-        "failed",
-        "uncertain",
-        "reverted",
-      ])
-      .optional(),
+    dispatchStatus: dispatchStatusSchema.optional(),
     dispatchFailed: z.boolean().optional(),
     sequence: count.optional(),
   })
@@ -476,11 +480,20 @@ export const chatThreadResponseSchema: z.ZodType<ChatThread> = z
     codexThreadId: text.nullish(),
     messageCount: count.optional(),
     lastModelId: text.nullish(),
+    lastMessage: z
+      .object({
+        role: z.enum(["user", "assistant", "system", "tool"]),
+        createdAt: text,
+        dispatchStatus: dispatchStatusSchema.optional(),
+      })
+      .nullish(),
+    lastTurn: z.object({ kind: text, createdAt: text }).nullish(),
     usage: usageSchema.optional(),
     session: z
       .object({
         providerKind: text.nullish(),
         providerInstanceId: text.nullish(),
+        cwd: text.nullish(),
         providerThreadId: text.nullish(),
         resumeCursor: z.unknown().optional(),
         continuationKey: text.nullish(),
@@ -829,6 +842,12 @@ export const commitMessageResponseSchema = z
   .object({ subject: text, body: text, branch: text.optional() })
   .passthrough()
 
+const restorePreviewSchema = z.object({
+  modified: z.array(text),
+  removed: z.array(text),
+  truncated: z.boolean(),
+})
+
 /** A checkpoint restore: `reverted: false` comes with the reason. */
 export const threadCheckpointRevertResponseSchema = z
   .object({
@@ -836,9 +855,28 @@ export const threadCheckpointRevertResponseSchema = z
     rolledBackTurns: count,
     deletedMessages: count,
     boundaryMessageId: text.nullable(),
+    safetyRef: text.nullable().optional(),
+    restorePreview: restorePreviewSchema.nullable().optional(),
     reason: text.optional(),
   })
   .passthrough()
+
+/** A saved assistant message's exact Git checkpoint, independent of chat pagination. */
+const threadRestorePointSchema = z.object({
+  turnCount: z.number().int().positive(),
+  checkpointRef: text.min(1).max(1_024),
+})
+export type ThreadRestorePoint = z.infer<typeof threadRestorePointSchema>
+
+const threadFileRestoreResultSchema = z.object({
+  restored: z.boolean(),
+  reason: text.optional(),
+  safetyRef: text.nullable(),
+  preview: restorePreviewSchema.nullable(),
+})
+export type ThreadFileRestoreResult = z.infer<
+  typeof threadFileRestoreResultSchema
+>
 
 export const chatSendResponseSchema = z
   .object({
@@ -1092,6 +1130,13 @@ export const httpContracts = {
     threadMetadataUpdateSchema
   ),
   deleteThread: endpoint("DELETE", "/threads/:id", noBody, z.void()),
+  /** Delete the conversation and detach its checkout without removing Git files. */
+  deleteChat: endpoint(
+    "DELETE",
+    "/threads/:id/chat",
+    noBody,
+    z.object({ deleted: z.literal(true) })
+  ),
   createThreadWorktree: endpoint(
     "POST",
     "/threads/:id/worktree",
@@ -1103,6 +1148,21 @@ export const httpContracts = {
     "/threads/:id/checkpoint/revert",
     threadCheckpointRevertSchema,
     threadCheckpointRevertResponseSchema
+  ),
+  threadRestorePoint: endpoint(
+    "GET",
+    "/threads/:id/messages/:messageId/restore-point",
+    noBody,
+    threadRestorePointSchema.nullable()
+  ),
+  // An older host would ignore a new flag on /checkpoint/revert and cut the chat.
+  restoreThreadCheckpointFiles: endpoint(
+    "POST",
+    "/threads/:id/checkpoint/restore-files",
+    threadRestorePointSchema
+      .extend({ messageId: threadSaveMessageSchema.shape.id })
+      .strict(),
+    threadFileRestoreResultSchema
   ),
   gitBranches: endpoint(
     "POST",

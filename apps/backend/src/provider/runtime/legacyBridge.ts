@@ -1,4 +1,8 @@
 import { asRecord } from "@betterc0de/schema"
+import {
+  explicitToolInput,
+  toolCompletionError,
+} from "@betterc0de/schema/activity-tools"
 import type { ProviderRuntimeEvent } from "./contracts"
 import type { LegacyProviderEvent } from "../types"
 import { providerKindFromDriver } from "./providerKindAliases"
@@ -104,7 +108,8 @@ function itemKind(event: ProviderRuntimeEvent): string | undefined {
 
 function itemId(event: ProviderRuntimeEvent): string {
   return (
-    asString("itemId" in event ? event.itemId : undefined) ??
+    asString(event.itemId) ??
+    asString(event.providerRefs?.providerItemId) ??
     asString(event.eventId) ??
     "item"
   )
@@ -117,6 +122,8 @@ function itemToolName(
   if (kind?.startsWith("tool:")) return kind.slice("tool:".length)
   const data = itemPayloadData(payload)
   return (
+    asString(payload.toolName) ??
+    asString(payload.tool_name) ??
     asString(data.toolName) ??
     asString(data.tool_name) ??
     asString(data.name) ??
@@ -132,11 +139,21 @@ function itemInput(
   options?: { detailFallback?: boolean; emptyFallback?: boolean }
 ): unknown {
   const data = itemPayloadData(payload)
-  if (payload.input !== undefined) return payload.input
-  if (data.input !== undefined) return data.input
-  if (data.rawInput !== undefined) return data.rawInput
-  if (data.raw_input !== undefined) return data.raw_input
-  if (payload.data !== undefined) return payload.data
+  const input = explicitToolInput(payload)
+  if (input !== undefined) return input
+  if (
+    payload.data !== undefined &&
+    !(
+      "rawOutput" in data ||
+      "raw_output" in data ||
+      "output" in data ||
+      "result" in data ||
+      "content" in data ||
+      "toolName" in data
+    )
+  ) {
+    return payload.data
+  }
   if (
     options?.detailFallback !== false &&
     payload.itemType === "command_execution" &&
@@ -275,6 +292,8 @@ function eventToolId(event: ProviderRuntimeEvent): string {
     asString("toolId" in event ? event.toolId : undefined) ??
     asString(payload.toolId) ??
     asString(payload.tool_id) ??
+    asString(event.itemId) ??
+    asString(event.providerRefs?.providerItemId) ??
     event.eventId
   )
 }
@@ -336,13 +355,43 @@ export function canonicalToLegacy(
 ): LegacyProviderEvent | null {
   const threadId = event.threadId
   const providerFields = legacyProviderFields(event)
+  const streamItemId = event.itemId ?? event.providerRefs?.providerItemId
+  if (
+    streamItemId &&
+    (event.type === "message.delta" ||
+      event.type === "content.delta" ||
+      event.type === "content.replace" ||
+      event.type === "reasoning.delta" ||
+      event.type === "reasoning.replace")
+  ) {
+    providerFields.itemId = streamItemId
+    providerFields.item_id = streamItemId
+    const streamKind = eventStreamKind(event)
+    if (
+      streamKind === "command_output" ||
+      streamKind === "file_change_output"
+    ) {
+      const replacement = event.type === "content.replace"
+      return {
+        event_type: "tool_call_delta",
+        thread_id: threadId,
+        payload: {
+          ...providerFields,
+          tool_id: streamItemId,
+          output_delta: replacement ? eventText(event) : eventDelta(event),
+          ...(replacement ? { cumulative: true } : {}),
+          streamKind,
+          turn_id: event.turnId,
+        },
+      }
+    }
+  }
   switch (event.type) {
     case "message.delta":
     case "content.delta": {
-      const streamKind =
-        event.type === "message.delta"
-          ? (eventStreamKind(event) ?? "assistant_text")
-          : eventStreamKind(event)
+      // streamKind is optional for both delta shapes. Treat an omitted
+      // channel like content.replace, while retaining explicit non-chat kinds.
+      const streamKind = eventStreamKind(event) ?? "assistant_text"
       const delta = eventDelta(event)
       if (streamKind === "assistant_text") {
         return {
@@ -548,6 +597,9 @@ export function canonicalToLegacy(
         },
       }
     case "request.opened":
+      // Automatic requests remain in the canonical journal. Sending these
+      // through the legacy view would briefly open a modal and notify clients.
+      if (event.kind === "tool_approval" && event.autoDecision) return null
       if (event.kind === "plan_approval") {
         const requestId = event.requestId ?? event.eventId
         return {
@@ -562,7 +614,11 @@ export function canonicalToLegacy(
           },
         }
       }
-      if (event.kind === "tool_approval") {
+      // ACP carries the tool context in payload.args and payload.detail.
+      if (
+        event.kind === "tool_approval" &&
+        !(event.raw?.source === "acp.jsonrpc" && event.payload?.requestType)
+      ) {
         const requestId = event.requestId ?? event.eventId
         return {
           event_type: "tool_approval_requested",
@@ -887,7 +943,8 @@ export function canonicalToLegacy(
         // `output`. Marking it lets consumers replace instead of append
         // without comparing strings (the `detail === output_delta` rule
         // stays for older journal rows).
-        const outputSnapshot = asString(payload.output)
+        const outputSnapshot =
+          typeof payload.output === "string" ? payload.output : undefined
         return {
           event_type: "tool_call_delta",
           thread_id: threadId,
@@ -975,6 +1032,8 @@ export function canonicalToLegacy(
         asString("title" in event ? event.title : undefined) ??
         asString(eventPayloadRecord(event).title)
       const detail = eventToolDetail(event)
+      const input = event.input ?? explicitToolInput(eventPayloadRecord(event))
+      const error = toolCompletionError(eventPayloadRecord(event))
       return {
         event_type: "tool_result",
         thread_id: threadId,
@@ -982,6 +1041,8 @@ export function canonicalToLegacy(
           ...providerFields,
           tool_id: eventToolId(event),
           tool_name: eventToolName(event),
+          ...(input !== undefined ? { input } : {}),
+          ...(error ? { error } : {}),
           output: eventToolPayloadValue(event, "output"),
           ...(title ? { title } : {}),
           ...(detail ? { detail } : {}),
@@ -998,6 +1059,7 @@ export function canonicalToLegacy(
           ...providerFields,
           tool_id: event.toolId,
           tool_name: event.toolName,
+          ...(event.input !== undefined ? { input: event.input } : {}),
           output: event.output ?? event.error,
           error: event.error,
           completed_at: event.at,
@@ -1051,6 +1113,9 @@ export function canonicalToLegacy(
       const payload = itemPayload(event)
       const raw = rawItemPayload(event)
       if (isToolItem(kind, payload)) {
+        const input = explicitToolInput(payload)
+        const output = itemOutput(payload, raw)
+        const error = toolCompletionError({ ...payload, output })
         return {
           event_type: "tool_result",
           thread_id: threadId,
@@ -1058,7 +1123,9 @@ export function canonicalToLegacy(
             ...providerFields,
             tool_id: itemId(event),
             tool_name: itemToolName(kind, payload),
-            output: itemOutput(payload, raw),
+            ...(input !== undefined ? { input } : {}),
+            output,
+            ...(error ? { error, status: payload.status } : {}),
             ...(payload.itemType ? { itemType: payload.itemType } : {}),
             ...(payload.title ? { title: payload.title } : {}),
             ...(payload.detail ? { detail: payload.detail } : {}),

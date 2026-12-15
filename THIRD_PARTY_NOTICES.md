@@ -10,6 +10,9 @@ BetterC0de's source, dependency packages, and third-party assets do not all shar
 | Mechanical keyboard recordings | [Mechvibes](https://github.com/hainguyents13/mechvibes) and [MechVibesPlusPlus](https://github.com/PyroCalzone/MechVibesPlusPlus) | MIT; see the [Mechvibes notice](licenses/mechvibes.MIT.txt) and [MechVibesPlusPlus notice](licenses/mechvibes-plus-plus.MIT.txt). |
 | Mouse recordings | [MechVibesPlusPlus](https://github.com/PyroCalzone/MechVibesPlusPlus) | MIT; see the [included notice](licenses/mechvibes-plus-plus.MIT.txt). |
 | Chart components in `apps/ui/src/components/charts` | [EvilCharts](https://github.com/legions-developer/evilcharts) | MIT; adapted source, see the [EvilCharts notice](licenses/evilcharts.MIT.txt). Each file keeps an attribution header. |
+| Tool Call Card and other adapted components in `apps/ui/src/preview/affect` | [affectUI](https://github.com/flohoeller/affectui) | MIT, see the [affectUI notice](licenses/affectui.MIT.txt). |
+| Inter variable font | [Inter](https://github.com/rsms/inter) | SIL Open Font License 1.1. See the [Inter license](licenses/inter.OFL.txt). |
+| Text comparison in the editor | [jsdiff](https://github.com/kpdecker/jsdiff) | BSD 3-Clause. See the [jsdiff license](licenses/jsdiff.BSD-3-Clause.txt). |
 | Figtree font packages | [Figtree](https://github.com/erikdkennedy/figtree) | SIL Open Font License 1.1, as declared by the installed font packages. The [font license text](licenses/figtree.OFL.txt) is included; also preserve the packages' notices. |
 
 The bundled keyboard and mouse audio files were compared with upstream Git blob hashes during preparation. The upstream references and matching paths are recorded in [audio provenance](docs/development/audio-provenance.json).

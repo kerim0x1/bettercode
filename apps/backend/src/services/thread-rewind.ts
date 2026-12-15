@@ -12,6 +12,7 @@ import type { Db } from "../persistence/db"
 import type { ProviderSessionBinding } from "../provider/runtime/ProviderSessionBindingStore"
 import type { ThreadId } from "../provider/runtime/contracts"
 import {
+  lastMessageId,
   latestCheckpointTurnCount,
   resolveTargetCheckpointRef,
   revertThreadCheckpoint,
@@ -24,13 +25,13 @@ import {
 import * as git from "./git"
 
 /**
- * Edit and resend: the chat goes back to just before one of the user's
- * messages, which the client then sends again with new text.
+ * Edit and resend cuts the chat before a user's message. Chat-only restore
+ * keeps the selected answer, even when it has no filesystem checkpoint.
  *
  * Two ways back, both built on the existing revert machinery:
  * - Keep file changes: the agent's session forgets the removed turns (rolled
  *   back in place, or reset so the next turn starts from the stored chat)
- *   and the stored chat is cut before the message.
+ *   and the stored chat is cut at the selected message.
  * - Revert files too: the checkpoint revert saga restores the folder to the
  *   last checkpoint before the message, rolls the session back and cuts the
  *   chat in one journaled operation.
@@ -43,18 +44,27 @@ export interface RewindTurnRow {
   readonly boundarySequence: number
 }
 
-/** The edited message and what removing it with everything after it means. */
+interface ThreadRewindInput {
+  readonly threadId: string
+  readonly messageId: string
+  readonly anchor?: "after-assistant"
+  readonly expectedLastMessageId?: string
+  readonly revertFiles: boolean
+  readonly updatedAt: string
+}
+
+/** The selected message and what the rewind would remove. */
 export interface ThreadRewindAnchor {
   readonly sequence: number
   readonly role: string
   readonly createdAt: string
-  /** Messages from the anchor on, the anchor included. */
+  /** The selected message is only removed for edit and resend. */
   readonly removedMessages: number
   /** Agent turns that answered in the removed range. */
   readonly assistantTurns: number
   /** Provider dispatches started for messages in the removed range. */
   readonly dispatchedTurns: number
-  /** A compaction or provider handoff in the range began a new session. */
+  /** The range crosses a session boundary or cuts through a provider turn. */
   readonly crossesSessionBoundary: boolean
 }
 
@@ -121,22 +131,32 @@ export function providerRewindAction(
   return { kind: "rollback", turns: assistantTurns }
 }
 
-/** Reads the edited message and the range a rewind would remove. */
+/** Reads the selected message and the range a rewind would remove. */
 export function readThreadRewindAnchor(
   db: Db,
   threadId: string,
-  messageId: string
+  messageId: string,
+  anchor?: ThreadRewindInput["anchor"]
 ): ThreadRewindAnchor | null {
   const message = db
     .prepare(
-      `SELECT sequence, role, created_at
+      `SELECT sequence, role, created_at, turn_id
        FROM projection_messages
        WHERE thread_id = ? AND message_id = ?`
     )
     .get(threadId, messageId) as
-    | { sequence: number; role: string; created_at: string }
+    | {
+        sequence: number
+        role: string
+        created_at: string
+        turn_id: string | null
+      }
     | undefined
   if (!message) return null
+  const keepAnswer = anchor === "after-assistant"
+  const firstRemoved = keepAnswer ? message.sequence + 1 : message.sequence
+  // A provider can only roll back whole turns. If another row from the
+  // selected turn is removed, reset the session and replay the kept rows.
   const range = db
     .prepare(
       `SELECT
@@ -145,6 +165,7 @@ export function readThreadRewindAnchor(
            AS assistant_turns,
          COALESCE(SUM(
            CASE
+             WHEN turn_id = ? THEN 1
              WHEN NOT json_valid(content_json) THEN 0
              WHEN json_extract(content_json, '$.extra.compactedContext') = 1
                THEN 1
@@ -157,7 +178,7 @@ export function readThreadRewindAnchor(
        FROM projection_messages
        WHERE thread_id = ? AND sequence >= ?`
     )
-    .get(threadId, message.sequence) as {
+    .get(keepAnswer ? message.turn_id : null, threadId, firstRemoved) as {
     removed_messages: number
     assistant_turns: number
     session_boundaries: number
@@ -174,7 +195,7 @@ export function readThreadRewindAnchor(
            WHERE thread_id = ? AND sequence >= ?
          )`
     )
-    .get(threadId, threadId, message.sequence) as { dispatched: number }
+    .get(threadId, threadId, firstRemoved) as { dispatched: number }
   return {
     sequence: message.sequence,
     role: message.role,
@@ -252,9 +273,10 @@ function conversationsSaved(state: Pick<AppState, "settings">): boolean {
   }
 }
 
-function requireUserAnchor(
+function requireRewindAnchor(
   anchor: ThreadRewindAnchor | null,
-  messageId: string
+  messageId: string,
+  position?: ThreadRewindInput["anchor"]
 ): ThreadRewindAnchor {
   if (!anchor) {
     throw new HttpError(
@@ -263,7 +285,15 @@ function requireUserAnchor(
       "message_not_found"
     )
   }
-  if (anchor.role !== "user") {
+  if (position === "after-assistant") {
+    if (anchor.role !== "assistant") {
+      throw new HttpError(
+        400,
+        "Select an assistant answer to restore chat history.",
+        "rewind_not_assistant_message"
+      )
+    }
+  } else if (anchor.role !== "user") {
     throw new HttpError(
       400,
       "Only your own messages can be edited and resent.",
@@ -319,7 +349,7 @@ export async function readThreadRewindPlan(
       },
     }
   }
-  const anchor = requireUserAnchor(stored, messageId)
+  const anchor = requireRewindAnchor(stored, messageId)
   const checkpointTurn = checkpointTurnBeforeMessage(
     anchor.sequence,
     readRewindTurns(state.db, threadId)
@@ -409,9 +439,17 @@ async function forgetProviderTurns(
   return { providerSession: "reset", rolledBackTurns: 0 }
 }
 
+function chatChangedError(): HttpError {
+  return new HttpError(
+    409,
+    "The chat changed. Review the latest messages and try again.",
+    "rewind_chat_changed"
+  )
+}
+
 async function rewindKeepingFiles(
   state: AppState,
-  input: { threadId: string; messageId: string; updatedAt: string }
+  input: ThreadRewindInput
 ): Promise<ThreadRewindResult> {
   const { threadId, messageId, updatedAt } = input
   return withCheckpointRecoveryMutation<ThreadRewindResult>(
@@ -425,21 +463,51 @@ async function rewindKeepingFiles(
         state,
         threadId,
         async () => {
-          const anchor = requireUserAnchor(
-            readThreadRewindAnchor(state.db, threadId, messageId),
-            messageId
+          const anchor = requireRewindAnchor(
+            readThreadRewindAnchor(state.db, threadId, messageId, input.anchor),
+            messageId,
+            input.anchor
           )
+          const lastId =
+            input.anchor === "after-assistant"
+              ? lastMessageId(state.db, threadId)
+              : undefined
+          if (
+            input.expectedLastMessageId !== undefined &&
+            lastId !== input.expectedLastMessageId
+          ) {
+            throw chatChangedError()
+          }
+          if (anchor.removedMessages === 0) {
+            return refused("There are no messages after this answer.")
+          }
           // The session forgets first: if that fails, the chat is untouched.
           const session = await forgetProviderTurns(
             state,
             threadId,
             providerRewindAction(anchor)
           )
-          const { deletedMessages } = state.threads.truncateFromMessage({
+          // Maintenance excludes new provider turns, but a local command
+          // can still save a message while the provider is rolling back.
+          // Keep the entire chat and replay it on the next turn in that case.
+          if (
+            lastId !== undefined &&
+            lastMessageId(state.db, threadId) !== lastId
+          ) {
+            if (session.providerSession === "rolled_back") {
+              await forgetProviderTurns(state, threadId, { kind: "reset" })
+            }
+            throw chatChangedError()
+          }
+          const boundary = {
             thread_id: threadId,
             message_id: messageId,
             updated_at: updatedAt,
-          })
+          }
+          const { deletedMessages } =
+            input.anchor === "after-assistant"
+              ? state.threads.truncateAfterMessage(boundary)
+              : state.threads.truncateFromMessage(boundary)
           // The next turn takes the slot after the last kept checkpoint. The
           // chat is already cut, so a failure here is logged, not returned.
           try {
@@ -470,7 +538,7 @@ async function rewindRevertingFiles(
     state,
     threadId,
     async () => {
-      const anchor = requireUserAnchor(
+      const anchor = requireRewindAnchor(
         readThreadRewindAnchor(state.db, threadId, messageId),
         messageId
       )
@@ -520,20 +588,23 @@ async function rewindRevertingFiles(
 }
 
 /**
- * Rewinds the chat to just before `messageId`, a message of the user's.
+ * Rewinds the chat before a user's message or after a selected answer.
  * Refuses (409 `turn_active`) while a turn runs.
  */
 export async function rewindThreadToMessage(
   state: AppState,
-  input: {
-    readonly threadId: string
-    readonly messageId: string
-    readonly revertFiles: boolean
-    readonly updatedAt: string
-  }
+  input: ThreadRewindInput
 ): Promise<ThreadRewindResult> {
   const { threadId, messageId } = input
-  const stored = readThreadRewindAnchor(state.db, threadId, messageId)
+  if (input.anchor === "after-assistant" && input.revertFiles) {
+    return refused("An answer can only be used to rewind chat history.")
+  }
+  const stored = readThreadRewindAnchor(
+    state.db,
+    threadId,
+    messageId,
+    input.anchor
+  )
   if (!stored && !conversationsSaved(state)) {
     if (input.revertFiles) {
       return refused("This chat isn't saved, so it has no checkpoints.")
@@ -556,7 +627,7 @@ export async function rewindThreadToMessage(
       }
     )
   }
-  requireUserAnchor(stored, messageId)
+  requireRewindAnchor(stored, messageId, input.anchor)
   return input.revertFiles
     ? rewindRevertingFiles(state, input)
     : rewindKeepingFiles(state, input)

@@ -1,4 +1,5 @@
 import {
+  ArrowUpRightIcon,
   BlocksIcon,
   BugIcon,
   FolderIcon,
@@ -12,11 +13,15 @@ import {
 } from "lucide-react"
 import { useChatStore } from "@/lib/chat-store"
 import { cn } from "@/lib/utils"
+import { assetUrl } from "@/lib/asset-url"
+import { affectUI } from "@/lib/ui-preview"
+import { FileGlyph } from "@/preview/patch-ui"
 
 export type StartSurfaceVariant = "agent" | "editor" | "design"
 
 export interface StartSuggestion {
   label: string
+  shortLabel?: string
   description: string
   icon: LucideIcon
   prompt: string
@@ -33,6 +38,7 @@ export interface StartSurface {
 const AGENT_SUGGESTIONS: readonly StartSuggestion[] = [
   {
     label: "Explore and understand code",
+    shortLabel: "Explore the codebase",
     description: "Map the architecture, modules, and important data flows.",
     icon: TelescopeIcon,
     prompt:
@@ -40,18 +46,21 @@ const AGENT_SUGGESTIONS: readonly StartSuggestion[] = [
   },
   {
     label: "Create a feature or tool",
+    shortLabel: "Build a feature",
     description: "Turn an idea into a scoped, working implementation.",
     icon: WandSparklesIcon,
     prompt: "Build a new feature: ",
   },
   {
     label: "Review the code",
+    shortLabel: "Review changes",
     description: "Find concrete issues and recommend focused improvements.",
     icon: ListChecksIcon,
     prompt: "Review my uncommitted changes and suggest improvements.",
   },
   {
     label: "Find and fix a bug",
+    shortLabel: "Fix a bug",
     description: "Trace the cause, apply a fix, and verify the behavior.",
     icon: BugIcon,
     prompt: "Find and fix this bug: ",
@@ -74,6 +83,7 @@ const DESIGN_SUGGESTIONS: readonly StartSuggestion[] = [
   },
   {
     label: "Polish what's in the preview",
+    shortLabel: "Polish the preview",
     description: "Spacing, hierarchy, states, and responsive behavior.",
     icon: SparklesIcon,
     prompt:
@@ -141,6 +151,51 @@ export function EmptyStateHero({
     (s) => s.threads.find((t) => t.id === threadId)?.projectName
   )
   const surface = resolveStartSurface(variant, projectName)
+
+  if (affectUI && variant !== "editor") {
+    return (
+      <section data-welcome={variant}>
+        <div data-art="layers" aria-hidden="true">
+          <span />
+          <span />
+          <span>
+            <img src={assetUrl("favicon.svg")} alt="" draggable={false} />
+          </span>
+        </div>
+        <h1>
+          {variant === "design"
+            ? "What should we design?"
+            : "Where should we start?"}
+        </h1>
+        {surface.projectSuffix && (
+          <p>
+            <FileGlyph name={surface.projectSuffix} root expanded size={16} />
+            <span className="truncate">{surface.projectSuffix}</span>
+          </p>
+        )}
+        <div data-starters="" aria-label="Suggested prompts" role="group">
+          {surface.suggestions.map(
+            ({ label, shortLabel, description, prompt, icon: Icon }) => (
+              <button
+                key={label}
+                type="button"
+                title={description}
+                onClick={() => insertPrompt(prompt, threadId)}
+              >
+                <Icon aria-hidden="true" size={16} strokeWidth={1.65} />
+                <span>{shortLabel ?? label}</span>
+                <ArrowUpRightIcon
+                  aria-hidden="true"
+                  size={14}
+                  strokeWidth={1.6}
+                />
+              </button>
+            )
+          )}
+        </div>
+      </section>
+    )
+  }
 
   if (variant === "editor") {
     return (

@@ -328,24 +328,25 @@ export function resetTimelineSpan(lastResetInMs: number): number {
   return Math.min(7 * DAY_MS, Math.max(DAY_MS, lastResetInMs * 1.08))
 }
 
-/**
- * Lanes for the timeline's labels, given each marker's position in percent
- * (sorted ascending). A label takes the first lane whose last label sits at
- * least `minGap` percent to the left, so neighbours never overlap; when every
- * lane is taken it goes to the one whose last label is furthest left.
- */
-export function timelineLanes(
-  positions: readonly number[],
-  lanes: number,
-  minGap: number
-): number[] {
-  const lastInLane = Array.from({ length: lanes }, () => -Infinity)
-  return positions.map((x) => {
-    let lane = lastInLane.findIndex((last) => x - last >= minGap)
-    if (lane < 0) {
-      lane = lastInLane.indexOf(Math.min(...lastInLane))
-    }
-    lastInLane[lane] = x
-    return lane
-  })
+/** Keep the scale, the end of the plot and its caption on the same boundary. */
+export function resetTimelineScale(now: number, lastResetAt: number) {
+  const target = resetTimelineSpan(lastResetAt - now)
+  const hourly = target <= 36 * HOUR_MS
+  const step = hourly ? 6 * HOUR_MS : DAY_MS
+  const intervals = Math.ceil(target / step)
+  const span = intervals * step
+  // Use local calendar boundaries, including on 23- and 25-hour days.
+  const tick = new Date(now)
+  const hours = hourly ? 6 : 24
+  tick.setHours(tick.getHours() - (tick.getHours() % hours), 0, 0, 0)
+  const ticks: number[] = []
+  while (tick.setHours(tick.getHours() + hours) <= now + span) {
+    ticks.push(tick.getTime())
+  }
+  return {
+    span,
+    ticks,
+    hourly,
+    label: hourly ? `Next ${span / HOUR_MS} hours` : `Next ${intervals} days`,
+  }
 }

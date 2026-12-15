@@ -10,6 +10,8 @@ import {
 import { PendingQuestionsPanel } from "@/components/chat/pending-questions-panel"
 import { AutonomousStatusBar } from "@/components/chat/autonomous-status-bar"
 import { ThreadGoalCard } from "@/components/chat/thread-goal-card"
+import { demoAvailable } from "@/lib/ui-preview"
+import { SampleGoal } from "@/preview/sample-goal"
 import { ChatResumeCard } from "@/components/chat/chat-resume-card"
 import { ChatComposer } from "@/components/chat/chat-composer"
 import { chatContentWidth } from "./chat-layout"
@@ -330,10 +332,14 @@ export function ChatInputArea(props: ChatInputAreaProps) {
         autonomousStopReason={autonomousRun?.stopReason ?? null}
       />
       <ChatResumeCard threadId={activeThreadId} />
-      <ThreadGoalCard
-        threadId={activeThreadId}
-        handleSubmit={composerProps.handleSubmit}
-      />
+      {demoAvailable && !activeThreadId ? (
+        <SampleGoal />
+      ) : (
+        <ThreadGoalCard
+          threadId={activeThreadId}
+          handleSubmit={composerProps.handleSubmit}
+        />
+      )}
       <ChatComposer
         {...composerProps}
         threadId={activeThreadId ?? null}

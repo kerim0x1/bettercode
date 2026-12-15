@@ -24,7 +24,13 @@ export type OrchestratorServerResolver = (
   cwd: string,
   threadId: string
 ) => Promise<OrchestratorServer | null>
-const scopeSchema = z.object({ cwd: z.string(), threadId: z.string() }).strict()
+const scopeSchema = z
+  .object({
+    cwd: z.string(),
+    threadId: z.string(),
+    fullAccessFor: z.string().optional(),
+  })
+  .strict()
 const taskId = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/)
 
 /** Local transport scoped to a team thread and project; workers get context tools only. */
@@ -47,7 +53,11 @@ export class OrchestratorMcpHarness {
     const url = await this.listen()
     if (this.closed || !this.service.canUseTools(threadId, root)) return null
     const payload = Buffer.from(
-      JSON.stringify({ cwd: root, threadId })
+      JSON.stringify({
+        cwd: root,
+        threadId,
+        fullAccessFor: this.service.fullAccessCoordinator(threadId),
+      })
     ).toString("base64url")
     const signature = createHmac("sha256", this.key)
       .update(payload)
@@ -127,6 +137,14 @@ export class OrchestratorMcpHarness {
     }
   }
 
+  private hasAccess(scope: z.infer<typeof scopeSchema>): boolean {
+    if (!this.service.canUseTools(scope.threadId, scope.cwd)) return false
+    // Narrowing the live ceiling works with an existing connection. Widening
+    // requires the signed grant for this exact provider, account and model.
+    const required = this.service.fullAccessCoordinator(scope.threadId)
+    return required === undefined || scope.fullAccessFor === required
+  }
+
   private async handle(
     request: IncomingMessage,
     response: ServerResponse
@@ -146,7 +164,7 @@ export class OrchestratorMcpHarness {
     const scope = this.authenticate(request)
     if (
       !scope ||
-      !this.service.canUseTools(scope.threadId, scope.cwd) ||
+      !this.hasAccess(scope) ||
       (await fs.realpath(scope.cwd)) !== scope.cwd
     ) {
       response.writeHead(403).end()
@@ -237,8 +255,7 @@ export class OrchestratorMcpHarness {
     ) => {
       try {
         signal.throwIfAborted()
-        if (!this.service.canUseTools(scope.threadId, scope.cwd))
-          throw new Error("Team access revoked.")
+        if (!this.hasAccess(scope)) throw new Error("Team access revoked.")
         const value = await operation()
         signal.throwIfAborted()
         return {
@@ -335,7 +352,7 @@ export class OrchestratorMcpHarness {
       "spawn_agent",
       {
         description:
-          "Delegate to a model from available_models. You choose its name, role and bounded task. Reuse requestId only for identical retries. Returns a taskId (id) immediately; collect it with wait_task. Workers share the workspace: assign disjoint files and include relevant context.",
+          "Assign a bounded task. Keep the same modelKey and name to continue a finished worker's chat. Use distinct names for independent roles. Use a new requestId for each task and reuse it only for identical retries. Collect the returned taskId (id) with wait_task. Assign disjoint files and include relevant context.",
         inputSchema: z
           .object({
             modelKey: taskId,

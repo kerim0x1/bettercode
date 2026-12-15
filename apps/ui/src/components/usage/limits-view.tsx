@@ -7,26 +7,22 @@ import {
   type ReactNode,
 } from "react"
 import {
-  ActivityIcon,
-  BookOpenIcon,
-  CalendarClockIcon,
-  CalendarDaysIcon,
   CircleCheckIcon,
   GaugeIcon,
   HourglassIcon,
   InfoIcon,
-  LayersIcon,
-  MessagesSquareIcon,
   OctagonAlertIcon,
   RotateCwIcon,
-  TimerIcon,
   TrendingDownIcon,
   TrendingUpIcon,
   TriangleAlertIcon,
-  WorkflowIcon,
   type LucideIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { affectUI } from "@/lib/ui-preview"
+import { UsageDial } from "./usage-dashboard"
+import { DriversCard } from "./usage-drivers"
+import { ResetTimelineCard } from "./reset-timeline"
 import { ProviderIcon } from "@/components/provider-icon"
 import {
   CARD,
@@ -55,9 +51,7 @@ import {
   loadLimitReadings,
   remainingPercent,
   resetLabelText,
-  resetTimelineSpan,
   saveLimitReadings,
-  timelineLanes,
   type LimitPace,
   type LimitReading,
   type LimitReadings,
@@ -171,89 +165,6 @@ function limitWindows(
       }),
     }
   })
-}
-
-interface LimitItem {
-  name: string
-  share: string | null
-}
-
-interface LimitDetail {
-  /** Leading share, as in `92% of your usage was at >150k context`. */
-  share: string | null
-  text: string
-  /** `Top skills` and its entries, where the line is a ranked list. */
-  label: string | null
-  items: LimitItem[]
-}
-
-interface LimitGroup {
-  title: string
-  meta: string[]
-  details: LimitDetail[]
-}
-
-/** Turns one line of the provider's limits breakdown back into its parts. */
-function parseLimitDetail(text: string): LimitDetail {
-  const ranked = /^Top\s+([^:]+):\s*(.+)$/.exec(text)
-  if (ranked) {
-    const items = ranked[2]
-      .split(",")
-      .map((part) => part.trim())
-      .filter(Boolean)
-      .map((part) => {
-        const withShare = /^(.*?)\s+(\d+(?:\.\d+)?%)$/.exec(part)
-        return withShare
-          ? { name: withShare[1], share: withShare[2] }
-          : { name: part, share: null }
-      })
-    return { share: null, text, label: `Top ${ranked[1]}`, items }
-  }
-  const leading = /^(\d+(?:\.\d+)?%)\s+(.*)$/.exec(text)
-  if (leading) {
-    return { share: leading[1], text: leading[2], label: null, items: [] }
-  }
-  return { share: null, text, label: null, items: [] }
-}
-
-/**
- * The CLI nests limit details under a window heading by indenting them, and
- * the details are structured data written as prose. Parsing them back into
- * a share, a label and its items is what lets the card lay them out.
- */
-function limitGroups(notes: readonly string[]): {
-  groups: LimitGroup[]
-  intro: string[]
-} {
-  const groups: LimitGroup[] = []
-  const intro: string[] = []
-  for (const line of notes) {
-    const text = line.trim()
-    if (!text) continue
-    if (/^\s/.test(line) && groups.length > 0) {
-      groups.at(-1)?.details.push(parseLimitDetail(text))
-      continue
-    }
-    // `Last 24h · 2323 requests · 12 sessions`
-    const heading = /^(Last\s+\S+)\s*·\s*(.*)$/.exec(text)
-    if (heading) {
-      groups.push({
-        title: heading[1],
-        meta: heading[2]
-          .split("·")
-          .map((part) => part.trim())
-          .filter(Boolean),
-        details: [],
-      })
-      continue
-    }
-    if (/^Last\b/.test(text)) {
-      groups.push({ title: text, meta: [], details: [] })
-      continue
-    }
-    intro.push(text)
-  }
-  return { groups, intro }
 }
 
 /**
@@ -388,6 +299,7 @@ export function LimitsView() {
   const checkedAt = Math.max(
     0,
     ...reports.map((report) => {
+      if (!report.limits.length) return 0
       const at = Date.parse(report.limitsObservedAt ?? report.fetchedAt)
       return Number.isFinite(at) ? at : 0
     })
@@ -395,12 +307,13 @@ export function LimitsView() {
   const firstLoad = reports.length === 0 && loading
   const paced = windows.filter((item) => item.pace !== null)
   const upcoming = windows.filter(
-    (item) => item.resetAt !== null && item.resetAt > now
+    (item): item is LimitWindow & { resetAt: number } =>
+      item.resetAt !== null && item.resetAt > now
   )
 
   let section = 0
   return (
-    <div className="flex flex-col gap-4">
+    <div className={cn("flex flex-col gap-4", affectUI && "usage-limits")}>
       <VerdictCard
         windows={windows}
         now={now}
@@ -409,7 +322,12 @@ export function LimitsView() {
         style={enterDelay(section++)}
       />
 
-      <div className="grid gap-4 @[880px]/usage:grid-cols-2">
+      <div
+        className={
+          affectUI ? "usage-grid" : "grid gap-4 @[880px]/usage:grid-cols-2"
+        }
+        data-limits={affectUI ? "" : undefined}
+      >
         {providers.map(({ id, report }) => (
           <ProviderRingsCard
             key={id}
@@ -511,7 +429,12 @@ function VerdictCard({
       aria-label="Limits status"
       aria-busy={pending}
       style={style}
-      className={cn(ENTER, CARD, "overflow-hidden")}
+      className={cn(
+        ENTER,
+        CARD,
+        "overflow-hidden",
+        affectUI && "usage-verdict"
+      )}
     >
       <div className="grid @[760px]/usage:grid-cols-[minmax(0,1fr)_300px]">
         <div className="min-w-0 p-6">
@@ -530,12 +453,11 @@ function VerdictCard({
               {verdict.label}
             </span>
             {checkedAt > 0 && (
-              <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                <span
-                  aria-hidden="true"
-                  className="size-1.5 rounded-full bg-success motion-safe:animate-pulse"
-                />
-                Live · checked {formatAgo(now - checkedAt)}
+              <span
+                className="flex items-center gap-1.5 text-[11px] text-muted-foreground"
+                title={new Date(checkedAt).toLocaleString()}
+              >
+                Latest reading {formatAgo(now - checkedAt)}
               </span>
             )}
           </div>
@@ -707,6 +629,10 @@ function ProviderRingsCard({
     : Number.NaN
   const retry = () => void useUsageStore.getState().load(true)
 
+  const lowest = windows.reduce<LimitWindow | null>(
+    (low, item) => (!low || item.remaining < low.remaining ? item : low),
+    null
+  )
   let body: ReactNode
   if (!report) {
     body = pending ? (
@@ -743,14 +669,46 @@ function ProviderRingsCard({
     )
   } else if (windows.length > 0) {
     body = (
-      <div className="mt-5 flex flex-wrap items-center gap-x-7 gap-y-5">
-        <LimitRings provider={provider} windows={windows} />
-        <ul className="min-w-[220px] flex-1 space-y-4">
+      <div
+        className={
+          affectUI
+            ? "usage-limit-windows"
+            : "mt-5 flex flex-wrap items-center gap-x-7 gap-y-5"
+        }
+      >
+        {affectUI && lowest ? (
+          <UsageDial
+            percent={lowest.remaining}
+            label={label + " · " + lowest.limit.label + " remaining"}
+            caption="Left"
+          >
+            <strong>
+              {lowest.remaining}
+              <small>%</small>
+            </strong>
+            <span>Left · {lowest.limit.label}</span>
+          </UsageDial>
+        ) : (
+          <LimitRings provider={provider} windows={windows} />
+        )}
+        <ul
+          className={
+            affectUI ? "min-w-0 space-y-4" : "min-w-[220px] flex-1 space-y-4"
+          }
+        >
           {windows.map((item, index) => (
             <WindowRow
               key={item.limit.id}
               item={item}
-              color={ringColor(provider, index, item.tone)}
+              color={
+                affectUI && item.tone === "normal"
+                  ? [
+                      "var(--sample-amber)",
+                      "var(--demo-grape)",
+                      "var(--sample-green)",
+                    ][index % 3]!
+                  : ringColor(provider, index, item.tone)
+              }
               now={now}
             />
           ))}
@@ -782,7 +740,14 @@ function ProviderRingsCard({
     <section
       aria-label={`${label} limits`}
       style={style}
-      className={cn(ENTER, CARD, "flex flex-col p-5")}
+      className={cn(
+        ENTER,
+        CARD,
+        "flex flex-col p-5",
+        affectUI && "usage-limit-card"
+      )}
+      data-tone={affectUI ? lowest?.tone : undefined}
+      data-provider={affectUI ? provider : undefined}
     >
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <div className="flex min-w-0 items-center gap-3">
@@ -805,6 +770,13 @@ function ProviderRingsCard({
           </span>
         )}
       </div>
+      {affectUI && !windows.length && !pending && (
+        <UsageDial
+          percent={null}
+          label={label + " limit"}
+          caption="No reading"
+        />
+      )}
       {body}
     </section>
   )
@@ -878,6 +850,11 @@ function WindowRow({
           </span>
         </span>
       </div>
+      {affectUI && (
+        <div className="usage-limit-track" aria-hidden="true">
+          <i style={{ width: remaining + "%", background: color }} />
+        </div>
+      )}
       <div className="mt-1.5 flex items-center justify-between gap-3 pl-[18px] text-[10px] text-muted-foreground">
         <span
           className="flex min-w-0 items-center gap-1.5"
@@ -919,176 +896,6 @@ function WindowRow({
         </span>
       </div>
     </li>
-  )
-}
-
-/**
- * Every reset ahead on one axis from now: a dot per window in its provider's
- * color, its label lifted into the lowest free lane above the axis (so close
- * resets never overlap), and day (or 6-hour) gridlines with their labels
- * under the axis.
- */
-function ResetTimelineCard({
-  windows,
-  now,
-  style,
-}: {
-  windows: readonly LimitWindow[]
-  now: number
-  style: CSSProperties
-}) {
-  const items = [...windows].sort((a, b) => (a.resetAt ?? 0) - (b.resetAt ?? 0))
-  const last = (items.at(-1)?.resetAt ?? now) - now
-  const span = resetTimelineSpan(last)
-  // A little room after "Now" and before the end keeps edge markers apart.
-  const x = (at: number) => 3 + Math.max(0, Math.min(1, (at - now) / span)) * 94
-  const positions = items.map((item) => x(item.resetAt ?? now))
-  const lanes = timelineLanes(positions, 3, 17)
-  const laneCount = Math.max(1, ...lanes.map((lane) => lane + 1))
-  const LANE = 30
-  const axisY = 12 + laneCount * LANE + 14
-  const height = axisY + 26
-  const labelTop = (lane: number) => axisY - 36 - lane * LANE
-  const hourly = span <= 1.5 * 24 * 60 * 60_000
-  const ticks: Array<{ at: number; label: string }> = []
-  if (hourly) {
-    const first = new Date(now)
-    first.setMinutes(0, 0, 0)
-    first.setHours(first.getHours() + (6 - (first.getHours() % 6)))
-    for (let at = first.getTime(); at < now + span; at += 6 * 60 * 60_000) {
-      ticks.push({
-        at,
-        label: new Date(at).toLocaleTimeString(undefined, {
-          hour: "2-digit",
-          minute: "2-digit",
-        }),
-      })
-    }
-  } else {
-    const first = new Date(now)
-    first.setHours(24, 0, 0, 0)
-    for (
-      let day = first.getTime();
-      day < now + span;
-      day = new Date(day).setDate(new Date(day).getDate() + 1)
-    ) {
-      ticks.push({
-        at: day,
-        label: new Date(day).toLocaleDateString(undefined, {
-          weekday: "short",
-        }),
-      })
-    }
-  }
-
-  return (
-    <section
-      aria-label="Resets ahead"
-      style={style}
-      className={cn(ENTER, CARD, "p-5")}
-    >
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="flex items-center gap-2 text-[13px] font-semibold">
-          <CalendarClockIcon
-            aria-hidden="true"
-            className={DETAIL_ICON}
-            strokeWidth={1.5}
-          />
-          Resets ahead
-        </h2>
-        <span className="text-[10px] text-muted-foreground">
-          {hourly
-            ? "Next 24 hours"
-            : `Next ${Math.round(span / 86_400_000)} days`}
-        </span>
-      </div>
-      <ol className="sr-only">
-        {items.map((item) => (
-          <li key={`${item.provider}:${item.limit.id}`}>
-            {USAGE_PROVIDER_LABEL[item.provider]} {item.limit.label} resets in{" "}
-            {formatCountdown((item.resetAt ?? now) - now)}
-          </li>
-        ))}
-      </ol>
-      <div aria-hidden="true" className="relative mt-3" style={{ height }}>
-        {ticks.map((tick) => (
-          <div
-            key={tick.at}
-            className="absolute top-0 border-l border-dashed border-border/30"
-            style={{ left: `${x(tick.at)}%`, height: axisY + 6 }}
-          >
-            <span
-              className="absolute left-1.5 text-[9px] whitespace-nowrap text-muted-foreground/70"
-              style={{ top: axisY + 6 }}
-            >
-              {tick.label}
-            </span>
-          </div>
-        ))}
-        <div
-          className="absolute inset-x-0 h-px bg-gradient-to-r from-foreground/60 via-border to-border/40"
-          style={{ top: axisY }}
-        />
-        <span
-          className="absolute left-0 size-2.5 -translate-y-1/2 rounded-full bg-foreground ring-4 ring-foreground/10"
-          style={{ top: axisY }}
-        />
-        <span
-          className="absolute left-0 text-[9px] font-medium text-foreground"
-          style={{ top: axisY + 8 }}
-        >
-          Now
-        </span>
-        {items.map((item, index) => {
-          const left = positions[index]
-          const top = labelTop(lanes[index])
-          const color =
-            item.tone === "critical"
-              ? "var(--destructive)"
-              : item.tone === "low"
-                ? "var(--warning)"
-                : USAGE_PROVIDER_COLOR[item.provider]
-          const anchor =
-            left < 12
-              ? "-translate-x-2"
-              : left > 88
-                ? "-translate-x-[calc(100%_-_8px)]"
-                : "-translate-x-1/2"
-          const icon = usageProviderIcon(item.provider)
-          return (
-            <div key={`${item.provider}:${item.limit.id}`}>
-              <span
-                className="absolute w-px bg-foreground/25"
-                style={{
-                  left: `${left}%`,
-                  top: top + 22,
-                  height: axisY - top - 22,
-                }}
-              />
-              <span
-                className="absolute size-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-background"
-                style={{ left: `${left}%`, top: axisY, background: color }}
-              />
-              <span
-                className={cn(
-                  "absolute flex h-[22px] items-center gap-1.5 rounded-lg border border-border/50 bg-background px-2 text-[10px] whitespace-nowrap shadow-sm",
-                  anchor
-                )}
-                style={{ left: `${left}%`, top }}
-              >
-                {icon && (
-                  <ProviderIcon provider={icon} className="size-3 shrink-0" />
-                )}
-                <span className="font-medium">{item.limit.label}</span>
-                <span className="text-muted-foreground tabular-nums">
-                  {formatCountdown((item.resetAt ?? now) - now)}
-                </span>
-              </span>
-            </div>
-          )
-        })}
-      </div>
-    </section>
   )
 }
 
@@ -1198,175 +1005,5 @@ function PaceRow({ item }: { item: LimitWindow }) {
         {used}% used · {pace.elapsedPercent}% of the window passed
       </p>
     </div>
-  )
-}
-
-function DriversCard({
-  provider,
-  notes,
-  style,
-}: {
-  provider: UsageProviderId
-  notes: readonly string[]
-  style: CSSProperties
-}) {
-  const drivers = useMemo(() => limitGroups(notes), [notes])
-  if (drivers.groups.length === 0 && drivers.intro.length === 0) return null
-  return (
-    <section
-      aria-label={`What drives your ${USAGE_PROVIDER_LABEL[provider]} usage`}
-      style={style}
-      className={cn(ENTER, CARD, "space-y-3 p-5")}
-    >
-      <h2 className="flex items-center gap-2 text-[13px] font-semibold">
-        <ActivityIcon
-          aria-hidden="true"
-          className={DETAIL_ICON}
-          strokeWidth={1.5}
-        />
-        What drives your {USAGE_PROVIDER_LABEL[provider]} usage
-      </h2>
-      {drivers.groups.map((group) => (
-        <div
-          key={group.title}
-          className="overflow-hidden rounded-xl border border-border/40 bg-foreground/[0.02]"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border/30 px-4 py-3 text-[10px] text-muted-foreground">
-            <span className="flex items-center gap-2 font-medium text-foreground">
-              <CalendarDaysIcon
-                aria-hidden="true"
-                className={DETAIL_ICON}
-                strokeWidth={1.5}
-              />
-              {group.title}
-            </span>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              {group.meta.map((part) => {
-                const Icon = /sessions|chats/i.test(part)
-                  ? MessagesSquareIcon
-                  : ActivityIcon
-                return (
-                  <span
-                    key={part}
-                    className="flex items-center gap-1.5 tabular-nums"
-                  >
-                    <Icon
-                      aria-hidden="true"
-                      className="size-3"
-                      strokeWidth={1.5}
-                    />
-                    {part}
-                  </span>
-                )
-              })}
-            </div>
-          </div>
-          <div className="grid divide-y divide-border/30 @[760px]/usage:grid-cols-3 @[760px]/usage:divide-x @[760px]/usage:divide-y-0">
-            {group.details
-              .filter((detail) => !detail.label)
-              .map((detail) => (
-                <LimitDetailRow key={detail.text} detail={detail} />
-              ))}
-          </div>
-          {group.details
-            .filter((detail) => detail.label)
-            .map((detail) => (
-              <LimitDetailRow key={detail.text} detail={detail} />
-            ))}
-        </div>
-      ))}
-      {drivers.intro.length > 0 && (
-        <div className="flex items-start gap-2 text-muted-foreground">
-          <InfoIcon
-            aria-hidden="true"
-            className="mt-0.5 size-3 shrink-0"
-            strokeWidth={1.5}
-          />
-          <div className="space-y-1">
-            {drivers.intro.map((line) => (
-              <p key={line} className="text-[10px] leading-relaxed">
-                {line}
-              </p>
-            ))}
-          </div>
-        </div>
-      )}
-    </section>
-  )
-}
-
-/**
- * One line of the provider's limits breakdown. A leading share becomes a
- * number the eye can scan down the column; a ranked list becomes chips,
- * because "Top skills: /a 6%, /b 3%" is a table written as a sentence.
- */
-function LimitDetailRow({ detail }: { detail: LimitDetail }) {
-  if (detail.label) {
-    const Icon = /subagents/i.test(detail.label) ? WorkflowIcon : BookOpenIcon
-    return (
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border/30 px-4 py-3">
-        <p className="flex items-center gap-2 text-[10px] text-muted-foreground">
-          <Icon aria-hidden="true" className={DETAIL_ICON} strokeWidth={1.5} />
-          {detail.label}
-        </p>
-        <div className="flex flex-wrap gap-2">
-          {detail.items.map((item) => (
-            <span
-              key={item.name}
-              className="flex max-w-full items-baseline gap-2 rounded-md border border-border/40 bg-foreground/[0.03] px-2 py-1 text-[10px]"
-            >
-              <span className="min-w-0 break-words">{item.name}</span>
-              {item.share && (
-                <span className="shrink-0 text-muted-foreground tabular-nums">
-                  {item.share}
-                </span>
-              )}
-            </span>
-          ))}
-        </div>
-      </div>
-    )
-  }
-  if (detail.share) {
-    const driver = /context/i.test(detail.text)
-      ? { label: "Large context", icon: LayersIcon }
-      : /subagent/i.test(detail.text)
-        ? { label: "Subagent activity", icon: WorkflowIcon }
-        : /sessions active|hours/i.test(detail.text)
-          ? { label: "Long sessions", icon: TimerIcon }
-          : { label: "Usage pattern", icon: ActivityIcon }
-    const value = Math.max(0, Math.min(100, Number.parseFloat(detail.share)))
-    return (
-      <div className="flex min-w-0 flex-col p-4">
-        <p className="flex items-center gap-2 text-[11px] font-medium">
-          <driver.icon
-            aria-hidden="true"
-            className={DETAIL_ICON}
-            strokeWidth={1.5}
-          />
-          {driver.label}
-        </p>
-        <p className="mt-4 text-[26px] leading-none font-medium tracking-[-0.035em] tabular-nums">
-          {detail.share}
-        </p>
-        <p className="mt-2 flex-1 text-[11px] leading-relaxed text-muted-foreground">
-          {detail.text}
-        </p>
-        <div
-          aria-hidden="true"
-          className="mt-4 h-1 overflow-hidden rounded-full bg-foreground/[0.06]"
-        >
-          <span
-            className="block h-full origin-left rounded-full bg-primary/60"
-            style={{ transform: `scaleX(${value / 100})` }}
-          />
-        </div>
-      </div>
-    )
-  }
-  return (
-    <p className="p-4 text-[11px] leading-relaxed text-muted-foreground">
-      {detail.text}
-    </p>
   )
 }

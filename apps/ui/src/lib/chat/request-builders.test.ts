@@ -31,6 +31,24 @@ describe("workspaceRuleTargetPath", () => {
 })
 
 describe("buildModelSelection", () => {
+  it.each([true, false])(
+    "sends the Claude Fast choice (%s) even with an older stored option",
+    (fastMode) => {
+      const selection = buildModelSelection({
+        modelId: "claude-opus-5-5",
+        providerKind: "claude",
+        fastMode,
+        optionSelections: [{ id: "fastMode", value: !fastMode }],
+        capabilities: {
+          optionDescriptors: [
+            { id: "fastMode", label: "Fast", type: "boolean" },
+          ],
+        },
+      })
+      expect(selection.options).toEqual([{ id: "fastMode", value: fastMode }])
+    }
+  )
+
   it("uses BetterC0de's Codex reasoningEffort option id", () => {
     expect(
       buildModelSelection({

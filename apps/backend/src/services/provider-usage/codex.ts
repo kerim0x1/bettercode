@@ -13,7 +13,6 @@ import {
   PriceBook,
   normalizeModelId,
   priceModels,
-  dayCost,
   type PricedTokens,
 } from "./pricing"
 import {
@@ -26,10 +25,12 @@ import {
 } from "./jsonl"
 import {
   addDay,
+  addDayModel,
   addTokens,
   countMax,
   localDay,
   modelLabel,
+  modelDetail,
   percent,
   summarize,
   topEntries,
@@ -394,6 +395,8 @@ export async function collectCodexUsage(options: {
     if (model) {
       const id = normalizeModelId(model)
       models.set(id, (models.get(id) ?? 0) + tokens)
+      if (created > 0 && tokens > 0)
+        addDayModel(daily, localDay(created * 1000), id, tokens)
     }
     const effort = stringValue(thread.reasoning_effort)
     if (effort) efforts.set(effort, (efforts.get(effort) ?? 0) + 1)
@@ -484,19 +487,19 @@ export async function collectCodexUsage(options: {
     const model = modelByRollout.get(usage.file)
     const day = dayByRollout.get(usage.file)
     if (!model || !day) continue
-    const cost = dayCost(priceBook, [
-      [
-        model,
-        {
-          input: usage.input,
-          output: usage.output,
-          cacheRead: usage.cacheRead,
-          cacheWrite5m: usage.cacheWrite,
-          cacheWrite1h: 0,
-        },
-      ],
-    ])
-    if (cost !== null) addDay(daily, day, { cost })
+    addDayModel(
+      daily,
+      day,
+      model,
+      0,
+      modelDetail(priceBook, model, {
+        input: usage.input,
+        output: usage.output,
+        cacheRead: usage.cacheRead,
+        cacheWrite5m: usage.cacheWrite,
+        cacheWrite1h: 0,
+      })
+    )
   }
 
   const summary = summarize({
@@ -600,6 +603,7 @@ export async function collectCodexUsage(options: {
     models: topEntries(models, 20).map((entry) => ({
       ...entry,
       label: modelLabel(entry.id),
+      ...modelDetail(priceBook, entry.id, modelTokens.get(entry.id)),
       ...(costByModel.has(normalizeModelId(entry.id))
         ? { cost: costByModel.get(normalizeModelId(entry.id)) }
         : {}),

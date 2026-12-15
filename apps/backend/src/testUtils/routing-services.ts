@@ -83,6 +83,8 @@ export function inertOrchestrator(): OrchestratorService {
   return {
     prepareForTurn: async <T>(body: T) => body,
     assertDispatchAllowed: () => {},
+    restrictWorkerPermissions: () => {},
+    endFullAccess: () => {},
     withInterruptedChildren: <T>(_threadId: string, interrupt: () => T) =>
       interrupt(),
     quiesceThread: async () => {},

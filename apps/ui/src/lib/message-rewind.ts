@@ -279,16 +279,29 @@ async function rewindWhenIdle(
   }
 }
 
-/** Removes the message and everything after it from the transcript on screen. */
-function applyLocalRewind(
+/** Edit/resend removes the anchor. A checkpoint keeps the selected answer. */
+export function applyLocalRewind(
   threadId: string,
   messageId: string,
-  serverDeleted: number
+  serverDeleted: number,
+  afterAnswer?: { lastMessageId: string; turnNumber?: number }
 ): void {
   const located = locateMessage(threadId, messageId)
+  // The host operation may have completed while a different page was loaded
+  // or a new answer arrived. Never cut that newer local history by position.
+  if (
+    afterAnswer &&
+    (!located || located.messages.at(-1)?.id !== afterAnswer.lastMessageId)
+  ) {
+    const store = useChatStore.getState()
+    void store.hydrateThreadMessages(threadId, true)
+    void store.hydrateThreadActivities(threadId)
+    return
+  }
   if (!located) return
-  const keep = located.messages.slice(0, located.index)
-  const removed = located.messages.slice(located.index)
+  const cut = located.index + (afterAnswer ? 1 : 0)
+  const keep = located.messages.slice(0, cut)
+  const removed = located.messages.slice(cut)
   useChatStore.setState((state) => {
     const streamingByThread = { ...state.streamingByThread }
     const activitiesByThread = { ...state.activitiesByThread }
@@ -318,6 +331,9 @@ function applyLocalRewind(
   })
   useCheckpointStore.getState().deleteCheckpointsAfter(threadId, {
     messageIds: removed.map((message) => message.id),
+    ...(afterAnswer?.turnNumber !== undefined && {
+      turnNumber: afterAnswer.turnNumber,
+    }),
   })
   const store = useChatStore.getState()
   void store.hydrateThreadActivities(threadId)

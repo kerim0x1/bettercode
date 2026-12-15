@@ -1,0 +1,299 @@
+main.int-page {
+  flex: 1;
+  min-width: 0;
+}
+[data-ui="affect"] :is(.studio-dialog.int-page[data-slot], main.int-page) {
+  container-type: inline-size;
+  overflow: auto;
+  align-items: flex-start;
+}
+.int-content {
+  width: min(60rem, 100% - 3rem);
+  margin: clamp(1.5rem, 5vh, 3rem) auto 4rem;
+  .int-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    h2 {
+      font-size: 1.55rem;
+      font-weight: 570;
+      letter-spacing: -0.038em;
+    }
+  }
+  [data-slot="dialog-description"] {
+    font-size: 0.851rem;
+    margin-top: 0.32rem;
+    color: var(--ui-label);
+  }
+  .int-providers,
+  .int-tools,
+  .int-tools > div,
+  .int-tools label,
+  .int-providers button,
+  .int-providers small,
+  .int-detect > div {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+  }
+  .int-providers,
+  .int-tools {
+    flex-wrap: wrap;
+  }
+  .int-providers {
+    margin: 1.86rem 0 1.2rem;
+    gap: 0.35rem;
+    padding-bottom: 1rem;
+    border-bottom: 1px solid var(--sample-edge);
+    > span {
+      flex: 1;
+    }
+    small {
+      color: var(--sample-green);
+      font-size: 0.74rem;
+      gap: 0.25rem;
+      padding: 0 0.29rem;
+    }
+    img {
+      max-width: 1rem;
+      max-height: 1rem;
+    }
+  }
+  .int-providers > button,
+  .int-tools > div > button {
+    padding: 0.37rem 0.61rem;
+    color: var(--ui-label);
+    border: 1px solid var(--sample-edge);
+    line-height: 1rem;
+    &:hover,
+    &[aria-pressed="true"],
+    &[aria-expanded="true"] {
+      background: var(--demo-raised);
+      color: var(--foreground);
+    }
+  }
+  .int-providers > button {
+    font-size: 0.78rem;
+    border-color: transparent;
+    &[aria-pressed="true"] {
+      border-color: var(--sample-edge);
+      font-weight: 520;
+    }
+  }
+  .int-tools label {
+    margin-left: auto;
+    width: 16rem;
+    padding: 0.37rem 0.56rem;
+    background: var(--demo-tile);
+    border: 1px solid var(--sample-edge);
+    border-radius: 0.49rem;
+    color: var(--muted-foreground);
+    input {
+      flex: 1;
+      min-width: 0;
+      color: var(--foreground);
+      font-size: 0.79rem;
+      line-height: 1rem;
+    }
+    input:focus-visible {
+      outline: none;
+    }
+    &:focus-within {
+      border-color: var(--ui-focus);
+    }
+  }
+  .int-note {
+    margin-top: 0.73rem;
+    font-size: 0.72rem;
+    color: var(--muted-foreground);
+  }
+  .int-detect {
+    padding: 1rem;
+    background: var(--demo-tile);
+    border-radius: 0.73rem;
+    margin-bottom: 1rem;
+    font-size: 0.79rem;
+    p {
+      color: var(--ui-label);
+      margin-top: 0.34rem;
+    }
+    > div {
+      margin-top: 0.8rem;
+      flex-wrap: wrap;
+    }
+  }
+  .int-category {
+    margin-top: 2.5rem;
+    h2 {
+      font-size: 0.928rem;
+      font-weight: 565;
+      margin-bottom: 0.81rem;
+      letter-spacing: -0.018em;
+    }
+    > div {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.31rem 2rem;
+    }
+  }
+  .int-item {
+    display: flex;
+    gap: 0.67rem;
+    align-items: center;
+    text-align: left;
+    padding: 0.6rem 0;
+    &:hover {
+      background: var(--demo-tile);
+      box-shadow:
+        0.4rem 0 var(--demo-tile),
+        -0.4rem 0 var(--demo-tile);
+    }
+    > span:nth-child(2) {
+      min-width: 0;
+      flex: 1;
+      strong {
+        font-weight: 555;
+        font-size: 0.875rem;
+        display: flex;
+        align-items: center;
+        gap: 0.34rem;
+        letter-spacing: -0.02em;
+        overflow-wrap: anywhere;
+        svg {
+          color: var(--muted-foreground);
+          width: 0.78rem;
+          height: 0.78rem;
+        }
+      }
+      > span {
+        display: block;
+        color: var(--muted-foreground);
+        font-size: 0.81rem;
+        text-overflow: ellipsis;
+        overflow: hidden;
+        white-space: nowrap;
+        margin-top: 0.05rem;
+      }
+    }
+    > span:last-child {
+      display: grid;
+      place-items: center;
+      flex: none;
+      width: 1.84rem;
+      height: 1.84rem;
+      background: var(--demo-tile);
+      border: 1px solid var(--sample-edge);
+      border-radius: 0.51rem;
+      color: var(--ui-label);
+    }
+    &[data-connected="true"] > span:last-child {
+      background: var(--foreground);
+      color: var(--background);
+    }
+  }
+  .int-expand {
+    color: var(--ui-label);
+    display: inline-flex;
+    align-items: center;
+    gap: 0.57rem;
+    margin: 0.63rem 0 0 0.11rem;
+    font-size: 0.78rem;
+    &:hover {
+      color: var(--foreground);
+    }
+    > span {
+      display: flex;
+      gap: 0.1rem;
+      padding: 0.15rem;
+      background: var(--demo-tile);
+      border-radius: 0.58rem;
+    }
+    .app-badge {
+      width: 1.35rem;
+      height: 1.35rem;
+    }
+    &[aria-expanded="true"] svg {
+      rotate: 90deg;
+    }
+  }
+  .int-empty {
+    display: flex;
+    align-items: center;
+    flex-direction: column;
+    gap: 0.85rem;
+    padding: 4rem 1rem;
+    color: var(--ui-label);
+  }
+}
+.demo-integrations {
+  .int-detect {
+    margin-top: 1.65rem;
+  }
+  .int-note {
+    overflow-wrap: anywhere;
+  }
+  .int-providers small[data-unavailable] {
+    color: var(--muted-foreground);
+  }
+  @container (max-width: 355px) {
+    .int-providers > span {
+      flex-basis: 0;
+    }
+  }
+}
+.int-detail {
+  [data-slot="dialog-title"] {
+    padding-right: 2rem;
+    overflow-wrap: anywhere;
+  }
+  [data-slot="dialog-title"],
+  form,
+  > div {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+  }
+  form input {
+    border: 1px solid var(--sample-edge);
+    min-width: 0;
+    flex: 1;
+    background: var(--demo-face);
+    padding: 0.42rem 0.6rem;
+    border-radius: 0.54rem;
+  }
+  > div {
+    justify-content: flex-end;
+  }
+  p {
+    font-size: 0.8rem;
+    color: var(--ui-label);
+  }
+}
+@container (max-width: 760px) {
+  .int-content {
+    width: calc(100% - 2rem);
+    .int-category > div {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .int-tools > div {
+      width: 100%;
+      gap: 0.23rem;
+      margin-bottom: 0.44rem;
+      button {
+        font-size: 0.742rem;
+        padding-inline: 0.46rem;
+      }
+    }
+    .int-tools label {
+      flex: 1;
+      min-width: 0;
+    }
+    .int-providers > span {
+      flex-basis: 100%;
+    }
+    .int-providers button {
+      padding-inline: 0.38rem;
+      font-size: 0.74rem;
+    }
+  }
+}

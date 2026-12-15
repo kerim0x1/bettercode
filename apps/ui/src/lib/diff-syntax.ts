@@ -65,11 +65,27 @@ export interface DiffSyntax {
   new: Map<DiffLine, ThemedToken[]>
 }
 
-export async function highlightDiff(file: DiffFile): Promise<DiffSyntax> {
+// CSS variables let existing highlighted lines follow theme changes without
+// a second grammar pass. Keep the highlighter lazy for non-code comparisons.
+let reviewTheme: Promise<import("shiki").ThemeRegistration> | undefined
+function getReviewTheme() {
+  reviewTheme ??= import("shiki").then(({ createCssVariablesTheme }) =>
+    createCssVariablesTheme({
+      name: "live-review",
+      variablePrefix: "--review-code-",
+    })
+  )
+  return reviewTheme
+}
+
+export async function highlightDiff(
+  file: DiffFile,
+  palette: "editor" | "review" = "editor"
+): Promise<DiffSyntax> {
   const result: DiffSyntax = { old: new Map(), new: new Map() }
   const language = diffLanguage(file.name)
   // Large/generated patches stay fully readable without blocking the UI on a
-  // grammar pass. Only the selected file loads the existing Shiki dependency.
+  // grammar pass. Only expanded files load the existing Shiki dependency.
   if (
     !language ||
     file.isBinary ||
@@ -79,9 +95,10 @@ export async function highlightDiff(file: DiffFile): Promise<DiffSyntax> {
   )
     return result
   // Shares the renderer-wide highlighter with chat code blocks (PERF-08).
+  const theme = palette === "review" ? await getReviewTheme() : undefined
   const { highlighter, language: lang } = await getHighlighter({
     language,
-    themes: ["light-plus", "dark-plus"],
+    themes: theme ? [theme] : ["light-plus", "dark-plus"],
   })
   if (lang === "text") return result
   for (const hunk of file.hunks) {
@@ -98,7 +115,9 @@ export async function highlightDiff(file: DiffFile): Promise<DiffSyntax> {
         lines.map((line) => line.content).join("\n"),
         {
           lang,
-          themes: { light: "light-plus", dark: "dark-plus" },
+          ...(theme
+            ? { theme }
+            : { themes: { light: "light-plus", dark: "dark-plus" } as const }),
         }
       )
       lines.forEach((line, index) =>

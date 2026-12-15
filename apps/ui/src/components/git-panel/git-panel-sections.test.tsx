@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 import { BranchesSection } from "./branches-section"
 import { ChangesSection } from "./changes-section"
+import { CommitBox } from "./commit-box"
 import { HistorySection } from "./history-section"
 import { RemoteSyncSection } from "./remote-sync-section"
 
@@ -40,6 +41,44 @@ function renderChanges(
 }
 
 describe("git panel sections", () => {
+  it("makes staging explicit on each editor row and omits unavailable bulk actions", () => {
+    const html = renderChanges({ editorMode: true, quickStage: true })
+    expect(html).toContain('aria-label="Stage src/modified.ts"')
+    expect(html).toContain('aria-label="Unstage src/staged.ts"')
+    expect(html).toContain('aria-label="Actions for src/staged.ts"')
+    const stagedOnly = renderChanges({ modified: [], canStage: false })
+    expect(stagedOnly).not.toContain(">Stage All<")
+    expect(stagedOnly).toContain("Unstage All")
+  })
+
+  it("names the editor commit action according to what would be committed", () => {
+    const render = (stagedCount: number, totalChanges = 2) =>
+      renderToStaticMarkup(
+        <CommitBox
+          compact
+          stagedCount={stagedCount}
+          totalChanges={totalChanges}
+          commitMsg="Fix"
+          commitError={null}
+          isCommitting={false}
+          isGeneratingCommit={false}
+          wrapActions
+          onCommitMsgChange={noop}
+          onCommitErrorChange={noop}
+          onCommit={noop}
+          onGenerateCommitMessage={noop}
+          onStash={noop}
+          onStashPop={noop}
+        />
+      )
+    expect(render(0)).toContain("Commit all")
+    expect(render(1)).toContain("Commit staged")
+    const clean = render(0, 0)
+    expect(clean).toContain("Edit draft")
+    expect(clean).toContain('aria-expanded="false"')
+    expect(clean).toContain("Pop stash")
+    expect(render(1)).not.toContain("Edit draft")
+  })
   it("lists the visible file groups with their bulk actions and stats", () => {
     const html = renderChanges()
     expect(html).toContain("Staged Changes")
@@ -101,21 +140,26 @@ describe("git panel sections", () => {
     expect(html).toContain("Fetch to check for incoming commits")
   })
 
-  it("marks the current branch and lists commits", () => {
+  it("only offers other branches for checkout and flags duplicate names", () => {
     const branches = renderToStaticMarkup(
       <BranchesSection
         branches={["main", "feature"]}
         currentBranch="main"
-        newBranchName=""
+        newBranchName=" feature "
         onNewBranchNameChange={noop}
         onCreateBranch={noop}
         onCheckout={noop}
       />
     )
-    expect(branches).toContain("main")
-    expect(branches).toContain("feature")
+    expect(branches).not.toContain('title="Switch to main"')
+    expect(branches).toContain('title="Switch to feature"')
     expect(branches).toContain('aria-label="New branch name"')
+    expect(branches).toContain('aria-invalid="true"')
+    expect(branches).toContain("This branch already exists.")
+    expect(branches).toMatch(/type="submit"[^>]+disabled/)
+  })
 
+  it("lists commits with short hashes", () => {
     const history = renderToStaticMarkup(
       <HistorySection
         logEntries={[

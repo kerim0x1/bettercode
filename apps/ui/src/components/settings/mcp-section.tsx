@@ -340,7 +340,9 @@ function errorText(error: unknown): string {
 
 type TestResult = { status: "success" | "error"; message?: string }
 
-export function SettingsMcpSection() {
+export function SettingsMcpSection({
+  create,
+}: { create?: { form: McpServerForm; onClose: () => void } } = {}) {
   const activeThread = useActiveThread()
   const activeProjectPath =
     activeThread?.worktreePath ?? activeThread?.projectPath ?? null
@@ -349,7 +351,9 @@ export function SettingsMcpSection() {
   const [servers, setServers] = useState<RuntimeMcpServer[]>([])
   const [loading, setLoading] = useState(desktop)
   const [showForm, setShowForm] = useState(false)
-  const [form, setForm] = useState<McpServerForm>(EMPTY_MCP_FORM)
+  const [form, setForm] = useState<McpServerForm>(
+    create?.form ?? EMPTY_MCP_FORM
+  )
   const [edit, setEdit] = useState<McpEditContext | null>(null)
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
@@ -438,10 +442,11 @@ export function SettingsMcpSection() {
     })
     toast.success(edit ? `Saved ${payload.name}` : `Added ${payload.name}`)
     closeForm()
+    create?.onClose()
     await refresh().catch((error) =>
       handleError(error, { source: "settings-mcp", silent: true })
     )
-  }, [closeForm, confirm, edit, form, refresh, saving, servers])
+  }, [closeForm, confirm, create, edit, form, refresh, saving, servers])
 
   const toggleServer = useCallback(
     async (server: RuntimeMcpServer, enabled: boolean) => {
@@ -566,6 +571,21 @@ export function SettingsMcpSection() {
     }
   }, [activeProjectPath, refresh])
 
+  if (desktop && create)
+    return (
+      <McpServerFormView
+        form={form}
+        edit={null}
+        saving={saving || loading}
+        error={formError}
+        onChange={(next) => {
+          setForm(next)
+          setFormError(null)
+        }}
+        onCancel={create.onClose}
+        onSave={saveServer}
+      />
+    )
   if (!desktop) {
     return (
       <SettingsSection
@@ -611,7 +631,7 @@ export function SettingsMcpSection() {
           description="Claude Code and Codex use their own MCP config."
           icon={<WaypointsIcon />}
         >
-          <UsedByProviders />
+          <BrandMarks ids={["antigravity", "cursor", "grok-cli"]} />
         </SettingsRow>
         <SettingsRow
           label="Import from Claude Code and Codex"
@@ -704,15 +724,6 @@ export function SettingsMcpSection() {
         )}
       </SettingsSection>
     </>
-  )
-}
-
-function UsedByProviders() {
-  return (
-    <span className="flex shrink-0 items-center gap-2 text-[12.5px] text-muted-foreground">
-      <BrandMarks ids={["antigravity", "cursor", "grok-cli"]} />
-      <span>API models</span>
-    </span>
   )
 }
 

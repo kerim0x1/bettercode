@@ -1,19 +1,23 @@
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { BUILTIN_DEEPGRAM_KEY } from "@/lib/voice-store"
+import type { SecretStorage } from "@betterc0de/schema"
 
 /** The Deepgram API key, for the cloud engine. A stored key stays blank. */
 export function DeepgramKeyField({
   value,
   onChange,
-  storedKey,
+  storage,
+  disabled,
   onClearStored,
+  onKeepStored,
 }: {
   value: string
   onChange: (value: string) => void
-  /** A key is stored and not marked for removal. */
-  storedKey: boolean
+  /** Null if absent or marked for removal. */
+  storage: SecretStorage | null
+  disabled: boolean
   onClearStored: () => void
+  onKeepStored?: () => void
 }) {
   return (
     <div className="space-y-2">
@@ -21,31 +25,58 @@ export function DeepgramKeyField({
         type="password"
         aria-label="Deepgram API key"
         placeholder={
-          storedKey ? "Stored securely" : "Paste your Deepgram API key…"
+          onKeepStored
+            ? "Pending removal"
+            : storage === "encrypted"
+              ? "Stored securely"
+              : storage === "plaintext"
+                ? "Stored without encryption"
+                : "Paste your Deepgram API key…"
         }
         value={value}
+        disabled={disabled}
         onChange={(event) => onChange(event.target.value)}
         autoComplete="off"
         className="w-full min-w-0"
       />
-      {storedKey && (
-        <Button type="button" variant="ghost" size="sm" onClick={onClearStored}>
-          Clear stored key
+      {(storage || onKeepStored) && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={onKeepStored ?? onClearStored}
+          disabled={disabled}
+        >
+          {onKeepStored ? "Keep saved key" : "Clear stored key"}
         </Button>
       )}
-      <p className="text-xs leading-relaxed break-words text-muted-foreground">
-        {BUILTIN_DEEPGRAM_KEY
-          ? "BetterC0de includes free voice usage. If you need more, "
-          : ""}
-        create a free account at{" "}
-        <button
-          type="button"
-          className="text-primary underline underline-offset-2 hover:text-primary/80"
-          onClick={() => window.open("https://console.deepgram.com", "_blank")}
-        >
-          console.deepgram.com
-        </button>{" "}
-        &mdash; you get $200 in free credits on signup, no credit card needed.
+      <p
+        className="text-xs leading-relaxed break-words text-muted-foreground"
+        aria-live="polite"
+      >
+        {onKeepStored ? (
+          "Select Remove key to delete the saved key from this device."
+        ) : storage ? (
+          "Leave this field empty to use your saved key, or enter a new one to replace it."
+        ) : (
+          <>
+            Create an API key in the{" "}
+            <button
+              type="button"
+              className="text-primary underline underline-offset-2 hover:text-primary/80"
+              onClick={() =>
+                window.open(
+                  "https://console.deepgram.com",
+                  "_blank",
+                  "noopener,noreferrer"
+                )
+              }
+            >
+              Deepgram console
+            </button>
+            .
+          </>
+        )}
       </p>
     </div>
   )

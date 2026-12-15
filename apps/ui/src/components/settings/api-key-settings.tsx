@@ -11,6 +11,7 @@ import {
   Trash2Icon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { SettingsRow } from "@/components/settings/atoms"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import {
@@ -22,6 +23,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { cn } from "@/lib/utils"
+import { HttpError } from "@/lib/errors/types"
 import {
   addApiKey,
   editApiKey,
@@ -52,6 +54,7 @@ export function ProviderApiKeys({
   const [view, setView] = useState<ApiKeyPoolView | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [loadError, setLoadError] = useState(false)
   const [label, setLabel] = useState("")
   const [draftKey, setDraftKey] = useState("")
   const [editing, setEditing] = useState<string | null>(null)
@@ -70,15 +73,15 @@ export function ProviderApiKeys({
           generation.current === requestGeneration
         ) {
           setView(next)
-          setError(null)
+          setLoadError(false)
         }
-      } catch (e) {
+      } catch {
         if (
           !signal?.aborted &&
           !mutation.current &&
           generation.current === requestGeneration
         )
-          setError(e instanceof Error ? e.message : "Could not load API keys.")
+          setLoadError(true)
       }
     },
     [provider]
@@ -101,7 +104,8 @@ export function ProviderApiKeys({
 
   const run = async (
     operation: () => Promise<ApiKeyPoolView>,
-    done?: () => void
+    done?: () => void,
+    confirmed?: (next: ApiKeyPoolView) => boolean
   ) => {
     if (mutation.current) return
     mutation.current = true
@@ -109,11 +113,24 @@ export function ProviderApiKeys({
     setBusy(true)
     setError(null)
     try {
-      setView(await operation())
+      const next = await operation()
+      if (next.provider !== provider || (confirmed && !confirmed(next))) {
+        setError(
+          "Couldn't confirm that the key was saved. Check the key list before retrying."
+        )
+        return
+      }
+      setView(next)
+      setLoadError(false)
       done?.()
       onChanged()
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not save API keys.")
+      // A provider or transport error can include the submitted credential.
+      setError(
+        e instanceof HttpError && e.status === 409
+          ? "This key is already saved for this provider."
+          : "Couldn't update API keys. Check the key and secure storage, then try again."
+      )
     } finally {
       mutation.current = false
       setBusy(false)
@@ -123,7 +140,7 @@ export function ProviderApiKeys({
     <ApiKeySettingsPanel
       view={view}
       busy={busy}
-      error={error}
+      error={error ?? (loadError ? "Couldn't load API keys." : null)}
       label={label}
       draftKey={draftKey}
       editing={editing}
@@ -144,7 +161,15 @@ export function ProviderApiKeys({
           () => {
             setDraftKey("")
             setLabel("")
-          }
+          },
+          (next) =>
+            next.keys.some(
+              (key) =>
+                key.source === "settings" &&
+                key.secret.configured &&
+                key.label === label.trim() &&
+                !view?.keys.some((old) => old.id === key.id)
+            )
         )
       }
       onSave={(id) =>
@@ -157,7 +182,15 @@ export function ProviderApiKeys({
           () => {
             setEditing(null)
             setReplacement("")
-          }
+          },
+          (next) =>
+            next.keys.some(
+              (key) =>
+                key.id === id &&
+                key.source === "settings" &&
+                (!replacement.trim() || key.secret.configured) &&
+                key.label === editLabel.trim()
+            )
         )
       }
       onEnable={(id, enabled) =>
@@ -233,23 +266,18 @@ export function ApiKeySettingsPanel(props: PanelProps) {
   const [confirmExternal, setConfirmExternal] = useState(false)
   return (
     <div
-      className="space-y-3 px-4 py-3 [&_[data-slot=switch-thumb]]:motion-reduce:transition-none [&_button]:transition-[color,background-color,border-color,box-shadow,opacity,translate] [&_button]:motion-reduce:transition-none"
+      className="space-y-3 px-4 pb-3 [&_[data-slot=switch-thumb]]:motion-reduce:transition-none [&_button]:transition-[color,background-color,border-color,box-shadow,opacity,translate] [&_button]:motion-reduce:transition-none"
       aria-label="API keys"
       aria-busy={busy}
     >
-      <div className="flex items-start gap-2">
-        <KeyRoundIcon
-          className="mt-0.5 size-4 shrink-0 text-muted-foreground"
-          aria-hidden="true"
-        />
-        <div className="min-w-0">
-          <p className="text-sm font-medium">API keys & backups</p>
-          <p className="text-xs text-muted-foreground">
-            Keys are tried in order. Unavailable keys are skipped until you
-            check them or their retry delay ends.
-          </p>
-        </div>
-      </div>
+      <SettingsRow
+        className="-mx-4"
+        icon={<KeyRoundIcon />}
+        label="API keys & backups"
+        description="Keys are tried in order. Unavailable keys are skipped until you check them or their retry delay ends."
+      >
+        {null}
+      </SettingsRow>
       {props.error && (
         <p role="alert" className="text-xs break-words text-destructive">
           {props.error}
@@ -321,9 +349,11 @@ export function ApiKeySettingsPanel(props: PanelProps) {
                   <p className="mt-1 text-[11px] text-muted-foreground">
                     {external
                       ? "Supplied by environment or CLI configuration"
-                      : key.secret.storage === "encrypted"
-                        ? "Encrypted on this device"
-                        : "Stored in plaintext on this device"}
+                      : !key.secret.configured
+                        ? "No usable key stored"
+                        : key.secret.storage === "encrypted"
+                          ? "Encrypted on this device"
+                          : "Stored in plaintext on this device"}
                   </p>
                   {key.message && (
                     <p className="mt-1 text-[11px] break-words text-muted-foreground">
@@ -411,7 +441,8 @@ export function ApiKeySettingsPanel(props: PanelProps) {
                       className="mt-3 space-y-2 border-t border-border pt-3"
                       onSubmit={(event) => {
                         event.preventDefault()
-                        props.onSave(key.id)
+                        if (!busy && props.editLabel.trim())
+                          props.onSave(key.id)
                       }}
                     >
                       <Input
@@ -438,6 +469,7 @@ export function ApiKeySettingsPanel(props: PanelProps) {
                       />
                       <div className="flex gap-2">
                         <Button
+                          type="submit"
                           size="xs"
                           disabled={busy || !props.editLabel.trim()}
                         >
@@ -467,13 +499,19 @@ export function ApiKeySettingsPanel(props: PanelProps) {
               </p>
             )}
           <form
-            className="space-y-2 border-t border-border pt-3"
+            className="@container space-y-2 border-t border-border pt-3"
             onSubmit={(event) => {
               event.preventDefault()
-              props.onAdd()
+              if (
+                !busy &&
+                props.label.trim() &&
+                props.draftKey.trim() &&
+                view.keys.length < 20
+              )
+                props.onAdd()
             }}
           >
-            <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+            <div className="grid gap-2 @sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
               <Input
                 aria-label="New key name"
                 placeholder="Key name"
@@ -495,6 +533,7 @@ export function ApiKeySettingsPanel(props: PanelProps) {
               />
             </div>
             <Button
+              type="submit"
               size="sm"
               disabled={
                 busy ||
@@ -527,7 +566,10 @@ export function ApiKeySettingsPanel(props: PanelProps) {
             </Button>
           )}
           <Dialog open={confirmExternal} onOpenChange={setConfirmExternal}>
-            <DialogContent className="motion-reduce:animate-none [&_button]:transition-[color,background-color,border-color,box-shadow,opacity,translate] [&_button]:motion-reduce:transition-none">
+            <DialogContent
+              data-settings-dialog=""
+              className="motion-reduce:animate-none [&_button]:transition-[color,background-color,border-color,box-shadow,opacity,translate] [&_button]:motion-reduce:transition-none"
+            >
               <DialogHeader>
                 <DialogTitle>Use external credentials?</DialogTitle>
                 <DialogDescription>

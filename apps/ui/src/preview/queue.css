@@ -1,0 +1,306 @@
+.queue {
+  > header {
+    min-height: 3rem;
+    padding: 0.38rem 0.74rem;
+    button[data-slot] {
+      margin-left: auto;
+      background: var(--demo-tile);
+      height: 1.75rem;
+      color: var(--ui-label);
+      font-size: 0.77rem;
+    }
+    > div {
+      height: 1.75rem;
+      min-width: 4.85rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border: 1px solid var(--sample-edge);
+      border-radius: 0.5rem;
+      background: var(--demo-tile);
+      color: var(--foreground);
+      button {
+        width: 1.59rem;
+        height: 100%;
+        display: grid;
+        place-items: center;
+        &:hover {
+          color: var(--sample-amber);
+        }
+      }
+    }
+  }
+  .queue-metrics {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    padding: 0.92rem 0.34rem;
+    border-bottom: 1px solid var(--sample-edge);
+    > div {
+      display: grid;
+      gap: 0.22rem;
+      font-size: 0.738rem;
+      line-height: 1.4;
+      color: var(--muted-foreground);
+      padding-inline: 1.16rem;
+      + div {
+        border-left: 1px solid var(--sample-edge);
+      }
+    }
+    strong {
+      display: block;
+      font-size: 0.97rem;
+    }
+    small {
+      margin-left: 0.15rem;
+    }
+  }
+  h4 {
+    font-size: 0.74rem;
+    line-height: 1.34;
+    color: var(--muted-foreground);
+    margin-bottom: 0.53rem;
+  }
+  .queue-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.24fr) minmax(0, 2.38fr) minmax(
+        5.5rem,
+        0.58fr
+      );
+    gap: 1.5rem;
+    padding: 1.05rem 1rem;
+    border-bottom: 1px solid var(--sample-edge);
+    > div {
+      min-width: 0;
+    }
+  }
+  .waiting-job,
+  .queue-worker {
+    display: flex;
+    align-items: center;
+    gap: 0.41rem;
+    min-height: 1.87rem;
+    color: var(--foreground);
+    font-size: 0.749rem;
+    margin-bottom: 0.31rem;
+    letter-spacing: -0.014em;
+    > span:not(.source-mark),
+    > div > span:not(.source-mark) {
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    small {
+      margin-left: auto;
+      white-space: nowrap;
+      font-size: 0.68rem;
+    }
+  }
+  .waiting-job {
+    border-radius: 0.53rem;
+    border: 1px solid var(--sample-edge);
+    padding: 0 0.32rem;
+    font-weight: 470;
+  }
+  .queue-worker {
+    border-radius: 0.62rem;
+    background: var(--demo-face);
+    padding: 0.36rem 0.39rem 0.36rem 0.57rem;
+    strong {
+      font-weight: 525;
+      width: 28%;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      overflow: hidden;
+    }
+    > div {
+      display: flex;
+      gap: 0.3rem;
+      align-items: center;
+      min-width: 0;
+      flex: 1;
+      background: var(--demo-tile);
+      position: relative;
+      isolation: isolate;
+      border-radius: 0.51rem;
+      overflow: hidden;
+      height: 1.82rem;
+      padding: 0.24rem 0.47rem;
+      --track: var(--sample-green);
+      &[data-alt="true"] {
+        --track: var(--demo-grape);
+      }
+      &::before {
+        content: "";
+        position: absolute;
+        inset: 0 auto 0 0;
+        width: var(--completed);
+        background: linear-gradient(
+          90deg,
+          color-mix(in srgb, var(--track) 23%, transparent),
+          color-mix(in srgb, var(--track) 10%, transparent)
+        );
+        border-top: 1.5px solid var(--track);
+        border-radius: 0.5rem;
+        z-index: -1;
+      }
+      small {
+        color: var(--track);
+      }
+    }
+  }
+  .queue-totals {
+    display: grid;
+    gap: 0.45rem;
+    margin-top: 1.6rem;
+    align-content: stretch;
+    > div {
+      border-radius: 0.68rem;
+      background: var(--demo-face);
+      display: flex;
+      gap: 0.45rem;
+      align-items: center;
+      align-content: space-between;
+      padding: 0.8rem 0.7rem;
+      flex-wrap: wrap;
+      font-size: 0.72rem;
+      color: var(--muted-foreground);
+      svg {
+        background: color-mix(in srgb, var(--sample-green) 15%, transparent);
+        color: var(--sample-green);
+        width: 1.16rem;
+        height: 1.16rem;
+        border-radius: 0.28rem;
+        padding: 0.18rem;
+      }
+      b {
+        font-size: 1.25rem;
+        width: 100%;
+      }
+      &:last-child b,
+      &:last-child svg {
+        color: var(--sample-red);
+      }
+      &:last-child svg {
+        background: color-mix(in srgb, var(--sample-red) 16%, transparent);
+      }
+    }
+  }
+  .queue-graph {
+    padding: 0.96rem 1rem 0.75rem;
+    h4 {
+      color: var(--foreground);
+      font-weight: 520;
+      display: flex;
+      justify-content: space-between;
+    }
+    > div:first-of-type {
+      position: relative;
+      display: flex;
+      border-block: 1px solid var(--sample-edge);
+      margin-left: 1.7rem;
+      height: 7.1rem;
+      aside {
+        position: absolute;
+        left: -1.55rem;
+        font-size: 0.66rem;
+        color: var(--muted-foreground);
+        top: 0;
+        bottom: 0;
+        line-height: 1;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        text-align: right;
+      }
+      svg {
+        color: var(--demo-grape);
+        height: 100%;
+        width: 100%;
+        overflow: visible;
+      }
+    }
+    .chart-labels {
+      padding-left: 1.75rem;
+    }
+  }
+}
+@container desk (width<47rem) {
+  .queue .queue-grid {
+    gap: 0.65rem;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.76fr);
+  }
+  .queue .queue-totals {
+    margin-top: 0;
+    grid-column: 1/-1;
+    grid-template-columns: repeat(2, 1fr);
+    > div {
+      padding: 0.47rem 0.6rem;
+      b {
+        margin-left: auto;
+        width: auto;
+        font-size: 0.9rem;
+      }
+    }
+  }
+}
+@container desk (width<32rem) {
+  .work-slab.queue > header {
+    gap: 0.24rem;
+    padding: 0.31rem;
+    .queue-name {
+      display: none;
+    }
+    > div {
+      min-width: 4.15rem;
+      button {
+        width: 1.28rem;
+      }
+    }
+    button[data-slot] {
+      padding-inline: 0.38rem;
+    }
+    b {
+      font-size: 0.79rem;
+    }
+    .stage-state {
+      font-size: 0.65rem;
+    }
+  }
+  .queue .queue-metrics {
+    grid-template-columns: 1fr 1fr;
+    gap: 0.6rem 0;
+    > div:nth-child(odd) {
+      border: none;
+    }
+  }
+  .queue .queue-grid {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 0.65rem;
+  }
+  .queue .waiting-job:nth-child(n + 3) {
+    display: none;
+  }
+  .queue .queue-worker strong {
+    width: 24%;
+  }
+  .queue .queue-graph {
+    padding: 0.64rem;
+    > div:first-of-type {
+      height: 5.6rem;
+    }
+  }
+}
+@container desk (width<20rem) {
+  .work-slab.queue > header {
+    flex-wrap: wrap;
+    .stage-state {
+      font-size: 0;
+      gap: 0;
+      padding: 0.21rem;
+    }
+    > svg {
+      display: none;
+    }
+  }
+}

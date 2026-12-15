@@ -19,6 +19,8 @@ import {
   LEFT_SIDEBAR_MIN_WIDTH,
 } from "@/lib/editor-layout"
 import { usePreferencesStore } from "@/lib/preferences-store"
+import { affectUI } from "@/lib/ui-preview"
+import { LayoutSample } from "@/preview/settings-preview"
 
 /**
  * "Layout" settings: which workspace panels are open, and the sidebar
@@ -52,14 +54,35 @@ export function SettingsLayoutSection() {
 
   return (
     <>
+      {affectUI && (
+        <LayoutSample
+          sidebar={preferences.sidebarOpen}
+          width={preferences.sidebarWidth}
+          panel={preferences.rightSidebarOpen}
+          files={filesOpen}
+          diff={isDiffViewOpen(preferences)}
+          consoleOpen={preferences.consolePanelOpen}
+          mode={preferences.appMode}
+        />
+      )}
       <SettingsSection
         title="Panels"
-        description="The same panels as the title bar, the shortcuts and /sidebar, /files, /review.toggle and /console."
+        description={
+          affectUI
+            ? undefined
+            : "The same panels as the title bar, the shortcuts and /sidebar, /files, /review.toggle and /console."
+        }
       >
         <SettingsRow
           icon={<PanelLeftIcon />}
           label="Main Sidebar"
-          description="Your chats in Agent mode; files, search and source control in Editor and Canvas."
+          description={
+            affectUI
+              ? filesInSidebar
+                ? "Show files, search and source control on the left."
+                : "Show your chats and workspace shortcuts on the left."
+              : "Your chats in Agent mode; files, search and source control in Editor and Canvas."
+          }
         >
           <Switch
             aria-label="Main Sidebar"
@@ -70,7 +93,11 @@ export function SettingsLayoutSection() {
         <SettingsRow
           icon={<PanelRightIcon />}
           label="Right Panel"
-          description="Agent mode: Overview, Files, Git, Diff, Plan and Browser beside the chat."
+          description={
+            affectUI
+              ? "Keep the workspace tools beside the chat in Agent mode."
+              : "Agent mode: Overview, Files, Git, Diff, Plan and Browser beside the chat."
+          }
         >
           <Switch
             aria-label="Right Panel"
@@ -83,7 +110,11 @@ export function SettingsLayoutSection() {
         <SettingsRow
           icon={<FolderTreeIcon />}
           label="Files View"
-          description="The project file tree: in the right panel in Agent mode, in the sidebar in Editor and Canvas."
+          description={
+            affectUI
+              ? `Show the project tree in the ${filesInSidebar ? "sidebar" : "right panel"}.`
+              : "The project file tree: in the right panel in Agent mode, in the sidebar in Editor and Canvas."
+          }
         >
           <Switch
             aria-label="Files View"
@@ -94,7 +125,11 @@ export function SettingsLayoutSection() {
         <SettingsRow
           icon={<GitCompareIcon />}
           label="Review / Diff"
-          description="Code changes: in the right panel in Agent mode, in the sidebar in Editor and Canvas."
+          description={
+            affectUI
+              ? `Review code changes in the ${filesInSidebar ? "sidebar" : "right panel"}.`
+              : "Code changes: in the right panel in Agent mode, in the sidebar in Editor and Canvas."
+          }
         >
           <Switch
             aria-label="Review / Diff"
@@ -121,7 +156,11 @@ export function SettingsLayoutSection() {
         <SettingsRow
           icon={<MoveHorizontalIcon />}
           label="Sidebar Width"
-          description="The left sidebar in every mode. Dragging its edge changes the same width."
+          description={
+            affectUI
+              ? "Applies to all three workspace modes."
+              : "The left sidebar in every mode. Dragging its edge changes the same width."
+          }
         >
           <SettingsSlider
             label="Sidebar Width"

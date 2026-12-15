@@ -79,7 +79,7 @@ interface SessionRecoveryInput {
   readonly bindings?: ProviderSessionBindingStore
   readonly context?: Pick<
     ProviderSendTurnInput,
-    "modelSelection" | "projectPath"
+    "modelSelection" | "projectPath" | "permissionLevel"
   > & { readonly runtimeMode?: string | null }
 }
 
@@ -218,10 +218,7 @@ export class ProviderSessionRegistry {
     readonly thread: ThreadId
     readonly bindings: ProviderSessionBindingStore
     readonly sourceBinding: ProviderSessionBinding
-    readonly context: Pick<
-      ProviderSendTurnInput,
-      "modelSelection" | "projectPath"
-    > & { readonly runtimeMode?: string | null }
+    readonly context: NonNullable<SessionRecoveryInput["context"]>
   }): Promise<void> {
     await this.withSessionAdmission(async () => {
       await this.stopSessionsForThreadUnderAdmission({
@@ -499,6 +496,12 @@ export class ProviderSessionRegistry {
         input.context?.runtimeMode ??
         directBinding?.runtimeMode ??
         startBinding?.runtimeMode,
+      // The persisted runtime mode doesn't establish consent. Carry the
+      // current turn's selection separately when starting a Codex thread.
+      ...(input.instance.adapter.provider === "codex" &&
+      input.context?.permissionLevel
+        ? { permissionLevel: input.context.permissionLevel }
+        : {}),
     }
     if (!stoppedActiveSession) {
       const liveSessions = await this.inspectLiveSessionsForAdmission(

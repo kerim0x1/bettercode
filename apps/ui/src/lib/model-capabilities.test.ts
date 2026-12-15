@@ -46,7 +46,7 @@ describe("model capabilities", () => {
     expect(getModelThinkingOptions(provider, "gpt-5.6-sol")).toEqual([
       { mode: "No Reasoning", label: "None" },
       { mode: "Medium", label: "Medium" },
-      { mode: "xHigh", label: "xHigh" },
+      { mode: "xHigh", label: "Extra High" },
       { mode: "max", label: "Max" },
     ])
     expect(coerceThinkingModeForModel(provider, "gpt-5.6-sol", "max")).toBe(
@@ -115,7 +115,7 @@ describe("model capabilities", () => {
       { mode: "Low", label: "Low Effort" },
       { mode: "Medium", label: "Medium Effort" },
       { mode: "High", label: "High Effort" },
-      { mode: "xHigh", label: "Extra High Effort" },
+      { mode: "xHigh", label: "Extra High" },
     ])
     expect(options.map((option) => option.id)).toEqual([
       "xhigh",

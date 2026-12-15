@@ -64,8 +64,16 @@ export class ConversationImportStore {
       import_source_json: string
     }>) {
       const source = parseSource(row.import_source_json)
-      if (source)
-        known.set(sessionKey(source.provider, source.sessionId), row.thread_id)
+      if (source) {
+        known.set(
+          sessionKey(source.source ?? source.provider, source.sessionId),
+          row.thread_id
+        )
+        if (source.source === "t3code" && source.nativeSessionId) {
+          const native = sessionKey(source.provider, source.nativeSessionId)
+          if (!known.has(native)) known.set(native, row.thread_id)
+        }
+      }
     }
     return known
   }

@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { useAppearanceStore } from "@/lib/appearance-store"
 import { usePreferencesStore } from "@/lib/preferences-store"
+import { affectUI } from "@/lib/ui-preview"
 
 /**
  * Confirmation dialog shown before resetting UI preferences + appearance.
@@ -31,6 +32,7 @@ export function ResetSettingsDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        data-settings-dialog=""
         showCloseButton={false}
         className={cn("sm:max-w-md", isSimple && "gap-3 p-4")}
       >
@@ -51,7 +53,11 @@ export function ResetSettingsDialog({
           <ul className="ml-1 list-inside list-disc space-y-0.5">
             <li>Chat, notification and privacy settings</li>
             <li>API keys and provider configurations</li>
-            <li>Custom rules and skills</li>
+            <li>
+              {affectUI
+                ? "Custom rules and instructions"
+                : "Custom rules and skills"}
+            </li>
             <li>MCP servers and hooks</li>
             <li>Chat history and threads</li>
             <li>External CLI tools (Claude CLI, Codex)</li>

@@ -1,4 +1,4 @@
-import type { ThreadSettingsPatch } from "@betterc0de/schema"
+import type { ChatThread, ThreadSettingsPatch } from "@betterc0de/schema"
 import type {
   DeepgramAccessToken,
   ProjectSummary,
@@ -8,7 +8,9 @@ import type {
   ThreadActivityFullOutput,
   ThreadCheckpointSummary,
   ThreadDiffsPage,
+  ThreadFileRestoreResult,
   ThreadMessageSearchResult,
+  ThreadRestorePoint,
   ThreadUsageStats,
 } from "@betterc0de/schema/http-contracts"
 import { invokeContract } from "./contracts"
@@ -28,8 +30,10 @@ export type {
   ThreadActivityFullOutput,
   ThreadCheckpointSummary,
   ThreadDiffsPage,
+  ThreadFileRestoreResult,
   ThreadMessageSearchHit,
   ThreadMessageSearchResult,
+  ThreadRestorePoint,
   ThreadUsageStats,
   UsageDailyPoint,
   UsageEntry,
@@ -79,7 +83,7 @@ export const getUserRules = (): Promise<{ content: string }> =>
   invokeContract("getUserRules", { silentStatuses: [403] })
 
 export const createDeepgramAccessToken = (): Promise<DeepgramAccessToken> =>
-  invokeContract("deepgramToken")
+  invokeContract("deepgramToken", { silentStatuses: [403] })
 
 export const getRuntimeDebugInfo = (): Promise<RuntimeDebugInfo> =>
   invokeContract("runtimeDebugInfo")
@@ -138,21 +142,38 @@ export const truncateThreadMessages = (
     body: { messageId, updatedAt: new Date().toISOString() },
   })
 
+export const loadThreadRestorePoint = (
+  threadId: string,
+  messageId: string
+): Promise<ThreadRestorePoint | null> =>
+  invokeContract("threadRestorePoint", { id: threadId, params: { messageId } })
+
+export const restoreThreadCheckpointFiles = (
+  threadId: string,
+  turnCount: number,
+  checkpointRef: string,
+  messageId: string
+): Promise<ThreadFileRestoreResult> =>
+  invokeContract("restoreThreadCheckpointFiles", {
+    id: threadId,
+    body: { turnCount, checkpointRef, messageId },
+  })
+
 export const revertThreadCheckpoint = (
   threadId: string,
   turnCount: number,
-  options: { preserveFuture?: boolean } = {}
-): Promise<{
-  reverted: boolean
-  rolledBackTurns: number
-  deletedMessages: number
-  boundaryMessageId: string | null
-  reason?: string
-}> =>
+  options: {
+    preserveFuture?: boolean
+    expectedMessageId?: string
+    expectedLastMessageId?: string
+  } = {}
+) =>
   invokeContract("revertThreadCheckpoint", {
     id: threadId,
     body: {
       turnCount,
+      expectedMessageId: options.expectedMessageId,
+      expectedLastMessageId: options.expectedLastMessageId,
       updatedAt: new Date().toISOString(),
       preserveFuture: options.preserveFuture ?? false,
     },
@@ -195,7 +216,34 @@ export const resetThreadWorktree = (
 ): Promise<ThreadWorktreeCreateResult> =>
   invokeContract("resetThreadWorktree", { id: threadId, body: input })
 
-export const loadThreads = () => invokeContract("listThreads")
+/** The sidebar, folders and Agents share the same summary index. The endpoint
+ * returns the newest 100 by default. Keep the opaque cursor out of UI state
+ * and never request an individual transcript to find an older chat. */
+export async function loadThreads(signal?: AbortSignal): Promise<ChatThread[]> {
+  const threads = new Map<string, ChatThread>()
+  const cursors = new Set<string>()
+  let cursor: string | null = null
+  for (;;) {
+    signal?.throwIfAborted()
+    const query: string = cursor
+      ? "?limit=200&cursor=" + encodeURIComponent(cursor)
+      : ""
+    cursor = null
+    const page = await invokeContract("listThreads", {
+      query,
+      signal,
+      onNextCursor: (next) => {
+        cursor = next
+      },
+    })
+    for (const thread of page) {
+      if (!threads.has(thread.id)) threads.set(thread.id, thread)
+    }
+    if (!cursor || !page.length || cursors.has(cursor)) break
+    cursors.add(cursor)
+  }
+  return [...threads.values()]
+}
 
 export const loadThreadStats = (
   options: {
@@ -327,8 +375,9 @@ export const loadThreadActivityOutput = (
     ...(options.signal ? { signal: options.signal } : {}),
   })
 
-export const deleteThreadDb = (threadId: string): Promise<void> =>
-  invokeContract("deleteThread", { id: threadId })
+export const deleteThreadDb = async (threadId: string): Promise<void> => {
+  await invokeContract("deleteChat", { id: threadId })
+}
 
 /** The projects the desktop knows: opened workspaces, or from older data, chats. */
 export const listProjects = (): Promise<ProjectSummary[]> =>

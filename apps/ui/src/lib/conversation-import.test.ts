@@ -1,6 +1,7 @@
 import type { ConversationImportCandidate } from "@betterc0de/schema"
 import { describe, expect, it } from "vitest"
 import {
+  conversationHistoryKey,
   conversationImportKey,
   filterConversationCandidates,
   formatMessageCount,
@@ -60,6 +61,62 @@ describe("conversation import helpers", () => {
       )
     ).toEqual(["b"])
     expect(filterConversationCandidates(sessions, "all")).toHaveLength(3)
+  })
+
+  it("finds T3 metadata across title, model, branch and folder", () => {
+    const t3 = candidate({
+      provider: "t3code",
+      title: "Add checkout",
+      originProvider: "codex",
+      model: "openai/gpt-5.3-codex",
+      branch: "feature/billing",
+      resumable: false,
+    })
+    expect(
+      filterConversationCandidates(
+        [...sessions, t3],
+        "all",
+        "T3  CHECkout billing /work GPT 5.3"
+      )
+    ).toEqual([t3])
+    expect(filterConversationCandidates([t3], "codex")).toEqual([])
+    expect(filterConversationCandidates([t3], "t3code", "codex")).toEqual([t3])
+  })
+
+  it("counts a T3 chat and its exact native session once, preserving an explicit source choice", () => {
+    const native = candidate({ provider: "codex", sessionId: "native" })
+    const t3 = candidate({
+      provider: "t3code",
+      sessionId: "chat",
+      originProvider: "codex",
+      nativeSessionId: native.sessionId,
+      resumable: false,
+    })
+    const fork = candidate({
+      ...t3,
+      sessionId: "fork",
+      nativeSessionId: undefined,
+    })
+    const other = candidate({ provider: "claude", sessionId: "native" })
+    const all = [native, t3, fork, other]
+    expect(conversationHistoryKey(native)).toBe(conversationHistoryKey(t3))
+    expect(filterConversationCandidates(all, "all")).toEqual([t3, fork, other])
+    expect(filterConversationCandidates(all, "codex")).toEqual([native])
+    const selected = withSelection(new Set(), all, true)
+    expect([...selected]).toEqual([
+      "t3code:chat",
+      "t3code:fork",
+      "claude:native",
+    ])
+    const switched = withSelection(selected, [native], true, all)
+    expect(switched).toEqual(
+      new Set(["codex:native", "t3code:fork", "claude:native"])
+    )
+    expect(filterConversationCandidates(all, "all", "", switched)).toEqual([
+      native,
+      fork,
+      other,
+    ])
   })
 
   it("selects only sessions that are not imported yet", () => {

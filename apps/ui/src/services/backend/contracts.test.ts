@@ -1,13 +1,70 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import "@betterc0de/schema/http-contracts"
 import { invokeContract } from "./contracts"
-import { loadMessage, messagePageQuery, searchThreadMessages } from "./coreApi"
+import { listProviderApps, listProviderConnectors } from "./providersApi"
+import {
+  loadMessage,
+  loadThreadRestorePoint,
+  messagePageQuery,
+  restoreThreadCheckpointFiles,
+  searchThreadMessages,
+} from "./coreApi"
 import { invoke } from "./runtime"
 
 vi.mock("./runtime", () => ({ invoke: vi.fn() }))
 afterEach(() => vi.clearAllMocks())
 
 describe("renderer HTTP contracts", () => {
+  it("searches only the current app directory and rejects untrusted install links", async () => {
+    const app = { name: "Canva", id: "connector_canva", slug: "canva" }
+    const page = { items: [app], total: 1 }
+    vi.mocked(invoke).mockResolvedValueOnce(page)
+    await expect(
+      listProviderApps("codex/work", "Canva & Design", 24, "/project")
+    ).resolves.toEqual(page)
+    expect(invoke).toHaveBeenLastCalledWith(
+      "/providers/instances/codex%2Fwork/app-directory?cwd=%2Fproject&q=Canva+%26+Design&offset=24",
+      expect.objectContaining({ method: "GET", body: undefined })
+    )
+    for (const bad of [
+      { slug: "../other" },
+      { id: "app%2Funknown" },
+      { url: "https://example.com" },
+    ]) {
+      vi.mocked(invoke).mockResolvedValueOnce({
+        ...page,
+        items: [{ ...app, ...bad }],
+      })
+      await expect(listProviderApps("codex", "", 0)).rejects.toThrow(
+        "Invalid backend response"
+      )
+    }
+  })
+  it("uses the chosen instance, project and sync mode without triggering a probe for a local read", async () => {
+    const controller = new AbortController()
+    const snapshot = { items: [], partial: false }
+    vi.mocked(invoke).mockResolvedValue(snapshot)
+    for (const refresh of [undefined, "auto", "force"] as const) {
+      await expect(
+        listProviderConnectors(
+          "claude/team",
+          "/client A",
+          controller.signal,
+          refresh
+        )
+      ).resolves.toEqual(snapshot)
+      expect(invoke).toHaveBeenLastCalledWith(
+        "/providers/instances/claude%2Fteam/connectors?cwd=%2Fclient+A" +
+          (refresh ? "&refresh=" + refresh : ""),
+        expect.objectContaining({
+          method: "GET",
+          body: undefined,
+          signal: controller.signal,
+          timeoutMs: refresh ? 90_000 : undefined,
+        })
+      )
+    }
+  })
   it("validates actual transport responses before exposing them", async () => {
     vi.mocked(invoke).mockResolvedValue({ status: "approved" })
     await expect(
@@ -47,6 +104,35 @@ describe("renderer HTTP contracts", () => {
     )
     await expect(invokeContract("getMessage", { id: "t" })).rejects.toThrow(
       "Missing path parameter messageId"
+    )
+  })
+  it("uses a separate files-only endpoint and never falls back to chat truncation on an older host", async () => {
+    const point = {
+      turnCount: 2,
+      checkpointRef: "refs/betterc0de/checkpoints/dA/turn/3",
+    }
+    vi.mocked(invoke)
+      .mockResolvedValueOnce(point)
+      .mockRejectedValueOnce(new Error("HTTP 404"))
+    await expect(loadThreadRestorePoint("t", "answer/2")).resolves.toEqual(
+      point
+    )
+    await expect(
+      restoreThreadCheckpointFiles("t", 2, point.checkpointRef, "answer/2")
+    ).rejects.toThrow("HTTP 404")
+    expect(invoke).toHaveBeenCalledTimes(2)
+    expect(invoke).toHaveBeenNthCalledWith(
+      1,
+      "/threads/t/messages/answer%2F2/restore-point",
+      expect.objectContaining({ method: "GET", body: undefined })
+    )
+    expect(invoke).toHaveBeenNthCalledWith(
+      2,
+      "/threads/t/checkpoint/restore-files",
+      expect.objectContaining({
+        method: "POST",
+        body: { ...point, messageId: "answer/2" },
+      })
     )
   })
   it("searches the older messages of a chat through its contract", async () => {

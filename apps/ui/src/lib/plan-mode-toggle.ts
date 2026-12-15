@@ -42,3 +42,18 @@ export function togglePlanMode(
 
   return { next: PLAN_CHAT_MODE, remember: mode }
 }
+
+// Keep this transient state shared by Shift+Tab, the Add menu and the mode
+// chip. A change in one pane must never change where another chat returns.
+const prePlanChatMode = new Map<string, string>()
+
+export function togglePlanForThread(
+  threadId: string | null | undefined,
+  current: string
+) {
+  const key = threadId ?? ""
+  const { next, remember } = togglePlanMode(current, prePlanChatMode.get(key))
+  if (remember) prePlanChatMode.set(key, remember)
+  else prePlanChatMode.delete(key)
+  return next
+}

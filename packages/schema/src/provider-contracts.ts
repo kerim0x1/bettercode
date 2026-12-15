@@ -312,6 +312,60 @@ export const providerHttpContracts = {
     noBody,
     z.array(providerInstanceSnapshotSchema)
   ),
+  // Display metadata only. Commands, paths, account identifiers and tool
+  // schemas from the desktop's CLI files must never cross this boundary.
+  providerConnectors: endpoint(
+    "GET",
+    "/providers/instances/:id/connectors",
+    noBody,
+    z
+      .object({
+        items: z.array(
+          z
+            .object({
+              name: z.string().min(1).max(100),
+              source: z.enum(["mcp", "codex-app", "claude-ai"]),
+              status: z.enum([
+                "reported",
+                "configured",
+                "disabled",
+                "previous",
+                "available",
+                "unavailable",
+              ]),
+              observedAt: z.string().optional(),
+            })
+            .strict()
+        ),
+        partial: z.boolean(),
+      })
+      .strict()
+  ),
+  // Only public catalog labels and identifiers enter the renderer. The provider owns
+  // the consent flow. A null result means no catalog was published.
+  providerAppDirectory: endpoint(
+    "GET",
+    "/providers/instances/:id/app-directory",
+    noBody,
+    z
+      .object({
+        items: z
+          .array(
+            z
+              .object({
+                name: z.string().min(1).max(100),
+                slug: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,135}$/),
+                id: z.string().regex(/^[a-zA-Z0-9_-]{5,145}$/),
+                description: z.string().min(1).max(220).optional(),
+              })
+              .strict()
+          )
+          .max(24),
+        total: z.number().int().nonnegative(),
+      })
+      .strict()
+      .nullable()
+  ),
   providerSessions: endpoint(
     "GET",
     "/providers/sessions",

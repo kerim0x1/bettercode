@@ -12,6 +12,12 @@ import type { ChatMessageAttachment } from "./chat"
 export interface ToolCall {
   id: string
   name: string
+  /** UTF-16 position in the assistant reply when this tool first appeared. */
+  assistantTextOffset?: number
+  /** The session ended without a result. An edit may already have taken effect. */
+  outcomeUnknown?: true
+  /** Transient status reported separately from a tool's actual output. */
+  progress?: string
   /** Latest provider title; ACP providers change it per event. */
   title?: string
   /** The provider's own classification of the call (ACP `kind`). */
@@ -82,6 +88,8 @@ export interface ChatMessage {
   role: "user" | "assistant" | "system" | "tool"
   content: string
   turnId?: string | null
+  /** Terminal provider outcome for an assistant reply, when known. */
+  turnStatus?: import("./threads").AssistantTurnStatus
   reasoning?: string
   /** Wall-clock thinking time in ms, measured from the live reasoning stream. */
   reasoningDurationMs?: number
@@ -92,6 +100,8 @@ export interface ChatMessage {
   attachments?: ChatMessageAttachment[]
   usage?: TokenUsage
   modelId?: string
+  /** Provider that produced this reply, even after the composer switches. */
+  providerKind?: string
   /** Character count captured from the actual dispatched system instruction. */
   systemInstructionCharacters?: number
   compactedContext?: boolean
@@ -119,6 +129,7 @@ export interface ChatMessage {
 export interface ChatThreadSession {
   providerKind?: string | null
   providerInstanceId?: string | null
+  cwd?: string | null
   providerThreadId?: string | null
   resumeCursor?: unknown | null
   continuationKey?: string | null
@@ -167,6 +178,13 @@ export interface ChatThread {
   messageCount?: number
   /** Last recorded assistant model, available before transcript hydration. */
   lastModelId?: string | null
+  /** Latest message metadata for status indicators, without the transcript. */
+  lastMessage?: Pick<
+    ChatMessage,
+    "role" | "createdAt" | "dispatchStatus"
+  > | null
+  /** Latest known turn event before the activity log is opened. */
+  lastTurn?: Pick<ThreadActivity, "kind" | "createdAt"> | null
   session?: ChatThreadSession | null
   usage?: TokenUsage & { usedTokens?: number; maxTokens?: number }
   createdAt: string

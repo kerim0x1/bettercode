@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, assert, describe, expect, it, vi } from "vitest"
 import {
   CODEX_CLI_DEFAULT_MODEL_ID,
   CodexAdapter,
@@ -10,8 +10,10 @@ import {
   parseCodexModelListResponse,
 } from "./CodexAdapter"
 import { CodexSessionRuntime } from "./CodexSessionRuntime"
+import { searchCodexAppDirectory } from "./CodexAppDirectory"
 import { CodexRpcClient } from "./rpc"
 import type { ThreadId } from "../contracts"
+import { getRuntimeConnectorSnapshot } from "../providerConnectorObservations"
 import { deferred } from "../../../testUtils/deferred"
 
 const tempRoots: string[] = []
@@ -79,6 +81,33 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
         planType: "pro",
       },
       requiresOpenaiAuth: false,
+    });
+    return;
+  }
+  if (message.method === "app/list") {
+    if (!process.env.FAKE_CODEX_HOME || process.env.CODEX_HOME !== process.env.FAKE_CODEX_HOME) {
+      sendError(message.id, -32602, "wrong account environment");
+      return;
+    }
+    if (message.params.cursor === "page-2") {
+      send(message.id, {
+        data: [{ name: "Disabled", isAccessible: true, isEnabled: false }],
+        nextCursor: null,
+      });
+      return;
+    }
+    process.stdout.write(JSON.stringify({
+      method: "app/list/updated",
+      params: { data: [{ name: "Partial", isAccessible: true, isEnabled: true }] },
+    }) + "\\n");
+    send(message.id, {
+      data: [
+        { name: "Drive", isAccessible: true, isEnabled: true, id: "private", installUrl: "private" },
+        { name: "Unlinked", isAccessible: false, isEnabled: true,
+          id: "app_123", distributionChannel: "ECOSYSTEM_DIRECTORY",
+          installUrl: "https://chatgpt.com/apps/unlinked/app_123" },
+      ],
+      nextCursor: "page-2",
     });
     return;
   }
@@ -376,7 +405,206 @@ afterEach(async () => {
   }
 })
 
+describe("CodexAdapter account apps", () => {
+  function makeAdapter() {
+    const fake = makeFakeCodexBinary()
+    const adapter = new CodexAdapter({
+      providerInstanceId: "codex-work",
+      continuationKey: "codex-work",
+      binaryPath: fake.binaryPath,
+      homePath: fake.dir,
+      environment: [{ name: "FAKE_CODEX_HOME", value: fake.dir }],
+      clientInfo: { name: "test", title: "Test", version: "0.0.0" },
+      getStoredProviderThreadId: () => null,
+      persistProviderThreadId: vi.fn(),
+    })
+    sessionAdapters.push(adapter)
+    return adapter
+  }
+
+  afterEach(() => vi.restoreAllMocks())
+
+  it.each([false, true])(
+    "reads linked apps for the selected instance without a thread (refresh %s)",
+    async (force) => {
+      const adapter = makeAdapter()
+      const calls = vi.spyOn(CodexRpcClient.prototype, "call")
+      const close = vi.spyOn(CodexRpcClient.prototype, "close")
+      const result = await adapter.listAccountConnectors(force ? { force } : {})
+      const { observedAt } = result
+      expect(result).toEqual({
+        source: "codex-app",
+        observedAt,
+        items: [
+          {
+            source: "codex-app",
+            name: "Drive",
+            status: "available",
+            observedAt,
+          },
+          {
+            source: "codex-app",
+            name: "Disabled",
+            status: "disabled",
+            observedAt,
+          },
+        ],
+      })
+      expect(getRuntimeConnectorSnapshot(adapter)).toBeUndefined()
+      expect(searchCodexAppDirectory(result, "", 0)).toEqual({
+        items: [{ name: "Unlinked", slug: "unlinked", id: "app_123" }],
+        total: 1,
+      })
+      expect(
+        calls.mock.calls.map(([method, params]) => [method, params])
+      ).toEqual([
+        [
+          "initialize",
+          expect.objectContaining({ capabilities: { experimentalApi: true } }),
+        ],
+        ["account/read", { refreshToken: false }],
+        ["app/list", { cursor: null, limit: 10_000, forceRefetch: force }],
+        ["app/list", { cursor: "page-2", limit: 10_000, forceRefetch: false }],
+      ])
+      expect(close).toHaveBeenCalledOnce()
+    }
+  )
+
+  it.each(["signed out", "revoked", "using an API key"])(
+    "returns an authoritative empty snapshot when %s",
+    async (state) => {
+      const adapter = makeAdapter()
+      vi.spyOn(CodexRpcClient.prototype, "spawnChild").mockResolvedValue()
+      const calls = vi
+        .spyOn(CodexRpcClient.prototype, "call")
+        .mockResolvedValueOnce({})
+        .mockResolvedValueOnce({
+          account:
+            state === "signed out"
+              ? null
+              : { type: state === "revoked" ? "chatgpt" : "apiKey" },
+        })
+        .mockResolvedValueOnce({
+          data: [{ name: "Unlinked", isAccessible: false, isEnabled: true }],
+        })
+      const result = await adapter.listAccountConnectors()
+      expect(result).toMatchObject({
+        source: "codex-app",
+        items: [],
+      })
+      expect(calls).toHaveBeenCalledTimes(state === "revoked" ? 3 : 2)
+      if (state !== "revoked")
+        expect(searchCodexAppDirectory(result, "", 0)).toBeNull()
+    }
+  )
+
+  it.each([
+    "RPC error",
+    "malformed page",
+    "repeated cursor",
+    "unending cursors",
+    "oversized page",
+  ])("discards partial results and closes the client on %s", async (mode) => {
+    const adapter = makeAdapter()
+    const close = vi.spyOn(CodexRpcClient.prototype, "close")
+    vi.spyOn(CodexRpcClient.prototype, "spawnChild").mockResolvedValue()
+    let pages = 0
+    vi.spyOn(CodexRpcClient.prototype, "call")
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({ account: { type: "chatgpt" } })
+      .mockImplementation(async () => {
+        pages++
+        if (pages === 1)
+          return {
+            data: [{ name: "Partial", isAccessible: true, isEnabled: true }],
+            nextCursor: "first",
+          }
+        if (mode === "RPC error" || pages > 20)
+          throw new Error("private diagnostic")
+        if (mode === "malformed page") return { data: null }
+        if (mode === "oversized page") return { data: Array(20_001).fill(null) }
+        return {
+          data: [],
+          nextCursor: mode === "repeated cursor" ? "first" : String(pages),
+        }
+      })
+    await expect(adapter.listAccountConnectors()).rejects.toThrow(
+      "Could not read apps from the Codex CLI."
+    )
+    expect(pages).toBe(mode === "unending cursors" ? 20 : 2)
+    expect(close).toHaveBeenCalledOnce()
+    expect(getRuntimeConnectorSnapshot(adapter)).toBeUndefined()
+  })
+
+  it("uses a single deadline for all pages", async () => {
+    const adapter = makeAdapter()
+    vi.spyOn(CodexRpcClient.prototype, "spawnChild").mockResolvedValue()
+    const clock = vi.spyOn(Date, "now").mockReturnValue(0)
+    const calls = vi
+      .spyOn(CodexRpcClient.prototype, "call")
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({ account: { type: "chatgpt" } })
+      .mockImplementationOnce(async () => {
+        clock.mockReturnValue(65_000)
+        return { data: [], nextCursor: "second" }
+      })
+      .mockImplementationOnce(async () => {
+        clock.mockReturnValue(75_000)
+        return { data: [], nextCursor: "third" }
+      })
+    await expect(adapter.listAccountConnectors()).rejects.toThrow(
+      "Could not read apps from the Codex CLI."
+    )
+    expect(calls.mock.calls.slice(2).map(([, , timeout]) => timeout)).toEqual([
+      75_000, 10_000,
+    ])
+  })
+})
+
 describe("CodexAdapter", () => {
+  it("observes connectors from app-server notifications without an extra RPC", async () => {
+    const adapter = new CodexAdapter({
+      providerInstanceId: "codex",
+      continuationKey: "codex",
+      binaryPath: process.execPath,
+      clientInfo: { name: "test", title: "Test", version: "0.0.0" },
+      getStoredProviderThreadId: () => null,
+      persistProviderThreadId: vi.fn(),
+    })
+    const start = vi
+      .spyOn(CodexSessionRuntime.prototype, "start")
+      .mockImplementation(async function (this: CodexSessionRuntime) {
+        this.emit("event", {
+          kind: "notification",
+          method: "app/list/updated",
+          params: {
+            data: [{ name: "Drive", isAccessible: true, isEnabled: true }],
+          },
+        })
+      })
+    const call = vi
+      .spyOn(CodexRpcClient.prototype, "call")
+      .mockRejectedValue(new Error("unexpected RPC"))
+    try {
+      await adapter.startSession({ threadId: "connectors" as ThreadId })
+      expect(getRuntimeConnectorSnapshot(adapter)?.items).toMatchObject([
+        { name: "Drive", source: "codex-app", status: "available" },
+      ])
+      const runtime = start.mock.contexts[0]
+      assert.instanceOf(runtime, CodexSessionRuntime)
+      runtime.emit("event", {
+        kind: "notification",
+        method: "account/updated",
+      })
+      expect(getRuntimeConnectorSnapshot(adapter)?.items).toEqual([])
+      expect(call).not.toHaveBeenCalled()
+    } finally {
+      call.mockRestore()
+      start.mockRestore()
+      await adapter.stopAll()
+    }
+  })
+
   it("closes a child still starting and discards its late startup result", async () => {
     const fake = makeFakeCodexBinary()
     const persistProviderThreadId = vi.fn()
@@ -1555,66 +1783,98 @@ describe("CodexAdapter", () => {
     expect(inputText).toContain("Hallo!")
   })
 
-  it("recovers once onto a fresh thread with history when turn/start reports no rollout found", async () => {
-    const fake = makeFakeCodexSessionBinary()
-    const persisted: Array<{
-      threadId: string
-      providerThreadId: string | null
-    }> = []
-    const adapter = new CodexAdapter({
-      providerInstanceId: "codex",
-      continuationKey: "codex",
-      binaryPath: fake.binaryPath,
-      environment: [
-        { name: "FAKE_CODEX_LOG", value: fake.logPath },
-        {
-          name: "FAKE_CODEX_TURN_START_ERROR",
-          value: "no rollout found for thread id resumed-thread",
+  it.each(["read-only", "bypass"] as const)(
+    "recovers history and uses the current %s policy when turn/start reports no rollout found",
+    async (permissionLevel) => {
+      const fake = makeFakeCodexSessionBinary()
+      const persisted: Array<{
+        threadId: string
+        providerThreadId: string | null
+      }> = []
+      const adapter = new CodexAdapter({
+        providerInstanceId: "codex",
+        continuationKey: "codex",
+        binaryPath: fake.binaryPath,
+        environment: [
+          { name: "FAKE_CODEX_LOG", value: fake.logPath },
+          {
+            name: "FAKE_CODEX_TURN_START_ERROR",
+            value: "no rollout found for thread id resumed-thread",
+          },
+          { name: "FAKE_CODEX_TURN_START_ERROR_ONCE", value: "1" },
+        ],
+        clientInfo: { name: "test", title: "Test", version: "0.0.0" },
+        getStoredProviderThreadId: () => "resumed-thread",
+        persistProviderThreadId: (threadId, providerThreadId) => {
+          persisted.push({ threadId, providerThreadId })
         },
-        { name: "FAKE_CODEX_TURN_START_ERROR_ONCE", value: "1" },
-      ],
-      clientInfo: { name: "test", title: "Test", version: "0.0.0" },
-      getStoredProviderThreadId: () => "resumed-thread",
-      persistProviderThreadId: (threadId, providerThreadId) => {
-        persisted.push({ threadId, providerThreadId })
-      },
-    })
-    sessionAdapters.push(adapter)
+      })
+      sessionAdapters.push(adapter)
 
-    await adapter.startSession({
-      threadId: "thread-recover-turn" as ThreadId,
-      cwd: fake.dir,
-      resumeCursor: { threadId: "resumed-thread" },
-    })
-    await adapter.sendTurn({
-      threadId: "thread-recover-turn" as ThreadId,
-      projectPath: fake.dir,
-      modelId: "gpt-5.5",
-      message: "retry me",
-      history: [{ role: "assistant", content: "remember this" }],
-    })
+      await adapter.startSession({
+        threadId: "thread-recover-turn" as ThreadId,
+        cwd: fake.dir,
+        resumeCursor: { threadId: "resumed-thread" },
+        runtimeMode: permissionLevel === "bypass" ? "read-only" : "bypass",
+      })
+      await adapter.sendTurn({
+        threadId: "thread-recover-turn" as ThreadId,
+        projectPath: fake.dir,
+        modelId: "gpt-5.5",
+        message: "retry me",
+        permissionLevel,
+        history: [{ role: "assistant", content: "remember this" }],
+      })
 
-    expect(persisted).toEqual([
-      {
-        threadId: "thread-recover-turn",
-        providerThreadId: "provider-thread-1",
-      },
-    ])
-    const turnStarts = readRpcLog(fake.logPath).filter(
-      (entry) => entry.method === "turn/start"
-    )
-    expect(turnStarts).toHaveLength(2)
-    expect(turnStarts[0]?.params.threadId).toBe("resumed-thread")
-    expect(turnStarts[1]?.params.threadId).toBe("provider-thread-1")
-    expect(JSON.stringify(turnStarts[1]?.params.input ?? [])).toContain(
-      "remember this"
-    )
-  })
+      expect(persisted).toEqual([
+        {
+          threadId: "thread-recover-turn",
+          providerThreadId: "provider-thread-1",
+        },
+      ])
+      const calls = readRpcLog(fake.logPath)
+      const bypass = permissionLevel === "bypass"
+      const approvalPolicy = bypass ? "never" : "untrusted"
+      expect(
+        calls.find((entry) => entry.method === "thread/resume")?.params
+      ).toMatchObject({
+        approvalPolicy: bypass ? "untrusted" : "never",
+        sandbox: bypass ? "read-only" : "danger-full-access",
+      })
+      expect(
+        calls.find((entry) => entry.method === "thread/start")?.params
+      ).toMatchObject({
+        approvalPolicy,
+        sandbox: bypass ? "danger-full-access" : "read-only",
+      })
+      const turnStarts = calls.filter((entry) => entry.method === "turn/start")
+      expect(turnStarts).toHaveLength(2)
+      for (const turn of turnStarts)
+        expect(turn.params).toMatchObject({
+          approvalPolicy,
+          sandboxPolicy: { type: bypass ? "dangerFullAccess" : "readOnly" },
+        })
+      expect(turnStarts[0]?.params.threadId).toBe("resumed-thread")
+      expect(turnStarts[1]?.params.threadId).toBe("provider-thread-1")
+      expect(JSON.stringify(turnStarts[1]?.params.input ?? [])).toContain(
+        "remember this"
+      )
+    }
+  )
 })
 
 describe("Codex session permission policies", () => {
   it("maps level spellings through the shared alias table", () => {
     // The old picker label "Full Access" means allow-edits, never bypass.
+    expect(
+      codexNativePoliciesForSession({
+        runtimeMode: "full-access",
+        permissionLevel: "bypass",
+      })
+    ).toMatchObject({
+      approvalPolicy: "never",
+      threadSandbox: "danger-full-access",
+    })
     for (const runtimeMode of ["full", "full-access", "auto-accept-edits"]) {
       expect(codexNativePoliciesForSession({ runtimeMode })).toMatchObject({
         approvalPolicy: "on-request",

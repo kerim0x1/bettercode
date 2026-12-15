@@ -20,17 +20,11 @@ import {
 } from "@/lib/preview-events"
 import { resolveShortcutParityAction } from "@/lib/shortcut-parity"
 import { requestChatFind, resolveChatFindScope } from "@/lib/chat-find-events"
-import { togglePlanMode } from "@/lib/plan-mode-toggle"
+import { togglePlanForThread } from "@/lib/plan-mode-toggle"
 import { normalizeChatMode } from "@/lib/chat-mode-labels"
 
 const CHAT_MODES = ["agent", "plan", "ask"] as const
 
-/**
- * Where Plan was entered from, per thread ("" for no active thread), so
- * Shift+Tab can put the user back rather than always landing on Agent.
- * In-memory on purpose — see the toggle call site.
- */
-const prePlanChatMode = new Map<string, string>()
 interface ShortcutCallbacks {
   setChatMode: (mode: (typeof CHAT_MODES)[number]) => void
   onNewAgent?: () => void
@@ -89,6 +83,14 @@ export function useGlobalShortcuts(callbacks: ShortcutCallbacks) {
       // global prefs while the read kept falling back to global's unchanged
       // value — read and write were out of sync.)
       if (shift && e.key === "Tab") {
+        // Keep reverse focus navigation inside dialogs, pickers and file views.
+        if (
+          e.target instanceof Element &&
+          e.target.closest(
+            "[role=dialog], [role=alertdialog], [role=menu], [data-dictation-controls], .preview-thinking-picker, .preview-model-picker, [data-project-file-tree], [data-workspace-files], [data-repo-panel]"
+          )
+        )
+          return
         e.preventDefault()
         const chatState = useChatStore.getState()
         const activeId = chatState.activeThreadId
@@ -98,15 +100,7 @@ export function useGlobalShortcuts(callbacks: ShortcutCallbacks) {
         const cur = normalizeChatMode(
           threadOverride ?? usePreferencesStore.getState().chatMode
         )
-        const rememberKey = activeId ?? ""
-        const { next, remember } = togglePlanMode(
-          cur,
-          prePlanChatMode.get(rememberKey)
-        )
-        // Deliberately not persisted: "where Plan was entered from" is a
-        // property of this keypress pair, not of the thread.
-        if (remember) prePlanChatMode.set(rememberKey, remember)
-        else prePlanChatMode.delete(rememberKey)
+        const next = togglePlanForThread(activeId, cur)
         if (activeId) {
           chatState.setThreadSetting(activeId, "chatMode", next)
         } else {

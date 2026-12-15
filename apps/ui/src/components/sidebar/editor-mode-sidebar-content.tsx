@@ -1,19 +1,18 @@
-import { EditorOpenEditorsList, EditorRecentFilesList } from "./editor-file-lists"
+import {
+  EditorOpenEditorsList,
+  EditorRecentFilesList,
+} from "./editor-file-lists"
 import { lazy, Suspense, useState } from "react"
 import {
-  FileDiffIcon,
   FolderOpenIcon,
-  GitBranchIcon,
   HashIcon,
-  LayoutGridIcon,
   ListTreeIcon,
-  SearchCodeIcon,
   SearchIcon,
-  type LucideIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { ErrorBoundary } from "@/components/error-boundary"
 import { GitPanel } from "@/components/git-panel"
+import type { GitPanelTab } from "@/components/git-panel/git-panel-utils"
 import { EditorCodeMapView } from "@/components/sidebar/editor-code-map-view"
 import { EditorSearchSidebarView } from "./editor-search-view"
 import { EditorReferencesView } from "@/components/sidebar/editor-references-view"
@@ -26,8 +25,11 @@ import {
 } from "@/lib/code-outline"
 import { openSourceTarget } from "@/lib/source-opener"
 import { cn } from "@/lib/utils"
-import { usePreferencesStore, type EditorSidebarView } from "@/lib/preferences-store"
-import type { UiProvider } from "@/lib/provider-types"
+import {
+  usePreferencesStore,
+  type EditorSidebarView,
+} from "@/lib/preferences-store"
+import { getFileIconUrl } from "@/lib/file-icons"
 import { setDiffViewOpen } from "@/lib/diff-view"
 
 const DiffPanel = lazy(() =>
@@ -36,168 +38,99 @@ const DiffPanel = lazy(() =>
   }))
 )
 
-/**
- * Editor-mode left sidebar content. VS-Code-style view switch:
- * ONE view fills the entire sidebar body at any time, chosen by the
- * ActivityBar icons (Files ↔ Outline ↔ Source Control ↔ Agents). No more
- * stacking with a resize handle — each view gets the full vertical space.
- *
- * - `files` renders the project file tree
- * - `search` renders project-wide code search
- * - `map` renders a codebase structure overview
- * - `problems` renders editor diagnostics from Monaco
- * - `references` renders project references for the selected editor symbol
- * - `outline` renders active-file symbols and sections
- * - `source-control` renders the full git panel
- * - `diff` renders staged and unstaged code changes in the active checkout
- * Multi-agent controls live in the chat composer dropdown, not this
- * VS-Code-style activity sidebar.
- *
- * File clicks route through the editor store so the clicked file opens
- * in the active editor tab; git clicks go through the shared
- * {@link GitPanel}. Rendered by `left-sidebar.tsx` in Editor and Canvas modes
- * with an active project path.
- */
+/** Keep the selected Git tab when switching between views in this checkout. */
 export function EditorModeSidebarContent({
   projectPath,
-  projectName,
   view,
-  providers: _providers,
 }: {
   projectPath: string
-  projectName?: string | null
   view: EditorSidebarView
-  providers: UiProvider[]
 }) {
-  const appMode = usePreferencesStore(state => state.appMode)
-  const activeDiff = useEditorStore(state => state.tabs.find(tab => tab.id === state.activeTabId)?.diff ?? null)
-  const label =
-    view === "source-control"
-      ? "Source Control"
-      : view === "search"
-        ? "Search"
-        : view === "outline"
-          ? "Outline"
-          : view === "map"
-            ? "Code Map"
-            : view === "references"
-              ? "References"
-              : "Explorer"
-  const folderName = projectName?.trim() || basename(projectPath) || "Project"
-
+  const appMode = usePreferencesStore((state) => state.appMode)
+  const [gitTab, setGitTab] = useState<GitPanelTab>("changes")
+  const activeDiff = useEditorStore(
+    (state) =>
+      state.tabs.find((tab) => tab.id === state.activeTabId)?.diff ?? null
+  )
   if (view === "diff") {
     return (
-      <div className="flex h-full min-h-0 flex-col">
-        <EditorSidebarHeader
-          icon={FileDiffIcon}
-          label="Diff"
-          title={folderName}
-          path={projectPath}
-        />
-        <div className="min-h-0 flex-1 overflow-hidden">
-          <ErrorBoundary key={projectPath} label="Diff">
-            <Suspense
-              fallback={
-                <p role="status" className="p-3 text-xs text-muted-foreground">
-                  Loading changes…
-                </p>
+      <div className="h-full overflow-hidden">
+        <ErrorBoundary key={projectPath} label="Diff">
+          <Suspense
+            fallback={
+              <p role="status" className="p-3 text-xs text-muted-foreground">
+                Loading changes…
+              </p>
+            }
+          >
+            <DiffPanel
+              open
+              cwd={projectPath}
+              onClose={() => setDiffViewOpen(false)}
+              onOpenGit={
+                appMode === "editor"
+                  ? (tab) => {
+                      setGitTab(tab)
+                      usePreferencesStore
+                        .getState()
+                        .set("editorSidebarView", "source-control")
+                    }
+                  : undefined
               }
-            >
-              <DiffPanel
-                open
-                cwd={projectPath}
-                onClose={() => setDiffViewOpen(false)}
-                selectedDiff={activeDiff}
-                onSelectDiff={appMode === "editor" ? (target, preview) => useEditorStore.getState().openDiff(target, { preview }) : undefined}
-              />
-            </Suspense>
-          </ErrorBoundary>
-        </div>
+              selectedDiff={activeDiff}
+              onSelectDiff={
+                appMode === "editor"
+                  ? (target, preview) =>
+                      useEditorStore.getState().openDiff(target, { preview })
+                  : undefined
+              }
+            />
+          </Suspense>
+        </ErrorBoundary>
       </div>
     )
   }
-
-  if (view === "outline") {
-    return (
-      <div className="flex h-full min-h-0 flex-col">
-        <EditorSidebarHeader
-          icon={ListTreeIcon}
-          label={label}
-          title={folderName}
-          path={projectPath}
-        />
-        <EditorOutlineSidebarView />
-      </div>
-    )
-  }
-
-  if (view === "search") {
-    return (
-      <div className="flex h-full min-h-0 flex-col">
-        <EditorSidebarHeader
-          icon={SearchIcon}
-          label={label}
-          title={folderName}
-          path={projectPath}
-        />
-        <EditorSearchSidebarView projectPath={projectPath} />
-      </div>
-    )
-  }
-
-  if (view === "map") {
-    return (
-      <div className="flex h-full min-h-0 flex-col">
-        <EditorSidebarHeader
-          icon={LayoutGridIcon}
-          label={label}
-          title={folderName}
-          path={projectPath}
-        />
-        <EditorCodeMapView key={projectPath} projectPath={projectPath} />
-      </div>
-    )
-  }
-
-  if (view === "references") {
-    return (
-      <div className="flex h-full min-h-0 flex-col">
-        <EditorSidebarHeader
-          icon={SearchCodeIcon}
-          label={label}
-          title={folderName}
-          path={projectPath}
-        />
-        <EditorReferencesView projectPath={projectPath} />
-      </div>
-    )
-  }
-
   if (view === "source-control") {
     return (
-      <div className="flex h-full min-h-0 flex-col">
-        <EditorSidebarHeader
-          icon={GitBranchIcon}
-          label={label}
-          title={folderName}
-          path={projectPath}
-        />
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <ErrorBoundary label="Git">
-            <GitPanel cwd={projectPath} appMode="editor" diffTabs={appMode === "editor"} />
-          </ErrorBoundary>
-        </div>
+      <div className="h-full overflow-y-auto">
+        <ErrorBoundary label="Git">
+          <GitPanel
+            cwd={projectPath}
+            appMode="editor"
+            diffTabs={appMode === "editor"}
+            editorTab={
+              appMode === "editor"
+                ? { value: gitTab, onChange: setGitTab }
+                : undefined
+            }
+          />
+        </ErrorBoundary>
       </div>
     )
   }
-
-  // Default view: files (project explorer)
+  if (view !== "files" && view !== "agents") {
+    return (
+      <div className="flex h-full min-h-0 flex-col">
+        {view === "outline" && <EditorOutlineSidebarView />}
+        {view === "search" && (
+          <EditorSearchSidebarView projectPath={projectPath} />
+        )}
+        {view === "map" && (
+          <EditorCodeMapView key={projectPath} projectPath={projectPath} />
+        )}
+        {view === "references" && (
+          <EditorReferencesView projectPath={projectPath} />
+        )}
+      </div>
+    )
+  }
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="editor-explorer flex h-full min-h-0 flex-col">
       <EditorOpenEditorsList projectPath={projectPath} />
-      <div className="min-h-0 flex-1 overflow-y-auto border-t border-sidebar-border/60 p-1.5">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain border-t border-sidebar-border/60 pb-1 [scrollbar-width:thin]">
         <ProjectFileTree
           completeRootListing
+          sectionTitle="Explorer"
           projectPath={projectPath}
           defaultOpen
           openStorageKey="betterc0de-editor-section:workspace"
@@ -223,14 +156,13 @@ function EditorOutlineSidebarView() {
   const setActiveTab = useEditorStore((s) => s.setActiveTab)
   const [query, setQuery] = useState("")
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? null
-  const outline =
-    activeTab
-        ? buildCodeOutline({
-            content: activeTab.content,
-            language: activeTab.language ?? "plaintext",
-            fileName: activeTab.fileName,
-          })
-      : []
+  const outline = activeTab
+    ? buildCodeOutline({
+        content: activeTab.content,
+        language: activeTab.language ?? "plaintext",
+        fileName: activeTab.fileName,
+      })
+    : []
   const currentOutlineIds = new Set(
     activeTab
       ? selectCurrentOutlinePath(outline, activeTab.cursorLine).map(
@@ -264,18 +196,9 @@ function EditorOutlineSidebarView() {
 
   if (!activeTab) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col px-2 py-2">
-        <div className="border-y border-sidebar-border/55 py-2">
-          <div className="flex items-center gap-1.5">
-            <ListTreeIcon className="size-3.5 text-muted-foreground" />
-            <p className="text-[11px] font-medium text-sidebar-foreground">
-              No active file
-            </p>
-          </div>
-          <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
-            Open a source file to show symbols.
-          </p>
-        </div>
+      <div className="flex flex-col items-center gap-2 px-4 pt-9 text-center text-xs text-muted-foreground">
+        <ListTreeIcon className="size-5" />
+        <p>Open a file to see its symbols.</p>
       </div>
     )
   }
@@ -283,28 +206,32 @@ function EditorOutlineSidebarView() {
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <div className="shrink-0 border-b border-sidebar-border/60 p-2">
-        <div className="rounded-md border border-sidebar-border/60 bg-sidebar-accent/18 px-2 py-1.5">
-          <p className="truncate text-xs font-medium text-sidebar-foreground">
-            {activeTab.fileName}
-          </p>
-          <p className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground">
+        <div className="flex items-center gap-2 px-1 py-1 text-xs">
+          <img
+            alt=""
+            className="size-4"
+            src={getFileIconUrl(activeTab.fileName)}
+          />
+          <p className="flex-1 truncate font-medium">{activeTab.fileName}</p>
+          <p className="truncate text-[11px] text-muted-foreground">
             {activeTab.language}
           </p>
         </div>
-        <label className="mt-2 flex h-7 items-center gap-2 rounded-md border border-sidebar-border/60 bg-sidebar/45 px-2">
+        <label className="mt-1 flex h-8 items-center gap-2 rounded-md border border-sidebar-border bg-background/50 px-2 focus-within:ring-1 focus-within:ring-ring">
           <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
           <input
+            aria-label="Filter symbols"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Filter symbols"
-            className="min-w-0 flex-1 bg-transparent text-xs text-sidebar-foreground outline-none placeholder:text-muted-foreground/60"
+            className="min-w-0 flex-1 bg-transparent text-xs text-sidebar-foreground outline-none placeholder:text-muted-foreground"
           />
         </label>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
         {filtered.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center px-4 text-center">
-            <HashIcon className="size-5 text-muted-foreground/55" />
+            <HashIcon className="size-5 text-muted-foreground" />
             <p className="mt-2 text-xs text-muted-foreground">
               {outline.length === 0
                 ? "No outline symbols found for this file."
@@ -331,12 +258,12 @@ function EditorOutlineSidebarView() {
                     {entry.name}
                   </span>
                   {entry.detail && (
-                    <span className="block truncate font-mono text-[10px] text-muted-foreground/70">
+                    <span className="block truncate font-mono text-[10px] text-muted-foreground">
                       {entry.detail}
                     </span>
                   )}
                 </span>
-                <span className="font-mono text-[10px] text-muted-foreground/55">
+                <span className="font-mono text-[10px] text-muted-foreground">
                   {entry.line}
                 </span>
               </button>
@@ -356,98 +283,31 @@ export function EditorModeSidebarEmptyState({
   onSearchProjects: () => void
 }) {
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <EditorSidebarHeader
-        icon={FolderOpenIcon}
-        label="Explorer"
-        title="No folder open"
-        path="Open a project folder to explore its files."
-      />
-      <div className="flex min-h-0 flex-1 flex-col px-2 py-2">
-        <div className="rounded border border-sidebar-border/60 bg-sidebar-accent/20 px-2 py-1.5">
-          <p className="text-[9px] font-semibold tracking-[0.12em] text-muted-foreground/70 uppercase">
-            Workspace
-          </p>
-          <p className="mt-0.5 truncate text-[11px] font-medium text-sidebar-foreground">
-            No folder selected
-          </p>
-        </div>
-
-        <div className="mt-2 grid gap-1">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="group h-7 w-full justify-between rounded px-2 text-[11px] font-medium text-sidebar-foreground hover:bg-sidebar-accent"
-            onClick={onOpenFolder}
-          >
-            <span className="flex min-w-0 items-center gap-2">
-              <FolderOpenIcon className="size-3.5 shrink-0 text-muted-foreground group-hover:text-sidebar-foreground" />
-              <span className="truncate">Open Folder</span>
-            </span>
-            <span className="rounded bg-sidebar-accent/40 px-1.5 py-0.5 font-mono text-[9px] text-muted-foreground">
-              Open
-            </span>
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="group h-7 w-full justify-between rounded px-2 text-[11px] font-medium text-sidebar-foreground hover:bg-sidebar-accent"
-            onClick={onSearchProjects}
-          >
-            <span className="flex min-w-0 items-center gap-2">
-              <SearchIcon className="size-3.5 shrink-0 text-muted-foreground group-hover:text-sidebar-foreground" />
-              <span className="truncate">Search Projects</span>
-            </span>
-            <span className="rounded bg-sidebar-accent/40 px-1.5 py-0.5 font-mono text-[9px] text-muted-foreground">
-              Ctrl F
-            </span>
-          </Button>
-        </div>
-
-        <div className="mt-auto border-t border-sidebar-border/60 px-1.5 pt-2">
-          <p className="text-[11px] leading-relaxed text-muted-foreground">
-            Files, source control, terminal sessions, and agent tasks attach to
-            the selected folder.
-          </p>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-function EditorSidebarHeader({
-  icon: Icon,
-  label,
-  title,
-  path,
-}: {
-  icon: LucideIcon
-  label: string
-  title: string
-  path: string
-}) {
-  return (
-    // Panel title first (VS Code convention), workspace name second and
-    // dimmed. It used to be the other way round, which made the section
-    // label look like a stray tag floating on the right — and put the
-    // folder name in direct competition with the file tree's own header
-    // one row below.
-    <div
-      className="flex h-10 shrink-0 items-center gap-2 px-4"
-      title={path}
-    >
-      <Icon
-        className="size-3.5 shrink-0 text-muted-foreground"
-        strokeWidth={1.75}
-      />
-      <span className="shrink-0 text-xs font-medium text-sidebar-foreground">
-        {label}
-      </span>
-      <p className="sr-only">
-        {title}
+    <div className="flex h-full flex-col items-center gap-2 overflow-y-auto px-4 pt-9 text-center">
+      <FolderOpenIcon className="mb-1 size-6 shrink-0 text-muted-foreground" />
+      <h2 className="text-[13px] font-medium">No folder open</h2>
+      <p className="mb-2 max-w-56 text-xs leading-5 text-muted-foreground">
+        Select a project to browse files and review changes.
       </p>
+      <Button
+        type="button"
+        size="sm"
+        className="w-full max-w-56 text-xs"
+        onClick={onOpenFolder}
+      >
+        <FolderOpenIcon />
+        Open folder
+      </Button>
+      <Button
+        type="button"
+        size="sm"
+        variant="ghost"
+        className="w-full max-w-56 text-xs"
+        onClick={onSearchProjects}
+      >
+        <SearchIcon />
+        Search projects
+      </Button>
     </div>
   )
 }
@@ -497,22 +357,18 @@ function outlineKindClass(kind: CodeOutlineItem["kind"]): string {
   switch (kind) {
     case "class":
     case "component":
-      return "border-blue-500/25 bg-blue-500/10 text-blue-300"
+      return "border-ring/25 bg-ring/10 text-foreground"
     case "function":
     case "method":
-      return "border-emerald-500/25 bg-emerald-500/10 text-emerald-300"
+      return "border-success/25 bg-success/10 text-success"
     case "interface":
     case "type":
     case "enum":
-      return "border-amber-500/25 bg-amber-500/10 text-amber-300"
+      return "border-warning/25 bg-warning/10 text-warning"
     case "section":
     case "selector":
     case "key":
     case "module":
       return "border-sidebar-border/70 bg-sidebar-accent/35 text-muted-foreground"
   }
-}
-
-function basename(value: string): string {
-  return value.replace(/\\/g, "/").replace(/\/+$/, "").split("/").pop() ?? ""
 }

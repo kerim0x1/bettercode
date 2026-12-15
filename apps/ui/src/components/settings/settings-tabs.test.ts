@@ -14,9 +14,12 @@ describe("settings rail", () => {
 
   it("finds tabs by name, description and keywords", () => {
     expect(matchSettingsTabs("").length).toBe(settingsTabs.length)
-    expect(matchSettingsTabs("api key").map((tab) => tab.id)).toEqual([
-      "models",
-    ])
+    expect(matchSettingsTabs("gemini").map((tab) => tab.id)).toEqual(["models"])
+    for (const hidden of ["api key", "openrouter", "lm studio", "xai"]) {
+      expect(matchSettingsTabs(hidden).map((tab) => tab.id)).not.toContain(
+        "models"
+      )
+    }
     expect(matchSettingsTabs("mcp").map((tab) => tab.id)).toContain("tools")
     expect(matchSettingsTabs("font size").map((tab) => tab.id)).toContain(
       "chat"

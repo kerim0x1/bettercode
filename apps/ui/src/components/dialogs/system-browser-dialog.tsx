@@ -1,19 +1,22 @@
 import { useEffect, useRef, useState, useMemo, useCallback } from "react"
-import {
-  Dialog,
-  DialogContent,
-  DialogTitle,
-} from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover"
 import {
   StarIcon,
   EyeIcon,
   EyeOffIcon,
   SearchIcon,
   FolderOpenIcon,
+  PanelLeftIcon,
   XIcon,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { affectUI } from "@/lib/ui-preview"
 import { useSystemBrowserState } from "@/hooks/use-system-browser-state"
 import { usePreferencesStore } from "@/lib/preferences-store"
 import {
@@ -26,7 +29,11 @@ import {
 } from "@/services/backend/filesystem"
 import { BreadcrumbPathBar } from "@/components/system-browser/breadcrumb-path-bar"
 import { QuickNavSidebar } from "@/components/system-browser/quick-nav-sidebar"
-import { FileListVirtual, type VirtualListItem } from "@/components/system-browser/file-list-virtual"
+import {
+  FileListVirtual,
+  type VirtualListItem,
+} from "@/components/system-browser/file-list-virtual"
+import "./workspace-dialogs.css"
 
 const SEARCH_DEBOUNCE_MS = 200
 const LISTBOX_ID = "system-browser-listbox"
@@ -40,6 +47,7 @@ interface SystemBrowserDialogProps {
 
 export function SystemBrowserDialog(props: SystemBrowserDialogProps) {
   const { open, onOpenChange, onPathPicked, initialPath } = props
+  const [locationsOpen, setLocationsOpen] = useState(false)
 
   const state = useSystemBrowserState()
   const {
@@ -74,7 +82,10 @@ export function SystemBrowserDialog(props: SystemBrowserDialogProps) {
   const setPreference = usePreferencesStore((s) => s.set)
 
   const favoriteSet = useMemo(() => new Set(favorites), [favorites])
-  const isFavorite = useCallback((p: string) => favoriteSet.has(p), [favoriteSet])
+  const isFavorite = useCallback(
+    (p: string) => favoriteSet.has(p),
+    [favoriteSet]
+  )
   const toggleFavoritePath = useCallback(
     (p: string) => {
       const next = favoriteSet.has(p)
@@ -82,13 +93,16 @@ export function SystemBrowserDialog(props: SystemBrowserDialogProps) {
         : [...favorites, p]
       setPreference("favorites", next)
     },
-    [favoriteSet, favorites, setPreference],
+    [favoriteSet, favorites, setPreference]
   )
   const removeFavorite = useCallback(
     (p: string) => {
-      setPreference("favorites", favorites.filter((f) => f !== p))
+      setPreference(
+        "favorites",
+        favorites.filter((f) => f !== p)
+      )
     },
-    [favorites, setPreference],
+    [favorites, setPreference]
   )
 
   const [drives, setDrives] = useState<DriveEntry[]>([])
@@ -124,7 +138,7 @@ export function SystemBrowserDialog(props: SystemBrowserDialogProps) {
     // Default to Documents (typical project parent), then Home, then first
     // reachable drive entry.
     const documents = drives.find(
-      (d) => d.kind === "shortcut" && d.label === "Documents",
+      (d) => d.kind === "shortcut" && d.label === "Documents"
     )
     if (documents) {
       setCurrentPath(documents.path)
@@ -164,13 +178,24 @@ export function SystemBrowserDialog(props: SystemBrowserDialogProps) {
     return () => ctl.abort()
     // state.lastSelectedByDir intentionally excluded (snapshot at load).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, currentPath, inSearchMode, showHidden, setEntries, setLoadState, setSelectedIndex])
+  }, [
+    open,
+    currentPath,
+    inSearchMode,
+    showHidden,
+    setEntries,
+    setLoadState,
+    setSelectedIndex,
+  ])
 
   // ── Recursive search debounce ─────────────────────────────────────
   useEffect(() => {
     if (!open || !inSearchMode || !currentPath) {
       // Clear stale search state when leaving search mode.
-      if (!inSearchMode && (searchResults.length > 0 || searchLoadState !== "idle")) {
+      if (
+        !inSearchMode &&
+        (searchResults.length > 0 || searchLoadState !== "idle")
+      ) {
         setSearchResults([], 0)
         setSearchLoadState("idle")
       }
@@ -184,7 +209,10 @@ export function SystemBrowserDialog(props: SystemBrowserDialogProps) {
       const ctl = new AbortController()
       searchAbortRef.current = ctl
       setSearchLoadState("loading")
-      searchTreeFs(currentPath, searchQuery, { limit: 1000, signal: ctl.signal })
+      searchTreeFs(currentPath, searchQuery, {
+        limit: 1000,
+        signal: ctl.signal,
+      })
         .then((r) => {
           if (ctl.signal.aborted) return
           setSearchResults(r.entries, r.tookMs)
@@ -222,6 +250,7 @@ export function SystemBrowserDialog(props: SystemBrowserDialogProps) {
       searchAbortRef.current?.abort()
       reset()
       setEditMode(false)
+      setLocationsOpen(false)
     }
   }, [open, reset])
 
@@ -238,7 +267,7 @@ export function SystemBrowserDialog(props: SystemBrowserDialogProps) {
           size: null,
           mtime: null,
           parentHint: parentDir(h.path, currentPath),
-        }),
+        })
       )
     }
     return entries.map(
@@ -250,7 +279,7 @@ export function SystemBrowserDialog(props: SystemBrowserDialogProps) {
         isSymlink: e.isSymlink,
         size: e.size,
         mtime: e.mtime,
-      }),
+      })
     )
   }, [inSearchMode, entries, searchResults, currentPath])
 
@@ -259,10 +288,11 @@ export function SystemBrowserDialog(props: SystemBrowserDialogProps) {
   // ── Actions ───────────────────────────────────────────────────────
   const navigateTo = useCallback(
     (p: string) => {
+      setLocationsOpen(false)
       setSearchQuery("")
       setCurrentPath(p)
     },
-    [setSearchQuery, setCurrentPath],
+    [setSearchQuery, setCurrentPath]
   )
 
   const enterSelection = useCallback(() => {
@@ -280,7 +310,8 @@ export function SystemBrowserDialog(props: SystemBrowserDialogProps) {
     const sepMatch = /^([A-Za-z]:\\)/.exec(currentPath)
     if (sepMatch && currentPath === sepMatch[1]) return
     if (currentPath === "/") return
-    const parent = currentPath.replace(/[\\/][^\\/]*$/, "") || (sepMatch ? sepMatch[1] : "/")
+    const parent =
+      currentPath.replace(/[\\/][^\\/]*$/, "") || (sepMatch ? sepMatch[1] : "/")
     if (parent === currentPath) return
     navigateTo(parent)
   }, [currentPath, navigateTo])
@@ -298,6 +329,11 @@ export function SystemBrowserDialog(props: SystemBrowserDialogProps) {
   // ── Keyboard navigation ───────────────────────────────────────────
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
+      if (
+        e.defaultPrevented ||
+        (editMode && e.target instanceof HTMLInputElement)
+      )
+        return
       const ctrl = e.ctrlKey || e.metaKey
 
       if (ctrl && (e.key === "l" || e.key === "L")) {
@@ -321,6 +357,12 @@ export function SystemBrowserDialog(props: SystemBrowserDialogProps) {
         if (currentPath) toggleFavoritePath(currentPath)
         return
       }
+      if (
+        e.key === "Enter" &&
+        e.target instanceof Element &&
+        e.target.closest("button")
+      )
+        return
       if (e.key === "ArrowDown") {
         e.preventDefault()
         setSelectedIndex(Math.min(items.length - 1, selectedIndex + 1))
@@ -389,26 +431,52 @@ export function SystemBrowserDialog(props: SystemBrowserDialogProps) {
       toggleHidden,
       currentPath,
       toggleFavoritePath,
-    ],
+      editMode,
+    ]
   )
 
   const totalEntries = inSearchMode ? searchResults.length : entries.length
+  const locations = (
+    <QuickNavSidebar
+      drives={drives}
+      favorites={favorites}
+      currentPath={currentPath}
+      onNavigate={navigateTo}
+      onRemoveFavorite={removeFavorite}
+    />
+  )
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        data-workspace-dialog="browser"
         showCloseButton={false}
         onKeyDown={handleKeyDown}
+        onEscapeKeyDown={(event) => {
+          // Radix receives Escape before the path and search inputs.
+          if (editMode) {
+            event.preventDefault()
+            setEditMode(false)
+          } else if (searchQuery) {
+            event.preventDefault()
+            setSearchQuery("")
+          }
+        }}
         className={cn(
           // Wide. ~95vw on small viewports, capped at 1320px on monitors.
           "flex h-[85vh] w-[min(1320px,95vw)] max-w-[95vw] flex-col gap-0 overflow-hidden p-0",
-          "sm:!max-w-[1320px]",
+          "sm:!max-w-[1320px]"
         )}
       >
-        <DialogTitle className="sr-only">System Browser — Open folder</DialogTitle>
+        <DialogTitle className="sr-only">
+          System Browser — Open folder
+        </DialogTitle>
 
         {/* ── Title bar ─────────────────────────────────────────────── */}
-        <div className="flex shrink-0 items-center gap-2.5 border-b border-border/40 px-4 py-3">
+        <div
+          data-folder-header=""
+          className="flex shrink-0 items-center gap-2.5 border-b border-border/40 px-4 py-3"
+        >
           <div className="flex size-7 items-center justify-center rounded-md bg-primary/10 text-primary">
             <FolderOpenIcon className="size-4" strokeWidth={1.75} />
           </div>
@@ -431,6 +499,31 @@ export function SystemBrowserDialog(props: SystemBrowserDialogProps) {
 
         {/* ── Header row: breadcrumb + favorite + hidden toggle ─────── */}
         <div className="flex shrink-0 items-center gap-1 border-b border-border/40">
+          {affectUI && (
+            <Popover open={locationsOpen} onOpenChange={setLocationsOpen}>
+              <PopoverTrigger asChild>
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label="Locations and favorites"
+                  title="Locations and favorites"
+                  data-folder-locations=""
+                >
+                  <PanelLeftIcon />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent
+                aria-label="Locations and favorites"
+                align="start"
+                collisionPadding={8}
+                onKeyDown={(event) => event.stopPropagation()}
+                className="max-h-[min(60dvh,var(--radix-popover-content-available-height))] w-60 overflow-auto p-0 [&>div]:border-0"
+              >
+                {locations}
+              </PopoverContent>
+            </Popover>
+          )}
           <div className="min-w-0 flex-1">
             <BreadcrumbPathBar
               path={currentPath}
@@ -450,12 +543,14 @@ export function SystemBrowserDialog(props: SystemBrowserDialogProps) {
                   ? "Remove current folder from favorites"
                   : "Add current folder to favorites (Ctrl+D)"
               }
-              title={headerStarActive ? "Unfavorite (Ctrl+D)" : "Favorite (Ctrl+D)"}
+              title={
+                headerStarActive ? "Unfavorite (Ctrl+D)" : "Favorite (Ctrl+D)"
+              }
             >
               <StarIcon
                 className={cn(
                   "size-4",
-                  headerStarActive && "fill-yellow-500 text-yellow-500",
+                  headerStarActive && "fill-warning text-warning"
                 )}
               />
             </button>
@@ -463,17 +558,31 @@ export function SystemBrowserDialog(props: SystemBrowserDialogProps) {
               type="button"
               onClick={toggleHidden}
               className="rounded-md p-1.5 text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-              aria-label={showHidden ? "Hide dotfiles (Ctrl+H)" : "Show dotfiles (Ctrl+H)"}
-              title={showHidden ? "Hide dotfiles (Ctrl+H)" : "Show dotfiles (Ctrl+H)"}
+              aria-label={
+                showHidden ? "Hide dotfiles (Ctrl+H)" : "Show dotfiles (Ctrl+H)"
+              }
+              title={
+                showHidden ? "Hide dotfiles (Ctrl+H)" : "Show dotfiles (Ctrl+H)"
+              }
             >
-              {showHidden ? <EyeIcon className="size-4" /> : <EyeOffIcon className="size-4" />}
+              {showHidden ? (
+                <EyeIcon className="size-4" />
+              ) : (
+                <EyeOffIcon className="size-4" />
+              )}
             </button>
           </div>
         </div>
 
         {/* ── Always-visible recursive search ───────────────────────── */}
-        <div className="flex shrink-0 items-center gap-2.5 border-b border-border/40 px-4 py-3">
-          <SearchIcon className="size-4 shrink-0 text-muted-foreground/70" strokeWidth={1.75} />
+        <div
+          data-folder-search=""
+          className="flex shrink-0 items-center gap-2.5 border-b border-border/40 px-4 py-3"
+        >
+          <SearchIcon
+            className="size-4 shrink-0 text-muted-foreground/70"
+            strokeWidth={1.75}
+          />
           <input
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -484,15 +593,10 @@ export function SystemBrowserDialog(props: SystemBrowserDialogProps) {
             }
             className={cn(
               "h-8 min-w-0 flex-1 bg-transparent text-sm outline-none",
-              "placeholder:text-muted-foreground/40",
+              "placeholder:text-muted-foreground/40"
             )}
             aria-label="Recursive search within current path"
             onKeyDown={(e) => {
-              if (e.key === "Escape" && searchQuery.length > 0) {
-                e.preventDefault()
-                e.stopPropagation()
-                setSearchQuery("")
-              }
               if (e.key === "Backspace" && searchQuery.length > 0) {
                 e.stopPropagation()
               }
@@ -523,7 +627,9 @@ export function SystemBrowserDialog(props: SystemBrowserDialogProps) {
               <>
                 {searchResults.length}{" "}
                 {searchResults.length === 1 ? "match" : "matches"}
-                <span className="ml-1 text-muted-foreground/60">· {searchTookMs}ms</span>
+                <span className="ml-1 text-muted-foreground/60">
+                  · {searchTookMs}ms
+                </span>
               </>
             )}
             {inSearchMode && searchLoadState === "error" && (
@@ -533,27 +639,28 @@ export function SystemBrowserDialog(props: SystemBrowserDialogProps) {
         </div>
 
         {/* ── Body: sidebar + list ──────────────────────────────────── */}
-        <div className="grid min-h-0 flex-1 grid-cols-[240px_1fr] overflow-hidden">
-          <QuickNavSidebar
-            drives={drives}
-            favorites={favorites}
-            currentPath={currentPath}
-            onNavigate={navigateTo}
-            onRemoveFavorite={removeFavorite}
-          />
+        <div
+          data-folder-layout=""
+          className="grid min-h-0 flex-1 grid-cols-[240px_1fr] overflow-hidden"
+        >
+          {locations}
           <div className="flex min-h-0 flex-col overflow-hidden">
             {/* Column header (subtle) */}
             <div className="flex shrink-0 items-center gap-2.5 border-b border-border/30 px-4 py-1.5 text-[10px] font-medium tracking-wide text-muted-foreground/70 uppercase">
               <span className="flex-1">
                 {inSearchMode ? "Result" : "Name"}
                 {totalEntries > 0 && (
-                  <span className="ml-2 normal-case text-[10px] text-muted-foreground/50">
+                  <span className="ml-2 text-[10px] text-muted-foreground/50 normal-case">
                     {totalEntries} {totalEntries === 1 ? "item" : "items"}
                   </span>
                 )}
               </span>
-              <span className="hidden w-[68px] shrink-0 text-right sm:inline">Size</span>
-              <span className="hidden w-[88px] shrink-0 text-right md:inline">Modified</span>
+              <span className="hidden w-[68px] shrink-0 text-right sm:inline">
+                Size
+              </span>
+              <span className="hidden w-[88px] shrink-0 text-right md:inline">
+                Modified
+              </span>
             </div>
 
             {loadState === "error" && !inSearchMode ? (
@@ -579,7 +686,9 @@ export function SystemBrowserDialog(props: SystemBrowserDialogProps) {
                   searchLoadState === "loading" ? (
                     <>
                       <div className="size-2 animate-pulse rounded-full bg-primary" />
-                      <div className="text-xs text-muted-foreground">Searching…</div>
+                      <div className="text-xs text-muted-foreground">
+                        Searching…
+                      </div>
                     </>
                   ) : (
                     <>
@@ -587,16 +696,24 @@ export function SystemBrowserDialog(props: SystemBrowserDialogProps) {
                         className="size-10 text-muted-foreground/30"
                         strokeWidth={1.25}
                       />
-                      <div className="text-sm font-medium text-foreground/80">No matches</div>
+                      <div className="text-sm font-medium text-foreground/80">
+                        No matches
+                      </div>
                       <div className="max-w-[280px] text-xs text-muted-foreground">
-                        Nothing in <span className="font-mono">{shortenPath(currentPath ?? "")}</span> matches "{searchQuery}".
+                        Nothing in{" "}
+                        <span className="font-mono">
+                          {shortenPath(currentPath ?? "")}
+                        </span>{" "}
+                        matches "{searchQuery}".
                       </div>
                     </>
                   )
                 ) : loadState === "loading" ? (
                   <>
                     <div className="size-2 animate-pulse rounded-full bg-primary" />
-                    <div className="text-xs text-muted-foreground">Loading…</div>
+                    <div className="text-xs text-muted-foreground">
+                      Loading…
+                    </div>
                   </>
                 ) : (
                   <>
@@ -604,7 +721,9 @@ export function SystemBrowserDialog(props: SystemBrowserDialogProps) {
                       className="size-10 text-muted-foreground/30"
                       strokeWidth={1.25}
                     />
-                    <div className="text-sm font-medium text-foreground/80">Empty folder</div>
+                    <div className="text-sm font-medium text-foreground/80">
+                      Empty folder
+                    </div>
                     <div className="text-xs text-muted-foreground">
                       Try toggling hidden files
                       <kbd className="mx-1 inline-flex h-4 items-center rounded bg-muted px-1 font-mono text-[10px]">
@@ -632,19 +751,25 @@ export function SystemBrowserDialog(props: SystemBrowserDialogProps) {
                 isFavorite={isFavorite}
                 onToggleFavorite={toggleFavoritePath}
                 listboxId={LISTBOX_ID}
-                ariaLabel={inSearchMode ? "Search results" : "Directory contents"}
+                ariaLabel={
+                  inSearchMode ? "Search results" : "Directory contents"
+                }
               />
             )}
             {truncated && !inSearchMode && (
               <div className="shrink-0 border-t border-border/30 px-4 py-1.5 text-[10.5px] text-muted-foreground/80">
-                <span className="font-medium">Note:</span> listing truncated to 5000 entries.
+                <span className="font-medium">Note:</span> listing truncated to
+                5000 entries.
               </div>
             )}
           </div>
         </div>
 
         {/* ── Footer ────────────────────────────────────────────────── */}
-        <div className="flex shrink-0 items-center gap-3 border-t border-border/40 px-4 py-2.5">
+        <div
+          data-folder-footer=""
+          className="flex shrink-0 items-center gap-3 border-t border-border/40 px-4 py-2.5"
+        >
           <div className="min-w-0 flex-1 truncate font-mono text-[10.5px] text-muted-foreground/80">
             {activeItem ? activeItem.path : currentPath}
           </div>

@@ -1,0 +1,297 @@
+[data-setup-step] {
+  background-color: var(--background);
+  font-size: 0.8125rem;
+  & > div:first-child {
+    background: var(--sidebar);
+    border-color: var(--border);
+  }
+  img[alt=""],
+  img[alt="BetterC0de"] {
+    background: linear-gradient(
+      145deg,
+      var(--plate-highlight),
+      var(--plate-deep)
+    );
+    border-radius: var(--radius-md);
+  }
+  h1,
+  h2 {
+    font-weight: 560;
+    letter-spacing: -0.03em;
+  }
+  &[data-setup-step="0"] img[alt="BetterC0de"] {
+    padding: 0.3rem;
+    border-radius: var(--radius-xl);
+    box-shadow: var(--ui-overlay);
+  }
+}
+
+/* Full-page views keep their back button and their own navigation. */
+[data-workbench]:not([data-page="workspace"]) {
+  [data-workspace-panel] {
+    display: none;
+  }
+  [data-workspace-frame] main header {
+    min-height: var(--ui-header-height);
+    border-color: var(--border);
+    padding-inline: 1rem;
+    h1 {
+      font-size: 0.8125rem;
+      letter-spacing: -0.01em;
+      font-weight: 550;
+    }
+  }
+  :is([role="tablist"], [role="group"]).rounded-xl {
+    border-radius: var(--radius-lg);
+    background: var(--muted);
+    padding: 3px;
+    button {
+      border-radius: var(--radius-md);
+      font-size: 0.78rem;
+    }
+    button:is([aria-selected="true"], [aria-pressed="true"]) {
+      background-color: var(--card);
+      color: var(--foreground);
+      box-shadow: var(--ui-lift);
+    }
+  }
+  [role="alert"] {
+    border-radius: var(--radius-lg);
+    font-size: 0.8125rem;
+  }
+  #usage-view {
+    font-variant-numeric: tabular-nums;
+    .rounded-2xl {
+      border-radius: var(--radius-xl);
+      border-color: var(--border);
+    }
+  }
+}
+[data-marketplace] {
+  & > nav {
+    background: var(--sidebar);
+    border-color: var(--border);
+  }
+  header {
+    border-color: var(--border);
+  }
+  section h3 {
+    font-weight: 550;
+    font-size: 0.875rem;
+    letter-spacing: -0.02em;
+  }
+  section .rounded-xl {
+    background-color: var(--card);
+    border-color: var(--border);
+    box-shadow: var(--ui-lift);
+    &:hover {
+      border-color: var(--ui-line);
+      background-color: var(--ui-inset);
+    }
+  }
+}
+
+[data-workbench] {
+  :is(
+    .editor-code-panel,
+    .editor-workbench > .rounded-xl,
+    [data-terminal-panel-id]
+  ) {
+    border-color: var(--border);
+    border-radius: var(--radius-xl);
+    box-shadow: var(--ui-lift);
+  }
+  [data-terminal-panel-id] > div:first-child {
+    background: var(--ui-inset);
+    min-height: 2.45rem;
+    padding-inline: 0.65rem;
+  }
+  [data-empty-editor] {
+    & .font-mono {
+      display: none;
+    }
+    h2 {
+      font-size: 1.375rem;
+      font-weight: 560;
+      letter-spacing: -0.035em;
+    }
+    p {
+      font-size: 0.8125rem;
+      line-height: 1.55;
+    }
+  }
+  [data-canvas-controls].absolute {
+    border-radius: var(--radius-xl);
+    background: var(--card);
+    border-color: var(--ui-line);
+    box-shadow: var(--ui-overlay);
+  }
+  [data-empty-canvas] {
+    p:first-child {
+      font-size: 1.125rem;
+      letter-spacing: -0.028em;
+      font-weight: 560;
+    }
+    p + p {
+      font-size: 0.8125rem;
+      max-width: 17rem;
+    }
+    button {
+      font-size: 0.8125rem;
+      box-shadow: var(--ui-lift);
+    }
+  }
+  [data-browser-start] {
+    & > div {
+      padding-top: clamp(2rem, 14vh, 9rem);
+    }
+    label {
+      height: 2.5rem;
+      border-radius: var(--radius-xl);
+      background: var(--card);
+      border-color: var(--ui-line);
+      box-shadow: var(--ui-lift);
+    }
+    input,
+    h2 {
+      font-size: 0.8125rem;
+    }
+    h2 {
+      font-weight: 550;
+      color: var(--foreground);
+    }
+    h2 + p {
+      color: var(--muted-foreground);
+    }
+  }
+}
+
+/* Integration catalog contents can also be hosted in the workspace sheet. */
+[data-ui="affect"] [data-integration-catalog] {
+  container: integration-catalog / inline-size;
+  background: var(--demo-face);
+  font-size: 0.8rem;
+  > nav {
+    background: var(--demo-well);
+    border-color: var(--sample-edge);
+    gap: 1.04rem;
+    width: 12.4rem;
+    > div:first-child {
+      height: 2.12rem;
+      gap: 0.58rem;
+      margin-bottom: 0.52rem;
+    }
+    button {
+      font-size: 0.8rem;
+      gap: 0.54rem;
+    }
+    button[aria-current="page"] {
+      background: var(--demo-raised);
+      box-shadow: var(--ui-lift);
+    }
+  }
+  > div {
+    background: var(--demo-face);
+  }
+  header {
+    border-color: var(--sample-edge);
+    min-height: 4.45rem;
+    input {
+      background: var(--ui-inset);
+      border-color: var(--sample-edge);
+    }
+  }
+  section .grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 18.9rem), 1fr));
+    gap: 0.4rem 1rem;
+    > div {
+      align-items: center;
+      padding: 0.68rem 0.6rem;
+      border-radius: 0.72rem;
+      background: transparent;
+      border: 1px solid transparent;
+      box-shadow: none;
+      &:hover,
+      &[data-selected] {
+        background: var(--demo-tile);
+        border-color: var(--sample-edge);
+      }
+      > button {
+        align-items: center;
+      }
+      > div {
+        padding-top: 0;
+      }
+    }
+  }
+  aside {
+    background: var(--demo-tile);
+    border-color: var(--sample-edge);
+  }
+  @container integration-catalog (max-width: 54rem) {
+    > nav {
+      width: 10rem;
+    }
+    > div > header > div:nth-child(2) {
+      width: 12.6rem;
+    }
+    > div > div:has(aside) > div:first-child {
+      display: none;
+    }
+    > div > div > aside {
+      width: 100%;
+      border-left: none;
+    }
+  }
+  @container integration-catalog (max-width: 40rem) {
+    > nav {
+      width: 100%;
+      flex-direction: row;
+      align-items: center;
+      gap: 0.4rem;
+      padding: 0.68rem 2.45rem 0.68rem 0.7rem;
+      border-inline-end: none;
+      border-bottom: 1px solid var(--sample-edge);
+      > div:first-child,
+      > div > p {
+        display: none;
+      }
+      > div {
+        display: contents;
+      }
+      button {
+        width: auto;
+        gap: 0.32rem;
+        padding-inline: 0.46rem;
+      }
+    }
+    > div > header {
+      min-height: 0;
+      height: auto;
+      padding: 0.8rem 1rem;
+      flex-wrap: wrap;
+      > div:first-child {
+        flex-basis: 100%;
+      }
+      > div:nth-child(2) {
+        width: 100%;
+      }
+      > button:last-child {
+        position: absolute;
+        top: 0.71rem;
+        right: 0.42rem;
+      }
+    }
+    > div > div > div:first-child {
+      padding: 0.72rem;
+    }
+  }
+}
+[data-ui="affect"] [data-marketplace] {
+  container: catalog-host / inline-size;
+  @container catalog-host (max-width:40rem) {
+    [data-integration-catalog] {
+      flex-direction: column;
+    }
+  }
+}

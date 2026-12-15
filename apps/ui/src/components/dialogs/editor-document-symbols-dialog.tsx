@@ -34,6 +34,8 @@ import {
 } from "@/lib/code-outline"
 import { filterDocumentSymbols } from "@/lib/document-symbols"
 import { useEditorStore } from "@/lib/editor-store"
+import { affectUI } from "@/lib/ui-preview"
+import { FileGlyph } from "@/preview/patch-ui"
 import { cn } from "@/lib/utils"
 
 interface EditorDocumentSymbolsDialogProps {
@@ -177,7 +179,11 @@ export function EditorDocumentSymbolsDialog({
         <div className="border-b border-border/45 px-4 py-2">
           {activeTab ? (
             <div className="flex min-w-0 items-center gap-2">
-              <FileCode2Icon className="size-4 shrink-0 text-muted-foreground" />
+              {affectUI ? (
+                <FileGlyph name={activeTab.filePath} />
+              ) : (
+                <FileCode2Icon className="size-4 shrink-0 text-muted-foreground" />
+              )}
               <div className="min-w-0 flex-1">
                 <p className="truncate text-xs font-medium text-foreground">
                   {activeTab.fileName}

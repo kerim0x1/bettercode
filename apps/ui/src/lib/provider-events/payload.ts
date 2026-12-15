@@ -3,7 +3,11 @@
  * canonical item flattening, usage and request kinds. Pure; no store access.
  */
 
-import { asRecord, readString } from "@betterc0de/schema"
+import {
+  explicitToolInput,
+  toolCompletionError,
+} from "@betterc0de/schema/activity-tools"
+import { asRecord, readString, type TokenUsage } from "@betterc0de/schema"
 import { deriveProviderToolActivityPresentation } from "@betterc0de/schema/tool-activity"
 import { providerKindFromDriver } from "@betterc0de/schema/provider-kind"
 
@@ -66,7 +70,8 @@ export function flattenCanonicalPayload(
   return {
     ...payload,
     ...nested,
-    turn_id: payload.turnId ?? payload.turn_id,
+    turn_id:
+      payload.turnId ?? payload.turn_id ?? nested.turnId ?? nested.turn_id,
   }
 }
 
@@ -78,8 +83,9 @@ function canonicalItemToolName(
   if (kind?.startsWith("tool:")) return kind.slice("tool:".length)
   const data = asRecord(flat.data)
   return (
-    readString(flat, "tool_name", "toolName", "title") ??
+    readString(flat, "tool_name", "toolName") ??
     readString(data, "toolName", "tool_name", "name") ??
+    readString(flat, "title") ??
     itemType ??
     "tool"
   )
@@ -90,11 +96,20 @@ function canonicalItemInput(
   options?: { detailFallback?: boolean; emptyFallback?: boolean }
 ): unknown {
   const data = asRecord(flat.data)
-  if (flat.input !== undefined) return flat.input
-  if (data.input !== undefined) return data.input
-  if (data.rawInput !== undefined) return data.rawInput
-  if (data.raw_input !== undefined) return data.raw_input
-  if (flat.data !== undefined) return flat.data
+  const input = explicitToolInput(flat)
+  if (input !== undefined) return input
+  if (
+    flat.data !== undefined &&
+    !(
+      "rawOutput" in data ||
+      "raw_output" in data ||
+      "output" in data ||
+      "result" in data ||
+      "content" in data ||
+      "toolName" in data
+    )
+  )
+    return flat.data
   if (
     options?.detailFallback !== false &&
     flat.itemType === "command_execution" &&
@@ -151,12 +166,17 @@ export function normalizeCanonicalItemEvent(
     }
   }
   if (type === "item.completed") {
+    const input = explicitToolInput(flat)
+    const output = canonicalItemOutput(flat)
+    const error = toolCompletionError({ ...flat, output })
     return {
       type: "tool_result",
       payload: {
         ...common,
         canonicalItemLifecycle: "completed",
-        output: canonicalItemOutput(flat),
+        ...(input !== undefined ? { input } : {}),
+        ...(error ? { error } : {}),
+        output,
         completed_at: flat.completedAt ?? flat.completed_at ?? flat.at,
       },
     }
@@ -170,7 +190,9 @@ export function normalizeCanonicalItemEvent(
           detailFallback: false,
           emptyFallback: false,
         }),
-        output_delta: flat.output_delta ?? flat.delta ?? flat.detail,
+        ...(typeof flat.output === "string"
+          ? { output_delta: flat.output, cumulative: true }
+          : { output_delta: flat.output_delta ?? flat.delta ?? flat.detail }),
       },
     }
   }
@@ -185,49 +207,10 @@ export function truncateDetail(
   return value.length > limit ? `${value.slice(0, limit - 3)}...` : value
 }
 
-/**
- * True when a `tool_call_delta` payload carries the tool's whole output so
- * far rather than one more chunk (twin of the backend's
- * `isCumulativeToolOutputPayload` in `activity-projection/shared.ts`): either the
- * bridge marked it (`cumulative`, set for item snapshots such as Codex
- * `patchUpdated`) or, for older rows, the ACP shape where `detail` is
- * mirrored verbatim into `output_delta`. Decides both the activity row key
- * and whether the streaming tool card replaces or appends its output —
- * appending a cumulative snapshot showed `npm testnpm testnpm test`.
- */
-export function isCumulativeToolOutputPayload(
-  payload: Record<string, unknown>
-): boolean {
-  if (payload.cumulative === true) return true
-  const delta = payload.output_delta ?? payload.delta
-  return (
-    typeof delta === "string" &&
-    delta.length > 0 &&
-    typeof payload.detail === "string" &&
-    payload.detail === delta
-  )
-}
-
-/**
- * Row key for a `tool.updated` activity (twin of the backend's
- * `toolUpdateActivityKey` in `activity-projection/shared.ts`).
- *
- * Keyed by the tool call only when the payload is cumulative — an ACP
- * `item.updated` mirrors the whole `detail` so far into `output_delta`, so
- * replacing one row is right. A Codex `tool.delta` is one chunk, and the
- * transcript concatenates `output_delta` across rows; keying chunks by tool
- * id collapsed streamed output to its last chunk. A chunk keeps its own row.
- */
-export function toolUpdateActivityKey(
-  payload: Record<string, unknown>,
-  toolId: string | undefined,
-  sequence: number
-): string | number {
-  if (!toolId) return sequence
-  const delta = payload.output_delta ?? payload.delta
-  if (typeof delta !== "string" || delta.length === 0) return toolId
-  return isCumulativeToolOutputPayload(payload) ? toolId : sequence
-}
+export {
+  isCumulativeToolOutputPayload,
+  toolUpdateActivityKey,
+} from "@betterc0de/schema/activity-tools"
 
 export function outputDetail(
   payload: Record<string, unknown>
@@ -254,6 +237,45 @@ export function payloadNumber(
     if (typeof value === "number" && Number.isFinite(value)) return value
   }
   return undefined
+}
+
+// Finalized messages carry the provider's per-answer counts. Context-window
+// and cumulative counters belong only to the thread usage display.
+export function terminalUsage(
+  payload: Record<string, unknown>
+): TokenUsage | undefined {
+  const raw = asRecord(payload.usage)
+  const usage: TokenUsage = {}
+  for (const key of [
+    "inputTokens",
+    "outputTokens",
+    "cachedInputTokens",
+    "cacheReadTokens",
+    "cacheCreationTokens",
+    "reasoningOutputTokens",
+    "totalTokens",
+    "usedTokens",
+    "toolUses",
+    "totalCostUsd",
+  ] as const) {
+    const value = payloadNumber(raw, key)
+    if (value !== undefined && value >= 0) usage[key] = value
+  }
+  const duration =
+    payloadNumber(raw, "durationMs", "duration_ms") ??
+    payloadNumber(payload, "durationMs", "duration_ms")
+  if (duration !== undefined && duration > 0) usage.durationMs = duration
+  return Object.keys(usage).length > 0 ? usage : undefined
+}
+
+/** A zero on the wire means the server has no reliable Thinking duration.
+ * Only clients connected to older backends need a local fallback. */
+export function terminalTiming(payload: Record<string, unknown>) {
+  const ms = payloadNumber(payload, "reasoningDurationMs")
+  return {
+    usage: terminalUsage(payload),
+    ...(ms !== undefined && ms >= 0 ? { reasoningDurationMs: ms } : {}),
+  }
 }
 
 export function usagePayload(
@@ -321,6 +343,10 @@ export function usagePayload(
 export function isToolLifecycleItemType(value: string | undefined): boolean {
   const itemType = (value ?? "").toLowerCase()
   return (
+    itemType === "web_fetch" ||
+    itemType === "image_view" ||
+    itemType === "view_image" ||
+    itemType === "image_generation" ||
     itemType.includes("command") ||
     itemType.includes("tool") ||
     itemType.includes("file") ||

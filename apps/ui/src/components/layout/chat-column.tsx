@@ -1,3 +1,11 @@
+import { withDemoModels } from "@/preview/demo-providers"
+import { useSampleComposer } from "@/preview/sample-context"
+import { affectUI } from "@/lib/ui-preview"
+import { LiveQuickActions } from "@/preview/live-quick-actions"
+import { NewChat } from "@/preview/new-chat"
+import { useDemoChat, useDemo, addTurn } from "@/preview/demo"
+import { Conversation, QuickReplies } from "@/preview/conversation"
+import { Terminal } from "@/preview/terminal"
 import {
   lazy,
   memo,
@@ -122,9 +130,27 @@ export function ChatColumn({
   diffOpen,
   setDiffOpen,
 }: ChatColumnProps) {
+  const sample = useDemoChat(threadId)
+  const localChat =
+    useDemo((s) => s.enabled) && !threadId && appMode === "agent"
+  const demo = localChat && sample
   const thread = useThreadMetaById(threadId)
   const isStreaming = useThreadIsStreaming(threadId)
   const hasTranscript = useThreadHasTranscript(threadId)
+  const redesignedChat = affectUI && appMode === "agent"
+  const storedHistory = useChatStore(
+    (s) =>
+      !!threadId &&
+      !hasTranscript &&
+      !!s.threads.find((t) => t.id === threadId)?.messageCount
+  )
+  const newChat = localChat
+    ? !sample
+    : redesignedChat &&
+      !isStreaming &&
+      !hasTranscript &&
+      !storedHistory &&
+      (!threadId || !!thread)
   const providerLock = useThreadProviderLock(threadId)
   // Recorded plans are cached per history change, so the newest unimplemented
   // plan is recomputed only when messages or activities actually change.
@@ -133,12 +159,19 @@ export function ChatColumn({
     () => persistedPlans.filter((plan) => !plan.implemented).at(-1) ?? null,
     [persistedPlans]
   )
-  const effectiveMinimalChat = minimalChat
+  const effectiveMinimalChat = affectUI || minimalChat
   const emptyEditorChat = appMode === "editor" && !hasTranscript && !isStreaming
 
-  const composer = useAppPreferences(threadId)
+  const composer = useSampleComposer(useAppPreferences(threadId))
+  const providers = useMemo(
+    () =>
+      localChat
+        ? withDemoModels(composerProps.providers)
+        : composerProps.providers,
+    [localChat, composerProps.providers]
+  )
   const selection = resolveProviderModelThinkingSelection({
-    providers: composerProps.providers,
+    providers,
     selectedProviderId: composer.selectedProviderId,
     selectedModel: composer.selectedModel,
     thinkingMode: composer.thinkingMode,
@@ -192,6 +225,16 @@ export function ChatColumn({
   }, [threadId])
 
   const wrappedSubmit = async (args: ChatSubmitPayload) => {
+    if (localChat) {
+      onActivate()
+      const prompt = args.visibleText ?? args.text
+      return args.files?.length
+        ? addTurn(
+            prompt || "Attachment",
+            "Attachments are unavailable in the demo. Hide demo data in the mode menu to connect a real workspace."
+          )
+        : addTurn(prompt)
+    }
     if (threadId) useChatStore.getState().setActiveThread(threadId)
     onActivate()
     return handleSubmit({ ...args, threadId })
@@ -218,6 +261,8 @@ export function ChatColumn({
 
   const columnComposerProps: ChatInputComposerProps = {
     ...composerProps,
+    providers,
+    newChat,
     activatePane: onActivate,
     appMode,
     minimalChat: effectiveMinimalChat,
@@ -253,8 +298,34 @@ export function ChatColumn({
     setPermissionLevel: composer.setPermissionLevel,
   }
 
+  const input = (
+    <ChatInputArea
+      isActive={isActive}
+      minimalChat={effectiveMinimalChat}
+      activeThreadId={threadId}
+      activeProjectPath={thread?.worktreePath || thread?.projectPath}
+      selectedModel={effectiveSelectedModel}
+      thinkingMode={thinkingMode}
+      selectedProvider={selectedProvider}
+      chatMode={effectiveChatMode}
+      specialMode={specialMode}
+      permissionLevel={permissionLevel}
+      contextWindow={composer.contextWindow}
+      activeProposedPlan={activeProposedPlan}
+      setPlanModalContent={openPlan}
+      deepgram={deepgram}
+      composerProps={columnComposerProps}
+    />
+  )
+
   return (
     <div
+      data-chat-column={appMode}
+      data-chat-started={
+        affectUI && (demo || hasTranscript || isStreaming || storedHistory)
+          ? ""
+          : undefined
+      }
       onMouseDownCapture={onActivate}
       onFocusCapture={onActivate}
       className={cn(
@@ -276,41 +347,56 @@ export function ChatColumn({
       {emptyEditorChat && (
         <div className="min-h-0 flex-1" data-editor-empty-chat="true" />
       )}
-      {!emptyEditorChat && (
-        <ChatColumnTranscript
-          threadId={threadId}
-          minimalChat={effectiveMinimalChat}
-          activeProjectPath={
-            thread?.worktreePath || thread?.projectPath || null
-          }
-          handleSubmit={wrappedSubmit}
-          setConfirmAction={setConfirmAction}
-          setPlanModalContent={openPlan}
-          chatMode={effectiveChatMode}
-          selectedProvider={selectedProvider}
-          appMode={appMode}
-        />
+      {demo ? (
+        <Conversation key={demo.title} chat={demo} />
+      ) : (
+        !newChat &&
+        !emptyEditorChat && (
+          <ChatColumnTranscript
+            threadId={threadId}
+            minimalChat={effectiveMinimalChat}
+            activeProjectPath={
+              thread?.worktreePath || thread?.projectPath || null
+            }
+            handleSubmit={wrappedSubmit}
+            setConfirmAction={setConfirmAction}
+            setPlanModalContent={openPlan}
+            chatMode={effectiveChatMode}
+            selectedProvider={selectedProvider}
+            appMode={appMode}
+          />
+        )
       )}
 
-      <ChatInputArea
-        isActive={isActive}
-        minimalChat={effectiveMinimalChat}
-        activeThreadId={threadId}
-        activeProjectPath={thread?.worktreePath || thread?.projectPath}
-        selectedModel={effectiveSelectedModel}
-        thinkingMode={thinkingMode}
-        selectedProvider={selectedProvider}
-        chatMode={effectiveChatMode}
-        specialMode={specialMode}
-        permissionLevel={permissionLevel}
-        contextWindow={composer.contextWindow}
-        activeProposedPlan={activeProposedPlan}
-        setPlanModalContent={openPlan}
-        deepgram={deepgram}
-        composerProps={columnComposerProps}
-      />
+      {localChat && isActive && terminalOpen && (
+        <Terminal
+          key={demo ? demo.test : "default"}
+          chat={demo || undefined}
+          close={() => setTerminalOpen(false)}
+        />
+      )}
+      {demo && <QuickReplies chat={demo} />}
+      {redesignedChat && !localChat && !newChat && (
+        <LiveQuickActions
+          threadId={threadId}
+          projectPath={thread?.worktreePath || thread?.projectPath}
+        />
+      )}
+      {redesignedChat ? (
+        <NewChat
+          active={newChat}
+          activatePane={onActivate}
+          live={!localChat}
+          threadId={threadId}
+          project={thread?.projectName}
+        >
+          {input}
+        </NewChat>
+      ) : (
+        input
+      )}
 
-      {appMode === "agent" && showInlinePanels && (
+      {appMode === "agent" && !localChat && showInlinePanels && (
         <Suspense fallback={null}>
           <AgentTerminalDiff
             threadId={threadId}

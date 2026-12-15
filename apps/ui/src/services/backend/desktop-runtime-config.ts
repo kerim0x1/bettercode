@@ -35,6 +35,7 @@ export async function initDesktopRuntimeConfig(): Promise<void> {
     return
   }
   initialized = true
+  let readyPort: number | undefined
   api.onBackendStatus?.((value) => {
     const event = value as BackendStatusEvent | null
     if (
@@ -42,12 +43,16 @@ export async function initDesktopRuntimeConfig(): Promise<void> {
       typeof event.port === "number" &&
       event.port > 0
     ) {
-      publish({ port: event.port })
+      readyPort = event.port
+      publish({ port: readyPort })
     }
   })
   try {
     const config = await api.getRuntimeConfig()
-    if (config && typeof config === "object") publish(config)
+    if (config && typeof config === "object") {
+      // A restart may publish a newer port while the initial IPC reply is in flight.
+      publish({ ...config, port: readyPort ?? config.port })
+    }
   } catch (error) {
     console.warn("[runtime] could not read the desktop runtime config:", error)
   }

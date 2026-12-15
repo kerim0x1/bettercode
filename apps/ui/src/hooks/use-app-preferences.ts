@@ -4,6 +4,7 @@ import { useChatStore } from "@/lib/chat-store"
 import type {
   EditorSidebarView,
   PermissionLevel,
+  WorkspaceTab,
 } from "@/lib/preferences-store"
 import type { ProviderComposerSelection } from "@/lib/provider-composer-selection"
 import {
@@ -111,16 +112,13 @@ export function useAppPreferences(threadId?: string | null) {
       (v: boolean) => usePreferencesStore.getState().set("webSearch", v),
       []
     ),
-    // Codex / Claude CLI Fast Mode (priority compute). BetterC0de models it as a
-    // provider/model option, so keep the legacy global value as fallback
-    // while storing the active provider's explicit choice in the scoped map.
+    // Fast mode has separate billing per provider. Store only the scoped choice.
     fastMode: selection.fastMode,
     setFastMode: useCallback(
       (v: boolean) => {
         updateProviderSelection(undefined, { fastMode: v })
         // Codex Ultrafast rides on Fast mode: Fast off means standard speed.
         if (!v) setComposerUltrafastMode(activeThreadId, undefined, false)
-        usePreferencesStore.getState().set("fastMode", v)
       },
       [activeThreadId, updateProviderSelection]
     ),
@@ -224,7 +222,7 @@ export function useAppPreferences(threadId?: string | null) {
     ),
     workspaceTab: prefs.workspaceTab,
     setWorkspaceTab: useCallback(
-      (v: "overview" | "plan" | "files" | "git" | "diff" | "browser") =>
+      (v: WorkspaceTab) =>
         usePreferencesStore.getState().set("workspaceTab", v),
       []
     ),

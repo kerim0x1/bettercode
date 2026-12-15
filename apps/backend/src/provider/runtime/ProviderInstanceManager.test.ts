@@ -3,6 +3,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { settingsSchema } from "@betterc0de/schema"
+import { collectProviderConnectors } from "../../services/provider-connectors"
 import {
   ProviderInstanceManager,
   deriveProviderInstanceConfigs,
@@ -55,6 +56,78 @@ afterEach(() => {
 })
 
 describe("ProviderInstanceManager", () => {
+  it("keeps the inherited Claude config directory distinct from a CLI home", async () => {
+    const inherited = makeTempDir("betterc0de-claude-profile-")
+    const work = makeTempDir("betterc0de-claude-work-")
+    const customHome = makeTempDir("betterc0de-claude-home-")
+    const customConfig = path.join(customHome, ".claude")
+    fs.mkdirSync(customConfig)
+    vi.stubEnv("CLAUDE_CONFIG_DIR", inherited)
+    vi.stubEnv("ANTHROPIC_API_KEY", undefined)
+    vi.stubEnv("ANTHROPIC_AUTH_TOKEN", undefined)
+    const settings = settingsSchema.parse({
+      providers: { "claude-terminal": { enabled: true } },
+      provider_instances: {
+        "claude-work": {
+          driver: "claude",
+          environment: [{ name: "CLAUDE_CONFIG_DIR", value: work }],
+        },
+        "claude-home": { driver: "claude", config: { homePath: customHome } },
+        "terminal-home": {
+          driver: "claude-terminal",
+          config: { homePath: customConfig },
+        },
+      },
+    })
+    const manager = new ProviderInstanceManager({
+      clientInfo: { name: "BetterC0de", title: "BetterC0de", version: "test" },
+      getStoredProviderThreadId: () => null,
+      persistProviderThreadId: () => {},
+    })
+    const { instances } = manager.reconcile(settings)
+    for (const [id, config, label] of [
+      ["claude", inherited, "Default"],
+      ["claude-terminal", inherited, "Default"],
+      ["claude-work", work, "Work"],
+      ["claude-home", customConfig, "Personal"],
+      ["terminal-home", customConfig, "Personal"],
+    ]) {
+      const instance = instances.find((item) => item.instanceId === id)!
+      const env = (
+        instance.adapter as unknown as {
+          makeEnvironment(): NodeJS.ProcessEnv
+        }
+      ).makeEnvironment()
+      expect(env.CLAUDE_CONFIG_DIR, id).toBe(config)
+      expect(env.HOME, id).toBe(
+        config === customConfig ? customHome : process.env.HOME
+      )
+      fs.writeFileSync(
+        path.join(config, "settings.json"),
+        JSON.stringify({ mcpServers: { [label]: {} } })
+      )
+      fs.writeFileSync(
+        path.join(
+          config === customConfig ? customHome : config,
+          ".claude.json"
+        ),
+        JSON.stringify({ claudeAiMcpEverConnected: ["claude.ai " + label] })
+      )
+      expect((await collectProviderConnectors(instance)).items, id).toEqual([
+        { name: label, source: "mcp", status: "configured" },
+        { name: label, source: "claude-ai", status: "previous" },
+      ])
+    }
+
+    vi.stubEnv("CLAUDE_CONFIG_DIR", work)
+    const next = manager.reconcile(settings)
+    expect(next.changed).toBe(true)
+    const updated = next.instances.find((item) => item.instanceId === "claude")!
+    expect((await collectProviderConnectors(updated)).items[0]?.name).toBe(
+      "Work"
+    )
+  })
+
   it("passes Finder's resolved Codex path to built-in and custom adapters", () => {
     const installedCodex = path.join(makeTempDir("betterc0de-codex-"), "codex")
     vi.stubEnv("BETTERC0DE_CODEX_CLI_PATH", installedCodex)
@@ -616,6 +689,26 @@ describe("ProviderInstanceManager", () => {
       "grok-cli",
       "antigravity",
     ])
+  })
+
+  it("preserves spaces in a compatibility server password when deriving an instance", () => {
+    const configs = deriveProviderInstanceConfigs(
+      settingsSchema.parse({
+        providers: {
+          betterc0de: {
+            enabled: true,
+            serverUrl: " http://127.0.0.1:4096 ",
+            serverPassword: " fixture ",
+          },
+        },
+      })
+    )
+    expect(
+      configs.find((it) => it.instanceId === "betterc0de")?.config
+    ).toMatchObject({
+      serverUrl: "http://127.0.0.1:4096",
+      serverPassword: " fixture ",
+    })
   })
 
   it("builds BetterC0de with the live SDK adapter instead of a pending placeholder", () => {

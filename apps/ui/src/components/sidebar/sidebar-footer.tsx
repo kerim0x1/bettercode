@@ -13,6 +13,8 @@ import {
   PaintBrush04Icon,
 } from "@hugeicons/core-free-icons"
 import { cn } from "@/lib/utils"
+import { Account } from "@/preview/sidebar"
+import { affectUI } from "@/lib/ui-preview"
 import { useChatStore } from "@/lib/chat-store"
 import { resolveThreadRuntimePath } from "@/lib/thread-context"
 import { openAppWindow } from "@/lib/open-app-window"
@@ -102,27 +104,6 @@ export function SidebarFooter({
     nameParts.length > 1 ? nameParts.at(-1)?.charAt(0) || "" : ""
   const initials = `${firstInitial}${lastInitial}`.toUpperCase()
 
-  const openEditorMode = () => {
-    if (
-      activeProjectPath ||
-      useChatStore
-        .getState()
-        .threads.some((thread) => resolveThreadRuntimePath(thread))
-    ) {
-      setAppMode("editor")
-      setFileTreeOpen(true)
-      return
-    }
-    setAppMode("editor")
-    setFileTreeOpen(true)
-    setSystemBrowserIntent("editor-open-folder")
-    setSystemBrowserOpen(true)
-  }
-
-  const openDesignMode = () => {
-    setAppMode("design")
-  }
-
   const openModeWindow = (
     event: MouseEvent,
     mode: "agent" | "editor" | "design"
@@ -138,33 +119,56 @@ export function SidebarFooter({
     // (below 400px), then the account name (below 340px), then the avatar
     // and some spacing (below 262px), so nothing overlaps or clips down to
     // the sidebar's 220px minimum.
-    <div className="@container flex shrink-0 items-center gap-1.5 px-2 py-3 @max-[262px]:gap-1">
-      <div className="flex min-w-0 flex-1 items-center gap-2.5 @max-[262px]:hidden">
-        <Avatar size="sm">
-          {gitHubUser ? (
-            <AvatarImage
-              src={`https://github.com/${gitHubUser}.png?size=56`}
-              alt={`${displayName} avatar`}
-            />
-          ) : null}
-          <AvatarFallback className="bg-gradient-to-br from-primary/60 to-primary/20 text-[10px] font-bold text-primary-foreground">
-            {initials}
-          </AvatarFallback>
-        </Avatar>
-        <div className="min-w-0 flex-1 @max-[340px]:hidden">
-          <p className="truncate text-[11px] font-medium text-sidebar-foreground">
-            {displayName}
-          </p>
+    <div
+      data-sidebar-footer=""
+      data-editor-footer={appMode === "editor" && affectUI ? "" : undefined}
+      className="@container flex shrink-0 items-center gap-1.5 px-2 py-3 @max-[262px]:gap-1"
+    >
+      {affectUI ? (
+        <Account
+          showUsage={appMode !== "editor"}
+          name={gitUserName.trim()}
+          user={gitHubUser.trim()}
+          settings={() => setSettingsOpen(true)}
+        />
+      ) : (
+        <div
+          data-profile={Boolean(gitUserName.trim() || gitHubUser.trim())}
+          className="flex min-w-0 flex-1 items-center gap-2.5 @max-[262px]:hidden"
+        >
+          <Avatar size="sm">
+            {gitHubUser ? (
+              <AvatarImage
+                src={`https://github.com/${gitHubUser}.png?size=56`}
+                alt={`${displayName} avatar`}
+              />
+            ) : null}
+            <AvatarFallback className="bg-gradient-to-br from-primary/60 to-primary/20 text-[10px] font-bold text-primary-foreground">
+              {initials}
+            </AvatarFallback>
+          </Avatar>
+          <div className="min-w-0 flex-1 @max-[340px]:hidden">
+            <p className="truncate text-[11px] font-medium text-sidebar-foreground">
+              {displayName}
+            </p>
+          </div>
         </div>
-      </div>
+      )}
 
-      {!titlebarHasModeSwitch && (
+      {!affectUI && !titlebarHasModeSwitch && (
         <SidebarModeSwitch
           mode={appMode}
           onSelect={(mode) => {
-            if (mode === "editor") openEditorMode()
-            else if (mode === "design") openDesignMode()
-            else setAppMode("agent")
+            selectWorkspaceMode(
+              mode,
+              {
+                setAppMode,
+                setFileTreeOpen,
+                setSystemBrowserIntent,
+                setSystemBrowserOpen,
+              },
+              Boolean(activeProjectPath)
+            )
           }}
           onOpenWindow={canOpenWindow ? openModeWindow : undefined}
           windowHint={windowHint}
@@ -176,7 +180,7 @@ export function SidebarFooter({
       <SimpleDropdown
         align="end"
         side="top"
-        className="min-w-[180px] p-1.5"
+        className={affectUI ? "w-56" : "min-w-[180px] p-1.5"}
         trigger={
           <Tooltip>
             <TooltipTrigger asChild>
@@ -200,33 +204,22 @@ export function SidebarFooter({
             temporarily disabled. The row stays visible (so the user knows
             the feature exists + they're already on the right setting) but
             the Switch + click handler are inert. */}
-        <div
-          className="flex items-center justify-between gap-3 px-2 py-1.5 opacity-60"
-          style={{ borderRadius: "var(--radius)" }}
+        <label
+          className="preview-menu-item flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-xs opacity-60"
+          aria-disabled="true"
           title="Extended UI mode is temporarily disabled"
         >
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <HugeiconsIcon
-              icon={FlashOffHugeIcon}
-              strokeWidth={1.5}
-              className="size-3.5 shrink-0 text-muted-foreground"
-            />
-            <span className="truncate text-xs">Simple Mode</span>
-          </div>
+          <HugeiconsIcon
+            icon={FlashOffHugeIcon}
+            strokeWidth={1.5}
+            className="size-3.5 shrink-0 text-muted-foreground"
+          />
+          <span className="flex-1 truncate">Simple Mode</span>
           <Switch size="sm" checked disabled />
-        </div>
-        <div
-          className="flex items-center justify-between gap-3 px-2 py-1.5"
-          onClick={(e) => {
-            e.stopPropagation()
-            useAppearanceStore.getState().set("uiSoundEnabled", !uiSoundEnabled)
-          }}
-          style={{ borderRadius: "var(--radius)" }}
-        >
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <Volume2Icon className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="truncate text-xs">Sound Effects</span>
-          </div>
+        </label>
+        <label className="preview-menu-item flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-xs">
+          <Volume2Icon className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="flex-1 truncate">Sound Effects</span>
           <Switch
             size="sm"
             checked={uiSoundEnabled}
@@ -234,7 +227,7 @@ export function SidebarFooter({
               useAppearanceStore.getState().set("uiSoundEnabled", v)
             }
           />
-        </div>
+        </label>
         <SimpleDropdownSeparator />
         <SimpleDropdownLabel>Theme</SimpleDropdownLabel>
         {SELECTABLE_THEME_TEMPLATES.map((tmpl) => {
@@ -246,7 +239,8 @@ export function SidebarFooter({
                 useAppearanceStore.getState().applyTemplate(tmpl.id)
               }
               active={isActive}
-              className="my-0.5 gap-2.5 px-2 py-1.5"
+              aria-pressed={isActive}
+              className="my-0.5 gap-2.5 px-2 py-1.5 text-xs"
             >
               <div
                 className="flex h-5 w-9 shrink-0 items-center overflow-hidden border border-border/40 ring-1 ring-foreground/5 ring-inset"
@@ -264,7 +258,7 @@ export function SidebarFooter({
                   style={{ background: tmpl.preview.accent }}
                 />
               </div>
-              <span className={cn("flex-1 text-xs", isActive && "font-medium")}>
+              <span className={cn("flex-1", isActive && "font-medium")}>
                 {tmpl.name}
               </span>
               {isActive && (
@@ -273,49 +267,53 @@ export function SidebarFooter({
             </SimpleDropdownItem>
           )
         })}
-        <SimpleDropdownSeparator />
-        {/* Same rows as the themes: a picture of each composer, its name and
-            the check. */}
-        <SimpleDropdownLabel>Input style</SimpleDropdownLabel>
-        {COMPOSER_STYLES.map((option) => {
-          const isActive = composerStyle === option.id
-          return (
-            <SimpleDropdownItem
-              key={option.id}
-              onClick={() => setComposerStyle(option.id)}
-              active={isActive}
-              aria-pressed={isActive}
-              className="my-0.5 gap-2.5 px-2 py-1.5"
-            >
-              <div
-                className="h-5 w-9 shrink-0 overflow-hidden border border-border/40 ring-1 ring-foreground/5 ring-inset"
-                style={{ borderRadius: "var(--radius-sm)" }}
-              >
-                <ComposerStylePreview style={option.id} />
-              </div>
-              <span className={cn("flex-1 text-xs", isActive && "font-medium")}>
-                {option.label}
-              </span>
-              {isActive && (
-                <CheckIcon className="size-3.5 shrink-0 text-primary" />
-              )}
-            </SimpleDropdownItem>
-          )
-        })}
+        {!affectUI && (
+          <>
+            <SimpleDropdownSeparator />
+            <SimpleDropdownLabel>Input style</SimpleDropdownLabel>
+            {COMPOSER_STYLES.map((option) => {
+              const isActive = composerStyle === option.id
+              return (
+                <SimpleDropdownItem
+                  key={option.id}
+                  onClick={() => setComposerStyle(option.id)}
+                  active={isActive}
+                  aria-pressed={isActive}
+                  className="my-0.5 gap-2.5 px-2 py-1.5"
+                >
+                  <div
+                    className="h-5 w-9 shrink-0 overflow-hidden border border-border/40 ring-1 ring-foreground/5 ring-inset"
+                    style={{ borderRadius: "var(--radius-sm)" }}
+                  >
+                    <ComposerStylePreview style={option.id} />
+                  </div>
+                  <span
+                    className={cn("flex-1 text-xs", isActive && "font-medium")}
+                  >
+                    {option.label}
+                  </span>
+                  {isActive && (
+                    <CheckIcon className="size-3.5 shrink-0 text-primary" />
+                  )}
+                </SimpleDropdownItem>
+              )
+            })}
+          </>
+        )}
         <SimpleDropdownSeparator />
         <SimpleDropdownItem
           onClick={() => {
             setSettingsTab("appearance")
             setSettingsOpen(true)
           }}
-          className="gap-2.5 px-2 py-1.5"
+          className="gap-2.5 px-2 py-1.5 text-xs"
         >
           <HugeiconsIcon
             icon={PaintBoardIcon}
             strokeWidth={1.5}
             className="size-3.5 text-muted-foreground"
           />
-          <span className="flex-1 text-xs">Customize</span>
+          <span className="flex-1">Customize</span>
         </SimpleDropdownItem>
       </SimpleDropdown>
 
@@ -366,4 +364,29 @@ export function SidebarFooter({
       </Tooltip>
     </div>
   )
+}
+/** Both the classic switch and the preview menu keep the same editor entry path. */
+export function selectWorkspaceMode(
+  mode: "agent" | "editor" | "design",
+  actions: Pick<
+    React.ComponentProps<typeof SidebarFooter>,
+    | "setAppMode"
+    | "setFileTreeOpen"
+    | "setSystemBrowserIntent"
+    | "setSystemBrowserOpen"
+  >,
+  hasProject: boolean
+) {
+  actions.setAppMode(mode)
+  if (mode !== "editor") return
+  actions.setFileTreeOpen(true)
+  if (
+    hasProject ||
+    useChatStore
+      .getState()
+      .threads.some((thread) => resolveThreadRuntimePath(thread))
+  )
+    return
+  actions.setSystemBrowserIntent("editor-open-folder")
+  actions.setSystemBrowserOpen(true)
 }

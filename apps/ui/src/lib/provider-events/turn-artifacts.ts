@@ -3,7 +3,11 @@
  * proposed plans, streaming diff summaries and captured checkpoints.
  */
 
-import { asRecord, readString } from "@betterc0de/schema"
+import {
+  asRecord,
+  readString,
+  missingAssistantItemText,
+} from "@betterc0de/schema"
 import { useChatStore, emptyStreamState } from "@/lib/chat-store"
 import { useCheckpointStore } from "@/lib/checkpoint-store"
 import { extractProposedPlanMarkdown } from "@/lib/plan-content"
@@ -19,51 +23,45 @@ import {
   payloadNumber,
 } from "./payload"
 
-export function isAssistantMessageItem(
-  payload: Record<string, unknown>
-): boolean {
-  const itemType = readString(payload, "itemType", "item_type", "kind")
-  const role = readString(payload, "role")
-  const normalizedItemType = (itemType ?? "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, "")
-  return (
-    normalizedItemType === "assistantmessage" ||
-    normalizedItemType === "agentmessage" ||
-    normalizedItemType === "assistant" ||
-    role === "assistant"
-  )
-}
-
-function assistantMessageItemText(
-  payload: Record<string, unknown>
-): string | undefined {
-  const data = asRecord(payload.data)
-  const output = asRecord(payload.output)
-  const result = asRecord(payload.result)
-  return (
-    readString(payload, "text", "content", "detail", "message") ??
-    readString(data, "text", "content", "detail", "message") ??
-    readString(output, "text", "content", "detail", "message") ??
-    readString(result, "text", "content", "detail", "message")
-  )
-}
-
 export function completeAssistantMessageItem(
   threadId: string,
-  payload: Record<string, unknown>
+  payload: Record<string, unknown>,
+  serverOwned = false
 ) {
   const store = useChatStore.getState()
   const turnId = payloadTurnId(payload)
   if (turnId) store.setActiveTurnId(threadId, turnId)
 
   const stream = useChatStore.getState().streamingByThread[threadId]
-  const text = assistantMessageItemText(payload)
-  if (
-    text &&
-    (!stream || (!stream.isPlanStreaming && stream.streamingText.length === 0))
-  ) {
+  const text = missingAssistantItemText(
+    payload,
+    stream?.streamingText ?? "",
+    stream?.assistantItemId,
+    stream?.assistantTextBoundaryPending === true
+  )
+  if (text && !stream?.isPlanStreaming) {
     store.appendStreamDelta(threadId, text)
+  }
+  // The host stores a single answer per turn. Its item completions mark
+  // paragraphs. Finalizing here would overwrite earlier tools and commentary.
+  if (serverOwned && (turnId || stream?.activeTurnId)) {
+    clearContentPlanCapture(threadId)
+    useChatStore.setState((state) => {
+      const current = state.streamingByThread[threadId] ?? emptyStreamState
+      return {
+        streamingByThread: {
+          ...state.streamingByThread,
+          [threadId]: {
+            ...current,
+            assistantItemId:
+              readString(payload, "itemId", "item_id") ??
+              current.assistantItemId,
+            assistantTextBoundaryPending: true,
+          },
+        },
+      }
+    })
+    return
   }
 
   const latest = useChatStore.getState().streamingByThread[threadId]

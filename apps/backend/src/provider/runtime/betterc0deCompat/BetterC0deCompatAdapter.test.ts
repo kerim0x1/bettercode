@@ -2,6 +2,8 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { describe, expect, it, vi } from "vitest"
+import { providerRuntimeEventSchema } from "@betterc0de/schema"
+import { canonicalToLegacy } from "../legacyBridge"
 import { BetterC0deCompatAdapter } from "./BetterC0deCompatAdapter"
 import type {
   ApprovalRequestId,
@@ -582,7 +584,7 @@ describe("BetterC0deCompatAdapter", () => {
       continuationKey: "betterc0de:instance:betterc0de-main",
       serverUrl: "http://127.0.0.1:4096",
       serverUsername: "alice",
-      serverPassword: "secret",
+      serverPassword: " fixture ",
       clientFactory: clientFactory as never,
       serverConnector: vi.fn(async () => ({
         url: "http://127.0.0.1:4096",
@@ -601,7 +603,7 @@ describe("BetterC0deCompatAdapter", () => {
       baseUrl: "http://127.0.0.1:4096",
       directory: "/tmp/project",
       serverUsername: "alice",
-      serverPassword: "secret",
+      serverPassword: " fixture ",
     })
     expect(client.session.create).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1288,19 +1290,19 @@ describe("BetterC0deCompatAdapter", () => {
       expect.arrayContaining([
         "content.delta",
         "item.completed",
-        "item.updated",
+        "item.started",
         "request.opened",
         "user-input.requested",
         "turn.completed",
       ])
     )
-    const toolUpdate = events.find(
+    const toolStart = events.find(
       (event) =>
-        event.type === "item.updated" &&
+        event.type === "item.started" &&
         (event.payload as { itemType?: string } | undefined)?.itemType ===
           "command_execution"
     )
-    expect(toolUpdate?.payload).toEqual(
+    expect(toolStart?.payload).toEqual(
       expect.objectContaining({
         itemType: "command_execution",
         status: "running",
@@ -1316,7 +1318,7 @@ describe("BetterC0deCompatAdapter", () => {
     expect(
       events.find(
         (event) =>
-          event.type === "item.updated" &&
+          event.type === "item.started" &&
           (event.payload as { itemType?: string } | undefined)?.itemType ===
             "collab_agent_tool_call"
       )?.payload
@@ -2783,6 +2785,332 @@ describe("BetterC0deCompatAdapter", () => {
     ])
 
     stream.close()
+  })
+})
+
+async function replay(
+  frames: Array<
+    [type: string, properties: Record<string, unknown>, id?: string]
+  >,
+  interrupt = false
+) {
+  const stream = createPushStream<unknown>()
+  const client = createFakeClient({ stream: stream.stream })
+  const adapter = new BetterC0deCompatAdapter({
+    clientFactory: (() => client) as never,
+    serverConnector: async () => ({
+      url: "http://127.0.0.1:4096",
+      external: true,
+      close: async () => {},
+    }),
+  })
+  const events: ProviderRuntimeEvent[] = []
+  adapter.subscribe((event) => events.push(event))
+  const threadId = "compat-test" as ThreadId
+  try {
+    await adapter.startSession({ threadId, cwd: "/tmp/project" })
+    await adapter.sendTurn({
+      threadId,
+      message: "hello",
+      modelId: "openai/gpt-5",
+      history: [],
+    })
+    events.length = 0
+    frames.forEach(([type, properties, id], index) => {
+      stream.push({
+        id: id ?? `frame-${index}`,
+        type,
+        properties: {
+          timestamp: 1700000000000 + index,
+          sessionID: "oc-session-1",
+          ...properties,
+        },
+      })
+    })
+    await flushAsync()
+    if (interrupt) await adapter.interruptTurn(threadId)
+    return events.map((event) => providerRuntimeEventSchema.parse(event))
+  } finally {
+    await adapter.stopAll()
+    stream.close()
+  }
+}
+
+describe("compatibility CLI event streams", () => {
+  it("uses a stable item ID through streamed and final-only replies without duplicating native frames", async () => {
+    const events = await replay([
+      ["session.next.text.started", {}, "first"],
+      ["session.next.text.delta", { delta: "Hi" }, "delta"],
+      ["session.next.text.delta", { delta: "Hi" }, "delta"],
+      ["session.next.text.delta", { delta: "Hi" }],
+      ["session.next.text.ended", { text: "HiHi!" }],
+      ["session.next.reasoning.ended", { reasoningID: "r", text: "Summary" }],
+      ["session.next.text.ended", { text: "Answer" }, "last"],
+    ])
+    expect(
+      events.flatMap((event) =>
+        event.type === "content.delta"
+          ? [[event.itemId, event.payload?.delta]]
+          : []
+      )
+    ).toEqual([
+      ["first", "Hi"],
+      ["first", "Hi"],
+      ["first", "!"],
+      ["last", "Answer"],
+    ])
+    expect(
+      events.filter((event) => event.type === "reasoning.delta")
+    ).toMatchObject([{ itemId: "r", payload: { delta: "Summary" } }])
+    expect(
+      events.flatMap((event) =>
+        event.type === "item.completed" ? [event.itemId] : []
+      )
+    ).toEqual(["first", "r", "last"])
+    expect(new Set(events.map((event) => event.eventId)).size).toBe(
+      events.length
+    )
+  })
+
+  it("captures only assistant text fields even when the role arrives late, then corrects a final snapshot", async () => {
+    const part = {
+      id: "p",
+      messageID: "m",
+      sessionID: "oc-session-1",
+      type: "text",
+    }
+    const delta = { messageID: "m", partID: "p", field: "text" }
+    const events = await replay([
+      [
+        "message.part.updated",
+        { sessionID: undefined, part: { ...part, text: "Review" } },
+      ],
+      ["message.part.delta", { ...delta, delta: " this" }],
+      ["message.updated", { info: { id: "m", role: "assistant" } }],
+      ["message.part.delta", { ...delta, field: "state", delta: "hidden" }],
+      ["message.part.delta", { ...delta, messageID: "other", delta: "wrong" }],
+      [
+        "message.part.updated",
+        { part: { ...part, text: "Revised", time: { start: 1, end: 2 } } },
+      ],
+      [
+        "message.part.updated",
+        {
+          part: {
+            ...part,
+            id: "tool",
+            type: "tool",
+            tool: "bash",
+            callID: "call",
+            state: { status: "pending", input: {}, raw: "" },
+          },
+        },
+      ],
+      ["message.part.delta", { ...delta, partID: "tool", delta: "tool data" }],
+    ])
+    expect(
+      events.filter((event) => event.type === "content.delta")
+    ).toMatchObject([{ payload: { delta: "Review this" } }])
+    expect(
+      events.filter((event) => event.type === "content.replace")
+    ).toMatchObject([{ payload: { text: "Revised" } }])
+  })
+
+  it("retains shell input and progress, detects nonzero exits, and distinguishes tool aborts", async () => {
+    const part = {
+      id: "p",
+      sessionID: "oc-session-1",
+      messageID: "m",
+      type: "tool",
+      tool: "bash",
+      callID: "a",
+    }
+    const time = { start: 1, end: 2 }
+    const running = {
+      ...part,
+      state: {
+        status: "running",
+        input: {},
+        metadata: { output: "partial\n" },
+        time,
+      },
+    }
+    const events = await replay([
+      [
+        "message.part.updated",
+        {
+          part: {
+            ...part,
+            state: {
+              status: "pending",
+              input: {},
+              raw: '{"command":"npm test"}',
+            },
+          },
+        },
+      ],
+      ["message.part.updated", { part: running }],
+      ["message.part.updated", { part: running }],
+      [
+        "message.part.updated",
+        {
+          part: {
+            ...part,
+            state: {
+              status: "completed",
+              input: {},
+              metadata: { exit: 1 },
+              output: "failed\n",
+              time,
+            },
+          },
+        },
+      ],
+      [
+        "message.part.updated",
+        {
+          part: {
+            ...part,
+            id: "p2",
+            callID: "b",
+            state: {
+              status: "error",
+              input: { command: "sleep" },
+              error: "Tool execution aborted",
+              time,
+            },
+          },
+        },
+      ],
+    ])
+    expect(events.map(canonicalToLegacy)).toMatchObject([
+      {
+        event_type: "tool_call",
+        payload: { tool_id: "a", input: { command: "npm test" } },
+      },
+      {
+        event_type: "tool_call_delta",
+        payload: { cumulative: true, output_delta: "partial\n" },
+      },
+      {
+        event_type: "tool_result",
+        payload: {
+          tool_id: "a",
+          input: { command: "npm test" },
+          output: "failed\n",
+          status: "failed",
+          error: expect.any(String),
+        },
+      },
+      {
+        event_type: "tool_result",
+        payload: { tool_id: "b", status: "cancelled" },
+      },
+    ])
+  })
+
+  it("keeps the last streamed output separate from a next-tool error and closes only outstanding calls on abort", async () => {
+    const events = await replay([
+      ["session.next.tool.input.started", { callID: "a", name: "bash" }],
+      ["session.next.tool.input.delta", { callID: "a", delta: '{"command":' }],
+      [
+        "session.next.tool.input.ended",
+        { callID: "a", text: '{"command":"npm test"}' },
+      ],
+      [
+        "session.next.tool.progress",
+        {
+          callID: "a",
+          structured: {},
+          content: [{ type: "text", text: "  partial\n" }],
+        },
+      ],
+      ["session.next.shell.started", { callID: "b", command: "pwd" }],
+      [
+        "session.next.tool.failed",
+        {
+          callID: "a",
+          provider: { executed: true },
+          error: { message: "test error" },
+        },
+      ],
+      ["session.error", { error: { name: "MessageAbortedError" } }],
+      ["session.next.shell.ended", { callID: "b", output: "late" }],
+    ])
+    expect(
+      events
+        .filter((event) => event.type === "item.completed")
+        .map(canonicalToLegacy)
+    ).toMatchObject([
+      {
+        payload: {
+          tool_id: "a",
+          input: { command: "npm test" },
+          output: "  partial\n",
+          error: "test error",
+          status: "failed",
+        },
+      },
+      {
+        payload: {
+          tool_id: "b",
+          input: { command: "pwd" },
+          status: "cancelled",
+        },
+      },
+    ])
+    expect(events.at(-1)?.type).toBe("turn.aborted")
+    expect(events.some((event) => event.type === "runtime.error")).toBe(false)
+  })
+
+  it("keeps calls from different IDs separate and ends an in-flight call before user interruption", async () => {
+    const events = await replay(
+      [
+        [
+          "session.next.tool.called",
+          {
+            callID: "cmd",
+            tool: "bash",
+            input: { command: "check" },
+            provider: { executed: true },
+          },
+        ],
+        [
+          "session.next.tool.called",
+          {
+            callID: "read",
+            tool: "read",
+            input: { path: "a" },
+            provider: { executed: true },
+          },
+        ],
+        [
+          "session.next.tool.success",
+          {
+            callID: "cmd",
+            structured: { exitCode: 2 },
+            content: [{ type: "text", text: "error\n" }],
+            provider: { executed: true },
+          },
+        ],
+      ],
+      true
+    )
+    expect(events.map((event) => event.type)).toEqual([
+      "item.started",
+      "item.started",
+      "item.completed",
+      "item.completed",
+      "turn.aborted",
+    ])
+    expect(events[2]).toMatchObject({
+      itemId: "cmd",
+      payload: { status: "failed", output: "error\n" },
+    })
+    expect(events[3]).toMatchObject({
+      itemId: "read",
+      payload: { input: { path: "a" }, status: "cancelled" },
+    })
   })
 })
 

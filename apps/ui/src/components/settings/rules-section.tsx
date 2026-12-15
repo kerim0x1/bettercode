@@ -26,6 +26,7 @@ import { toast } from "@/lib/toast"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useActiveThread } from "@/lib/chat-store"
+import { affectUI } from "@/lib/ui-preview"
 import {
   getEffectiveRules,
   type WorkspaceEffectiveRuleSource,
@@ -191,7 +192,7 @@ export function SettingsRulesSection() {
   useEffect(() => {
     let active = true
     void Promise.allSettled([
-      listRuntimeSkills(),
+      affectUI ? [] : listRuntimeSkills(),
       listRuntimeMcps(),
       listRuntimeSubagents(),
     ]).then(([skills, mcps, subagents]) => {

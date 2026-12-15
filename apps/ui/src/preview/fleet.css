@@ -1,0 +1,773 @@
+/* One row pitch for both stacks and the connector geometry. */
+.fleet-page {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  container: fleet / inline-size;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+  button {
+    cursor: pointer;
+  }
+  button:focus-visible {
+    outline: 2px solid var(--ui-focus);
+    outline-offset: 3px;
+  }
+}
+.fleet-content {
+  --wire: var(--sample-amber);
+  --pitch: 7.5rem;
+  --gap: 0.55rem;
+  --tile: color-mix(in srgb, var(--card) 72%, var(--background));
+  flex: none;
+  width: min(46rem, 94%);
+  margin: auto;
+  padding-block: 1.6rem;
+}
+.fleet-heading {
+  display: flex;
+  gap: 1.15rem;
+  align-items: center;
+  font-size: 0.79rem;
+  font-weight: 500;
+  margin: 0 0.3rem 0.62rem;
+  h1 {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    margin-right: auto;
+    font-weight: 610;
+    letter-spacing: -0.02em;
+    font-size: 0.96rem;
+    svg {
+      width: 1.02rem;
+      height: 1.02rem;
+      color: var(--sample-amber);
+      fill: currentColor;
+      stroke-width: 1;
+    }
+  }
+  strong {
+    font-weight: 600;
+    letter-spacing: -0.012em;
+  }
+}
+.fleet-count {
+  color: var(--muted-foreground);
+}
+.fleet-stats {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  color: var(--muted-foreground);
+  button {
+    padding: 0.28rem 0.32rem;
+    margin: -0.28rem -0.32rem;
+    border-radius: var(--radius-md);
+    color: var(--tone);
+    &:hover {
+      background: color-mix(in srgb, var(--tone) 10%, transparent);
+    }
+  }
+}
+.fleet-board {
+  display: grid;
+  align-items: center;
+  grid-template-rows: repeat(var(--fleet-count), var(--pitch));
+  grid-template-columns: minmax(0, 1.1fr) clamp(2.5rem, 6cqw, 4rem) minmax(
+      0,
+      1fr
+    );
+  &[data-folded="true"] {
+    grid-template-columns: minmax(0, 22rem);
+    justify-content: center;
+  }
+}
+.fleet-wires,
+#fleet-children {
+  grid-row: 1 / -1;
+}
+.fleet-wires {
+  grid-column: 2;
+  pointer-events: none;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: var(--wire);
+  stroke-width: 1.4;
+  overflow: visible;
+  path:is([data-status="queued"], [data-status="stopped"]) {
+    stroke: var(--ui-line);
+  }
+}
+#fleet-children {
+  grid-column: 3;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+.fleet-card {
+  position: relative;
+  min-width: 0;
+  height: calc(var(--pitch) - var(--gap));
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: space-between;
+  padding: 0.74rem 0.82rem 0.66rem;
+  text-align: left;
+  border-radius: 0.83rem;
+  border: 1px solid var(--sample-edge);
+  background: var(--tile);
+  box-shadow: var(--ui-lift);
+  color: var(--foreground);
+  font-size: 0.79rem;
+  letter-spacing: -0.013em;
+  line-height: 1.35;
+  &:hover,
+  &:focus-visible {
+    background: var(--demo-raised);
+    border-color: var(--ui-line);
+  }
+}
+.fleet-root {
+  grid-column: 1;
+  min-width: 0;
+  position: relative;
+  .fleet-open-chat {
+    display: grid;
+    place-items: center;
+    position: absolute;
+    right: 0.53rem;
+    bottom: 0.39rem;
+    width: 1.65rem;
+    height: 1.65rem;
+    border-radius: var(--radius-md);
+    color: var(--muted-foreground);
+    svg {
+      width: 0.9rem;
+      height: 0.9rem;
+    }
+    &:is(:hover, :focus-visible) {
+      color: var(--foreground);
+      background: var(--accent);
+    }
+  }
+}
+.fleet-lead {
+  width: 100%;
+  .fleet-meta {
+    padding-right: 1.75rem;
+  }
+  &[aria-expanded="true"] {
+    border-color: color-mix(in srgb, var(--wire) 40%, var(--sample-edge));
+    background: var(--card);
+    box-shadow:
+      var(--ui-lift),
+      0 4px 16px var(--ui-shade);
+    &::after {
+      content: "";
+      position: absolute;
+      inset: 50% 0 auto auto;
+      translate: 50% -50%;
+      width: 0.55rem;
+      aspect-ratio: 1;
+      border-radius: 50%;
+      border: 1.5px solid var(--wire);
+      background: var(--card);
+      z-index: 1;
+    }
+  }
+}
+.fleet-board[data-folded="false"]
+  .fleet-lead[aria-expanded="false"]:not(:hover, :focus-visible),
+.fleet-child:is([data-status="queued"], [data-status="stopped"]):not(
+    :hover,
+    :focus-visible
+  ) {
+  color: var(--ui-label);
+  background: color-mix(in srgb, var(--tile) 34%, var(--background));
+  border-color: var(--border);
+  box-shadow: none;
+  .fleet-assignment {
+    color: var(--muted-foreground);
+  }
+  .source-mark {
+    opacity: 0.76;
+  }
+}
+.fleet-identity {
+  display: flex;
+  gap: 0.55rem;
+  align-items: center;
+  min-width: 0;
+  font-size: 0.86rem;
+  text-align: left;
+  line-height: 1.25;
+  strong,
+  small {
+    display: block;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  strong {
+    font-weight: 610;
+    letter-spacing: -0.022em;
+  }
+  small {
+    font-size: 0.724rem;
+    font-weight: 460;
+    color: var(--muted-foreground);
+    margin-top: 0.08rem;
+  }
+  > span:nth-child(2) {
+    min-width: 0;
+  }
+  .source-mark {
+    width: 1.73rem;
+    height: 1.73rem;
+    border: 1px solid var(--sample-edge);
+    border-radius: var(--radius-lg);
+    background-color: var(--tile, var(--card));
+    img {
+      width: 61%;
+      height: 61%;
+    }
+  }
+}
+:is(.fleet-page, .fleet-detail) {
+  [data-status="running"] {
+    --tone: var(--sample-amber);
+  }
+  [data-status="done"] {
+    --tone: var(--sample-green);
+  }
+  [data-status="waiting"] {
+    --tone: var(--sample-amber);
+  }
+  [data-status="failed"] {
+    --tone: var(--sample-red);
+  }
+  [data-status="queued"],
+  [data-status="stopped"] {
+    --tone: var(--muted-foreground);
+  }
+}
+.fleet-status {
+  display: flex;
+  align-items: center;
+  align-self: flex-start;
+  flex: none;
+  gap: 0.25rem;
+  padding: 0.18rem 0.41rem;
+  margin-left: auto;
+  border-radius: 0.36rem;
+  font-size: 0.697rem;
+  line-height: 1.3;
+  font-weight: 570;
+  color: color-mix(in srgb, var(--tone) 90%, var(--foreground));
+  background: color-mix(in srgb, var(--tone) 10%, transparent);
+  svg {
+    width: 0.74rem;
+    height: 0.74rem;
+  }
+}
+.fleet-assignment,
+.fleet-tools,
+.fleet-meta,
+.fleet-meta > span {
+  display: flex;
+  align-items: center;
+}
+.fleet-assignment {
+  gap: 0.46rem;
+  color: var(--ui-label);
+  font-weight: 460;
+  > span:last-child {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+.fleet-tools .source-mark {
+  width: 0.96rem;
+  height: 0.96rem;
+  border-radius: 0.27rem;
+  box-shadow: 0 0 0 1.5px var(--tile);
+  + .source-mark {
+    margin-left: -0.12rem;
+  }
+}
+.fleet-meta {
+  justify-content: space-between;
+  gap: 0.3rem;
+  color: var(--muted-foreground);
+  font-size: 0.72rem;
+  font-weight: 450;
+  white-space: nowrap;
+  span {
+    gap: 0.24rem;
+  }
+  svg {
+    width: 0.76rem;
+    height: 0.76rem;
+  }
+  b {
+    color: var(--ui-label);
+    font-weight: 540;
+  }
+  .fleet-respond {
+    color: var(--tone);
+    font-weight: 570;
+  }
+}
+/* The live board and the sidebar share Compact's three lines. The board
+   adds room for the assignment, role, team progress and reported cost. */
+[data-live-board] {
+  .fleet-content {
+    --pitch: 8.6rem;
+  }
+  .fleet-groups[data-folded="true"] {
+    max-width: 32rem;
+    margin-inline: auto;
+    .fleet-board {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .fleet-folder {
+    & + .fleet-folder {
+      margin-top: 0.72rem;
+    }
+    h2 {
+      display: flex;
+      align-items: center;
+      gap: 0.46rem;
+      padding: 0.36rem 0.22rem;
+      color: var(--muted-foreground);
+      strong {
+        max-width: 52%;
+        flex: none;
+        color: var(--foreground);
+        font-weight: 580;
+        font-size: 0.85rem;
+      }
+      small {
+        white-space: nowrap;
+        font-size: 0.74rem;
+      }
+      bdi {
+        font: 0.7rem/1.1rem var(--font-mono);
+      }
+      img,
+      svg {
+        flex: none;
+      }
+    }
+  }
+  .fleet-card {
+    display: grid;
+    grid-template-columns: 1.05rem minmax(0, 1fr) auto 0.9rem;
+    grid-template-rows: auto auto auto 1fr auto;
+    align-items: center;
+    column-gap: 0.42rem;
+    row-gap: 0.21rem;
+    padding-block: 0.65rem 0.53rem;
+    .compact-provider {
+      width: 1.02rem;
+      height: 1.02rem;
+    }
+    .compact-title {
+      font-weight: 590;
+      font-size: 0.845rem;
+    }
+    time {
+      font-size: 0.72rem;
+      color: var(--muted-foreground);
+      white-space: nowrap;
+      &.compact-elapsed {
+        color: var(--ping-running);
+      }
+    }
+    .compact-meta,
+    .compact-repo,
+    .fleet-assignment,
+    .fleet-meta {
+      grid-column: 1 / -1;
+      min-width: 0;
+    }
+    .compact-meta,
+    .compact-repo {
+      color: var(--ui-label);
+      font-size: 0.735rem;
+      line-height: 1.1rem;
+    }
+    .compact-context,
+    .compact-max {
+      color: var(--ui-label);
+    }
+    .fleet-assignment {
+      grid-row: 4;
+      font-size: 0.73rem;
+      color: var(--muted-foreground);
+    }
+    .fleet-meta {
+      grid-row: 5;
+      justify-content: flex-start;
+      gap: 0.48rem;
+      .fleet-status {
+        margin-left: 0;
+      }
+      .truncate {
+        display: block;
+      }
+      b {
+        margin-left: auto;
+      }
+    }
+    &[aria-expanded] .fleet-meta {
+      padding-right: 3.6rem;
+    }
+  }
+}
+.fleet-detail[data-slot="dialog-content"] {
+  width: min(25rem, calc(100vw - 1.5rem));
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+  background: var(--popover);
+  padding: 1.15rem;
+  border-radius: 1.05rem;
+  gap: 0.85rem;
+  letter-spacing: -0.01em;
+  .fleet-identity {
+    margin-right: 2.35rem;
+  }
+  [data-slot="dialog-description"] {
+    font-size: 0.83rem;
+    color: var(--ui-label);
+  }
+}
+.fleet-chat-detail[data-slot="dialog-content"] {
+  width: min(35rem, calc(100vw - 1.5rem));
+  max-width: none;
+  [data-slot="dialog-title"] {
+    margin-right: 2.35rem;
+    /* Initial dialog focus announces this heading. It isn't a control. */
+    &:focus-visible {
+      outline: none;
+    }
+  }
+  .fleet-identity {
+    margin-right: 0;
+    align-items: flex-start;
+    font-size: 0.94rem;
+    strong,
+    small {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    small {
+      margin-top: 0.2rem;
+      font-size: 0.78rem;
+    }
+    .source-mark {
+      width: 2.1rem;
+      height: 2.1rem;
+    }
+    @media (max-width: 29rem) {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      .fleet-status {
+        grid-column: 2;
+        margin-left: 0;
+        justify-self: start;
+      }
+    }
+  }
+  [data-ui="affect"] & .compact-details {
+    padding: 0;
+    gap: 0.9rem;
+    font-size: 0.78rem;
+    .compact-detail-usage {
+      font-size: 0.75rem;
+    }
+    dl {
+      padding-top: 0.9rem;
+      gap: 0.7rem 0.95rem;
+      @media (max-width: 26rem) {
+        grid-template-columns: minmax(0, 1fr);
+        row-gap: 0.28rem;
+        dt:not(:first-child) {
+          margin-top: 0.5rem;
+        }
+      }
+    }
+    dd {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 0.5rem;
+      font-size: 0.75rem;
+      line-height: 1.12rem;
+      button {
+        margin-block: -0.18rem;
+      }
+    }
+  }
+}
+.fleet-thread {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  .fleet-identity {
+    font-size: 0.92rem;
+    .source-mark {
+      width: 2rem;
+      height: 2rem;
+    }
+  }
+}
+.fleet-delegations {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.4rem;
+  font-size: 0.83rem;
+  font-variant-numeric: tabular-nums;
+  strong {
+    font-weight: 570;
+  }
+  > div {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    margin-bottom: 0.24rem;
+    span {
+      color: var(--muted-foreground);
+      font-size: 0.735rem;
+    }
+  }
+  > button {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    text-align: left;
+    border-radius: var(--radius-lg);
+    padding: 0.7rem 0.85rem;
+    background: var(--demo-tile);
+    border: 1px solid var(--border);
+    &:hover {
+      background: var(--demo-raised);
+    }
+    &:focus-visible {
+      outline: 2px solid var(--ui-focus);
+      outline-offset: 1px;
+    }
+    > span:nth-child(2) {
+      min-width: 0;
+    }
+    small {
+      display: block;
+      font-size: 0.745rem;
+      color: var(--muted-foreground);
+      overflow-wrap: anywhere;
+    }
+    .fleet-status {
+      align-self: center;
+    }
+    > svg {
+      color: var(--muted-foreground);
+      width: 0.86rem;
+    }
+  }
+}
+@container chat (width < 27rem) {
+  .fleet-delegations > button {
+    padding: 0.62rem;
+    gap: 0.5rem;
+    > svg {
+      display: none;
+    }
+  }
+  .fleet-thread .fleet-identity small {
+    white-space: normal;
+  }
+}
+.fleet-detail {
+  ol {
+    font-size: 0.8rem;
+    border-block: 1px solid var(--sample-edge);
+    padding-block: 0.45rem;
+  }
+  li {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.54rem;
+    line-height: 1.24rem;
+    padding-block: 0.37rem;
+    svg {
+      flex: none;
+      height: 0.87rem;
+      width: 0.87rem;
+      margin-top: 0.17rem;
+      color: var(--tone);
+    }
+    &[data-status="queued"],
+    &[data-status="stopped"] {
+      color: var(--muted-foreground);
+    }
+  }
+  footer,
+  footer span {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+  footer {
+    flex-wrap: wrap;
+    font-size: 0.73rem;
+    color: var(--muted-foreground);
+    gap: 0.65rem;
+    span:last-child {
+      margin-left: auto;
+    }
+  }
+}
+.fleet-decision {
+  font-size: 0.8rem;
+  padding: 0.77rem;
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--tone) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--tone) 18%, transparent);
+  line-height: 1.55;
+  .fleet-actions {
+    margin-top: 0.65rem;
+  }
+}
+.fleet-actions {
+  display: flex;
+  gap: 0.48rem;
+}
+@container fleet (max-width: 43rem) {
+  .fleet-stats {
+    gap: 0.67rem;
+  }
+  .fleet-heading {
+    gap: 0.7rem;
+    font-size: 0.74rem;
+  }
+  .fleet-card {
+    padding-inline: 0.65rem;
+  }
+  .fleet-identity {
+    gap: 0.36rem;
+    font-size: 0.81rem;
+  }
+}
+@container fleet (max-width: 38rem) {
+  .fleet-content {
+    width: min(25rem, 92%);
+    padding-block: 1rem;
+    --pitch: 7.1rem;
+  }
+  .fleet-heading {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    margin-bottom: 0.84rem;
+    strong {
+      grid-area: 1 / 3;
+    }
+  }
+  .fleet-stats {
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+    gap: 0.85rem;
+    button {
+      padding-block: 0.45rem;
+      margin-block: -0.45rem;
+    }
+  }
+  .fleet-board {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--gap);
+  }
+  .fleet-lead[aria-expanded="true"]::after {
+    inset: auto auto 0 0.65rem;
+    translate: -50% 50%;
+  }
+  .fleet-wires {
+    display: none;
+  }
+  #fleet-children {
+    margin-inline-start: 1.85rem;
+  }
+  .fleet-child::before {
+    content: "";
+    position: absolute;
+    width: 1.22rem;
+    left: -1.26rem;
+    bottom: 50%;
+    height: calc(var(--pitch) + 1px);
+    border: solid var(--wire);
+    border-width: 0 0 1.3px 1.3px;
+    border-bottom-left-radius: 0.52rem;
+  }
+  .fleet-child:first-child::before {
+    height: calc((var(--pitch) + var(--gap)) / 2);
+  }
+  .fleet-child:is([data-status="queued"], [data-status="stopped"])::before {
+    border-color: var(--ui-line);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fleet-card {
+    transition:
+      background-color 160ms ease,
+      color 160ms ease,
+      border-color 160ms ease,
+      box-shadow 160ms ease;
+  }
+  .fleet-wires path {
+    animation: fleet-connect 300ms ease-out;
+  }
+  #fleet-children {
+    animation: fleet-open 220ms ease-out;
+  }
+  :is(.fleet-status, .fleet-detail li)[data-status="running"] > svg {
+    animation: fleet-rotate 1.25s linear infinite;
+  }
+}
+@keyframes fleet-connect {
+  /* Do not leave a dash on a non-scaling stroke once the grid has settled.
+     Its rendered length can exceed the nominal SVG path in taller layouts. */
+  from {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes fleet-open {
+  from {
+    opacity: 0;
+    transform: translateX(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+@keyframes fleet-rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}

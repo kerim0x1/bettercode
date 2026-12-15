@@ -4,6 +4,7 @@ import {
   classifyTool,
   describeBlock,
   evaluatePermission,
+  normalizeLevel,
   requestToolApproval,
   type PermissionLevel,
 } from "../permissions"
@@ -34,7 +35,7 @@ export async function gateToolCall(args: {
   providerKind: string
   threadId: string
   level: PermissionLevel
-  /** Chat mode — `security` forces ask-on-edit semantics even on bypass. */
+  /** Security mode caps broader presets at ask-on-edit. */
   mode: string | null
   toolName: string
   input: unknown
@@ -48,14 +49,18 @@ export async function gateToolCall(args: {
   const { emit, providerKind, threadId, level, toolName, input, signal } = args
   if (signal?.aborted) return { allow: false, reason: "Turn cancelled." }
   const mode = normalizeChatMode(args.mode)
+  const preset = normalizeLevel(level)
   // Advertised tools are only a hint to the model: enforce mode ceilings even
   // when a provider returns a tool that was not in its request's tool list.
   const gateLevel: PermissionLevel =
-    mode === "plan" || mode === "ask" || mode === "restricted"
+    preset === "read-only" ||
+    mode === "plan" ||
+    mode === "ask" ||
+    mode === "restricted"
       ? "read-only"
       : mode === "security"
         ? "ask-on-edit"
-        : level
+        : preset
   const cls = classifyTool(toolName, input)
   const ceilingDecision = evaluatePermission(gateLevel, cls)
   const durableDecision = evaluateConfiguredAgentToolPermission({
@@ -79,7 +84,7 @@ export async function gateToolCall(args: {
     durableDecision && durableDecision.source !== "default"
   )
   let decision: "allow" | "ask" | "deny" = ceilingDecision
-  if (durableExplicit && durableDecision) {
+  if (ceilingDecision !== "deny" && durableExplicit && durableDecision) {
     decision =
       durableDecision.decision === "allow" && !allowMayAutoApprove
         ? ceilingDecision

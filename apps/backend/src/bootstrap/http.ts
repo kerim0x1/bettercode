@@ -3,7 +3,9 @@ import fs from "node:fs"
 import path from "node:path"
 import { serve } from "@hono/node-server"
 import { buildApp } from "../http/router"
+import { createRateLimiter } from "../http/middleware/rateLimit"
 import { WsHub } from "../ws/server"
+import { relayDeepgram } from "../ws/deepgram"
 import { createWsRpcHandler } from "../ws/rpc"
 import { RemoteTerminalChannel } from "../ws/terminalChannel"
 import { logger } from "../observability/logger"
@@ -32,7 +34,16 @@ export function createTransport(
   // ── HTTP + WS ────────────────────────────────────────────────────────
   // Minted by `createBootRoot`; the narrowing no longer carries across the
   // phase boundary, so assert it the same way `token` below already does.
+  const speechStarts = createRateLimiter({ capacity: 10, refillPerSecond: 0.5 })
   const hub = new WsHub(config.authToken!, {
+    onDeepgramConnection: (socket, language) => {
+      if (!speechStarts.consume("desktop").allowed) {
+        socket.on("error", () => socket.terminate())
+        socket.close(4429)
+        return
+      }
+      relayDeepgram(socket, language, settings.get().deepgram_api_key)
+    },
     allowedOrigins: config.allowedOrigins,
     allowSameHostOrigins: () => remoteAccess.enabled(),
     trustProxyHeaders: config.trustProxyHeaders,

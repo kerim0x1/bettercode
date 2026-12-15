@@ -177,6 +177,22 @@ describe("chat-store", () => {
   // 1. createThread
   // -----------------------------------------------------------------------
   describe("createThread", () => {
+    it("does not opt Claude into paid Fast mode through Codex or a global setting", () => {
+      const prefs = {
+        ...usePreferencesStore.getState(),
+        selectedProviderId: "claude",
+        selectedModel: "claude-opus-5-5",
+        fastMode: true,
+        modelSelectionByProvider: { codex: { fastMode: true } },
+      }
+      expect(resolveComposerPreferences(prefs, undefined).fastMode).toBe(false)
+      expect(
+        resolveComposerPreferences(prefs, {
+          modelSelectionByProvider: { claude: { fastMode: true } },
+        }).fastMode
+      ).toBe(true)
+    })
+
     it("ignores retired Feature modes in saved global and thread preferences", () => {
       const preferences = {
         ...usePreferencesStore.getState(),
@@ -351,6 +367,7 @@ describe("chat-store", () => {
           role: "assistant",
           content: "world",
           turnId: "turn-1",
+          turnStatus: "interrupted",
         })
       )
 
@@ -377,6 +394,7 @@ describe("chat-store", () => {
       expect(fork.messages.every((message) => message.turnId === null)).toBe(
         true
       )
+      expect(fork.messages[1].turnStatus).toBe("interrupted")
       expect(state.settingsByThread[forkId!]?.selectedModel).toBe("gpt-5.5")
       expect(saveThreadDb).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -1070,7 +1088,7 @@ describe("chat-store", () => {
       expect(thread!.messages).toHaveLength(0)
     })
 
-    it("creates message with reasoning-only content when no text", () => {
+    it("retains a summary without inventing answer text", () => {
       const id = useChatStore.getState().createThread("T", "p")
 
       useChatStore.getState().appendReasoningDelta(id, "deep thought")
@@ -1079,7 +1097,7 @@ describe("chat-store", () => {
 
       const thread = useChatStore.getState().threads.find((t) => t.id === id)
       expect(thread!.messages).toHaveLength(1)
-      expect(thread!.messages[0].content).toBe("(reasoning only)")
+      expect(thread!.messages[0].content).toBe("")
       expect(thread!.messages[0].reasoning).toBe("deep thought")
     })
 
@@ -1457,6 +1475,57 @@ describe("chat-store", () => {
   })
 
   describe("hydrateThreadMessages", () => {
+    it.each(["replay", "selection"] as const)(
+      "retries a %s read if it completed before the initial chat list",
+      async (source) => {
+        const id = "early-" + source
+        const reply = makeMessage({
+          role: "assistant",
+          content: "Stored reply",
+        })
+        vi.mocked(loadMessages).mockResolvedValueOnce([reply])
+        if (source === "replay") {
+          await useChatStore.getState().ensureFullThreadMessages(id)
+        } else {
+          useChatStore.getState().setActiveThread(id)
+          await useChatStore.getState().hydrateThreadMessages(id)
+        }
+        expect(
+          useChatStore.getState().messagesLoadedByThread[id]
+        ).toBeUndefined()
+        useChatStore.setState({
+          threads: [
+            {
+              id,
+              title: "Test",
+              projectName: "Project",
+              projectPath: "/repo",
+              messages: [],
+              createdAt: reply.createdAt,
+              updatedAt: reply.createdAt,
+            },
+          ],
+        })
+        vi.mocked(loadMessages).mockResolvedValueOnce([reply])
+        useChatStore.getState().setActiveThread(id)
+        await useChatStore.getState().hydrateThreadMessages(id)
+        expect(useChatStore.getState().threads[0]?.messages).toEqual([reply])
+        expect(useChatStore.getState().messagesLoadedByThread[id]).toBe(true)
+      }
+    )
+
+    it("does not revive a removed chat when an in-flight message load finishes", async () => {
+      const id = useChatStore.getState().createThread("Temporary", "p")
+      const result = Promise.withResolvers<ChatMessage[]>()
+      vi.mocked(loadMessages).mockReturnValueOnce(result.promise)
+      const read = useChatStore.getState().hydrateThreadMessages(id, true)
+      await useChatStore.getState().deleteThread(id)
+      result.resolve([makeMessage()])
+      await read
+      expect(useChatStore.getState().messagesLoadedByThread[id]).toBeUndefined()
+      expect(useChatStore.getState().threads).toEqual([])
+    })
+
     it("is idempotent for already-loaded threads", async () => {
       const id = useChatStore.getState().createThread("T", "p")
       // Already loaded from createThread
@@ -1514,6 +1583,52 @@ describe("chat-store", () => {
         useChatStore.getState().threads.find((thread) => thread.id === id)
           ?.messages
       ).toEqual([recovered])
+    })
+
+    it("keeps a forced reload requested during a queued chat refresh", async () => {
+      const id = useChatStore.getState().createThread("T", "p")
+      let messages!: (rows: ChatMessage[]) => void
+      let activities!: (rows: ThreadActivity[]) => void
+      vi.mocked(loadMessages)
+        .mockResolvedValueOnce([])
+        .mockImplementationOnce(
+          () =>
+            new Promise<ChatMessage[]>((resolve) => {
+              messages = resolve
+            })
+        )
+        .mockResolvedValueOnce([makeMessage({ id: "latest" })])
+      vi.mocked(loadThreadActivities)
+        .mockResolvedValueOnce([])
+        .mockImplementationOnce(
+          () =>
+            new Promise<ThreadActivity[]>((resolve) => {
+              activities = resolve
+            })
+        )
+        .mockResolvedValueOnce([makeActivity({ id: "latest-event" })])
+      const refresh = () =>
+        Promise.all([
+          useChatStore.getState().hydrateThreadMessages(id, true),
+          useChatStore.getState().hydrateThreadActivities(id, true),
+        ])
+      const first = refresh()
+      const second = refresh()
+      const duplicate = refresh()
+      await first
+      expect(loadMessages).toHaveBeenCalledTimes(2)
+      expect(loadThreadActivities).toHaveBeenCalledTimes(2)
+      const third = refresh()
+      messages([])
+      activities([])
+      await Promise.all([second, duplicate, third])
+      expect(loadMessages).toHaveBeenCalledTimes(3)
+      expect(loadThreadActivities).toHaveBeenCalledTimes(3)
+      const state = useChatStore.getState()
+      expect(
+        state.threads.find((thread) => thread.id === id)?.messages[0]?.id
+      ).toBe("latest")
+      expect(state.activitiesByThread[id]?.[0]?.id).toBe("latest-event")
     })
 
     it("queues a forced reload behind stale in-flight message hydration", async () => {

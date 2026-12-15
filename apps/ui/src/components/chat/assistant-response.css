@@ -1,0 +1,79 @@
+[data-ui="affect"] [data-assistant-response] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.05em;
+  width: 100%;
+  min-width: 0;
+  .message-response {
+    height: auto;
+  }
+  [data-assistant-dialogue] {
+    /* The speaker row and the smaller response share the same text edge. */
+    --speaker-size: calc(1.3 * var(--transcript-base, 1em));
+    --speaker-gap: calc(0.65 * var(--transcript-base, 1em));
+    --turn-space: 1.16em;
+    display: grid;
+    gap: var(--turn-space);
+    grid-template-columns: minmax(0, 1fr);
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    > li {
+      position: relative;
+      margin: 0;
+      padding: 0;
+      min-width: 0;
+      &::marker {
+        content: "";
+      }
+      &:not(:last-child)::after {
+        content: "";
+        position: absolute;
+        inset-inline-start: calc(var(--speaker-size) / 2 - 0.5px);
+        top: calc(var(--speaker-size) + 0.42em);
+        bottom: calc(0.42em - var(--turn-space));
+        width: 1px;
+        background: color-mix(in srgb, var(--foreground) 14%, transparent);
+        pointer-events: none;
+      }
+      > .message-response {
+        width: auto;
+        padding-inline-start: calc(var(--speaker-size) + var(--speaker-gap));
+        margin-top: 0.23em;
+        overflow-wrap: anywhere;
+      }
+    }
+  }
+  [data-dialogue-speaker] {
+    display: flex;
+    align-items: center;
+    gap: var(--speaker-gap);
+    min-height: var(--speaker-size);
+    color: var(--foreground);
+    > :is(img, svg) {
+      width: var(--speaker-size);
+      height: var(--speaker-size);
+      margin: 0;
+      flex: none;
+    }
+    > span:first-of-type {
+      font-size: max(11px, 0.91em * var(--transcript-scale, 1));
+      line-height: 1.35;
+      font-weight: 610;
+      letter-spacing: -0.015em;
+    }
+    > small {
+      color: var(--muted-foreground);
+      font-size: max(10.5px, 0.8em * var(--transcript-scale, 1));
+      font-weight: 450;
+      line-height: 1.4;
+    }
+    &[data-dialogue-speaker="Claude"] > span:first-of-type {
+      color: color-mix(
+        in srgb,
+        var(--sample-amber, var(--primary)) 60%,
+        var(--foreground)
+      );
+    }
+  }
+}

@@ -1,0 +1,431 @@
+/* Compact-list signals have a fixed footprint. Only a running turn breathes. */
+[data-ui="affect"] body {
+  --ping-done: #228148;
+  --ping-running: #9c7200;
+  --ping-limit: #c15a13;
+  --ping-blocked: #c3353a;
+}
+[data-ui="affect"].dark body {
+  --ping-done: #63ce8c;
+  --ping-running: #f3cb51;
+  --ping-limit: #fb9646;
+  --ping-blocked: #f97171;
+}
+[data-ui="affect"] [data-chat-ping] {
+  --signal: color-mix(in srgb, var(--sidebar-foreground) 47%, transparent);
+  display: inline-grid;
+  place-items: center;
+  position: relative;
+  flex: none;
+  width: 14px;
+  height: 16px;
+  vertical-align: middle;
+  &[data-chat-ping="done"] {
+    --signal: var(--ping-done);
+  }
+  &[data-chat-ping="working"] {
+    --signal: var(--ping-running);
+  }
+  &[data-chat-ping="limited"] {
+    --signal: var(--ping-limit);
+  }
+  &:is([data-chat-ping="approval"], [data-chat-ping="error"]) {
+    --signal: var(--ping-blocked);
+  }
+  &::before,
+  &::after {
+    content: "";
+    grid-area: 1 / 1;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--signal);
+  }
+  &::after {
+    width: 13px;
+    height: 13px;
+    opacity: 0.085;
+  }
+  &:is([data-chat-ping="idle"], [data-chat-ping="paused"]) {
+    &::before {
+      background: transparent;
+      border: 1px solid var(--signal);
+    }
+    &::after {
+      display: none;
+    }
+  }
+  &[data-chat-ping="working"]::after {
+    opacity: 0.22;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    &[data-chat-ping="working"]::after {
+      animation: compact-chat-run 2s cubic-bezier(0.15, 0.55, 0.42, 1) infinite;
+    }
+  }
+  @media (forced-colors: active) {
+    &::before {
+      background: CanvasText;
+    }
+    &:is([data-chat-ping="idle"], [data-chat-ping="paused"])::before {
+      border-color: CanvasText;
+    }
+  }
+}
+@keyframes compact-chat-run {
+  0% {
+    transform: scale(0.6);
+    opacity: 0.46;
+  }
+  74%,
+  100% {
+    transform: scale(1.16);
+    opacity: 0;
+  }
+}
+[data-ui="affect"] .compact-legend {
+  display: grid;
+  grid-template-columns: repeat(2, auto);
+  column-gap: 1rem;
+  row-gap: 0.42rem;
+  padding: 0.42rem 0.65rem;
+  font-size: 0.705rem;
+  color: var(--ui-label);
+  > span {
+    display: flex;
+    align-items: center;
+    gap: 0.32rem;
+  }
+  [data-chat-ping]::after {
+    animation: none;
+  }
+}
+[data-ui="affect"] .compact-marks {
+  display: inline-flex;
+  align-items: center;
+  margin-left: auto;
+  gap: 0.38rem;
+}
+[data-ui="affect"] .compact-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+  line-height: 0.9rem;
+  color: color-mix(in srgb, var(--sidebar-foreground) 63%, transparent);
+  font-size: 0.675rem;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  container-type: inline-size;
+}
+[data-ui="affect"] .compact-model {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The menu replaces the time without moving the status signal. In a narrow
+   sidebar, give the usage meter its own line before clipping the model. */
+[data-ui="affect"] [data-sidebar-chat] {
+  container-type: inline-size;
+  &:is(:hover, :focus-visible, :has(:focus-visible, button[data-state="open"]))
+    time {
+    visibility: hidden;
+  }
+  &:has(kbd)
+    button[aria-haspopup="menu"]:not(:focus-visible, [data-state="open"]) {
+    opacity: 0;
+  }
+  &:has(button[aria-haspopup="menu"]:is(:focus-visible, [data-state="open"]))
+    kbd {
+    visibility: hidden;
+  }
+  .compact-meta,
+  .compact-repo,
+  .compact-max {
+    color: color-mix(in srgb, var(--sidebar-foreground) 70%, transparent);
+  }
+  .compact-context .compact-max {
+    display: inline;
+  }
+  .compact-meta {
+    flex-wrap: wrap;
+    row-gap: 0.1rem;
+  }
+  .compact-model {
+    max-width: 100%;
+  }
+  .compact-repo .patch-glyph {
+    flex: none;
+  }
+  @container (width < 13rem) {
+    .compact-context {
+      margin-left: 0;
+    }
+    [title="Unsent draft"],
+    [title="Back from snooze"] {
+      gap: 0;
+      font-size: 0;
+    }
+  }
+}
+[data-ui="affect"] .compact-context {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.21rem;
+  margin-left: auto;
+  white-space: nowrap;
+  flex: none;
+  color: color-mix(in srgb, var(--sidebar-foreground) 75%, transparent);
+  &:hover {
+    color: var(--sidebar-foreground);
+  }
+  i {
+    height: 0.66rem;
+    width: 0.66rem;
+    border-radius: 50%;
+    --context-track: color-mix(
+      in srgb,
+      var(--sidebar-foreground) 21%,
+      transparent
+    );
+    mask: radial-gradient(transparent 42%, black 47%);
+    margin-right: 0.06rem;
+    &[data-level="critical"] {
+      color: var(--ping-blocked);
+    }
+    &[data-level="high"] {
+      color: var(--ping-limit);
+    }
+  }
+  .compact-max {
+    color: color-mix(in srgb, var(--sidebar-foreground) 55%, transparent);
+    @container (width < 10.7rem) {
+      display: none;
+    }
+  }
+}
+[data-ui="affect"]
+  :is(
+    [data-sample-history="compact"],
+    [data-sample-history="cards"],
+    [role="option"],
+    [data-live-fleet],
+    [data-live-board],
+    .fleet-chat-detail
+  )
+  [data-chat-ping="working"] {
+  &::before {
+    background: transparent;
+    height: 12px;
+    width: 12px;
+    border: 1.65px solid color-mix(in srgb, var(--signal) 24%, transparent);
+    border-right-color: var(--signal);
+    border-top-color: var(--signal);
+    @media (prefers-reduced-motion: no-preference) {
+      animation: compact-working 0.95s linear infinite;
+    }
+  }
+  &::after {
+    display: none;
+  }
+}
+@keyframes compact-working {
+  to {
+    transform: rotate(1turn);
+  }
+}
+[data-ui="affect"]
+  :is(
+    .compact-marks,
+    [role="option"]:has(.compact-meta),
+    [data-sample-history="compact"],
+    [data-sample-history="cards"],
+    .compact-detail-model
+  )
+  img[alt="OpenAI"] {
+  transform: scale(1.25);
+}
+[data-ui="affect"] .compact-repo {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 0.42rem;
+  font-size: 0.65rem;
+  line-height: 0.9rem;
+  color: color-mix(in srgb, var(--sidebar-foreground) 58%, transparent);
+  container-type: inline-size;
+  > span {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    gap: 0.2rem;
+    white-space: nowrap;
+    > span {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  }
+  > span:first-child:not(:only-child) {
+    flex-shrink: 0;
+    max-width: 42%;
+  }
+  > span.compact-tree {
+    margin-left: auto;
+    flex: none;
+    @container (width < 11.6rem) {
+      > span {
+        display: none;
+      }
+    }
+  }
+}
+[data-ui="affect"]
+  :is(
+    .history-row,
+    [role="option"],
+    [data-live-fleet],
+    [data-live-board],
+    .fleet-chat-detail
+  )
+  .compact-repo
+  svg {
+  color: inherit;
+  width: 0.71rem;
+  height: 0.71rem;
+  flex: none;
+}
+[data-ui="affect"] .compact-details {
+  display: grid;
+  min-width: 0;
+  gap: 0.52rem;
+  padding: 0.55rem 0.6rem;
+  color: var(--popover-foreground);
+  font-size: 0.7rem;
+  line-height: 1.04rem;
+  overflow-wrap: anywhere;
+  > strong {
+    font-size: 0.8rem;
+    font-weight: 550;
+  }
+  .compact-detail-model {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    span {
+      margin-left: auto;
+      color: var(--muted-foreground);
+      font-variant-numeric: tabular-nums;
+    }
+  }
+  .compact-detail-usage {
+    font-variant-numeric: tabular-nums;
+    color: var(--ui-label);
+    font-size: 0.685rem;
+    > div {
+      height: 4px;
+      background: var(--muted);
+      border-radius: 4px;
+      overflow: hidden;
+      margin-top: 0.32rem;
+      > i {
+        display: block;
+        height: 100%;
+        border-radius: 4px;
+        background: var(--sample-amber, var(--primary));
+      }
+    }
+  }
+  dl {
+    border-top: 1px solid var(--border);
+    padding-top: 0.56rem;
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 0.42rem 0.76rem;
+    dt {
+      display: flex;
+      align-items: baseline;
+      color: var(--muted-foreground);
+      gap: 0.32rem;
+    }
+    dt :is(svg, img) {
+      width: 0.77rem;
+      height: 0.77rem;
+      align-self: start;
+      margin-top: 0.11rem;
+    }
+    dd {
+      font: 0.67rem/1rem var(--font-mono);
+      user-select: text;
+      overflow-wrap: anywhere;
+    }
+  }
+}
+@media (max-height: 800px) {
+  [data-ui="affect"] aside:has([data-sample-history="compact"]) {
+    [data-quick-actions] > button,
+    [data-sample-actions] button {
+      height: 1.75rem;
+    }
+    [data-quick-actions] {
+      padding-bottom: 0.24rem;
+    }
+    .quota-links {
+      display: flex;
+      margin-bottom: 0;
+      align-items: stretch;
+    }
+    .sample-quota,
+    .quota-cost {
+      width: auto;
+      flex: auto;
+      padding: 0.38rem 0.48rem;
+      display: flex;
+      flex-direction: column;
+      align-items: start;
+      gap: 0.16rem;
+      line-height: 0.97rem;
+      font-size: 0.685rem;
+      color: var(--muted-foreground);
+      strong {
+        font-size: 0.76rem;
+        margin-left: 0;
+        color: var(--sidebar-foreground);
+      }
+    }
+    .quota-cost {
+      border-top: none;
+      border-left: 1px solid var(--sample-edge);
+    }
+    .quota-cost svg,
+    .sample-quota .mini-chart {
+      display: none;
+    }
+    [data-sample-history] section + section {
+      margin-top: 0.34rem;
+    }
+  }
+}
+[data-ui="affect"] .sample-decision {
+  margin-top: 1.12rem;
+  padding: 0.81rem 0.9rem;
+  background: var(--demo-tile);
+  border: 1px solid var(--sample-edge);
+  border-radius: 0.8rem;
+  font-size: 0.82rem;
+  strong,
+  > div {
+    display: flex;
+    align-items: center;
+    gap: 0.43rem;
+  }
+  strong {
+    font-weight: 550;
+    font-size: 0.77rem;
+  }
+  p {
+    margin: 0.32rem 0 0.76rem;
+    color: var(--ui-label);
+  }
+}

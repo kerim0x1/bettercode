@@ -11,6 +11,9 @@ import {
   type FileDiffStats,
 } from "@/components/git-panel/git-panel-utils"
 import { countDiffTotals } from "@/lib/diff-totals"
+import { normalizeWorkspaceGitKey } from "@/lib/checkout-path"
+
+export { normalizeWorkspaceGitKey }
 
 export interface WorkspaceDiffStats {
   readonly additions: number
@@ -76,6 +79,7 @@ interface WorkspaceGitEntry {
   readonly listeners: Set<Listener>
   diffStatsConsumers: number
   inFlight: Promise<void> | null
+  requestedDiffStats: boolean
   diffInFlight: Promise<void> | null
   branchesInFlight: Promise<WorkspaceBranchesSnapshot | null> | null
   branchesUpdatedAt: number
@@ -88,19 +92,6 @@ interface WorkspaceGitEntry {
 
 const entries = new Map<string, WorkspaceGitEntry>()
 let globalEventsAttached = false
-
-export function normalizeWorkspaceGitKey(
-  cwd: string | null | undefined
-): string | null {
-  const trimmed = cwd?.trim()
-  if (!trimmed) return null
-  const withoutTrailing = trimmed.replace(/[\\/]+$/, "")
-  const normalized = (withoutTrailing || trimmed).replace(/\\/g, "/")
-  if (/^[A-Za-z]:/.test(normalized)) {
-    return normalized.toLowerCase()
-  }
-  return normalized
-}
 
 /** True when `candidatePath` equals `workspaceKey` or sits inside it on a segment boundary. */
 export function isPathInWorkspace(
@@ -279,6 +270,7 @@ function getOrCreateEntry(cwd: string): WorkspaceGitEntry | null {
     listeners: new Set(),
     diffStatsConsumers: 0,
     inFlight: null,
+    requestedDiffStats: false,
     diffInFlight: null,
     branchesInFlight: null,
     branchesUpdatedAt: 0,
@@ -319,14 +311,28 @@ function startPolling(entry: WorkspaceGitEntry): void {
   }, POLL_INTERVAL_MS)
 }
 
-function scheduleDebouncedRefresh(
-  entry: WorkspaceGitEntry,
-  options: { invalidateBranches?: boolean } = {}
-): void {
-  if (options.invalidateBranches) {
-    entry.branchesUpdatedAt = 0
+function invalidateBranches(entry: WorkspaceGitEntry): void {
+  entry.branchesUpdatedAt = 0
+  entry.branchesInFlight = null
+  if (entry.snapshot.branchesLoading) {
+    updateSnapshot(entry, { branchesLoading: false })
   }
+}
+
+function discardPendingDiff(entry: WorkspaceGitEntry): void {
+  entry.diffRevision += 1
+  entry.diffInFlight = null
+}
+
+function discardPendingStatus(entry: WorkspaceGitEntry): void {
+  entry.revision += 1
+  entry.inFlight = null
+  discardPendingDiff(entry)
+}
+
+function scheduleDebouncedRefresh(entry: WorkspaceGitEntry): void {
   if (entry.listeners.size === 0) {
+    discardPendingStatus(entry)
     entry.snapshot = { ...entry.snapshot, updatedAt: 0 }
     return
   }
@@ -349,7 +355,7 @@ function loadDiffStatsForEntry(
   force = false
 ): Promise<void> {
   if (!status || status.modified.length === 0) {
-    entry.diffRevision += 1
+    discardPendingDiff(entry)
     updateSnapshot(entry, { diffStats: EMPTY_DIFF_STATS })
     return Promise.resolve()
   }
@@ -397,18 +403,14 @@ function refreshEntry(
   } = options
   entry.lastTouchedAt = Date.now()
   if (entry.inFlight && !force) {
-    if (
-      includeDiffStats &&
-      entry.snapshot.status &&
-      !entry.snapshot.diffStats
-    ) {
-      return entry.inFlight.then(() =>
-        loadDiffStatsForEntry(entry, entry.snapshot.status, false)
-      )
-    }
+    // A Git panel may subscribe while a hover prefetch is still resolving.
+    // The pending status request should fetch the diff exactly once.
+    entry.requestedDiffStats ||= includeDiffStats
     return entry.inFlight
   }
 
+  entry.requestedDiffStats = includeDiffStats
+  if (force) discardPendingDiff(entry)
   const requestId = ++entry.revision
   const run = (async () => {
     try {
@@ -425,6 +427,8 @@ function refreshEntry(
           const stillRepo = await isGitRepo(entry.cwd).catch(() => null)
           if (requestId !== entry.revision) return
           if (stillRepo === false) {
+            discardPendingDiff(entry)
+            invalidateBranches(entry)
             updateSnapshot(entry, {
               isRepo: false,
               status: null,
@@ -443,6 +447,8 @@ function refreshEntry(
         if (requestId !== entry.revision) return
         nextIsRepo = repo
         if (!repo) {
+          discardPendingDiff(entry)
+          invalidateBranches(entry)
           updateSnapshot(entry, {
             isRepo: false,
             status: null,
@@ -465,31 +471,26 @@ function refreshEntry(
         previousBranch !== nextStatus.branch
       ) {
         // Branch switched externally — mark cached branch list stale.
-        entry.branchesUpdatedAt = 0
+        invalidateBranches(entry)
       }
 
-      const inlineDiffStats =
-        nextStatus && nextStatus.modified.length === 0
-          ? EMPTY_DIFF_STATS
-          : undefined
+      const clean = nextStatus.modified.length === 0
+      if (clean) discardPendingDiff(entry)
 
       updateSnapshot(entry, {
         isRepo: nextIsRepo,
         status: nextStatus,
-        ...(inlineDiffStats !== undefined
-          ? { diffStats: inlineDiffStats }
-          : {}),
+        diffStats: clean
+          ? EMPTY_DIFF_STATS
+          : entry.requestedDiffStats && previousBranch === nextStatus.branch
+            ? undefined
+            : null,
         loading: false,
         error: null,
         updatedAt: Date.now(),
       })
 
-      if (
-        includeDiffStats &&
-        nextStatus &&
-        nextStatus.modified.length > 0 &&
-        requestId === entry.revision
-      ) {
+      if (entry.requestedDiffStats && !clean && requestId === entry.revision) {
         await loadDiffStatsForEntry(entry, nextStatus, force)
       }
     } catch (error) {
@@ -580,13 +581,12 @@ function handleGitMutatedEvent(event: Event): void {
   if (!entry) return
 
   if (detail.status) {
-    entry.branchesUpdatedAt = 0
+    discardPendingStatus(entry)
+    invalidateBranches(entry)
     updateSnapshot(entry, {
       isRepo: true,
       status: detail.status,
-      ...(detail.status.modified.length === 0
-        ? { diffStats: EMPTY_DIFF_STATS }
-        : {}),
+      diffStats: detail.status.modified.length === 0 ? EMPTY_DIFF_STATS : null,
       loading: false,
       error: null,
       updatedAt: Date.now(),
@@ -671,8 +671,9 @@ export function invalidateWorkspaceGit(
   const entry = entries.get(key)
   if (!entry) return
   if (options.branches) {
-    entry.branchesUpdatedAt = 0
+    invalidateBranches(entry)
   }
+  discardPendingStatus(entry)
   entry.snapshot = { ...entry.snapshot, updatedAt: 0 }
   if (entry.listeners.size > 0) {
     void refreshEntry(entry, {
@@ -714,14 +715,20 @@ export function loadWorkspaceBranches(
   if (
     !force &&
     entry.snapshot.branches &&
+    entry.branchesUpdatedAt > 0 &&
     Date.now() - entry.branchesUpdatedAt < BRANCHES_STALE_MS
   ) {
     return Promise.resolve(entry.snapshot.branches)
   }
 
   updateSnapshot(entry, { branchesLoading: true })
-  const run = gitListBranches(entry.cwd)
+  const run: Promise<WorkspaceBranchesSnapshot | null> = gitListBranches(
+    entry.cwd
+  )
     .then((result) => {
+      if (entry.branchesInFlight !== run) {
+        return entry.branchesInFlight ?? entry.snapshot.branches
+      }
       const next: WorkspaceBranchesSnapshot = {
         branches: result.branches,
         current: result.current,
@@ -731,7 +738,9 @@ export function loadWorkspaceBranches(
       return next
     })
     .catch(() => {
-      updateSnapshot(entry, { branchesLoading: false })
+      if (entry.branchesInFlight === run) {
+        updateSnapshot(entry, { branchesLoading: false })
+      }
       return entry.snapshot.branches
     })
     .finally(() => {

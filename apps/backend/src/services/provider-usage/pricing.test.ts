@@ -3,6 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { dayCost, PriceBook, priceModels, type PricedTokens } from "./pricing"
+import { modelDetail } from "./shared"
 
 function tokens(partial: Partial<PricedTokens> = {}): PricedTokens {
   return {
@@ -61,6 +62,32 @@ describe("PriceBook", () => {
     expect(book.rateFor("claude-haiku-5-5")).toBeNull()
   })
 
+  it.each([
+    ["gpt-6.3-astra", 8, 40, 0.4],
+    ["gpt-6.2-astra", 8, 40, 0.4],
+    ["gpt-6.2-sol", 2, 10, 0.1],
+    ["gpt-6.1-terra", 1, 5, 0.05],
+  ] as const)(
+    "prices retained %s usage in daily and all-time totals",
+    (model, input, output, cacheRead) => {
+      const usage = tokens({
+        input: 1_000_000,
+        output: 1_000_000,
+        cacheRead: 1_000_000,
+      })
+      const tally = new Map([[model, usage]])
+      expect(modelDetail(book, model, usage)).toMatchObject({
+        charges: { input, output, cacheRead, cacheWrite: 0 },
+      })
+      expect(dayCost(book, tally)).toBeCloseTo(input + output + cacheRead)
+      expect(priceModels(book, tally).pricing).toMatchObject({
+        total: input + output + cacheRead,
+        pricedTokens: 3_000_000,
+        unpricedTokens: 0,
+      })
+    }
+  )
+
   it("uses the cheaper cache read rate where the model has one", () => {
     expect(
       book.cost("claude-fable-5-1", tokens({ cacheRead: 1_000_000 }))
@@ -102,6 +129,19 @@ describe("PriceBook", () => {
 
 describe("priceModels", () => {
   const book = new PriceBook(null)
+
+  it("does not price Codex rollouts containing only a rate-limit update", () => {
+    const empty = tokens()
+    const model = "gpt-6-sol"
+    const { pricing, costByModel } = priceModels(
+      book,
+      new Map([[model, empty]])
+    )
+    expect(pricing).toBeNull()
+    expect(costByModel.has(model)).toBe(false)
+    expect(dayCost(book, [[model, empty]])).toBeNull()
+    expect(modelDetail(book, model, empty)).toEqual({})
+  })
 
   it("counts unpriced models instead of dropping them", () => {
     const { pricing, costByModel } = priceModels(
@@ -180,6 +220,23 @@ describe("price overrides", () => {
       "utf8"
     )
   }
+
+  it("preserves a zero-priced model when a real token tally is present", () => {
+    write({ free: { input: 0, output: 0 } })
+    const book = new PriceBook(dataDir)
+    const tally = tokens({ input: 123 })
+    const { pricing, costByModel } = priceModels(
+      book,
+      new Map([["free", tally]])
+    )
+    expect(pricing).toMatchObject({ total: 0, pricedTokens: 123 })
+    expect(costByModel.get("free")).toBe(0)
+    expect(dayCost(book, [["free", tally]])).toBe(0)
+    expect(modelDetail(book, "free", tally)).toMatchObject({
+      breakdown: { input: 123 },
+      charges: { input: 0 },
+    })
+  })
 
   it("prices a model the bundled table does not know", () => {
     write({ "some-unreleased-model": { input: 2, output: 8 } })

@@ -656,7 +656,12 @@ function createBackendProcess(deps) {
     return backendSupervisor
   }
 
+  function ensureStartupAllowed() {
+    if (isQuitting()) throw new Error("BetterC0de is shutting down")
+  }
+
   async function startSpawnedBackend() {
+    ensureStartupAllowed()
     const backendEntry = getBackendEntryPath()
     try {
       fs.accessSync(backendEntry)
@@ -694,6 +699,8 @@ function createBackendProcess(deps) {
     const claudeCodeBinaryPath = deps.resolveClaudeCodeBinaryPathAsync
       ? await deps.resolveClaudeCodeBinaryPathAsync()
       : resolveClaudeCodeBinaryPath()
+    // Shutdown may have run before there was a child handle to stop.
+    ensureStartupAllowed()
     const codexCliBinaryPath =
       process.platform === "darwin" && !process.env.BETTERC0DE_CODEX_CLI_PATH
         ? resolveCliBinary("codex")
@@ -833,6 +840,10 @@ function createBackendProcess(deps) {
 
         if (control.status === "ready") {
           if (settled || verifyingReadiness) return
+          if (handle.stopRequested || isQuitting()) {
+            rejectStart(new Error("BetterC0de is shutting down"))
+            return
+          }
           verifyingReadiness = true
           // The ready frame ends the liveness-heartbeat phase. From here the
           // independently bounded health probe owns timeout reporting.
@@ -856,6 +867,10 @@ function createBackendProcess(deps) {
           // asynchronous health probe was in flight. Never resurrect that
           // failed handle with a late successful probe.
           if (settled || hasChildExited(child) || nodeBackendHandle !== handle) {
+            return
+          }
+          if (handle.stopRequested || isQuitting()) {
+            rejectStart(new Error("BetterC0de is shutting down"))
             return
           }
           settled = true
@@ -913,11 +928,14 @@ function createBackendProcess(deps) {
    */
   async function startBackend() {
     try {
+      ensureStartupAllowed()
       await prepareBackendLaunchPath()
       const started = await startSpawnedBackend()
+      ensureStartupAllowed()
       getBackendSupervisor().onBackendReady()
       return started
     } catch (err) {
+      if (isQuitting()) throw err
       const message = err && err.message ? err.message : String(err)
       console.error(`[electron] Node backend init failed: ${message}`)
       emitBackendStatus("failed", { reason: message })

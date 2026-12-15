@@ -1,6 +1,8 @@
 import { create } from "zustand"
 import { persist, createJSONStorage } from "zustand/middleware"
+import type { KnownChatMode } from "@betterc0de/schema/chat-controls"
 import { useChatStore } from "@/lib/chat-store"
+import { resolveComposerPreferences } from "@/lib/composer-settings"
 import { createThreadWorktree } from "@/services/backend/coreApi"
 import { sendChatMessage } from "@/lib/chat/send-message"
 import {
@@ -88,11 +90,12 @@ export interface MultiAgentSession {
   projectPath: string
   projectName: string
   /**
-   * Permission level snapshot at session start. Frozen so all sub-agent
+   * Mode and permission snapshot at session start. Frozen so all sub-agent
    * turns in this run use the same policy even if the user toggles the
    * composer preference mid-run. Undefined on legacy persisted sessions
    * (migrated in at start).
    */
+  chatMode?: KnownChatMode
   permissionLevel?: PermissionLevel
 }
 
@@ -115,6 +118,7 @@ type ProviderResolveTarget = {
 interface MultiAgentState {
   session: MultiAgentSession | null
   isConfigOpen: boolean
+  configThreadId: string | null
 
   // Config
   openConfig: () => void
@@ -246,18 +250,32 @@ function truncate(text: string, maxLen: number): string {
   return text.slice(0, maxLen) + "..."
 }
 
+// Match the orchestrator's read-only ceiling outside Agent mode. Legacy
+// Security and unknown modes use Ask so they cannot fall back to Agent.
+function workerAccess(mode: string, level: PermissionLevel) {
+  const key = mode.trim().toLowerCase()
+  const chatMode: KnownChatMode =
+    key === "agent" || key === "plan" ? key : "ask"
+  const permissionLevel = chatMode === "agent" ? level : "read-only"
+  return { chatMode, permissionLevel }
+}
+
 export const useMultiAgentStore = create<MultiAgentState>()(
   persist(
     (set, get) => ({
       session: null,
       isConfigOpen: false,
+      configThreadId: null,
 
       openConfig: () => {
         const session = get().session
+        // The global dialog can outlive focus on the pane that opened it.
+        const configThreadId = useChatStore.getState().activeThreadId
         if (!session) {
           // Create a new blank session
           set({
             isConfigOpen: true,
+            configThreadId,
             session: {
               id: crypto.randomUUID(),
               task: "",
@@ -271,11 +289,11 @@ export const useMultiAgentStore = create<MultiAgentState>()(
             },
           })
         } else {
-          set({ isConfigOpen: true })
+          set({ isConfigOpen: true, configThreadId })
         }
       },
 
-      closeConfig: () => set({ isConfigOpen: false }),
+      closeConfig: () => set({ isConfigOpen: false, configThreadId: null }),
 
       setTask: (task) => {
         const session = get().session
@@ -359,20 +377,28 @@ export const useMultiAgentStore = create<MultiAgentState>()(
       },
 
       startSession: async (resolveProvider, _buildInstruction) => {
-        const session = get().session
-        if (!session || session.agents.length === 0 || !session.task.trim())
+        const { session, configThreadId, isConfigOpen } = get()
+        if (
+          !isConfigOpen ||
+          !session ||
+          session.agents.length === 0 ||
+          !session.task.trim()
+        )
           return
 
         const chatStore = useChatStore.getState()
+        const source = chatStore.threads.find((t) => t.id === configThreadId)
+        const projectPath = source?.projectPath || ""
+        const projectName = source?.projectName || "Project"
 
-        // Determine project from the active thread
-        const activeThread = chatStore.threads.find(
-          (t) => t.id === chatStore.activeThreadId
+        // Snapshot the launching chat's effective mode before createThread
+        // changes the active thread. Every agent and follow-up shares it.
+        const composer = resolveComposerPreferences(
+          usePreferencesStore.getState(),
+          chatStore.getThreadSettings(configThreadId)
         )
-        const projectPath = activeThread?.projectPath || ""
-        const projectName = activeThread?.projectName || "Project"
+        const access = workerAccess(composer.chatMode, composer.permissionLevel)
 
-        // Create threads for each agent (without changing activeThreadId)
         const preparedAgents = session.agents.map((agent) => {
           const title = `[Swarm:${session.id}] ${agent.name}`
           // createThread sets activeThreadId — we'll restore it after
@@ -381,19 +407,17 @@ export const useMultiAgentStore = create<MultiAgentState>()(
             projectName,
             projectPath
           )
+          chatStore.setThreadSetting(threadId, "chatMode", access.chatMode)
+          chatStore.setThreadSetting(
+            threadId,
+            "permissionLevel",
+            access.permissionLevel
+          )
           return { ...agent, threadId, status: "working" as AgentStatus }
         })
 
         // Restore activeThreadId to what it was before
-        if (activeThread) {
-          chatStore.setActiveThread(activeThread.id)
-        }
-
-        // Freeze the composer's current permission level onto the session so
-        // every sub-agent turn in this run honors the user's choice at start
-        // time — avoids races when parallel agents read a mid-run toggle.
-        const frozenPermission: PermissionLevel =
-          usePreferencesStore.getState().permissionLevel
+        chatStore.setActiveThread(chatStore.activeThreadId)
 
         let updatedSession: MultiAgentSession = {
           ...session,
@@ -401,9 +425,13 @@ export const useMultiAgentStore = create<MultiAgentState>()(
           status: "running",
           projectPath,
           projectName,
-          permissionLevel: frozenPermission,
+          ...access,
         }
-        set({ session: updatedSession, isConfigOpen: false })
+        set({
+          session: updatedSession,
+          isConfigOpen: false,
+          configThreadId: null,
+        })
 
         const updatedAgents = await Promise.all(
           preparedAgents.map(async (agent) => {
@@ -494,10 +522,10 @@ export const useMultiAgentStore = create<MultiAgentState>()(
               agent.modelId,
               target.providerKind,
               null, // reasoningEffort
-              "agent", // chatMode
+              access.chatMode,
               agent.worktreePath || null,
               null, // specialMode
-              frozenPermission, // permissionLevel (frozen at session start)
+              access.permissionLevel,
               target.openaiTransport,
               null,
               target.providerInstanceId ?? null,
@@ -690,7 +718,8 @@ export const useMultiAgentStore = create<MultiAgentState>()(
         })
       },
 
-      clearSession: () => set({ session: null, isConfigOpen: false }),
+      clearSession: () =>
+        set({ session: null, isConfigOpen: false, configThreadId: null }),
     }),
     {
       name: "betterc0de.multi-agent.v1",
@@ -756,6 +785,10 @@ async function sendFollowUp(
   if (!agent.threadId) return
   const threadId = agent.threadId
   const chatStore = useChatStore.getState()
+  const access = workerAccess(
+    session.chatMode ?? "agent",
+    session.permissionLevel ?? "allow-edits"
+  )
 
   try {
     // Build the recent chat messages from other agents
@@ -813,10 +846,10 @@ Respond to them directly:
           agent.modelId,
           target.providerKind,
           null,
-          "agent",
+          access.chatMode,
           agent.worktreePath || null,
           null,
-          session.permissionLevel ?? "allow-edits",
+          access.permissionLevel,
           target.openaiTransport,
           null,
           target.providerInstanceId ?? null,

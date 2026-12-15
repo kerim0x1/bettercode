@@ -12,8 +12,15 @@ import { contractResult, handleHttpContract } from "../contracts"
 import type { ThreadId } from "../../provider/runtime/contracts"
 import type { ProviderRuntimeInstanceSnapshot } from "../../provider/runtime"
 import { recordCheckpointRevertFailed } from "../checkpointRevert"
-import { isRuntimeProviderAllowedByProjectPolicy } from "../../provider/runtime/projectProviderPolicy"
+import {
+  isRuntimeProviderAllowedByProjectPolicy,
+  type RuntimeProviderPolicyTarget,
+} from "../../provider/runtime/projectProviderPolicy"
 import { listProjectProviders } from "../../services/workspace"
+import {
+  collectProviderConnectors,
+  providerAppDirectory,
+} from "../../services/provider-connectors"
 import { resolveOpenRouterKey } from "../../auth/keyResolution"
 import { getOpenRouterCatalogModels } from "../../provider/openRouterModelDiscovery"
 import { HttpError, sanitizeError } from "../errors"
@@ -37,6 +44,21 @@ const providerInstanceIdParamSchema = z
   .max(128)
   .regex(/^[A-Za-z0-9._:@-]+$/, "Invalid provider instance id")
 const providerCwdQuerySchema = z.string().max(4_096).optional()
+
+async function resolveConnectorInstance(
+  state: AppState,
+  id: string,
+  root?: string
+) {
+  const instance = state.providerHub.getInstance(id)
+  if (!instance) throw new HttpError(404, "provider instance not found")
+  if (!instance.enabled) throw new HttpError(409, "provider instance disabled")
+  const cwd = await resolveProviderRequestCwd(state, root)
+  const available = await applyProjectProviderPolicyToInstances([instance], cwd)
+  if (!available.length)
+    throw new HttpError(403, "provider unavailable in this project")
+  return instance
+}
 
 /**
  * Every answer here is checked against its shared contract
@@ -81,6 +103,43 @@ export function registerProvidersRoutes(api: Hono, state: AppState): void {
       await state.providerHub.listSessions(state.providerSessionBindings)
     )
   )
+  api.get("/providers/instances/:id/connectors", async (c) => {
+    const instance = await resolveConnectorInstance(
+      state,
+      c.req.param("id"),
+      c.req.query("cwd")
+    )
+    const refresh = c.req.query("refresh")
+    const snapshot = await collectProviderConnectors(
+      instance,
+      refresh === "force" || refresh === "auto" ? refresh : undefined
+    )
+    const current = state.providerHub.getInstance(instance.instanceId)
+    if (!current?.enabled || current.adapter !== instance.adapter)
+      return c.json({ error: "provider instance changed" }, 409)
+    c.header("Cache-Control", "no-store")
+    return contractResult(c, "providerConnectors", snapshot)
+  })
+  api.get("/providers/instances/:id/app-directory", async (c) => {
+    const instance = await resolveConnectorInstance(
+      state,
+      c.req.param("id"),
+      c.req.query("cwd")
+    )
+    const search = c.req.query("q")?.trim() ?? ""
+    const offset = c.req.query("offset") ?? "0"
+    if (search.length > 160 || !/^\d{1,5}$/.test(offset))
+      return c.json({ error: "invalid directory query" }, 400)
+    const current = state.providerHub.getInstance(instance.instanceId)
+    if (!current?.enabled || current.adapter !== instance.adapter)
+      return c.json({ error: "provider instance changed" }, 409)
+    c.header("Cache-Control", "no-store")
+    return contractResult(
+      c,
+      "providerAppDirectory",
+      providerAppDirectory(current, search, Number(offset))
+    )
+  })
   api.get("/providers/instances/:id/models", async (c) => {
     const instance = state.providerHub.getInstance(c.req.param("id"))
     if (!instance) return c.json({ error: "provider instance not found" }, 404)
@@ -553,10 +612,9 @@ async function listProjectScopedProviderInstances(
   return applyProjectProviderPolicyToInstances(instances, cwd)
 }
 
-async function applyProjectProviderPolicyToInstances(
-  instances: ReadonlyArray<ProviderRuntimeInstanceSnapshot>,
-  cwd: string | null | undefined
-): Promise<ProviderRuntimeInstanceSnapshot[]> {
+async function applyProjectProviderPolicyToInstances<
+  T extends RuntimeProviderPolicyTarget,
+>(instances: ReadonlyArray<T>, cwd: string | null | undefined): Promise<T[]> {
   const workspace = cwd?.trim()
   if (!workspace) return [...instances]
   try {

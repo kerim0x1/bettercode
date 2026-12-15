@@ -199,7 +199,7 @@ function createSettingsKeyStore({
   log = console,
 }) {
   // S4: track once whether the OS keyring is available so the renderer can
-  // show a persistent warning banner when API keys are stored in plaintext.
+  // show a warning when the OS keyring is unavailable.
   // Set during the first call to `ensureSettingsEncryptionKey` and surfaced
   // via the AppInfo handler.
   /** @type {boolean | null} */
@@ -241,7 +241,7 @@ function createSettingsKeyStore({
           )
         }
       }
-      log.warn("[electron] safeStorage unavailable — provider API keys will remain plaintext on disk")
+      log.warn("[electron] safeStorage unavailable — saving credentials is blocked by default")
       return ""
     }
     secretsEncryptionAvailable = true

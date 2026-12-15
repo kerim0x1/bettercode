@@ -491,8 +491,13 @@ export class AgentPermissionPolicy {
       }
     }
 
+    // If a file RPC omits its target we cannot rule out a restrictive
+    // scope. Never infer a scoped *allow* from a missing path.
+    const unknownFile =
+      normalizedPath == null && (toolName === "edit" || toolName === "read")
     const candidates = this.listGrants({ workspacePath }).filter((grant) => {
       if (grant.toolName !== "*" && grant.toolName !== toolName) return false
+      if (unknownFile && grant.behavior !== "allow") return true
       return grantPathMatches(grant.pathScope, normalizedPath)
     })
     candidates.sort(compareGrantPrecedence)
@@ -509,7 +514,10 @@ export class AgentPermissionPolicy {
     return {
       decision: grant.behavior,
       source: "grant",
-      reason: `Matched ${grant.destination} ${grant.behavior} grant.`,
+      reason:
+        unknownFile && grant.pathScope !== "."
+          ? `Cannot verify file path against ${grant.destination} ${grant.behavior} grant.`
+          : `Matched ${grant.destination} ${grant.behavior} grant.`,
       normalizedPath,
       grant,
     }

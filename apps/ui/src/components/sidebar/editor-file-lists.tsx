@@ -33,7 +33,7 @@ import { editorDiffLabel } from "@/lib/editor-diff"
 import { cn } from "@/lib/utils"
 
 const actionClass =
-  "flex size-10 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline focus-visible:outline-ring"
+  "flex size-6 shrink-0 pointer-coarse:size-10 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline focus-visible:outline-ring"
 
 function FileLabel({
   fileName,
@@ -52,16 +52,16 @@ function FileLabel({
   return (
     <>
       <img
-        src={getFileIconUrl(fileName)}
+        src={getFileIconUrl(relativePath || fileName)}
         alt=""
-        className="size-[18px] shrink-0"
+        className="size-4 shrink-0"
       />
-      <span className="min-w-0 flex-1">
-        <span className={cn("block truncate text-[13px]", preview && "italic")}>
+      <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
+        <span className={cn("truncate text-[12.5px]", preview && "italic")}>
           {fileName}
         </span>
         {directory && (
-          <span className="block truncate text-[10px] text-muted-foreground/70">
+          <span className="min-w-0 shrink-[3] truncate text-[11px] text-muted-foreground">
             {directory}
           </span>
         )}
@@ -110,24 +110,24 @@ export function EditorRecentFilesList({
       count={items.length}
     >
       {items.length === 0 ? (
-        <p className="px-4 pb-3 text-[11px] text-muted-foreground/70">
+        <p className="px-4 pb-3 text-[11px] text-muted-foreground">
           Recently closed files appear here.
         </p>
       ) : (
-        <ul className="max-h-40 space-y-0.5 overflow-y-auto px-1.5 pb-1.5">
+        <ul className="max-h-[min(21vh,11rem)] overflow-y-auto px-1 pb-1 [scrollbar-width:thin]">
           {items.map((item) => (
             <li key={item.filePath}>
               <button
                 type="button"
                 onClick={() => void openRecentFile(item)}
                 title={`${item.relativePath}:${item.line}:${item.column}`}
-                className="flex min-h-10 w-full min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground focus-visible:outline focus-visible:outline-ring"
+                className="flex min-h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-0.5 text-left text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground focus-visible:outline focus-visible:outline-ring pointer-coarse:min-h-10"
               >
                 <FileLabel
                   fileName={item.fileName}
                   relativePath={item.relativePath}
                 />
-                <span className="shrink-0 text-[10px] text-muted-foreground/60 tabular-nums">
+                <span className="shrink-0 text-[10px] text-muted-foreground tabular-nums">
                   Ln {item.line}
                 </span>
               </button>
@@ -218,11 +218,11 @@ export function EditorOpenEditorsList({
       }
     >
       {tabs.length === 0 ? (
-        <p className="px-4 pb-3 text-[11px] text-muted-foreground/70">
+        <p className="px-4 pb-3 text-[11px] text-muted-foreground">
           Open a file from the explorer.
         </p>
       ) : (
-        <ul className="max-h-52 space-y-0.5 overflow-y-auto px-1.5 pb-1.5">
+        <ul className="max-h-[min(21vh,11rem)] overflow-y-auto px-1 pb-1 [scrollbar-width:thin]">
           {tabs.map((tab) => {
             const active = tab.id === activeTabId
             const relativePath = relativeEditorPath(projectPath, tab.filePath)
@@ -230,10 +230,10 @@ export function EditorOpenEditorsList({
               <li
                 key={tab.id}
                 className={cn(
-                  "group flex min-h-10 min-w-0 items-center rounded-md transition-colors",
+                  "group flex min-h-7 min-w-0 items-center rounded-md transition-colors pointer-coarse:min-h-10",
                   active
-                    ? "bg-muted/70 text-foreground"
-                    : "text-muted-foreground hover:bg-muted/40 hover:text-foreground"
+                    ? "bg-sidebar-accent text-sidebar-foreground"
+                    : "text-sidebar-foreground hover:bg-muted/50 hover:text-foreground"
                 )}
               >
                 <button
@@ -241,7 +241,7 @@ export function EditorOpenEditorsList({
                   onClick={() => useEditorStore.getState().setActiveTab(tab.id)}
                   aria-current={active ? "page" : undefined}
                   title={relativePath}
-                  className="flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-left focus-visible:outline focus-visible:outline-ring"
+                  className="flex min-h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-0.5 text-left focus-visible:outline focus-visible:outline-ring pointer-coarse:min-h-10"
                 >
                   <FileLabel
                     fileName={tab.fileName}

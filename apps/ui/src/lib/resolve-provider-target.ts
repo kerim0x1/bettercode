@@ -1,5 +1,25 @@
+import { isRecord } from "@betterc0de/schema"
 import { getSettings } from "@/services/backend/coreApi"
 import type { OpenAiTransport } from "@/lib/provider-types"
+
+function configured(value: unknown): boolean {
+  return isRecord(value)
+    ? value.configured === true
+    : typeof value === "string" && value.trim().length > 0
+}
+
+function hasEnabledKey(config: unknown): boolean {
+  if (!isRecord(config) || config.enabled === false) return false
+  // A managed list supersedes the legacy field, even when it is empty.
+  return Array.isArray(config.api_keys)
+    ? config.api_keys.some(
+        (entry) =>
+          isRecord(entry) &&
+          entry.enabled !== false &&
+          configured(entry.api_key)
+      )
+    : configured(config.api_key)
+}
 
 /**
  * Resolve the backend provider + transport to actually use for a send.
@@ -19,6 +39,7 @@ export async function resolveProviderTarget(
         providerKind?: string
         openaiTransport?: OpenAiTransport
         providerInstanceId?: string
+        configured?: boolean
       }
     | undefined,
   modelId: string
@@ -31,63 +52,35 @@ export async function resolveProviderTarget(
   const openaiTransport = provider?.openaiTransport ?? null
   const providerInstanceId = provider?.providerInstanceId ?? null
 
-  // Explicit OpenAI transport selected in UI: do not auto-reroute.
-  if (providerKind === "openai" && openaiTransport) {
-    return { providerKind, openaiTransport, providerInstanceId }
-  }
+  const selected = { providerKind, openaiTransport, providerInstanceId }
 
-  type ProviderKeys = Record<string, { api_key?: string } | undefined>
-  let keys: Record<string, string | null> = {}
-  try {
-    const s = await getSettings()
-    const providers = (s?.providers ?? {}) as ProviderKeys
-    keys = {
-      anthropic: providers.anthropic?.api_key || null,
-      openai: providers.openai?.api_key || null,
-      google: providers.google?.api_key || null,
-      grok: providers.grok?.api_key || null,
-      openrouter: providers.openrouter?.api_key || null,
-      deepseek: providers.deepseek?.api_key || null,
-    }
-  } catch {
-    console.warn("Failed to load provider settings for key resolution")
-  }
-
-  // If direct provider has a key, use it
-  if (keys[providerKind])
-    return { providerKind, openaiTransport, providerInstanceId }
-
-  // CLI providers always work (no key needed) — but only the CLI-based ones.
-  // "claude" is the native builtin (replaces the retired anthropic-claude
-  // plugin), "anthropic_cli" is a legacy alias. "grok_cli" is the xAI Grok
-  // Build CLI (never reroute it to OpenRouter — the API-key "grok" kind is
-  // a different provider).
+  // A CLI, an explicit transport/instance, or a working direct provider
+  // (including environment credentials) always keeps its own destination.
   if (
-    providerKind === "claude" ||
-    providerKind === "anthropic_cli" ||
-    providerKind === "grok_cli" ||
-    providerKind === "grok-cli" ||
-    providerKind === "antigravity" ||
-    providerKind === "agy"
+    !modelId.includes("/") ||
+    providerInstanceId ||
+    openaiTransport ||
+    provider?.configured ||
+    !["openai", "anthropic", "google", "grok", "deepseek"].includes(
+      providerKind
+    )
   )
-    return { providerKind, openaiTransport, providerInstanceId }
+    return selected
 
-  // LM Studio is local, no key needed
-  if (providerKind === "lmstudio")
-    return { providerKind: "lmstudio", openaiTransport, providerInstanceId }
-
-  // Already OpenRouter, keep it
-  if (providerKind === "openrouter")
-    return { providerKind: "openrouter", openaiTransport, providerInstanceId }
-
-  // Fallback: if OpenRouter has a key and model has a slash ID, reroute
-  if (keys.openrouter && modelId.includes("/"))
-    return {
-      providerKind: "openrouter",
-      openaiTransport: null,
-      providerInstanceId: null,
-    }
-
-  // No key available — send anyway, backend will error with helpful message
-  return { providerKind, openaiTransport, providerInstanceId }
+  try {
+    const { providers } = await getSettings()
+    if (
+      isRecord(providers) &&
+      !hasEnabledKey(providers[providerKind]) &&
+      hasEnabledKey(providers.openrouter)
+    )
+      return {
+        providerKind: "openrouter",
+        openaiTransport: null,
+        providerInstanceId: null,
+      }
+  } catch {
+    // Without a settings snapshot, keep the user's selected destination.
+  }
+  return selected
 }

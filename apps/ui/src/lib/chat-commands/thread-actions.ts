@@ -17,6 +17,7 @@ import type { UiProvider } from "@/lib/provider-types"
 import { useSettingsStore } from "@/lib/settings-store"
 import { togglePinnedChats } from "@/lib/chat-list-actions"
 import { interruptTurn } from "@/lib/chat/send-message"
+import { finalizeLocalInterruption } from "@/lib/provider-events"
 import { escapeMarkdownTableCell } from "./provider-config"
 import { formatSessionTime, parseSessionUpdateArgs } from "./session-commands"
 import { copyTextToClipboard, loadThreadTranscript } from "./thread-export"
@@ -174,7 +175,7 @@ export async function buildInterruptThreadOutput(
       selectedProvider?.providerInstanceId ?? null
     )
   } finally {
-    store.finalizeStream(threadId)
+    finalizeLocalInterruption(threadId, stream)
   }
   return ["# Interrupt", "", "Interrupted the active provider turn."].join("\n")
 }

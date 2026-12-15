@@ -17,11 +17,15 @@ export type ContextWindow = "200k" | "1m"
 export type AppMode = "agent" | "editor" | "design"
 export type WorkspaceTab =
   | "overview"
+  | "agents"
+  | "activity"
   | "plan"
   | "files"
+  | "repo-map"
   | "git"
   | "diff"
   | "browser"
+  | "terminal"
 /** Which view fills the LeftSidebar's content slot in editor mode. The
  *  ActivityBar toggles between these — VS-Code pattern where clicking
  *  Files, Outline, Source Control, or Agents in the icon strip swaps the
@@ -243,16 +247,17 @@ const ENUM_PREFERENCE_VALUES: Partial<
 > = {
   contextWindow: new Set<ContextWindow>(["200k", "1m"]),
   appMode: new Set<AppMode>(["agent", "editor", "design"]),
-  // "terminal" was removed as a workspace tab (the agent-mode terminal
-  // lives in the bottom panel / pane tabs now); stale stored values fall
-  // back to the "plan" default via the enum sanitizer.
   workspaceTab: new Set<WorkspaceTab>([
     "overview",
+    "agents",
+    "activity",
     "plan",
     "files",
+    "repo-map",
     "git",
     "diff",
     "browser",
+    "terminal",
   ]),
   editorSidebarView: new Set<EditorSidebarView>([
     "files",

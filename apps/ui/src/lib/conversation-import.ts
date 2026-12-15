@@ -2,6 +2,7 @@ import type {
   ConversationImportCandidate,
   ConversationImportProvider,
 } from "@betterc0de/schema"
+import { prettyModelId } from "@/lib/model-display-name"
 
 /**
  * Pure helpers for the conversation import picker
@@ -18,9 +19,14 @@ export const CONVERSATION_IMPORT_PROVIDER_NAMES: Record<
   ConversationImportProvider,
   string
 > = {
-  claude: "Claude Code",
+  t3code: "T3 Code",
   codex: "Codex",
+  claude: "Claude Code",
 }
+
+export const IMPORT_SOURCES = Object.keys(
+  CONVERSATION_IMPORT_PROVIDER_NAMES
+) as ConversationImportProvider[]
 
 /** `claude:<session id>`, the picker's selection key. */
 export function conversationImportKey(candidate: {
@@ -33,6 +39,42 @@ export function conversationImportKey(candidate: {
 /** Not in a BetterC0de chat yet. */
 export function isImportable(candidate: ConversationImportCandidate): boolean {
   return candidate.threadId === null
+}
+
+/** Only an exact native binding links two histories. Forks keep their own id. */
+export function conversationHistoryKey(
+  candidate: ConversationImportCandidate
+): string {
+  if (
+    candidate.provider === "t3code" &&
+    candidate.nativeSessionId &&
+    (candidate.originProvider === "codex" ||
+      candidate.originProvider === "claude")
+  ) {
+    return `${candidate.originProvider}:${candidate.nativeSessionId}`
+  }
+  return conversationImportKey(candidate)
+}
+
+/** Prefer T3's formatted chat unless someone explicitly selected the CLI copy. */
+export function distinctConversations(
+  candidates: readonly ConversationImportCandidate[],
+  selected?: ReadonlySet<string>
+): ConversationImportCandidate[] {
+  const copies = new Map<string, ConversationImportCandidate>()
+  for (const candidate of candidates) {
+    const key = conversationHistoryKey(candidate)
+    const current = copies.get(key)
+    if (
+      !current ||
+      selected?.has(conversationImportKey(candidate)) ||
+      (candidate.provider === "t3code" &&
+        !selected?.has(conversationImportKey(current)))
+    ) {
+      copies.set(key, candidate)
+    }
+  }
+  return [...copies.values()]
 }
 
 export interface ConversationImportGroup {
@@ -73,11 +115,31 @@ export function groupConversationCandidates(
 
 export function filterConversationCandidates(
   candidates: readonly ConversationImportCandidate[],
-  filter: ConversationImportFilter
+  filter: ConversationImportFilter,
+  search = "",
+  selected?: ReadonlySet<string>
 ): ConversationImportCandidate[] {
-  return filter === "all"
-    ? [...candidates]
-    : candidates.filter((candidate) => candidate.provider === filter)
+  const words = search.toLowerCase().trim().split(/\s+/).filter(Boolean)
+  return distinctConversations(
+    candidates.filter((candidate) => {
+      if (filter !== "all" && candidate.provider !== filter) return false
+      if (!words.length) return true
+      const text = [
+        candidate.title,
+        candidate.projectName,
+        candidate.projectPath,
+        candidate.branch,
+        candidate.originProvider,
+        CONVERSATION_IMPORT_PROVIDER_NAMES[candidate.provider],
+        candidate.model,
+        candidate.model && prettyModelId(candidate.model),
+      ]
+        .join(" ")
+        .toLowerCase()
+      return words.every((word) => text.includes(word))
+    }),
+    selected
+  )
 }
 
 /** A group's checkbox: all, none or some of its importable sessions selected. */
@@ -96,11 +158,21 @@ export function groupSelectionState(
 export function withSelection(
   selected: ReadonlySet<string>,
   candidates: readonly ConversationImportCandidate[],
-  checked: boolean
+  checked: boolean,
+  allCandidates: readonly ConversationImportCandidate[] = candidates
 ): Set<string> {
   const next = new Set(selected)
-  for (const candidate of candidates) {
-    if (!isImportable(candidate)) continue
+  const available = distinctConversations(candidates.filter(isImportable))
+  if (checked && selected.size > 0) {
+    // Choosing the other source replaces an earlier selection under another filter.
+    const histories = new Set(available.map(conversationHistoryKey))
+    for (const candidate of allCandidates) {
+      if (histories.has(conversationHistoryKey(candidate))) {
+        next.delete(conversationImportKey(candidate))
+      }
+    }
+  }
+  for (const candidate of available) {
     const key = conversationImportKey(candidate)
     if (checked) next.add(key)
     else next.delete(key)

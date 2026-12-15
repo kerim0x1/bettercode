@@ -5,6 +5,8 @@ vi.mock("@/services/backend/coreApi", () => ({
   loadProviderUsage: vi.fn(),
 }))
 import { loadProviderUsage } from "@/services/backend/coreApi"
+vi.mock("@/services/backend/runtime", () => ({ isRemoteRuntime: vi.fn() }))
+import { isRemoteRuntime } from "@/services/backend/runtime"
 import { useUsageStore } from "./usage-store"
 
 describe("usage page report loading", () => {
@@ -24,6 +26,13 @@ describe("usage page report loading", () => {
     vi.mocked(loadProviderUsage).mockResolvedValue(reports)
   })
   afterEach(() => vi.useRealTimers())
+
+  it("does not poll host-private CLI data from a remote browser", async () => {
+    vi.mocked(isRemoteRuntime).mockReturnValue(true)
+    await useUsageStore.getState().load(true)
+    expect(loadProviderUsage).not.toHaveBeenCalled()
+    expect(useUsageStore.getState().loading).toBe(false)
+  })
 
   it("reopens from memory without issuing another request", async () => {
     await Promise.all([
@@ -71,7 +80,11 @@ describe("usage page report loading", () => {
     })
     expect(loadProviderUsage).toHaveBeenLastCalledWith({ refresh: true })
 
+    const changed = vi.fn()
+    const unsubscribe = useUsageStore.subscribe(changed)
     await vi.advanceTimersByTimeAsync(1_000)
+    unsubscribe()
+    expect(changed).toHaveBeenCalledTimes(1)
     expect(loadProviderUsage).toHaveBeenCalledTimes(2)
     // Follow-ups pick up the running read; they never start another one.
     expect(loadProviderUsage).toHaveBeenLastCalledWith({ refresh: false })

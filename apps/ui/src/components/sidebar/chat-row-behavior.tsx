@@ -73,6 +73,66 @@ function moveRowFocus(row: HTMLElement, step: 1 | -1): void {
   rows[index + step]?.focus()
 }
 
+/** A right click opens the same Radix menu as the ellipsis, at the pointer.
+ * The keyboard and the ellipsis keep their usual button anchor. */
+export function useSidebarRowMenu(onChange?: (open: boolean) => void) {
+  const [menuOpen, setOpen] = useState(false)
+  const [menuPosition, setPosition] = useState<{
+    side: "right"
+    align: "start"
+    sticky: "always"
+    sideOffset: number
+    alignOffset: number
+  }>()
+  const setMenuOpen = useCallback(
+    (open: boolean) => {
+      if (open) setPosition(undefined)
+      onChange?.(open)
+      setOpen(open)
+    },
+    [onChange]
+  )
+  const onContextMenu = useCallback(
+    (event: MouseEvent<HTMLElement>) => {
+      // Menus and hover cards bubble through the row from a portal.
+      if (!event.currentTarget.contains(event.target as Node)) return
+      event.preventDefault()
+      event.stopPropagation()
+      setMenuOpen(true)
+      const anchor = event.currentTarget
+        .querySelector<HTMLElement>('[data-slot="dropdown-menu-trigger"]')
+        ?.getBoundingClientRect()
+      if (anchor && (event.clientX || event.clientY)) {
+        setPosition({
+          side: "right",
+          align: "start",
+          // A wide sidebar can put the ellipsis more than a menu width
+          // from the cursor. Only the viewport should constrain the menu.
+          sticky: "always",
+          sideOffset: event.clientX - anchor.right + 3,
+          alignOffset: event.clientY - anchor.top,
+        })
+      }
+    },
+    [setMenuOpen]
+  )
+  const onMenuKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLElement>) => {
+      if (!event.currentTarget.contains(event.target as Node)) return
+      if (
+        event.key === "ContextMenu" ||
+        (event.shiftKey && event.key === "F10")
+      ) {
+        event.preventDefault()
+        event.stopPropagation()
+        setMenuOpen(true)
+      }
+    },
+    [setMenuOpen]
+  )
+  return { menuOpen, setMenuOpen, menuPosition, onContextMenu, onMenuKeyDown }
+}
+
 export function useChatRowBehavior({
   threadId,
   title,
@@ -85,8 +145,6 @@ export function useChatRowBehavior({
   const selected = useChatSelectionStore((state) =>
     state.ids.includes(threadId)
   )
-  // The row's action menu, controlled so a right click can open it.
-  const [menuOpen, setMenuOpen] = useState(false)
   // The row's details card (a HoverCard). It never shows over the action
   // menu: opening the menu closes it, and it stays away after the menu
   // closes (when focus returns to the row's menu button) until the pointer
@@ -96,8 +154,9 @@ export function useChatRowBehavior({
   const changeMenuOpen = useCallback((next: boolean) => {
     cardHeld.current = true
     if (next) setCardOpen(false)
-    setMenuOpen(next)
   }, [])
+  const { menuOpen, setMenuOpen, menuPosition, onContextMenu, onMenuKeyDown } =
+    useSidebarRowMenu(changeMenuOpen)
   const onCardOpenChange = useCallback((next: boolean) => {
     setCardOpen(next && !cardHeld.current)
   }, [])
@@ -116,6 +175,10 @@ export function useChatRowBehavior({
   )
 
   const open = useCallback(() => {
+    // Focus stays on the row while the thread loads. Suppress the delayed
+    // hover until the pointer returns so it can't cover the chat actions.
+    cardHeld.current = true
+    setCardOpen(false)
     useChatSelectionStore.getState().clear()
     openThread(threadId, title || undefined)
   }, [openThread, threadId, title])
@@ -163,24 +226,11 @@ export function useChatRowBehavior({
       } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault()
         moveRowFocus(event.currentTarget, event.key === "ArrowDown" ? 1 : -1)
-      } else if (
-        event.key === "ContextMenu" ||
-        (event.shiftKey && event.key === "F10")
-      ) {
-        event.preventDefault()
-        changeMenuOpen(true)
+      } else {
+        onMenuKeyDown(event)
       }
     },
-    [changeMenuOpen, open, selectRange, threadId]
-  )
-
-  const onContextMenu = useCallback(
-    (event: MouseEvent<HTMLElement>) => {
-      if (!event.currentTarget.contains(event.target as Node)) return
-      event.preventDefault()
-      changeMenuOpen(true)
-    },
-    [changeMenuOpen]
+    [onMenuKeyDown, open, selectRange, threadId]
   )
 
   const onDragStart = useCallback(
@@ -254,7 +304,8 @@ export function useChatRowBehavior({
   return {
     selected,
     menuOpen,
-    setMenuOpen: changeMenuOpen,
+    setMenuOpen,
+    menuPosition,
     /** Spread on the row's `HoverCard`. */
     hoverCard: {
       open: cardOpen && !menuOpen,

@@ -225,11 +225,6 @@ export class ProviderStatusService {
               readAdapterModels(instance.adapter),
             ])
           : ([await latestVersionPromise, null, []] as const)
-        const policyModels = filterRuntimeModelsByProjectPolicy(
-          instance,
-          models,
-          projectPolicy
-        )
         const cursorModelMessage =
           instance.driver === "cursor" && configured && models.length === 0
             ? "Cursor Agent did not provide selectable models through ACP. Check the CLI login, then refresh this provider."
@@ -290,7 +285,7 @@ export class ProviderStatusService {
           environment,
           config: redactProviderConfig(config),
           capabilities: instance.adapter.capabilities,
-          models: normalizeProviderModels(policyModels),
+          models: normalizeProviderModels(models),
           providerCatalog: metadata?.providerCatalog ?? [],
           skills: metadata?.skills ?? [],
           agents: metadata?.agents ?? [],
@@ -305,10 +300,20 @@ export class ProviderStatusService {
             : {}),
           ...(metadata ? { metadata: toSnapshotMetadata(metadata) } : {}),
         }
-        return await hydrateAndPersistInstanceSnapshot(
+        // The disk cache belongs to the provider, not to one checkout.
+        // Apply the workspace policy to both live and recovered models.
+        const hydrated = await hydrateAndPersistInstanceSnapshot(
           this.statusCacheDir,
           snapshot
         )
+        return {
+          ...hydrated,
+          models: filterRuntimeModelsByProjectPolicy(
+            instance,
+            hydrated.models,
+            projectPolicy
+          ),
+        }
       })
     )
   }

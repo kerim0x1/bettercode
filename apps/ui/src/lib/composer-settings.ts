@@ -51,7 +51,9 @@ export function resolveComposerPreferences(
           ? (settings.thinkingMode ?? null)
           : prefs.thinkingMode,
     contextWindow: "1m" as const,
-    fastMode: selection.fastMode ?? prefs.fastMode,
+    // The old global switch cannot opt a different provider into paid Fast mode.
+    fastMode:
+      selection.fastMode ?? (selectedProviderId === "codex" && prefs.fastMode),
     chatMode: settings?.chatMode ?? prefs.chatMode,
     // Compatibility for old saved chats: retired Feature modes never affect sends.
     specialMode: null,

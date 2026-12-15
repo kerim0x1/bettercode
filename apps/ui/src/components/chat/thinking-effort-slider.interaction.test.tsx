@@ -4,6 +4,9 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ThinkingEffortSlider } from "./thinking-effort-slider"
 
+const preview = vi.hoisted(() => ({ affectUI: false }))
+vi.mock("@/lib/ui-preview", () => preview)
+
 // Memory-only DOM: these events never reach a desktop window or input device.
 const options = [
   { mode: null, label: "Off" },
@@ -72,6 +75,7 @@ describe("reasoning slider interactions", () => {
   })
 
   afterEach(() => {
+    preview.affectUI = false
     act(() => root.unmount())
     host.remove()
     vi.restoreAllMocks()
@@ -174,5 +178,81 @@ describe("reasoning slider interactions", () => {
     )
     expect(onSelect).toHaveBeenCalledExactlyOnceWith("High")
     expect(slider().getAttribute("aria-valuetext")).toBe("High")
+  })
+
+  it("uses a single preview slider and keeps its labels in sync with the accessible value", () => {
+    preview.affectUI = true
+    render(null)
+    const buttons = host.querySelectorAll<HTMLButtonElement>(
+      ".thinking-labels button"
+    )
+    expect(host.querySelectorAll('[role="slider"]')).toHaveLength(1)
+    expect(Array.from(buttons, (button) => button.title)).toEqual(
+      options.map((option) => option.label)
+    )
+    for (const [index, option] of options.entries()) {
+      if (index) key("ArrowRight")
+      expect(buttons[index]?.hasAttribute("data-current")).toBe(true)
+      expect(slider().getAttribute("aria-valuetext")).toBe(option.label)
+      render(option.mode)
+    }
+    const reset = host.querySelector<HTMLButtonElement>(
+      '[aria-label="Reset to High"]'
+    )!
+    act(() => {
+      reset.focus()
+      reset.click()
+    })
+    expect(document.activeElement).toBe(slider())
+    expect(onSelect).toHaveBeenLastCalledWith("High")
+  })
+
+  it.each([
+    ["Medium", "green"],
+    ["High", "orange"],
+    ["xHigh", "red"],
+    ["max", "blue"],
+    ["ultracode", "purple"],
+  ])("matches the preview track, icon and label for %s", (mode, color) => {
+    preview.affectUI = true
+    render(mode)
+    for (const selector of [
+      '[data-slot="reasoning-slider"]',
+      ".thinking-heading svg",
+      ".thinking-labels [data-current]",
+    ]) {
+      const classes = host.querySelector(selector)?.classList
+      expect(classes?.contains(`text-${color}-700`)).toBe(true)
+      expect(classes?.contains(`dark:text-${color}-400`)).toBe(true)
+    }
+  })
+
+  it("spells out Extra High on the scale as well as the thumb", () => {
+    preview.affectUI = true
+    render("xHigh")
+    const label = host.querySelector(".thinking-labels [data-current]")
+    expect(label?.textContent).toBe("Extra High")
+    expect(slider().getAttribute("aria-valuetext")).toBe("Extra High")
+  })
+
+  it("previews a drag across the track and commits only on release", () => {
+    preview.affectUI = true
+    render()
+    const start = host.querySelector<HTMLElement>(".thinking-track")!
+    const dispatch = (type: string, clientX: number) =>
+      act(() =>
+        start.dispatchEvent(
+          new MouseEvent(type, { bubbles: true, clientX, detail: 1 })
+        )
+      )
+    dispatch("pointerdown", 40)
+    dispatch("pointermove", 240)
+    expect(slider().getAttribute("aria-valuetext")).toBe("Ultracode")
+    expect(onSelect).not.toHaveBeenCalled()
+    dispatch("pointerup", 240)
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith("ultracode")
+    act(() => host.querySelector<HTMLButtonElement>('[title="Low"]')!.click())
+    expect(onSelect).toHaveBeenLastCalledWith("Low")
+    expect(onSelect).toHaveBeenCalledTimes(2)
   })
 })

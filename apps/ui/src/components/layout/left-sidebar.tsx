@@ -9,12 +9,28 @@ import {
 import {
   ArchiveIcon,
   ExternalLinkIcon,
+  ImportIcon,
   LayoutListIcon,
   ListIcon,
   ListTreeIcon,
+  NetworkIcon,
   SearchIcon,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { isRemoteRuntime } from "@/services/backend/runtime"
+import { hasElectronApi } from "@/services/ipc-facade"
+import { ModePicker, SampleActions, SampleHistory } from "@/preview/sidebar"
+import {
+  useLiveNavigation,
+  openLivePage,
+  closeLivePage,
+  newLiveChat,
+} from "@/preview/live-navigation"
+import { CompactMarks } from "@/preview/compact-info"
+import { CompactLegend } from "@/preview/status-ping"
+import { DemoDialogs } from "@/preview/stats"
+import { useDemo, showOverlay, setFleetLayout } from "@/preview/demo"
+import { affectUI } from "@/lib/ui-preview"
 import { setDiffViewOpen } from "@/lib/diff-view"
 import { Button } from "@/components/ui/button"
 import {
@@ -39,7 +55,10 @@ import { SidebarThreadList } from "@/components/sidebar/thread-list"
 import { SidebarTaskList } from "@/components/sidebar/thread-task-list"
 import { useAppearanceStore } from "@/lib/appearance-store"
 import { useAppUiStore } from "@/lib/app-ui-store"
-import { SidebarFooter } from "@/components/sidebar/sidebar-footer"
+import {
+  SidebarFooter,
+  selectWorkspaceMode,
+} from "@/components/sidebar/sidebar-footer"
 import { SidebarProviderUpdatePill } from "@/components/sidebar/provider-update-pill"
 import type { ConfirmAction } from "@/components/dialogs/confirm-action-dialog"
 import { resolveThreadRuntimePath } from "@/lib/thread-context"
@@ -68,6 +87,13 @@ const ArchivedChatsDialog = lazy(() =>
     default: module.ArchivedChatsDialog,
   }))
 )
+const ConversationImportDialog = lazy(() =>
+  import("@/components/conversation-import/conversation-import-dialog").then(
+    (module) => ({ default: module.ConversationImportDialog })
+  )
+)
+const LiveFleetSidebar = lazy(() => import("@/preview/live-fleet-sidebar"))
+const FleetSidebar = lazy(() => import("@/preview/fleet-sidebar"))
 const SnoozeCustomDialog = lazy(() =>
   import("@/components/sidebar/snooze-dialog").then((module) => ({
     default: module.SnoozeCustomDialog,
@@ -101,6 +127,10 @@ const CHAT_LIST_LAYOUTS: {
   { id: "cards", label: "Task cards", icon: LayoutListIcon },
   { id: "compact", label: "Compact list", icon: ListIcon },
 ]
+const SAMPLE_LAYOUTS = [
+  ...CHAT_LIST_LAYOUTS,
+  { id: "fleet", label: "Fleet", icon: NetworkIcon },
+] as const
 
 /**
  * Left sidebar wrapper — resizable outer frame with the collapsed-toggle
@@ -116,7 +146,7 @@ const CHAT_LIST_LAYOUTS: {
 function LeftSidebarImpl({
   sidebarWidth,
   setSidebarWidth,
-  setSidebarOpen: _setSidebarOpen,
+  setSidebarOpen,
   collapsed = false,
   minimalChat,
   chatUiStyle,
@@ -200,6 +230,7 @@ function LeftSidebarImpl({
   ) => void
   collapsed?: boolean
 }) {
+  const sample = useDemo((s) => s.enabled) && affectUI && !activeThread
   const workspaceSidebar = appMode !== "agent"
   const editorProjectPath = workspaceSidebar
     ? resolveThreadRuntimePath(activeThread)
@@ -210,12 +241,25 @@ function LeftSidebarImpl({
   // controls instead of threading yet another prop through the app-shell
   // bundle. An unknown stored value falls back to the folder list.
   const chatSidebarLayout = useAppearanceStore((s) => s.chatSidebarLayout)
+  const [previewLayout, setPreviewLayout] = useState<ChatSidebarLayout | null>(
+    () => {
+      const view = new URLSearchParams(location.search).get("view")
+      return affectUI && (view === "compact" || view === "cards") ? view : null
+    }
+  )
+  const { page: livePage, fleet } = useLiveNavigation()
+  const demoFleet = useDemo((s) => s.fleetList)
+  const fleetList = sample ? demoFleet : affectUI && fleet
+  const layouts = affectUI ? SAMPLE_LAYOUTS : CHAT_LIST_LAYOUTS
+  const layoutId = fleetList ? "fleet" : (previewLayout ?? chatSidebarLayout)
   const currentLayout =
-    CHAT_LIST_LAYOUTS.find((layout) => layout.id === chatSidebarLayout) ??
-    CHAT_LIST_LAYOUTS[0]
+    layouts.find((layout) => layout.id === layoutId) ?? CHAT_LIST_LAYOUTS[0]
+  const showLegend = affectUI && currentLayout.id !== "folders"
   // Held here: the tooltip on the same button overwrites the menu's
   // data-state, so the open fill cannot key off it.
   const [layoutMenuOpen, setLayoutMenuOpen] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
+  const canImport = !sample && hasElectronApi() && !isRemoteRuntime()
   // The search text changes per keystroke in the search dialog; reading it
   // here keeps that typing from re-rendering the app shell.
   const chatSearch = useAppUiStore((s) => s.chatSearch)
@@ -316,12 +360,36 @@ function LeftSidebarImpl({
           !workspaceSidebar && "betterc0de-left-sidebar-scale"
         )}
       >
+        {affectUI && (
+          <>
+            <ModePicker
+              mode={appMode}
+              collapse={() => setSidebarOpen(false)}
+              select={(mode) =>
+                selectWorkspaceMode(
+                  mode,
+                  {
+                    setAppMode,
+                    setFileTreeOpen,
+                    setSystemBrowserIntent,
+                    setSystemBrowserOpen,
+                  },
+                  sample || Boolean(activeThread?.projectPath)
+                )
+              }
+            />
+            <DemoDialogs realSearch={() => setChatSearch(" ")} />
+          </>
+        )}
         {appMode === "agent" && (
           <>
             {/* ── Codex-style header: app name + search icon ── */}
-            <div className="flex items-center justify-between pt-2.5 pr-2 pb-0.5 pl-4">
+            <div
+              data-sidebar-brand=""
+              className="flex items-center justify-between pt-2.5 pr-2 pb-0.5 pl-4"
+            >
               <span className="text-[13px] font-semibold tracking-tight text-sidebar-foreground">
-                BetterC0de
+                {affectUI ? "Chats" : "BetterC0de"}
               </span>
               <div className="flex items-center gap-0.5">
                 <DropdownMenu
@@ -350,18 +418,31 @@ function LeftSidebarImpl({
                     </TooltipTrigger>
                     <TooltipContent side="bottom">Chat list</TooltipContent>
                   </Tooltip>
-                  <DropdownMenuContent align="end" className="min-w-[168px]">
+                  <DropdownMenuContent
+                    align="end"
+                    className={affectUI ? "w-[244px]" : "min-w-[168px]"}
+                  >
                     <DropdownMenuLabel>Chat list</DropdownMenuLabel>
                     <DropdownMenuRadioGroup
                       value={currentLayout.id}
-                      onValueChange={(value) =>
+                      onValueChange={(value) => {
+                        if (sample && value === "fleet")
+                          return setFleetLayout(true)
+                        if (!sample && value === "fleet")
+                          return openLivePage("fleet")
+                        if (sample && fleetList) setFleetLayout(false)
+                        if (!sample && fleet) {
+                          useLiveNavigation.setState({ fleet: false })
+                          if (livePage === "fleet") closeLivePage()
+                        }
+                        setPreviewLayout(null)
                         setChatSidebarLayout(
                           "chatSidebarLayout",
                           value as ChatSidebarLayout
                         )
-                      }
+                      }}
                     >
-                      {CHAT_LIST_LAYOUTS.map((layout) => (
+                      {layouts.map((layout) => (
                         <DropdownMenuRadioItem
                           key={layout.id}
                           value={layout.id}
@@ -371,11 +452,39 @@ function LeftSidebarImpl({
                             strokeWidth={1.75}
                           />
                           {layout.label}
+                          {affectUI && layout.id === "compact" && (
+                            <CompactMarks />
+                          )}
                         </DropdownMenuRadioItem>
                       ))}
                     </DropdownMenuRadioGroup>
+                    {showLegend && (
+                      <>
+                        <DropdownMenuSeparator />
+                        <CompactLegend />
+                      </>
+                    )}
                     <DropdownMenuSeparator />
-                    <DropdownMenuItem onClick={openArchivedChats}>
+                    {canImport && (
+                      <DropdownMenuItem
+                        onSelect={() =>
+                          setTimeout(() => setImportOpen(true), 0)
+                        }
+                      >
+                        <ImportIcon
+                          className="text-muted-foreground"
+                          strokeWidth={1.75}
+                        />
+                        Import chats…
+                      </DropdownMenuItem>
+                    )}
+                    <DropdownMenuItem
+                      onClick={
+                        sample
+                          ? () => showOverlay("Archived")
+                          : openArchivedChats
+                      }
+                    >
                       <ArchiveIcon
                         className="text-muted-foreground"
                         strokeWidth={1.75}
@@ -384,17 +493,35 @@ function LeftSidebarImpl({
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label="Search chats"
-                  className="size-6 cursor-pointer text-sidebar-foreground/60 hover:text-foreground"
-                  onClick={() => setChatSearch(" ")}
-                >
-                  <SearchIcon className="size-3.5" strokeWidth={1.75} />
-                </Button>
+                {!affectUI && (
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label="Search chats"
+                    className="size-6 cursor-pointer text-sidebar-foreground/60 hover:text-foreground"
+                    onClick={() => setChatSearch(" ")}
+                  >
+                    <SearchIcon className="size-3.5" strokeWidth={1.75} />
+                  </Button>
+                )}
               </div>
             </div>
+            {affectUI && (
+              <Button
+                data-thread-search=""
+                variant="ghost"
+                size="sm"
+                onClick={() =>
+                  sample ? showOverlay("Search") : setChatSearch(" ")
+                }
+              >
+                <SearchIcon strokeWidth={1.6} /> Search chats
+                <kbd aria-hidden="true">Ctrl ⇧ F</kbd>
+              </Button>
+            )}
+            {affectUI && (
+              <SampleActions newTask={openNewThread} sample={sample} />
+            )}
             <SidebarQuickActions
               appMode={appMode}
               minimalChat={minimalChat}
@@ -439,61 +566,78 @@ function LeftSidebarImpl({
           without an active project: no file tree, no chat list). Before
           this wrapper, skipping both blocks caused SidebarQuickActions +
           SidebarFooter to collapse together at the top. */}
-        {workspaceSidebar && (
-          <Suspense fallback={null}>
-            <EditorWorkspaceNavigation
-              projectPath={editorProjectPath}
-              projectName={activeThread?.projectName}
-              view={editorSidebarView}
-              onViewChange={(view) => {
-                if (view === "diff") setDiffViewOpen(true)
-                else setEditorSidebarView(view)
-              }}
-              onOpenFolder={() => {
-                setSystemBrowserIntent("editor-open-folder")
-                setSystemBrowserOpen(true)
-              }}
-            />
-          </Suspense>
-        )}
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
           {/* Files, search, Git and Diff follow the active workspace in both workbenches. */}
           {workspaceSidebar && (
             <Suspense fallback={null}>
-              {editorProjectPath ? (
-                <EditorModeSidebarContent
-                  projectPath={editorProjectPath}
-                  projectName={activeThread?.projectName}
-                  view={editorSidebarView}
-                  providers={providers}
-                />
-              ) : (
-                <EditorModeSidebarEmptyState
-                  onOpenFolder={() => {
-                    setSystemBrowserIntent("editor-open-folder")
-                    setSystemBrowserOpen(true)
-                  }}
-                  onSearchProjects={() => setChatSearch(" ")}
-                />
-              )}
+              <EditorWorkspaceNavigation
+                editorMode={appMode === "editor"}
+                projectPath={editorProjectPath}
+                projectName={activeThread?.projectName}
+                view={editorSidebarView}
+                onViewChange={(view) => {
+                  if (view === "diff") setDiffViewOpen(true)
+                  else setEditorSidebarView(view)
+                }}
+                onOpenFolder={() => {
+                  setSystemBrowserIntent("editor-open-folder")
+                  setSystemBrowserOpen(true)
+                }}
+              >
+                {editorProjectPath ? (
+                  <EditorModeSidebarContent
+                    key={editorProjectPath}
+                    projectPath={editorProjectPath}
+                    view={editorSidebarView}
+                  />
+                ) : (
+                  <EditorModeSidebarEmptyState
+                    onOpenFolder={() => {
+                      setSystemBrowserIntent("editor-open-folder")
+                      setSystemBrowserOpen(true)
+                    }}
+                    onSearchProjects={() => setChatSearch(" ")}
+                  />
+                )}
+              </EditorWorkspaceNavigation>
             </Suspense>
           )}
 
-          {/* Chat list — hidden in editor mode. Three switchable layouts:
-            the flat feed as task cards or compact rows, or the
-            project-folder tree. */}
-          {appMode === "agent" && currentLayout.id !== "folders" && (
-            <>
-              <SidebarTaskList
+          {appMode === "agent" &&
+            sample &&
+            (fleetList ? (
+              <Suspense fallback={null}>
+                <FleetSidebar />
+              </Suspense>
+            ) : (
+              <SampleHistory layout={currentLayout.id} />
+            ))}
+          {appMode === "agent" && !sample && fleetList && (
+            <Suspense fallback={null}>
+              <LiveFleetSidebar
+                providers={providers}
                 search={chatSearch}
-                variant={currentLayout.id === "compact" ? "compact" : "cards"}
-                onConfirm={setConfirmAction}
-                onNewThread={openNewThread}
+                overview={livePage === "fleet"}
+                onOverview={() => openLivePage("fleet")}
+                onClose={closeLivePage}
+                onNewThread={newLiveChat}
               />
-              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-5 bg-gradient-to-t from-sidebar to-transparent" />
-            </>
+            </Suspense>
           )}
-          {appMode === "agent" && currentLayout.id === "folders" && (
+          {appMode === "agent" &&
+            !sample &&
+            !fleetList &&
+            currentLayout.id !== "folders" && (
+              <>
+                <SidebarTaskList
+                  search={chatSearch}
+                  variant={currentLayout.id === "compact" ? "compact" : "cards"}
+                  onConfirm={setConfirmAction}
+                />
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-5 bg-gradient-to-t from-sidebar to-transparent" />
+              </>
+            )}
+          {appMode === "agent" && !sample && currentLayout.id === "folders" && (
             <>
               {chatUiStyle !== "simple" && (
                 <SidebarChatsListHeader
@@ -558,9 +702,13 @@ function LeftSidebarImpl({
         )}
       </div>
 
-      {/* The footer scales the same in every mode, so the mode switch stays
-          put under the pointer when it changes the mode. */}
-      <div className="betterc0de-left-sidebar-scale shrink-0">
+      {/* Keep the compact Editor profile at the same scale as its controls. */}
+      <div
+        className={cn(
+          "shrink-0",
+          (!affectUI || appMode !== "editor") && "betterc0de-left-sidebar-scale"
+        )}
+      >
         <SidebarFooter
           appMode={appMode}
           setAppMode={setAppMode}
@@ -579,6 +727,11 @@ function LeftSidebarImpl({
       {/* The chat lists' dialogs (portaled), here so Settings and every mode
           can open them. */}
       <SnoozeCustomDialogSlot />
+      {canImport && importOpen ? (
+        <Suspense fallback={null}>
+          <ConversationImportDialog open onOpenChange={setImportOpen} />
+        </Suspense>
+      ) : null}
       {archivedChatsOpen ? (
         <Suspense fallback={null}>
           <ArchivedChatsDialog />

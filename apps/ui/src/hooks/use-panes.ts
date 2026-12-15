@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useChatStore } from "@/lib/chat-store"
+import { affectUI } from "@/lib/ui-preview"
 import { usePreferencesStore } from "@/lib/preferences-store"
 import { createEmptyThreadForTab } from "@/lib/thread-create"
 import { snapshotComposerModelSettings } from "@/lib/composer-settings"
@@ -88,7 +89,7 @@ function titleForKind(kind: PaneTabKind): string {
     case "plan":
       return "Plan"
     case "diff":
-      return "Diff"
+      return affectUI ? "Changes" : "Diff"
     case "files":
       return "Files"
     case "git":
@@ -106,6 +107,15 @@ function titleForKind(kind: PaneTabKind): string {
 function primaryThreadForPane(pane: Pane): string | null {
   const active = pane.tabs.find((t) => t.id === pane.activeTabId)
   if (active?.kind === "chat") return active.threadId
+  // Tab order is creation order. Opening Git or Changes from an earlier chat
+  // must not silently switch the checkout to the last-created chat.
+  if (
+    pane.primaryThreadId &&
+    pane.tabs.some(
+      (t) => t.kind === "chat" && t.threadId === pane.primaryThreadId
+    )
+  )
+    return pane.primaryThreadId
   const lastChat = [...pane.tabs]
     .reverse()
     .find((t) => t.kind === "chat" && t.threadId)
@@ -276,10 +286,11 @@ export function usePanes() {
       }
 
       setLayout((prev) => {
-        const movingTab = flattenColumns(prev.columns)
-          .find((p) => p.id === fromPaneId)
-          ?.tabs.find((t) => t.id === tabId)
-        if (!movingTab) return prev
+        const source = flattenColumns(prev.columns).find(
+          (p) => p.id === fromPaneId
+        )
+        const movingTab = source?.tabs.find((t) => t.id === tabId)
+        if (!source || !movingTab) return prev
 
         const placement =
           requested !== "into" && !canSplit(prev.columns, toPaneId, requested)
@@ -317,7 +328,9 @@ export function usePanes() {
             tabs: [movingTab],
             activeTabId: movingTab.id,
             primaryThreadId:
-              movingTab.kind === "chat" ? movingTab.threadId : null,
+              movingTab.kind === "chat"
+                ? movingTab.threadId
+                : source.primaryThreadId,
           }
           newPaneId = newPane.id
           columns = insertPaneAt(columns, toPaneId, newPane, placement)
@@ -567,9 +580,20 @@ export function usePanes() {
   useEffect(() => {
     const handler = (e: Event) => {
       if (usePreferencesStore.getState().appMode !== "agent") return
-      const detail = (e as CustomEvent<{ threadId?: string; label?: string }>)
-        .detail
-      if (detail?.threadId) openThreadInPane(detail.threadId, detail.label)
+      const { threadId, label, placement, newTab } =
+        (
+          e as CustomEvent<{
+            threadId?: string
+            label?: string
+            placement?: "right" | "bottom"
+            newTab?: boolean
+          }>
+        ).detail ?? {}
+      const activePane = layoutRef.current.activePaneId
+      if (newTab) addTab(activePane, "chat")
+      else if (threadId && (placement === "right" || placement === "bottom"))
+        openThreadOnPane(threadId, label, activePane, placement)
+      else if (threadId) openThreadInPane(threadId, label)
     }
     window.addEventListener("betterc0de:open-thread", handler as EventListener)
     return () =>
@@ -577,7 +601,7 @@ export function usePanes() {
         "betterc0de:open-thread",
         handler as EventListener
       )
-  }, [openThreadInPane])
+  }, [addTab, openThreadInPane, openThreadOnPane])
 
   // With one pane, Ctrl/Cmd+number opens the sidebar's chats; the hints
   // that show the numbers need to know.

@@ -17,13 +17,22 @@ export async function maybeMarkBetterC0deAutoShare(
   if (autoShareInFlight.has(threadId)) return null
   autoShareInFlight.add(threadId)
   try {
-    const store = useChatStore.getState()
-    await store.ensureFullThreadMessages(threadId)
-    const thread = useChatStore
-      .getState()
-      .threads.find((candidate) => candidate.id === threadId)
+    // On startup a replay can finish before the persisted thread list arrives.
+    // Only read an entire transcript for a known, opted-in workspace.
+    const currentThread = () =>
+      useChatStore
+        .getState()
+        .threads.find((candidate) => candidate.id === threadId)
+    const thread = currentThread()
     if (!thread) return null
-    return await markBetterC0deAutoShareForThread(thread)
+    return await markBetterC0deAutoShareForThread(
+      thread,
+      listProjectConfigSettings,
+      async () => {
+        await useChatStore.getState().ensureFullThreadMessages(threadId)
+        return currentThread()
+      }
+    )
   } catch {
     return null
   } finally {
@@ -33,19 +42,27 @@ export async function maybeMarkBetterC0deAutoShare(
 
 export async function markBetterC0deAutoShareForThread(
   thread: ChatThread,
-  loadSettings: typeof listProjectConfigSettings = listProjectConfigSettings
+  loadSettings: typeof listProjectConfigSettings = listProjectConfigSettings,
+  loadFullThread?: () => Promise<ChatThread | undefined>
 ): Promise<ThreadShareRecord | null> {
   const runtimePath = resolveThreadRuntimePath(thread)
   if (!runtimePath) return null
   const settings = await loadSettings(runtimePath)
   if (betterC0deShareModeFromProjectSettings(settings) !== "auto") return null
-  if (!hasShareableThreadContent(thread)) return null
+  const full = loadFullThread ? await loadFullThread() : thread
+  if (
+    !full ||
+    full.id !== thread.id ||
+    resolveThreadRuntimePath(full) !== runtimePath ||
+    !hasShareableThreadContent(full)
+  )
+    return null
 
-  const transcript = buildThreadShareMarkdown(thread)
+  const transcript = buildThreadShareMarkdown(full)
   return markThreadShared({
-    threadId: thread.id,
-    title: thread.title,
-    messageCount: thread.messages.length,
+    threadId: full.id,
+    title: full.title,
+    messageCount: full.messages.length,
     transcript,
   })
 }

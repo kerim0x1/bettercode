@@ -15,6 +15,7 @@ import {
   Trash2Icon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { workerChats } from "@/lib/worker-chats"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import {
@@ -39,8 +40,8 @@ function recipientLabel(
   if (recipient.kind === "main") return "Main model"
   if (recipient.kind === "agent")
     return (
-      session.jobs.find((job) => job.threadId === recipient.threadId)?.name ||
-      "Agent"
+      session.jobs.findLast((job) => job.threadId === recipient.threadId)
+        ?.name || "Agent"
     )
   return (
     session.team.members.find((member) => member.id === recipient.memberId)
@@ -81,17 +82,17 @@ export function OrchestratorContext({
   }, [])
   useEffect(() => {
     if (!adding) return
-    let cancelled = false
+    const controller = new AbortController()
     setLoadingThreads(true)
-    void loadThreads()
+    void loadThreads(controller.signal)
       .then((value) => {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setThreads(value)
           setLoadingThreads(false)
         }
       })
       .catch(() => {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setError(
             "Could not load threads. Close and reopen Share context to retry."
           )
@@ -99,7 +100,7 @@ export function OrchestratorContext({
         }
       })
     return () => {
-      cancelled = true
+      controller.abort()
     }
   }, [adding])
 
@@ -164,7 +165,7 @@ export function OrchestratorContext({
       ? opened
       : null
   return (
-    <div className="border-t border-border/40 px-4 py-3">
+    <div className="border-t border-border/40 px-3 py-1.5">
       <div className="flex items-center justify-between gap-3">
         <button
           type="button"
@@ -224,7 +225,7 @@ export function OrchestratorContext({
               <SelectContent>
                 <SelectItem value="team">Whole team</SelectItem>
                 <SelectItem value="main">Main model</SelectItem>
-                {session.jobs.map((job) => (
+                {workerChats(session).map((job) => (
                   <SelectItem
                     key={job.threadId}
                     value={`agent:${job.threadId}`}

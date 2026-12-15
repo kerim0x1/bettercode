@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events"
 import { randomUUID } from "node:crypto"
+import { asRecord } from "@betterc0de/schema"
 import { logger } from "../../observability/logger"
 import { canonicalProviderKindAlias } from "./providerKindAliases"
 import {
@@ -81,6 +82,7 @@ import type {
   ProviderRuntimeInstance,
   ProviderRuntimeInstanceSnapshot,
   ProviderTurnHandle,
+  ProviderTurnStartOptions,
 } from "./ProviderHubTypes"
 import { ProviderSessionRegistry } from "./ProviderSessionRegistry"
 import { ProviderBackendQuarantines } from "./ProviderBackendQuarantines"
@@ -205,6 +207,7 @@ export {
 interface ProviderTurnAdmission {
   readonly admissionId: string
   readonly providerKind: ProviderKind
+  dispatchedModel?: string
   providerInstanceId: string | null
   providerInstance: ProviderRuntimeInstance | null
   providerInstanceGeneration: number | null
@@ -566,9 +569,9 @@ export class ProviderHub {
             admission.phase === "interrupting" &&
             admission.pendingTerminalEvent === null &&
             admission.interruptStatus !== null
-          const rawPayload = (
-            normalized as unknown as { readonly payload?: unknown }
-          ).payload
+          const payload = asRecord(
+            "payload" in normalized ? normalized.payload : undefined
+          )
           normalized = {
             ...normalized,
             ...(interruptedExit
@@ -580,11 +583,13 @@ export class ProviderHub {
                 }
               : {}),
             payload: {
-              ...(rawPayload &&
-              typeof rawPayload === "object" &&
-              !Array.isArray(rawPayload)
-                ? rawPayload
+              // Some CLIs omit the model on turn/start. Fall back to the
+              // selection admitted for this turn, keeping any native value.
+              ...(normalized.type === "turn.started" &&
+              admission.dispatchedModel
+                ? { model: admission.dispatchedModel }
                 : {}),
+              ...payload,
               dispatchTurnId: admission.admissionId,
               ...(interruptedExit ? { status: admission.interruptStatus } : {}),
             },
@@ -601,8 +606,7 @@ export class ProviderHub {
         }
         let terminalEmissionFailure: unknown
         try {
-          this.emitRuntimeEvent(normalized, instance.provider)
-          this.approvals.observe(instance, normalized)
+          this.approvals.deliver(instance, normalized)
         } catch (error) {
           // A listener failure — the ingestion lane rethrows for a terminal
           // event whose journal or projection failed — must not propagate
@@ -878,14 +882,7 @@ export class ProviderHub {
   async sendTurn(
     provider: ProviderKind,
     input: ProviderSendTurnInput,
-    options: {
-      readonly bindings?: ProviderSessionBindingStore
-      readonly sharedToken?: symbol
-      readonly onAccepted?: (
-        turnId: string,
-        providerInstanceId: string | null
-      ) => void
-    } = {}
+    options: ProviderTurnStartOptions = {}
   ): Promise<void> {
     await this.startTurn(provider, input, options).completion
   }
@@ -893,14 +890,7 @@ export class ProviderHub {
   startTurn(
     provider: ProviderKind,
     input: ProviderSendTurnInput,
-    options: {
-      readonly bindings?: ProviderSessionBindingStore
-      readonly sharedToken?: symbol
-      readonly onAccepted?: (
-        turnId: string,
-        providerInstanceId: string | null
-      ) => void
-    } = {}
+    options: ProviderTurnStartOptions = {}
   ): ProviderTurnHandle {
     this.assertAcceptingWork("start provider turn")
     if (this.maintenanceByThread.has(input.threadId)) {
@@ -1149,7 +1139,7 @@ export class ProviderHub {
   private async dispatchTurn(
     provider: ProviderKind,
     input: ProviderSendTurnInput,
-    options: { readonly bindings?: ProviderSessionBindingStore } = {},
+    options: ProviderTurnStartOptions = {},
     admission?: ProviderTurnAdmission
   ): Promise<void> {
     const instanceId =
@@ -1226,6 +1216,7 @@ export class ProviderHub {
           })
           this.throwIfTurnDispatchCancelled(admission)
           metricModel = effectiveInput.modelSelection?.model ?? input.modelId
+          if (admission) admission.dispatchedModel = metricModel
           metricInstanceId = instance.instanceId
           this.catalogs.assertModelAllowed({
             instance,
@@ -1236,6 +1227,7 @@ export class ProviderHub {
             projectPath: effectiveInput.projectPath,
             modelSelection: effectiveInput.modelSelection,
             runtimeMode: requestedRuntimeMode,
+            permissionLevel: effectiveInput.permissionLevel,
           }
           const switchedProvider = Boolean(conflictingBinding)
           if (conflictingBinding && options.bindings) {
@@ -1320,7 +1312,11 @@ export class ProviderHub {
             workspacePath: effectiveInput.projectPath,
             appMode: effectiveInput.appMode,
             chatMode: effectiveInput.chatMode,
-            permissionLevel: effectiveInput.permissionLevel,
+            permissionLevel:
+              options.bypassForUnmatchedTools &&
+              effectiveInput.permissionLevel === "ask-on-edit"
+                ? "bypass"
+                : effectiveInput.permissionLevel,
           }
           const permissionContextToken =
             bindAgentPermissionRuntimeContext(permissionContext)

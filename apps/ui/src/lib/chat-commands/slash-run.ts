@@ -34,6 +34,10 @@ export interface SlashRuntimeContext {
   toggleFavorite?: (providerId: string, modelId: string) => void
   isFavorite?: (providerId: string, modelId: string) => boolean
   setSelectedProviderId?: (id: string) => void
+  confirmModelSwitch?: (
+    providerId: string,
+    modelId: string
+  ) => boolean | Promise<boolean>
   setSelectedModel?: (id: string, providerId?: string) => void
   thinkingMode: string | null
   chatMode: string

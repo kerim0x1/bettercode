@@ -78,9 +78,9 @@ export async function createDeepgramAccessToken(
   settings: AppState["settings"],
   request: typeof fetch = fetch
 ): Promise<{ accessToken: string; expiresIn: number }> {
-  const apiKey = (settings.get() as unknown as Record<string, unknown>)
-    .deepgram_api_key
-  if (typeof apiKey !== "string" || apiKey.length === 0) {
+  const raw = settings.get().deepgram_api_key
+  const apiKey = typeof raw === "string" ? raw.trim() : ""
+  if (!apiKey) {
     throw new HttpError(
       400,
       "No Deepgram API key is configured",
@@ -97,6 +97,7 @@ export async function createDeepgramAccessToken(
         "Content-Type": "application/json",
       },
       body: "{}",
+      redirect: "error",
       signal: AbortSignal.timeout(10_000),
     })
   } catch {
@@ -108,6 +109,28 @@ export async function createDeepgramAccessToken(
   }
   if (!response.ok) {
     await response.body?.cancel().catch(() => undefined)
+    if (response.status === 403) {
+      // Grant creation requires extra permissions that streaming does not.
+      throw new HttpError(
+        403,
+        "Deepgram did not allow a temporary token",
+        "deepgram_grant_forbidden"
+      )
+    }
+    if (response.status === 401) {
+      throw new HttpError(
+        400,
+        "Deepgram rejected the saved key",
+        "deepgram_key_invalid"
+      )
+    }
+    if (response.status === 429) {
+      throw new HttpError(
+        429,
+        "Deepgram is rate limiting requests",
+        "deepgram_rate_limited"
+      )
+    }
     throw new HttpError(
       502,
       "Could not create a Deepgram access token",

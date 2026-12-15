@@ -207,15 +207,13 @@ const FACTORIES: {
         driver: "claude",
         displayName: "Claude",
         enabled: providers.claude?.enabled !== false,
-        environment: inheritedProviderEnvironment(
-          CLAUDE_INHERITED_CREDENTIAL_KEYS
-        ),
+        environment: inheritedClaudeEnvironment(),
         config: {
           binaryPath:
             readConfigString(providers.claude, "binaryPath") ||
             process.env.BETTERC0DE_CLAUDE_CODE_PATH ||
             "claude",
-          homePath: process.env.CLAUDE_CONFIG_DIR ?? "",
+          homePath: "",
           customModels: providers.claude?.custom_models ?? [],
         },
       },
@@ -276,9 +274,7 @@ const FACTORIES: {
               driver: "claude-terminal",
               displayName: "Claude Terminal",
               enabled: true,
-              environment: inheritedProviderEnvironment(
-                CLAUDE_INHERITED_CREDENTIAL_KEYS
-              ),
+              environment: inheritedClaudeEnvironment(),
               config: {
                 binaryPath:
                   readConfigString(
@@ -288,7 +284,7 @@ const FACTORIES: {
                   readConfigString(providers.claude, "binaryPath") ||
                   process.env.BETTERC0DE_CLAUDE_CODE_PATH ||
                   "claude",
-                homePath: process.env.CLAUDE_CONFIG_DIR ?? "",
+                homePath: "",
                 customModels:
                   providers["claude-terminal"]?.custom_models ??
                   providers.claude?.custom_models ??
@@ -366,7 +362,7 @@ const FACTORIES: {
         binaryPath,
         serverUrl: readConfigString(config.config, "serverUrl"),
         serverUsername: readConfigString(config.config, "serverUsername"),
-        serverPassword: readConfigString(config.config, "serverPassword"),
+        serverPassword: readServerPassword(config.config),
         environment,
         customModels: readConfigStringArray(config.config, "customModels"),
         nativeEventLogger: options.nativeEventLogger,
@@ -413,9 +409,7 @@ const FACTORIES: {
                   serverUsername:
                     readConfigString(betterC0deProvider, "serverUsername") ??
                     "",
-                  serverPassword:
-                    readConfigString(betterC0deProvider, "serverPassword") ??
-                    "",
+                  serverPassword: readServerPassword(betterC0deProvider) ?? "",
                   customModels: betterC0deProvider?.custom_models ?? [],
                 },
               },
@@ -618,6 +612,19 @@ const CLAUDE_INHERITED_CREDENTIAL_KEYS = [
   "ANTHROPIC_AUTH_TOKEN",
 ] as const
 
+function inheritedClaudeEnvironment() {
+  const environment = inheritedProviderEnvironment(
+    CLAUDE_INHERITED_CREDENTIAL_KEYS
+  )
+  // CLAUDE_CONFIG_DIR names the exact profile. A homePath replaces HOME
+  // and normally adds a .claude subdirectory. Keep the profile in the
+  // instance signature so switching it also drops the old account cache.
+  const value = process.env.CLAUDE_CONFIG_DIR?.trim()
+  if (value)
+    environment.push({ name: "CLAUDE_CONFIG_DIR", value, sensitive: false })
+  return environment
+}
+
 function inheritedProviderEnvironment(
   names: readonly string[]
 ): NonNullable<ProviderInstanceConfig["environment"]> {
@@ -625,6 +632,14 @@ function inheritedProviderEnvironment(
     const value = process.env[name]
     return value?.trim() ? [{ name, value, sensitive: true }] : []
   })
+}
+
+// A password may contain leading or trailing spaces, unlike paths and URLs.
+function readServerPassword(config: unknown): string | null {
+  const { serverPassword } = readConfigRecord(config)
+  return typeof serverPassword === "string" && serverPassword.trim()
+    ? serverPassword
+    : null
 }
 
 function readConfigString(config: unknown, key: string): string | null {

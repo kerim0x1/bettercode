@@ -53,7 +53,8 @@ export interface ServerRequestHandler {
     method: string,
     params: unknown,
     respond: (result: unknown) => void,
-    respondError: (code: number, message: string) => void
+    respondError: (code: number, message: string) => void,
+    rpcId: number | string
   ): void
 }
 
@@ -77,6 +78,31 @@ export interface SpawnOptions {
 const DEFAULT_CALL_TIMEOUT_MS = 60_000
 const DEFAULT_STDOUT_LINE_CAP = DEFAULT_NDJSON_LINE_BYTE_CAP
 const CODEX_APP_SERVER_PROTOCOL_VERSION = 2
+
+// An idle app-server accepts EOF as a normal shutdown. On Windows,
+// taskkill /T can otherwise race short-lived helpers and report a partial
+// traversal after killing the root. Wait for close, not just exit: a helper
+// may still own a pipe after the root has exited.
+function finishIdleWindowsServer(
+  child: ChildProcessWithoutNullStreams
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    const finish = (clean: boolean) => {
+      child.off("close", onClose)
+      clearTimeout(timer)
+      resolve(clean)
+    }
+    const onClose = (code: number | null, signal: NodeJS.Signals | null) =>
+      finish(code === 0 && signal === null)
+    const timer = setTimeout(() => finish(false), 4_000)
+    child.once("close", onClose)
+    try {
+      child.stdin.end()
+    } catch {
+      finish(false)
+    }
+  })
+}
 
 interface PendingRequest {
   readonly method: string
@@ -413,11 +439,19 @@ export class CodexRpcClient extends EventEmitter {
     return this.stdin
   }
 
-  async close(): Promise<void> {
+  async close(options: { readonly idle?: boolean } = {}): Promise<void> {
     if (this.closePromise) return this.closePromise
     if (this.closed && !this.child) return
     this.closed = true
     const child = this.child
+    const tryEof =
+      process.platform === "win32" &&
+      options.idle &&
+      !this.cleanupRequiredChild &&
+      this.pending.size === 0 &&
+      this.stdin &&
+      !this.stdin.isDead &&
+      this.stdin.pendingBytes === 0
     for (const [id, entry] of this.pending) {
       clearTimeout(entry.timer)
       entry.reject(
@@ -437,7 +471,16 @@ export class CodexRpcClient extends EventEmitter {
     }
     this.cleanupRequiredChild = child
     const operation = (async () => {
-      await terminateProviderChildProcessTree(child)
+      const cleanExit = tryEof && (await finishIdleWindowsServer(child))
+      if (!cleanExit) {
+        // A failed graceful shutdown cannot be retried against a reused PID.
+        if (tryEof && (child.exitCode != null || child.signalCode != null)) {
+          throw new Error(
+            "Codex app-server exited without confirming a clean shutdown"
+          )
+        }
+        await terminateProviderChildProcessTree(child)
+      }
       this.untrackChild?.()
       this.untrackChild = null
       if (this.cleanupRequiredChild === child) this.cleanupRequiredChild = null
@@ -505,8 +548,9 @@ export class CodexRpcClient extends EventEmitter {
     } catch {
       // Malformed JSON on a well-formed line is a protocol violation, not
       // routine noise — the stream is newline-delimited JSON by contract.
+      // Even a truncated response may include private account or app data.
       logger.warn(
-        { bytes: line.length, preview: line.slice(0, 200) },
+        { bytes: Buffer.byteLength(line) },
         "codex rpc line was not valid JSON"
       )
       return
@@ -546,7 +590,8 @@ export class CodexRpcClient extends EventEmitter {
           method,
           msg.params ?? {},
           respond,
-          respondError
+          respondError,
+          id
         )
       } else {
         // Answer instead of leaving the app-server waiting forever (the ACP

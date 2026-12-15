@@ -1,4 +1,7 @@
-import type { ReactNode } from "react"
+import { useDemoChat } from "@/preview/demo"
+import { Title } from "@/preview/conversation"
+import { useContext, type ReactNode } from "react"
+import { SampleTabContext } from "@/preview/sample-context"
 import {
   CodeIcon,
   FolderOpenIcon,
@@ -12,6 +15,7 @@ import {
 import { HugeiconsIcon } from "@hugeicons/react"
 import { ClipboardIcon } from "@hugeicons/core-free-icons"
 import { cn } from "@/lib/utils"
+import { affectUI } from "@/lib/ui-preview"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -35,7 +39,7 @@ import type { Pane, PaneTab, PaneTabKind } from "@/hooks/use-panes"
 const ADDABLE_KINDS: { kind: PaneTabKind; label: string }[] = [
   { kind: "chat", label: "Chat" },
   { kind: "plan", label: "Plan" },
-  { kind: "diff", label: "Diff" },
+  { kind: "diff", label: affectUI ? "Changes" : "Diff" },
   { kind: "files", label: "Files" },
   { kind: "git", label: "Git" },
 ]
@@ -93,13 +97,14 @@ export function PaneTabBar({
   onAddTab: (kind: PaneTabKind) => void
   onClose: () => void
 }) {
+  const preview = useContext(SampleTabContext) !== undefined
   const chatTabCount = pane.tabs.filter((t) => t.kind === "chat").length
   // Subscribe only to derived labels for this pane's chat tabs so hydrating,
   // prefetching or evicting unrelated threads never re-renders the tab bar.
   const tabLabelsKey = useChatStore((s) =>
     pane.tabs
       .map((tab) => {
-        if (tab.kind !== "chat") return tab.title
+        if (preview || tab.kind !== "chat") return tab.title
         return deriveThreadTitle(
           s.threads.find((t) => t.id === tab.threadId),
           chatTitle
@@ -118,9 +123,13 @@ export function PaneTabBar({
       ? pane.tabs[0]!
       : null
 
+  const sample = useDemoChat(soloChatTab?.threadId)
   if (soloChatTab) {
     return (
-      <div className="flex h-10 shrink-0 items-stretch bg-background pr-1">
+      <div
+        data-chat-header=""
+        className="flex h-10 shrink-0 items-stretch bg-background pr-1"
+      >
         <div
           draggable
           onDragStart={(e) => {
@@ -132,13 +141,27 @@ export function PaneTabBar({
           }}
           className="flex min-w-0 flex-1 cursor-grab items-center gap-2 px-3.5 select-none active:cursor-grabbing"
         >
-          <FolderOpenIcon
-            className="size-4 shrink-0 text-muted-foreground"
-            strokeWidth={1.75}
-          />
-          <span className="truncate text-[13px] font-medium text-foreground">
-            {labelFor(soloChatTab, 0)}
-          </span>
+          {sample ? (
+            <Title chat={sample} />
+          ) : (
+            <>
+              {" "}
+              {affectUI ? (
+                <MessageSquareIcon
+                  className="size-4 shrink-0 text-muted-foreground"
+                  strokeWidth={1.6}
+                />
+              ) : (
+                <FolderOpenIcon
+                  className="size-4 shrink-0 text-muted-foreground"
+                  strokeWidth={1.75}
+                />
+              )}
+              <span className="truncate text-[13px] font-medium text-foreground">
+                {labelFor(soloChatTab, 0)}
+              </span>
+            </>
+          )}
           <PaneRunningDot threadId={soloChatTab.threadId} />
           {soloChatTab.threadId ? (
             <AttentionBadge threadId={soloChatTab.threadId} />
@@ -157,7 +180,11 @@ export function PaneTabBar({
               {ADDABLE_KINDS.map(({ kind, label }) => (
                 <DropdownMenuItem key={kind} onClick={() => onAddTab(kind)}>
                   {kindIcon(kind)}
-                  <span className="ml-2">New {label} tab</span>
+                  <span className="ml-2">
+                    {preview && kind !== "chat"
+                      ? "Open " + label + " panel"
+                      : "New " + label + " tab"}
+                  </span>
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>
@@ -192,7 +219,10 @@ export function PaneTabBar({
   }
 
   return (
-    <div className="flex h-9 shrink-0 items-stretch bg-background pr-1">
+    <div
+      data-chat-header={preview ? "tabs" : undefined}
+      className="flex h-9 shrink-0 items-stretch bg-background pr-1"
+    >
       <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto px-1.5 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {pane.tabs.map((tab, tabIndex) => {
           const active = tab.id === pane.activeTabId
@@ -246,7 +276,7 @@ export function PaneTabBar({
                     e.stopPropagation()
                     onCloseTab(tab.id)
                   }}
-                  className="rounded p-0.5 text-muted-foreground/60 opacity-0 group-hover:opacity-100 hover:bg-muted hover:text-foreground"
+                  className="rounded p-0.5 text-muted-foreground/60 opacity-0 group-hover:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100"
                 >
                   <XIcon className="size-3" />
                 </button>

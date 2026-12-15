@@ -1,6 +1,8 @@
 import type { LucideIcon } from "lucide-react"
 import {
   BotIcon,
+  DatabaseIcon,
+  FileTextIcon,
   FolderOpenIcon,
   GitCommitVerticalIcon,
   GlobeIcon,
@@ -81,14 +83,16 @@ export function toolActionIcon(
   action: string | undefined,
   name: string
 ): LucideIcon {
+  if (/^(?:crm|sql|database|db)[._:]/i.test(name)) return DatabaseIcon
   switch (action) {
     case "read":
       return LucideFileIcon
     case "search":
       return SearchIcon
     case "web_search":
+      return SearchIcon
     case "web_fetch":
-      return GlobeIcon
+      return FileTextIcon
     case "file_change":
       return PencilIcon
     case "command":

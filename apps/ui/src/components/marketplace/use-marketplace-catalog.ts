@@ -12,6 +12,11 @@ export interface InstalledSkill {
   description?: string
   content?: string
   sourceUrl?: string
+  source?: string
+  sourcePath?: string
+  public?: boolean
+  providerKinds?: string[]
+  providerInstanceIds?: string[]
   enabled?: boolean
 }
 
@@ -22,6 +27,8 @@ export interface InstalledServer {
   command?: string
   args?: string[]
   url?: string
+  source?: string
+  authenticated?: boolean
   enabled?: boolean
 }
 
@@ -79,7 +86,7 @@ export function serverForItem(
  * they ask first; the confirmation is rendered by the caller from
  * `confirmRequest`.
  */
-export function useMarketplaceCatalog() {
+export function useMarketplaceCatalog({ includeSkills = true } = {}) {
   const [skills, setSkills] = useState<InstalledSkill[]>([])
   const [servers, setServers] = useState<InstalledServer[]>([])
   /** skills.sh installs land in the CLIs' folders, not in `skill:list`. */
@@ -92,13 +99,15 @@ export function useMarketplaceCatalog() {
   const refresh = useCallback(async () => {
     const api = getElectronApi()
     const [skillList, serverList] = await Promise.all([
-      api?.skillList?.().catch(() => []) ?? Promise.resolve([]),
+      includeSkills
+        ? (api?.skillList?.().catch(() => []) ?? Promise.resolve([]))
+        : [],
       api?.mcpList?.().catch(() => []) ?? Promise.resolve([]),
     ])
     if (!alive.current) return
     setSkills(asSkills(skillList))
     setServers(asServers(serverList))
-  }, [])
+  }, [includeSkills])
 
   useEffect(() => {
     alive.current = true

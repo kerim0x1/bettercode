@@ -62,6 +62,47 @@ describe("pending thread deletes", () => {
     expect(deletes.cancel(batch)).toBe(false)
   })
 
+  it("waits for the folder save before journaling or deleting, even on flush", async () => {
+    const storage = memoryStorage()
+    const commit = vi.fn()
+    const deletes = createPendingThreadDeletes({ commit, storage })
+    let reject!: () => void
+    const save = new Promise<void>((_, fail) => {
+      reject = fail
+    })
+    deletes.schedule(["a"], save)
+    deletes.flush()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(storage.data.has(JOURNAL_KEY)).toBe(false)
+    expect(deletes.store.getState().hidden).toEqual({ a: true })
+    reject()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(deletes.store.getState().hidden).toEqual({})
+    expect(commit).not.toHaveBeenCalled()
+  })
+
+  it("flushes after a successful write unless undone during the save", async () => {
+    const commit = vi.fn()
+    const deletes = createPendingThreadDeletes({ commit, storage: null })
+    const batch = deletes.schedule(["a"], Promise.resolve())
+    deletes.schedule(["b"], Promise.resolve())
+    deletes.cancel(batch)
+    deletes.flush()
+    expect(commit).not.toHaveBeenCalled()
+    await Promise.resolve()
+    expect(commit.mock.calls).toEqual([["b"]])
+  })
+
+  it("shows a chat again when only its deletion failed", async () => {
+    const deletes = createPendingThreadDeletes({
+      storage: null,
+      commit: async (id) => id !== "b",
+    })
+    deletes.schedule(["a", "b"])
+    await vi.advanceTimersByTimeAsync(8_000)
+    expect(deletes.store.getState().hidden).toEqual({ a: true })
+  })
+
   it("runs every waiting deletion when the window closes", () => {
     const commit = vi.fn()
     const deletes = createPendingThreadDeletes({ commit, storage: null })

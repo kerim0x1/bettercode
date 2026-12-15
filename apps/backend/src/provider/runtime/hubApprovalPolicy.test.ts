@@ -15,7 +15,9 @@ import {
 const READ_ONLY_REASON = "Read-only mode — only read tools are allowed."
 
 function approvalRequest(
-  overrides: Partial<Extract<ProviderRuntimeEvent, { type: "request.opened" }>> = {}
+  overrides: Partial<
+    Extract<ProviderRuntimeEvent, { type: "request.opened" }>
+  > = {}
 ): ProviderRuntimeEvent {
   return {
     threadId: "thread-1",
@@ -33,7 +35,9 @@ function approvalRequest(
   } as ProviderRuntimeEvent
 }
 
-function deps(overrides: Partial<HubApprovalPolicyDeps> = {}): HubApprovalPolicyDeps {
+function deps(
+  overrides: Partial<HubApprovalPolicyDeps> = {}
+): HubApprovalPolicyDeps {
   return {
     currentAgentPermissionRuntimeContext: vi.fn(() => null),
     evaluateConfiguredAgentToolPermission: vi.fn(() => null),
@@ -78,7 +82,11 @@ describe("readApprovalRequestTool", () => {
     ).toEqual({ toolName: "command_execution", toolInput: ["ls"] })
     expect(
       readApprovalRequestTool(
-        approvalRequest({ tool: undefined, input: undefined, payload: undefined })
+        approvalRequest({
+          tool: undefined,
+          input: undefined,
+          payload: undefined,
+        })
       )
     ).toEqual({ toolName: "tool", toolInput: undefined })
   })
@@ -92,40 +100,128 @@ describe("evaluateModeCeiling", () => {
     readonly expected: string | null
   }> = [
     // Plan mode: only reads pass.
-    { chatMode: "plan", permissionLevel: null, toolName: "Read", expected: null },
-    { chatMode: "plan", permissionLevel: null, toolName: "Edit", expected: PLAN_MODE_DENY_MESSAGE },
-    { chatMode: "plan", permissionLevel: null, toolName: "Bash", expected: PLAN_MODE_DENY_MESSAGE },
-    { chatMode: "plan", permissionLevel: null, toolName: "mcp__x__read_and_apply", expected: PLAN_MODE_DENY_MESSAGE },
+    {
+      chatMode: "plan",
+      permissionLevel: null,
+      toolName: "Read",
+      expected: null,
+    },
+    {
+      chatMode: "plan",
+      permissionLevel: null,
+      toolName: "Edit",
+      expected: PLAN_MODE_DENY_MESSAGE,
+    },
+    {
+      chatMode: "plan",
+      permissionLevel: null,
+      toolName: "Bash",
+      expected: PLAN_MODE_DENY_MESSAGE,
+    },
+    {
+      chatMode: "plan",
+      permissionLevel: null,
+      toolName: "mcp__x__read_and_apply",
+      expected: PLAN_MODE_DENY_MESSAGE,
+    },
     // Ask mode: same shape, its own message.
-    { chatMode: "ask", permissionLevel: null, toolName: "Grep", expected: null },
-    { chatMode: "ask", permissionLevel: null, toolName: "Write", expected: ASK_MODE_DENY_MESSAGE },
-    { chatMode: "ask", permissionLevel: null, toolName: "Bash", expected: ASK_MODE_DENY_MESSAGE },
-    { chatMode: "ask", permissionLevel: null, toolName: "unknown_tool", expected: ASK_MODE_DENY_MESSAGE },
+    {
+      chatMode: "ask",
+      permissionLevel: null,
+      toolName: "Grep",
+      expected: null,
+    },
+    {
+      chatMode: "ask",
+      permissionLevel: null,
+      toolName: "Write",
+      expected: ASK_MODE_DENY_MESSAGE,
+    },
+    {
+      chatMode: "ask",
+      permissionLevel: null,
+      toolName: "Bash",
+      expected: ASK_MODE_DENY_MESSAGE,
+    },
+    {
+      chatMode: "ask",
+      permissionLevel: null,
+      toolName: "unknown_tool",
+      expected: ASK_MODE_DENY_MESSAGE,
+    },
     // Read-only permission level, any chat mode.
-    { chatMode: "agent", permissionLevel: "read-only", toolName: "Glob", expected: null },
-    { chatMode: "agent", permissionLevel: "read-only", toolName: "Edit", expected: READ_ONLY_REASON },
-    { chatMode: null, permissionLevel: "read", toolName: "Bash", expected: READ_ONLY_REASON },
-    { chatMode: null, permissionLevel: "read-only", toolName: "anything", expected: READ_ONLY_REASON },
+    {
+      chatMode: "agent",
+      permissionLevel: "read-only",
+      toolName: "Glob",
+      expected: null,
+    },
+    {
+      chatMode: "agent",
+      permissionLevel: "read-only",
+      toolName: "Edit",
+      expected: READ_ONLY_REASON,
+    },
+    {
+      chatMode: null,
+      permissionLevel: "read",
+      toolName: "Bash",
+      expected: READ_ONLY_REASON,
+    },
+    {
+      chatMode: null,
+      permissionLevel: "read-only",
+      toolName: "anything",
+      expected: READ_ONLY_REASON,
+    },
     // Plan wins over a read-only level for the message.
-    { chatMode: "PLAN ", permissionLevel: "read-only", toolName: "Edit", expected: PLAN_MODE_DENY_MESSAGE },
+    {
+      chatMode: "PLAN ",
+      permissionLevel: "read-only",
+      toolName: "Edit",
+      expected: PLAN_MODE_DENY_MESSAGE,
+    },
     // Permissive modes never hit the ceiling.
-    { chatMode: "agent", permissionLevel: "allow-edits", toolName: "Edit", expected: null },
-    { chatMode: "agent", permissionLevel: "bypass", toolName: "Bash", expected: null },
-    { chatMode: null, permissionLevel: "ask-on-edit", toolName: "unknown_tool", expected: null },
+    {
+      chatMode: "agent",
+      permissionLevel: "allow-edits",
+      toolName: "Edit",
+      expected: null,
+    },
+    {
+      chatMode: "agent",
+      permissionLevel: "bypass",
+      toolName: "Bash",
+      expected: null,
+    },
+    {
+      chatMode: null,
+      permissionLevel: "ask-on-edit",
+      toolName: "unknown_tool",
+      expected: null,
+    },
     { chatMode: null, permissionLevel: null, toolName: "Bash", expected: null },
   ]
 
   it.each(cases)(
     "chatMode=$chatMode level=$permissionLevel tool=$toolName -> $expected",
     ({ chatMode, permissionLevel, toolName, expected }) => {
-      const result = evaluateModeCeiling({ chatMode, permissionLevel, toolName })
+      const result = evaluateModeCeiling({
+        chatMode,
+        permissionLevel,
+        toolName,
+      })
       expect(result?.reason ?? null).toBe(expected)
     }
   )
 })
 
 describe("resolveDurableApprovalDecision", () => {
-  const input = { threadId: "thread-1", toolName: "Bash", toolInput: { command: "ls" } }
+  const input = {
+    threadId: "thread-1",
+    toolName: "Bash",
+    toolInput: { command: "ls" },
+  }
 
   it("leaves the request to the provider without a configured policy", () => {
     expect(resolveDurableApprovalDecision(input, deps())).toBeNull()
@@ -201,7 +297,10 @@ describe("resolveDurableApprovalDecision", () => {
 
   it("forwards the tool identity to the policy evaluator", () => {
     const evaluate = vi.fn(() => null)
-    resolveDurableApprovalDecision(input, deps({ evaluateConfiguredAgentToolPermission: evaluate }))
+    resolveDurableApprovalDecision(
+      input,
+      deps({ evaluateConfiguredAgentToolPermission: evaluate })
+    )
     expect(evaluate).toHaveBeenCalledWith({
       threadId: "thread-1",
       toolName: "Bash",
@@ -211,6 +310,60 @@ describe("resolveDurableApprovalDecision", () => {
 })
 
 describe("decideHubApproval", () => {
+  it.each([
+    ["file_read", undefined],
+    ["file_read_approval", { source: "acp.jsonrpc" as const, payload: {} }],
+  ] as const)(
+    "retains native read approval %s for review in Plan mode",
+    (tool, raw) => {
+      const evaluate = vi.fn(() => null)
+      const decision = decideHubApproval(
+        approvalRequest({ tool, raw }),
+        deps({
+          currentAgentPermissionRuntimeContext: () => ({
+            threadId: "thread-1",
+            chatMode: "plan",
+          }),
+          evaluateConfiguredAgentToolPermission: evaluate,
+        })
+      )
+      expect(decision).toEqual({ kind: "ignore" })
+      expect(evaluate).toHaveBeenCalledWith(
+        expect.objectContaining({ toolName: tool })
+      )
+    }
+  )
+
+  it("does not allow a default denial or an explicit project ask under Full Access", () => {
+    const configured = deps({
+      currentAgentPermissionRuntimeContext: () => ({
+        threadId: "thread-1",
+        permissionLevel: "bypass",
+        chatMode: "agent",
+      }),
+      evaluateConfiguredAgentToolPermission: () => ({
+        decision: "deny",
+        source: "default",
+        reason: "Unavailable",
+      }),
+    })
+    const request = approvalRequest({ requiresUserApproval: true })
+    expect(decideHubApproval(request, configured)).toMatchObject({
+      decision: "deny",
+      reason: "Unavailable",
+    })
+    expect(
+      decideHubApproval(request, {
+        ...configured,
+        evaluateConfiguredAgentToolPermission: () => ({
+          decision: "allow",
+          source: "grant",
+          reason: "Allowed",
+        }),
+      })
+    ).toEqual({ kind: "ignore" })
+  })
+
   it("ignores non-approval events without consulting the runtime context", () => {
     const context = vi.fn(() => null)
     const decision = decideHubApproval(

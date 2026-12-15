@@ -27,12 +27,26 @@ function formatSize(bytes: number | null): string {
   if (bytes === null) return ""
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+  if (bytes < 1024 * 1024 * 1024)
+    return `${(bytes / 1024 / 1024).toFixed(1)} MB`
   return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`
 }
 
 const SHORT_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
-const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+const SHORT_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+]
 
 /**
  * Relative time format à la Finder/VSCode:
@@ -54,7 +68,11 @@ function formatMtime(ms: number | null): string {
   const today = new Date()
   const sameDay = d.toDateString() === today.toDateString()
   if (sameDay) {
-    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })
+    return d.toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    })
   }
   const yesterday = new Date(today)
   yesterday.setDate(yesterday.getDate() - 1)
@@ -94,15 +112,15 @@ function FileRowInner(props: FileRowProps) {
       onDoubleClick={onDoubleClick}
       style={{ height }}
       className={cn(
-        "group flex items-center gap-2.5 rounded-md px-2 mx-1 text-sm",
+        "group mx-1 flex items-center gap-2.5 rounded-md px-2 text-sm",
         "cursor-pointer select-none",
         "transition-colors",
         selected
-          ? "bg-primary/15 text-foreground ring-1 ring-inset ring-primary/30"
-          : "text-foreground/90 hover:bg-muted/50",
+          ? "bg-primary/15 text-foreground ring-1 ring-primary/30 ring-inset"
+          : "text-foreground/90 hover:bg-muted/50"
       )}
     >
-      <EntryIcon name={name} isDir={isDir} />
+      <EntryIcon name={props.path || name} isDir={isDir} />
       <span className={cn("flex-1 truncate", isDir && "font-medium")}>
         {name}
         {isSymlink && (
@@ -125,24 +143,30 @@ function FileRowInner(props: FileRowProps) {
             "shrink-0 rounded p-1 transition-colors",
             isFavorite
               ? "text-yellow-500 hover:bg-yellow-500/10"
-              : "text-muted-foreground/30 opacity-0 hover:bg-muted hover:text-muted-foreground group-hover:opacity-100",
-            selected && !isFavorite && "opacity-50",
+              : "text-muted-foreground/30 opacity-0 group-hover:opacity-100 hover:bg-muted hover:text-muted-foreground",
+            selected && !isFavorite && "opacity-50"
           )}
-          aria-label={isFavorite ? `Remove ${name} from favorites` : `Add ${name} to favorites`}
+          aria-label={
+            isFavorite
+              ? `Remove ${name} from favorites`
+              : `Add ${name} to favorites`
+          }
           title={isFavorite ? "Unfavorite" : "Favorite"}
         >
-          <StarIcon className={cn("size-3.5", isFavorite && "fill-yellow-500")} />
+          <StarIcon
+            className={cn("size-3.5", isFavorite && "fill-yellow-500")}
+          />
         </button>
       )}
       <span
         className={cn(
-          "hidden w-[68px] shrink-0 text-right font-mono text-[10.5px] tabular-nums text-muted-foreground sm:inline",
-          isDir && "opacity-0",
+          "hidden w-[68px] shrink-0 text-right font-mono text-[10.5px] text-muted-foreground tabular-nums sm:inline",
+          isDir && "opacity-0"
         )}
       >
         {!isDir ? formatSize(size) : "—"}
       </span>
-      <span className="hidden w-[88px] shrink-0 text-right font-mono text-[10.5px] tabular-nums text-muted-foreground md:inline">
+      <span className="hidden w-[88px] shrink-0 text-right font-mono text-[10.5px] text-muted-foreground tabular-nums md:inline">
         {formatMtime(mtime)}
       </span>
     </div>

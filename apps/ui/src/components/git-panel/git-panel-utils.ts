@@ -5,6 +5,29 @@ export interface FileDiffStats {
   deletions: number
 }
 
+/** Staged and unstaged lists can both contain the same path. */
+export function summarizeGitChanges(
+  status: Pick<GitStatus, "modified" | "staged" | "untracked">,
+  stats: Record<string, FileDiffStats>
+) {
+  const paths = new Set([
+    ...status.staged,
+    ...status.modified,
+    ...status.untracked,
+  ])
+  let totalAdditions = 0
+  let totalDeletions = 0
+  // The working-tree diff and status refresh separately. Ignore paths that
+  // have just been staged or reverted while the new diff is loading.
+  for (const path of new Set(status.modified)) {
+    const diff = stats[path]
+    if (!diff || !Object.hasOwn(stats, path)) continue
+    totalAdditions += diff.additions
+    totalDeletions += diff.deletions
+  }
+  return { paths, totalAdditions, totalDeletions }
+}
+
 /** VS-Code-style git status colors — letter + chevron tint per section.
  *  Filenames stay `text-foreground`; only the compact status letter carries
  *  the color so the list scans without shouting. */
@@ -12,7 +35,7 @@ export const GIT_STATUS_META: Record<
   string,
   { label: string; className: string }
 > = {
-  A: { label: "Staged", className: "text-success" },
+  S: { label: "Staged", className: "text-success" },
   M: { label: "Modified", className: "text-warning" },
   U: { label: "Untracked", className: "text-primary" },
 }
@@ -135,20 +158,24 @@ export function describeRemoteSync(
   const ahead = status.ahead ?? 0
   const behind = status.behind ?? 0
   const upstream = status.upstream ?? null
-  const branchLabel = upstream ?? `origin/${status.branch || "main"}`
   const pushTitle = !upstream
-    ? `Publish "${status.branch || "main"}" to remote`
+    ? status.branch
+      ? `Publish "${status.branch}" to remote`
+      : "No branch to publish"
     : ahead > 0
-      ? `Push ${pluralCommits(ahead)} to ${branchLabel}`
-      : `Up to date with ${branchLabel}`
+      ? `Push ${pluralCommits(ahead)} to ${upstream}`
+      : `Up to date with ${upstream}`
   const pullTitle = !upstream
     ? `No upstream — set one before pulling`
     : behind > 0
-      ? `Pull ${pluralCommits(behind)} from ${branchLabel}`
-      : `Check ${branchLabel} for new commits and pull updates`
+      ? `Pull ${pluralCommits(behind)} from ${upstream}`
+      : `Check ${upstream} for new commits and pull updates`
   const remoteBusy =
     busy.isPushing || busy.isPulling || busy.isCommitting || busy.isFetching
-  const pushDisabled = remoteBusy || (Boolean(upstream) && ahead === 0)
+  const pushDisabled =
+    remoteBusy ||
+    (!upstream && !status.branch) ||
+    (Boolean(upstream) && ahead === 0)
   const pullDisabled = remoteBusy || !upstream
   return {
     ahead,

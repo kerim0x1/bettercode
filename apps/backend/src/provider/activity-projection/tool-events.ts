@@ -5,6 +5,10 @@ import {
   asRecord,
   readString,
 } from "@betterc0de/schema"
+import {
+  explicitToolInput,
+  toolCompletionError,
+} from "@betterc0de/schema/activity-tools"
 import type { ProjectionContext } from "./context"
 import {
   toolNameFromPayload,
@@ -24,7 +28,15 @@ import {
 export function projectToolEvents(
   ctx: ProjectionContext
 ): ThreadActivityProjection | null {
-  const { eventType, threadId, payload, providerKind, providerInstanceId, createdAt, sequence } = ctx
+  const {
+    eventType,
+    threadId,
+    payload,
+    providerKind,
+    providerInstanceId,
+    createdAt,
+    sequence,
+  } = ctx
 
   if (eventType === "tool_call") {
     const toolId = toolIdFromPayload(payload)
@@ -79,7 +91,7 @@ export function projectToolEvents(
   if (eventType === "tool_result") {
     const toolId = toolIdFromPayload(payload)
     const toolName = toolNameFromPayload(payload)
-    const error = readString(payload, "error")
+    const error = toolCompletionError(payload)
     const presentation = toolPresentationFromPayload(payload)
     return makeActivity({
       eventType,
@@ -150,11 +162,13 @@ export function projectToolEvents(
       toolIdFromPayload(payload) ??
       readString(payload, "itemId", "item_id", "eventId", "event_id")
     const toolName =
-      readString(payload, "tool_name", "toolName", "title") ??
+      readString(payload, "tool_name", "toolName") ??
+      readString(asRecord(payload.data), "toolName", "tool_name") ??
+      readString(payload, "title") ??
       itemType ??
       "tool"
     const input =
-      payload.input ??
+      explicitToolInput(payload) ??
       payload.data ??
       (itemType === "command_execution" && typeof payload.detail === "string"
         ? { command: payload.detail }
@@ -195,10 +209,21 @@ export function projectToolEvents(
       toolIdFromPayload(payload) ??
       readString(payload, "itemId", "item_id", "eventId", "event_id")
     const toolName =
-      readString(payload, "tool_name", "toolName", "title") ??
+      readString(payload, "tool_name", "toolName") ??
+      readString(asRecord(payload.data), "toolName", "tool_name") ??
+      readString(payload, "title") ??
       itemType ??
       "tool"
-    const output = payload.output ?? payload.data ?? payload.detail ?? {}
+    const data = asRecord(payload.data)
+    const output =
+      payload.output ??
+      payload.result ??
+      data.rawOutput ??
+      data.raw_output ??
+      payload.data ??
+      payload.detail ??
+      {}
+    const input = explicitToolInput(payload)
     const kind = providerToolKind(payload, itemType)
     const normalizedPayload = {
       ...payload,
@@ -206,11 +231,12 @@ export function projectToolEvents(
       providerInstanceId,
       tool_id: toolId,
       tool_name: toolName,
+      ...(input !== undefined ? { input } : {}),
       output,
       ...(itemType ? { itemType } : {}),
       ...(kind ? { kind } : {}),
     }
-    const error = readString(payload, "error")
+    const error = toolCompletionError(payload)
     const presentation = toolPresentationFromPayload(normalizedPayload)
     return makeActivity({
       eventType,
@@ -301,21 +327,20 @@ export function projectToolEvents(
   if (eventType === "item.updated" || eventType === "item_updated") {
     const itemType = readString(payload, "itemType", "item_type", "kind")
     if (!isToolLifecycleItemType(itemType)) return null
-    const data = asRecord(payload.data)
     const toolId =
       toolIdFromPayload(payload) ??
       readString(payload, "itemId", "item_id", "eventId", "event_id")
     const toolName =
-      readString(payload, "tool_name", "toolName", "title") ??
+      readString(payload, "tool_name", "toolName") ??
+      readString(asRecord(payload.data), "toolName", "tool_name") ??
+      readString(payload, "title") ??
       itemType ??
       "tool"
-    const input =
-      payload.input ??
-      data.input ??
-      data.rawInput ??
-      data.raw_input ??
-      undefined
-    const outputDelta = payload.output_delta ?? payload.delta ?? payload.detail
+    const input = explicitToolInput(payload)
+    const snapshot =
+      typeof payload.output === "string" ? payload.output : undefined
+    const outputDelta =
+      snapshot ?? payload.output_delta ?? payload.delta ?? payload.detail
     const kind = providerToolKind(payload, itemType)
     const normalizedPayload = {
       ...payload,
@@ -325,6 +350,7 @@ export function projectToolEvents(
       tool_name: toolName,
       ...(input !== undefined ? { input } : {}),
       ...(outputDelta !== undefined ? { output_delta: outputDelta } : {}),
+      ...(snapshot !== undefined ? { cumulative: true } : {}),
       ...(itemType ? { itemType } : {}),
       ...(kind ? { kind } : {}),
     }

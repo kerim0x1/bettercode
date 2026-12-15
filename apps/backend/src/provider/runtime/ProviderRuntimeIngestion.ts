@@ -30,7 +30,23 @@ import {
   canonicalProviderKindAlias,
   compactProviderAlias,
 } from "./providerKindAliases"
-import { isGenericToolName, asRecord, readString } from "@betterc0de/schema"
+import {
+  asRecord,
+  readString,
+  type ToolCall as BufferedTranscriptToolCall,
+  assistantParagraphSeparator,
+  isAssistantMessageItem,
+  isAssistantTextStream,
+  missingAssistantItemText,
+  sessionExitTurnStatus,
+} from "@betterc0de/schema"
+import {
+  activityCorrelationFields,
+  applyToolObservation,
+  providerToolId,
+  interruptOpenTools,
+  toolCompletionError,
+} from "@betterc0de/schema/activity-tools"
 import {
   backendMetrics,
   PROVIDER_JOURNAL_EVENTS_TOTAL,
@@ -461,6 +477,8 @@ interface ProviderRuntimeFailureSource {
 
 interface BufferedAssistantTranscript {
   assistantTextBoundaryPending?: boolean
+  assistantItemId?: string
+  modelId?: string
   /** Already-journaled snapshots must finish recovery even with auto-save off. */
   recoverySnapshot?: boolean
   readonly threadId: string
@@ -472,6 +490,7 @@ interface BufferedAssistantTranscript {
   reasoningDurationMs: number
   reasoningSegmentStartedAtMs: number | null
   reasoningSegmentEndedAtMs: number | null
+  pendingReasoningWhitespace?: string
   /** Timestamp (ms) of the last non-thinking boundary (turn start, tool, text). */
   lastBoundaryAtMs: number | null
   usage?: Record<string, unknown>
@@ -492,25 +511,6 @@ interface BufferedAssistantTranscript {
   retryAttempts: number
   bytesSincePersist: number
   flushTimer?: ReturnType<typeof setTimeout>
-}
-
-interface BufferedTranscriptToolCall {
-  id: string
-  name: string
-  /** Latest provider title; ACP providers change it per event. */
-  title?: string
-  /** The provider's own classification of the call (ACP `kind`). */
-  kind?: string
-  input: unknown
-  output?: unknown
-  state: "input-available" | "output-available" | "output-error"
-  providerKind?: string
-  providerInstanceId?: string
-  turnId?: string
-  startedAt?: string
-  completedAt?: string
-  durationMs?: number
-  error?: string
 }
 
 function assistantTranscriptBytes(
@@ -547,7 +547,10 @@ export class ProviderRuntimeIngestion {
   private readonly evictedAssistantTurnByThread = new Map<string, string>()
   private readonly activeTurnByThread = new Map<string, string>()
   /** Wall-clock start timestamps of active turns, keyed by `threadId:turnId`. */
-  private readonly turnStartedAtByKey = new Map<string, number>()
+  private readonly turnStartsByKey = new Map<
+    string,
+    { at: number; modelId?: string; dispatchTurnId?: string }
+  >()
   private readonly assistantTranscriptMaxBytes: number
   private readonly bufferedAssistantTranscriptsMaxBytes: number
   private readonly assistantTranscriptRetryBaseMs: number
@@ -940,6 +943,9 @@ export class ProviderRuntimeIngestion {
     if (journaled.shape === "canonical" && truncation) {
       event = decorateLegacyViewWithTruncation(event, truncation)
     }
+    // The WebSocket replay queue receives the same projected timing as the
+    // saved message. Keep the provider's original event and journal intact.
+    let wireEvent = event
     let projectionsSucceeded = true
     let bufferedPlanCompletion: BufferedProposedPlanCompletion = {
       activity: null,
@@ -1041,7 +1047,14 @@ export class ProviderRuntimeIngestion {
             event,
             journalSequence !== undefined || options.strictProjection === true,
             sequence,
-            options.forcePersistConversations === true
+            options.forcePersistConversations === true,
+            journaled.shape === "canonical" ? journaled.event.at : undefined,
+            (timing) => {
+              wireEvent = {
+                ...event,
+                payload: { ...asRecord(event.payload), ...timing },
+              }
+            }
           ) && projectionsSucceeded
       } catch (err) {
         this.options.logger.warn(
@@ -1116,7 +1129,7 @@ export class ProviderRuntimeIngestion {
         // keep the event whole.
         this.options.broadcaster.broadcast({
           channel: "provider.runtimeEvent",
-          data: boundProviderRuntimeEventForBroadcast(event),
+          data: boundProviderRuntimeEventForBroadcast(wireEvent),
         })
       } catch (err) {
         this.options.logger.error(
@@ -1502,12 +1515,21 @@ export class ProviderRuntimeIngestion {
     event: LegacyProviderEvent,
     flushImmediately = false,
     projectionSequence = this.sequence,
-    recoverySnapshot = false
+    recoverySnapshot = false,
+    providerAt?: number,
+    onTerminalTiming?: (timing: {
+      reasoningDurationMs?: number
+      durationMs?: number
+    }) => void
   ): boolean {
     if (!this.options.transcriptStore) return true
 
     const payload = asRecord(event.payload)
     const payloadTurnId = readString(payload, "turn_id", "turnId")
+    // The legacy bridge omits the canonical envelope's timestamp. A replay
+    // can deliver a minute of public summaries in a single millisecond.
+    const nowMs =
+      readFinitePositiveNumber(providerAt) ?? eventTimestampMs(payload)
     if (
       (event.event_type === "turn_started" ||
         event.event_type === "turn.started") &&
@@ -1515,27 +1537,61 @@ export class ProviderRuntimeIngestion {
     ) {
       this.activeTurnByThread.set(event.thread_id, payloadTurnId)
       const startedKey = assistantTranscriptKey(event.thread_id, payloadTurnId)
-      this.turnStartedAtByKey.set(startedKey, eventTimestampMs(payload))
-      if (this.turnStartedAtByKey.size > 512) {
-        const oldest = this.turnStartedAtByKey.keys().next().value
-        if (oldest !== undefined) this.turnStartedAtByKey.delete(oldest)
+      this.turnStartsByKey.set(startedKey, {
+        at: nowMs,
+        modelId: readString(payload, "model", "modelId", "model_id"),
+        dispatchTurnId: readString(
+          payload,
+          "dispatchTurnId",
+          "dispatch_turn_id"
+        ),
+      })
+      if (this.turnStartsByKey.size > 512) {
+        const oldest = this.turnStartsByKey.keys().next().value
+        if (oldest !== undefined) this.turnStartsByKey.delete(oldest)
       }
       return true
     }
 
-    const turnId = payloadTurnId ?? this.activeTurnByThread.get(event.thread_id)
+    const activeTurnId = this.activeTurnByThread.get(event.thread_id)
+    const turnId = payloadTurnId ?? activeTurnId
+    let exitStatus: string | undefined
     if (
       event.event_type === "session.exited" ||
       event.event_type === "session_exited"
     ) {
-      const persisted = this.flushAssistantTranscriptsForThread(event.thread_id)
-      this.activeTurnByThread.delete(event.thread_id)
-      this.evictedAssistantTurnByThread.delete(event.thread_id)
-      return persisted
+      // The hub can settle a pending interrupt with session.exited alone.
+      // Only a correlated exit with a definite outcome may seal the reply.
+      if (activeTurnId && payloadTurnId && payloadTurnId !== activeTurnId)
+        return true
+      const dispatchId = readString(
+        payload,
+        "dispatchTurnId",
+        "dispatch_turn_id"
+      )
+      const expectedId = turnId
+        ? this.turnStartsByKey.get(
+            assistantTranscriptKey(event.thread_id, turnId)
+          )?.dispatchTurnId
+        : undefined
+      if (dispatchId && expectedId && dispatchId !== expectedId) return true
+      if (payloadTurnId || (dispatchId && dispatchId === expectedId))
+        exitStatus = sessionExitTurnStatus(payload)
+      if (!exitStatus || !turnId) {
+        const persisted = this.flushAssistantTranscriptsForThread(
+          event.thread_id
+        )
+        this.activeTurnByThread.delete(event.thread_id)
+        this.evictedAssistantTurnByThread.delete(event.thread_id)
+        return persisted
+      }
     }
     if (!turnId) return true
     const key = assistantTranscriptKey(event.thread_id, turnId)
 
+    // Only the terminal event sets the saved status. A detached tool can
+    // still deliver its result later, but replayed text and message boundaries
+    // must not reopen that reply after a reload.
     if (isAssistantContentEvent(event.event_type, payload)) {
       if (this.isAssistantTranscriptEvicted(key, event.thread_id, turnId))
         return true
@@ -1547,22 +1603,30 @@ export class ProviderRuntimeIngestion {
         turnId,
         recoverySnapshot
       )
-      if (projectionSequence <= transcript.lastAppliedProjectionSequence) {
+      if (
+        transcript.status ||
+        projectionSequence <= transcript.lastAppliedProjectionSequence
+      ) {
         return this.flushPreviouslyAppliedAssistantTranscript(
           key,
           transcript,
           flushImmediately
         )
       }
-      const nowMs = eventTimestampMs(payload)
       sealTranscriptReasoningSegment(transcript, nowMs)
       transcript.lastBoundaryAtMs = nowMs
+      const itemId = readString(payload, "itemId", "item_id")
+      const changedItem = Boolean(
+        itemId &&
+        transcript.assistantItemId &&
+        transcript.assistantItemId !== itemId
+      )
       this.updateAssistantTranscriptText(
         transcript,
         "content",
         !isReplaceEvent(event.event_type) &&
           text &&
-          transcript.assistantTextBoundaryPending &&
+          (transcript.assistantTextBoundaryPending || changedItem) &&
           transcript.content
           ? `${assistantParagraphSeparator(transcript.content, text)}${text}`
           : text,
@@ -1570,6 +1634,7 @@ export class ProviderRuntimeIngestion {
       )
       if (text || isReplaceEvent(event.event_type)) {
         transcript.assistantTextBoundaryPending = false
+        transcript.assistantItemId = itemId ?? transcript.assistantItemId
       }
       this.markAssistantTranscriptEventApplied(transcript, projectionSequence)
       if (
@@ -1595,25 +1660,43 @@ export class ProviderRuntimeIngestion {
         turnId,
         recoverySnapshot
       )
-      if (projectionSequence <= transcript.lastAppliedProjectionSequence) {
+      if (
+        transcript.status ||
+        projectionSequence <= transcript.lastAppliedProjectionSequence
+      ) {
         return this.flushPreviouslyAppliedAssistantTranscript(
           key,
           transcript,
           flushImmediately
         )
       }
-      const nowMs = eventTimestampMs(payload)
-      if (transcript.reasoningSegmentStartedAtMs === null) {
-        transcript.reasoningSegmentStartedAtMs =
-          transcript.lastBoundaryAtMs ?? nowMs
+      const replace = isReplaceEvent(event.event_type)
+      const startsSegment = transcript.reasoningSegmentStartedAtMs === null
+      // The renderer joins visible stretches with a blank line. Delay that
+      // separator until the first visible delta, preserving indentation while
+      // keeping a whitespace-only stretch out of the saved text and clock.
+      if (startsSegment && !replace && !text.trim()) {
+        transcript.pendingReasoningWhitespace = (
+          (transcript.pendingReasoningWhitespace ?? "") + text
+        ).slice(0, 4096)
+      } else {
+        const prefix =
+          startsSegment && !replace
+            ? (transcript.reasoning ? "\n\n" : "") +
+              (transcript.pendingReasoningWhitespace ?? "")
+            : ""
+        transcript.pendingReasoningWhitespace = undefined
+        if (startsSegment)
+          transcript.reasoningSegmentStartedAtMs =
+            transcript.lastBoundaryAtMs ?? nowMs
+        transcript.reasoningSegmentEndedAtMs = nowMs
+        this.updateAssistantTranscriptText(
+          transcript,
+          "reasoning",
+          prefix + text,
+          replace
+        )
       }
-      transcript.reasoningSegmentEndedAtMs = nowMs
-      this.updateAssistantTranscriptText(
-        transcript,
-        "reasoning",
-        text,
-        isReplaceEvent(event.event_type)
-      )
       this.markAssistantTranscriptEventApplied(transcript, projectionSequence)
       if (
         flushImmediately ||
@@ -1643,11 +1726,18 @@ export class ProviderRuntimeIngestion {
           flushImmediately
         )
       }
-      const nowMs = eventTimestampMs(payload)
-      sealTranscriptReasoningSegment(transcript, nowMs)
+      // A late result or another stdout chunk belongs to the existing call.
+      // Neither should split a paragraph or a later reasoning summary.
+      const newCall = this.updateAssistantTranscriptTool(
+        transcript,
+        event.event_type,
+        payload
+      )
       transcript.lastBoundaryAtMs = nowMs
-      this.updateAssistantTranscriptTool(transcript, event.event_type, payload)
-      transcript.assistantTextBoundaryPending = true
+      if (newCall) {
+        sealTranscriptReasoningSegment(transcript, transcript.lastBoundaryAtMs)
+        transcript.assistantTextBoundaryPending = true
+      }
       this.markAssistantTranscriptEventApplied(transcript, projectionSequence)
       if (flushImmediately) {
         return this.flushAssistantTranscript(key, false)
@@ -1660,7 +1750,14 @@ export class ProviderRuntimeIngestion {
     // A turn has one durable message, but can contain several assistant items.
     // Persist the boundary with the same projection receipt so recovery neither
     // glues paragraphs together nor inserts separators between token chunks.
-    if (isAssistantMessageBoundary(event.event_type, payload)) {
+    const assistantItem =
+      (event.event_type === "item.completed" ||
+        event.event_type === "item_completed") &&
+      isAssistantMessageItem(payload)
+    const interaction =
+      event.event_type === "tool_approval_requested" ||
+      event.event_type === "user_input_requested"
+    if (assistantItem || interaction) {
       if (this.isAssistantTranscriptEvicted(key, event.thread_id, turnId))
         return true
       const transcript = this.assistantTranscript(
@@ -1669,12 +1766,36 @@ export class ProviderRuntimeIngestion {
         turnId,
         recoverySnapshot
       )
-      if (projectionSequence <= transcript.lastAppliedProjectionSequence) {
+      if (
+        transcript.status ||
+        projectionSequence <= transcript.lastAppliedProjectionSequence
+      ) {
         return this.flushPreviouslyAppliedAssistantTranscript(
           key,
           transcript,
           flushImmediately
         )
+      }
+      if (assistantItem) {
+        const missing = missingAssistantItemText(
+          payload,
+          transcript.content,
+          transcript.assistantItemId,
+          transcript.assistantTextBoundaryPending === true
+        )
+        if (missing) {
+          const prefix = transcript.content
+            ? assistantParagraphSeparator(transcript.content, missing)
+            : ""
+          this.updateAssistantTranscriptText(
+            transcript,
+            "content",
+            prefix + missing,
+            false
+          )
+        }
+        transcript.assistantItemId =
+          readString(payload, "itemId", "item_id") ?? transcript.assistantItemId
       }
       transcript.assistantTextBoundaryPending = true
       this.markAssistantTranscriptEventApplied(transcript, projectionSequence)
@@ -1693,8 +1814,10 @@ export class ProviderRuntimeIngestion {
     )
     let persisted = true
     if (transcript) {
-      if (projectionSequence > transcript.lastAppliedProjectionSequence) {
-        const nowMs = eventTimestampMs(payload)
+      if (
+        projectionSequence > transcript.lastAppliedProjectionSequence &&
+        !(exitStatus && transcript.status)
+      ) {
         sealTranscriptReasoningSegment(transcript, nowMs)
         const wallDurationMs = Math.max(0, nowMs - transcript.turnStartedAtMs)
         const payloadUsage = asRecord(payload.usage)
@@ -1703,8 +1826,12 @@ export class ProviderRuntimeIngestion {
           readFinitePositiveNumber(payloadUsage.duration_ms) ??
           readFinitePositiveNumber(payload.durationMs) ??
           readFinitePositiveNumber(payload.duration_ms)
+        // A replay can arrive in milliseconds, long after the worker ran.
+        // Prefer the provider's elapsed time over our observation window.
         const effectiveDurationMs =
-          wallDurationMs > 0 ? wallDurationMs : providerDurationMs
+          providerDurationMs ??
+          readFinitePositiveNumber(transcript.usage?.durationMs) ??
+          (wallDurationMs > 0 ? wallDurationMs : undefined)
         const mergedUsage: Record<string, unknown> = {
           ...(transcript.usage ?? {}),
           ...(Object.keys(payloadUsage).length > 0 ? payloadUsage : {}),
@@ -1716,14 +1843,38 @@ export class ProviderRuntimeIngestion {
           transcript.usage = mergedUsage
         }
         transcript.status =
+          exitStatus ??
           readString(payload, "status", "state") ??
           terminalTurnStatus(event.event_type)
+        if (transcript.status !== "completed") {
+          this.interruptTranscriptTools(
+            transcript,
+            nowMs,
+            exitStatus
+              ? "Provider session ended before a tool result arrived"
+              : event.event_type === "turn_error"
+                ? "Turn failed before a tool result arrived"
+                : "Tool interrupted"
+          )
+        }
         transcript.terminal = true
         this.markAssistantTranscriptEventApplied(transcript, projectionSequence)
       }
+      const durationMs = readFinitePositiveNumber(transcript.usage?.durationMs)
+      if (durationMs !== undefined || transcript.reasoning) {
+        onTerminalTiming?.({
+          ...(transcript.reasoning
+            ? {
+                reasoningDurationMs:
+                  totalTranscriptReasoningDurationMs(transcript),
+              }
+            : {}),
+          ...(durationMs === undefined ? {} : { durationMs }),
+        })
+      }
       persisted = this.flushAssistantTranscript(key, true)
     }
-    this.turnStartedAtByKey.delete(key)
+    this.turnStartsByKey.delete(key)
     this.evictedAssistantTranscriptKeys.delete(key)
     if (this.evictedAssistantTurnByThread.get(event.thread_id) === turnId) {
       this.evictedAssistantTurnByThread.delete(event.thread_id)
@@ -1785,9 +1936,9 @@ export class ProviderRuntimeIngestion {
       readString(payload, "createdAt", "created_at", "timestamp") ??
       new Date().toISOString()
     const createdAtMs = Date.parse(createdAt)
+    const turnStart = this.turnStartsByKey.get(key)
     const turnStartedAtMs =
-      this.turnStartedAtByKey.get(key) ??
-      (Number.isFinite(createdAtMs) ? createdAtMs : Date.now())
+      turnStart?.at ?? (Number.isFinite(createdAtMs) ? createdAtMs : Date.now())
     const persistedReasoningDurationMs =
       typeof persistedExtra.reasoningDurationMs === "number" &&
       Number.isFinite(persistedExtra.reasoningDurationMs) &&
@@ -1818,6 +1969,8 @@ export class ProviderRuntimeIngestion {
       contentBytes,
       assistantTextBoundaryPending:
         persistedExtra.assistantTextBoundaryPending === true,
+      assistantItemId: readString(persistedExtra, "assistantItemId"),
+      modelId: turnStart?.modelId ?? readString(persistedExtra, "modelId"),
       reasoning,
       reasoningBytes,
       toolCalls,
@@ -1856,6 +2009,13 @@ export class ProviderRuntimeIngestion {
     transcript: BufferedAssistantTranscript,
     flushImmediately: boolean
   ): boolean {
+    if (
+      transcript.status &&
+      transcript.projectionSequence === transcript.persistedProjectionSequence
+    ) {
+      this.dropBufferedAssistantTranscript(key, transcript)
+      return true
+    }
     if (
       flushImmediately &&
       transcript.projectionSequence > transcript.persistedProjectionSequence
@@ -1952,31 +2112,41 @@ export class ProviderRuntimeIngestion {
     }
   }
 
+  private interruptTranscriptTools(
+    transcript: BufferedAssistantTranscript,
+    now: number,
+    reason: string
+  ): void {
+    if (!transcript.toolCalls.some((call) => call.state === "input-available"))
+      return
+    const previousTotal = assistantTranscriptBytes(transcript)
+    transcript.toolCalls = interruptOpenTools(
+      transcript.toolCalls,
+      new Date(now).toISOString(),
+      reason
+    )
+    this.boundTranscriptTools(transcript, previousTotal)
+  }
+
   private updateAssistantTranscriptTool(
     transcript: BufferedAssistantTranscript,
     eventType: string,
     payload: Record<string, unknown>
-  ): void {
+  ): boolean {
     const phase = transcriptToolPhase(eventType, payload)
-    if (!phase) return
+    if (!phase) return false
     const previousTotal = assistantTranscriptBytes(transcript)
     const payloadToolName =
-      readString(payload, "tool_name", "toolName", "name", "title") ??
-      readString(payload, "itemType", "item_type", "kind")
-    const explicitId = readString(
-      payload,
-      "tool_id",
-      "toolId",
-      "call_id",
-      "callId",
-      "item_id",
-      "itemId",
-      "id"
-    )
+      readString(payload, "tool_name", "toolName", "name") ??
+      readString(asRecord(payload.data), "toolName", "tool_name") ??
+      readString(payload, "title", "itemType", "item_type", "kind")
+    const explicitId = providerToolId(payload)
     let index = explicitId
       ? transcript.toolCalls.findIndex((call) => call.id === explicitId)
       : -1
-    if (index < 0 && phase !== "started") {
+    // A provider can finish a second call before its start reaches us.
+    // A matching name is insufficient when the caller supplied a distinct ID.
+    if (!explicitId && phase !== "started") {
       for (
         let candidate = transcript.toolCalls.length - 1;
         candidate >= 0;
@@ -1993,80 +2163,43 @@ export class ProviderRuntimeIngestion {
       }
     }
     const existing = index >= 0 ? transcript.toolCalls[index] : undefined
-    // The first real name sticks. Later events carry the provider's title,
-    // which for an ACP search is the pattern itself — no basis for a name.
-    const toolName =
-      existing && !isGenericToolName(existing.name)
-        ? existing.name
-        : (payloadToolName ?? existing?.name ?? "tool")
-    const title = readString(payload, "title") ?? existing?.title
-    // `kind` sometimes carries the item type on legacy payloads; only a
-    // classification that says more than the item type is worth keeping.
-    const itemType = readString(payload, "itemType", "item_type")
-    const payloadKind =
-      readString(payload, "kind") ?? readString(asRecord(payload.data), "kind")
-    const kind =
-      (payloadKind && payloadKind !== itemType ? payloadKind : undefined) ??
-      existing?.kind
-    const id =
-      explicitId ?? existing?.id ?? `tool-${transcript.toolCalls.length + 1}`
-    const now =
-      readString(payload, "createdAt", "created_at", "timestamp") ??
-      new Date().toISOString()
-    const providerKind =
-      readString(payload, "providerKind", "provider_kind", "provider") ??
-      transcript.providerKind
-    const providerInstanceId =
-      readString(payload, "providerInstanceId", "provider_instance_id") ??
-      transcript.providerInstanceId
-    const error = readString(payload, "error", "errorMessage", "message")
-    const startedAt =
-      existing?.startedAt ??
-      readString(payload, "startedAt", "started_at") ??
-      now
-    const completedAt =
-      phase === "started"
-        ? existing?.completedAt
-        : (readString(payload, "completedAt", "completed_at") ?? now)
-    const input = boundedTranscriptToolValue(
-      payload.input ??
-        payload.arguments ??
-        payload.args ??
-        existing?.input ??
-        {}
+    if (existing?.completedAt && (phase === "started" || phase === "updated"))
+      return false
+    if (
+      !existing &&
+      (eventType === "tool.denied" || eventType === "tool.progress")
     )
-    const outputSource =
-      payload.output ?? payload.result ?? payload.data ?? payload.content
-    const next: BufferedTranscriptToolCall = {
-      id,
-      name: toolName,
-      ...(title ? { title } : {}),
-      ...(kind ? { kind } : {}),
-      input,
-      ...(phase !== "started"
-        ? { output: boundedTranscriptToolValue(outputSource ?? "") }
-        : existing?.output !== undefined
-          ? { output: existing.output }
-          : {}),
-      state:
-        phase === "failed"
-          ? "output-error"
-          : phase === "completed"
-            ? "output-available"
-            : "input-available",
-      ...(providerKind ? { providerKind } : {}),
-      ...(providerInstanceId ? { providerInstanceId } : {}),
-      turnId: transcript.turnId,
-      startedAt,
-      ...(completedAt ? { completedAt } : {}),
-      ...(completedAt
-        ? { durationMs: timestampDurationMs(startedAt, completedAt) }
-        : {}),
-      ...(phase === "failed" && error ? { error } : {}),
-    }
+      return false
+    const next = applyToolObservation(
+      existing,
+      eventType === "tool.denied" ? "denied" : phase,
+      payload,
+      {
+        id:
+          explicitId ??
+          existing?.id ??
+          `tool-${transcript.toolCalls.length + 1}`,
+        now: new Date(eventTimestampMs(payload)).toISOString(),
+        turnId: transcript.turnId,
+        providerKind: transcript.providerKind,
+        providerInstanceId: transcript.providerInstanceId,
+      }
+    )
+    if (!existing) next.assistantTextOffset = transcript.content.length
+    next.input = boundedTranscriptToolValue(next.input)
+    if (next.output !== undefined)
+      next.output = boundedTranscriptToolValue(next.output)
 
     if (index >= 0) transcript.toolCalls[index] = next
     else transcript.toolCalls.push(next)
+    this.boundTranscriptTools(transcript, previousTotal)
+    return !existing
+  }
+
+  private boundTranscriptTools(
+    transcript: BufferedAssistantTranscript,
+    previousTotal: number
+  ): void {
     if (transcript.toolCalls.length > MAX_TRANSCRIPT_TOOL_CALLS) {
       transcript.toolCalls.splice(
         0,
@@ -2294,6 +2427,13 @@ export class ProviderRuntimeIngestion {
     let persisted = true
     for (const key of this.bufferedAssistantTranscripts.keys()) {
       if (key.startsWith(prefix)) {
+        const transcript = this.bufferedAssistantTranscripts.get(key)
+        if (transcript)
+          this.interruptTranscriptTools(
+            transcript,
+            Date.now(),
+            "Provider session ended before a tool result arrived"
+          )
         persisted = this.flushAssistantTranscript(key, true) && persisted
       }
     }
@@ -3063,6 +3203,10 @@ function assistantTranscriptRequest(
       created_at: transcript.createdAt,
       extra: {
         providerRuntimeSequence: transcript.projectionSequence,
+        ...(transcript.modelId ? { modelId: transcript.modelId } : {}),
+        ...(transcript.assistantItemId
+          ? { assistantItemId: transcript.assistantItemId }
+          : {}),
         ...(transcript.assistantTextBoundaryPending
           ? { assistantTextBoundaryPending: true }
           : {}),
@@ -3124,6 +3268,7 @@ function sealTranscriptReasoningSegment(
   transcript: BufferedAssistantTranscript,
   boundaryMs: number
 ): void {
+  transcript.pendingReasoningWhitespace = undefined
   if (transcript.reasoningSegmentStartedAtMs === null) return
   const end = transcript.reasoningSegmentEndedAtMs ?? boundaryMs
   transcript.reasoningDurationMs += Math.max(
@@ -3146,7 +3291,12 @@ function totalTranscriptReasoningDurationMs(
             transcript.reasoningSegmentStartedAtMs
         )
       : 0
-  return Math.round(transcript.reasoningDurationMs + openMs)
+  const ms = Math.round(transcript.reasoningDurationMs + openMs)
+  // Startup can precede a provider's first measured request. In that case
+  // the local estimate and the provider clock can be incompatible. Keep the
+  // reported total and omit a contradictory estimate from the reply.
+  const total = readFinitePositiveNumber(transcript.usage?.durationMs)
+  return transcript.terminal && total !== undefined && ms > total ? 0 : ms
 }
 
 function positiveInteger(value: number | undefined, fallback: number): number {
@@ -3172,37 +3322,6 @@ function utf8Prefix(value: string, maxBytes: number): string {
   return value.slice(0, end)
 }
 
-function assistantParagraphSeparator(previous: string, next: string): string {
-  const trailing =
-    previous
-      .slice(-4)
-      .match(/(?:\r?\n)*$/)?.[0]
-      .match(/\n/g)?.length ?? 0
-  const leading =
-    next
-      .slice(0, 4)
-      .match(/^(?:\r?\n)*/)?.[0]
-      .match(/\n/g)?.length ?? 0
-  return "\n".repeat(Math.max(0, 2 - trailing - leading))
-}
-
-function isAssistantMessageBoundary(
-  eventType: string,
-  payload: Record<string, unknown>
-): boolean {
-  if (eventType !== "item.completed" && eventType !== "item_completed")
-    return false
-  const kind = (readString(payload, "itemType", "item_type", "kind") ?? "")
-    .toLowerCase()
-    .replace(/[^a-z]/g, "")
-  return (
-    kind === "assistantmessage" ||
-    kind === "agentmessage" ||
-    kind === "assistant" ||
-    payload.role === "assistant"
-  )
-}
-
 function isAssistantContentEvent(
   eventType: string,
   payload: Record<string, unknown>
@@ -3216,12 +3335,7 @@ function isAssistantContentEvent(
     return false
   }
   const streamKind = readString(payload, "streamKind", "stream_kind", "kind")
-  return (
-    !streamKind ||
-    streamKind === "assistant" ||
-    streamKind === "assistant_text" ||
-    streamKind === "text"
-  )
+  return isAssistantTextStream(streamKind)
 }
 
 function isReasoningContentEvent(eventType: string): boolean {
@@ -3236,20 +3350,28 @@ function isReasoningContentEvent(eventType: string): boolean {
 function transcriptToolPhase(
   eventType: string,
   payload: Record<string, unknown>
-): "started" | "completed" | "failed" | null {
+): "started" | "updated" | "completed" | "failed" | null {
   if (!isToolishProviderEvent(eventType, payload)) return null
-  if (eventType === "tool.failed") return "failed"
+  if (eventType === "tool.failed" || eventType === "tool.denied")
+    return "failed"
+  if (
+    eventType === "tool_call_delta" ||
+    eventType === "tool.delta" ||
+    eventType === "tool.progress" ||
+    eventType === "item.updated" ||
+    eventType === "item_updated"
+  )
+    return "updated"
   if (
     eventType === "tool_result" ||
     eventType === "tool.completed" ||
     eventType === "item.completed" ||
     eventType === "item_completed"
   ) {
-    return readString(payload, "error", "errorMessage") ? "failed" : "completed"
+    return toolCompletionError(payload) ? "failed" : "completed"
   }
   if (
     eventType === "tool_call" ||
-    eventType === "tool_call_delta" ||
     eventType === "tool.started" ||
     eventType === "item.started" ||
     eventType === "item_started"
@@ -3300,6 +3422,7 @@ function persistedTranscriptToolCalls(
       name,
       ...(title ? { title } : {}),
       ...(kind ? { kind } : {}),
+      ...activityCorrelationFields(record),
       input: boundedTranscriptToolValue(record.input),
       ...(record.output !== undefined
         ? { output: boundedTranscriptToolValue(record.output) }
@@ -3349,17 +3472,6 @@ function transcriptToolCallsBytes(
   } catch {
     return Number.MAX_SAFE_INTEGER
   }
-}
-
-function timestampDurationMs(
-  startedAt: string,
-  completedAt: string
-): number | undefined {
-  const start = Date.parse(startedAt)
-  const end = Date.parse(completedAt)
-  return Number.isFinite(start) && Number.isFinite(end)
-    ? Math.max(0, end - start)
-    : undefined
 }
 
 function providerTranscriptText(

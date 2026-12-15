@@ -216,8 +216,8 @@ export const CanvasProjectFrame = memo(function CanvasProjectFrame({
         data-working={running || undefined}
         aria-label={`${thread.projectName || "Project"} preview`}
         className={cn(
-          "relative rounded-2xl bg-card text-foreground shadow-xl ring-1 ring-border/70",
-          active && "ring-2 ring-primary/55"
+          "relative rounded-2xl bg-card text-card-foreground shadow-lg ring-1 ring-border",
+          active && "ring-2 ring-foreground/30"
         )}
         style={{
           width: layout.width,
@@ -227,7 +227,7 @@ export const CanvasProjectFrame = memo(function CanvasProjectFrame({
       >
         <header
           data-canvas-controls
-          className="flex flex-col justify-center gap-2 rounded-t-2xl border-b border-border/60 bg-sidebar p-4"
+          className="flex cursor-grab flex-col justify-center gap-3 rounded-t-2xl border-b border-border/70 bg-card p-4"
           style={{ height: PROJECT_HEADER_HEIGHT }}
           onPointerDown={(event) => {
             if (
@@ -237,7 +237,7 @@ export const CanvasProjectFrame = memo(function CanvasProjectFrame({
               onMoveStart(event, placement)
           }}
         >
-          <div className="flex h-7 min-w-0 shrink-0 items-center gap-2">
+          <div className="flex h-12 min-w-0 shrink-0 items-center gap-2.5">
             <button
               type="button"
               aria-label={`Move ${thread.projectName}`}
@@ -274,16 +274,37 @@ export const CanvasProjectFrame = memo(function CanvasProjectFrame({
             >
               <GripVerticalIcon className="size-4" />
             </button>
-            <FolderIcon className="size-4 shrink-0 text-muted-foreground" />
-            <span
-              className="min-w-0 flex-1 truncate text-sm font-semibold"
-              title={projectPath ?? undefined}
-            >
-              {thread.projectName || "Project"}
+            <span className="grid size-9 shrink-0 place-items-center rounded-lg border border-border/70 bg-muted/50">
+              <FolderIcon className="size-4.5" strokeWidth={1.6} />
             </span>
-            <span className="shrink-0 rounded border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground">
-              {thread.worktreePath ? "Worktree" : "Local"}
-            </span>
+            <div className="min-w-0 flex-1" title={projectPath ?? undefined}>
+              <div className="flex items-center gap-2">
+                <span className="truncate text-[15px] font-semibold tracking-tight">
+                  {thread.projectName || "Project"}
+                </span>
+                {projectPath && (
+                  <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                    {thread.worktreePath ? "Worktree" : "Local"}
+                  </span>
+                )}
+              </div>
+              <div className="truncate font-mono text-[11px] leading-5 text-muted-foreground">
+                {projectPath || "No folder attached"}
+              </div>
+            </div>
+            {projectPath && (
+              <button
+                type="button"
+                onClick={branch.refresh}
+                aria-label={`Branch: ${branch.label}. Refresh branch`}
+                data-canvas-branch={branch.status}
+                className="flex h-7 max-w-[25%] min-w-0 shrink-0 items-center gap-1.5 rounded-md border border-border/70 px-2 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                title={`${branch.label}\n${projectPath}\nClick to refresh from Git`}
+              >
+                <GitBranchIcon className="size-3.5 shrink-0" />
+                <span className="truncate">{branch.label}</span>
+              </button>
+            )}
             <CanvasChatStatus
               threadId={threadId}
               running={running}
@@ -296,36 +317,16 @@ export const CanvasProjectFrame = memo(function CanvasProjectFrame({
               <XIcon className="size-3.5" />
             </ToolButton>
           </div>
-          <div className="flex h-6 min-w-0 shrink-0 items-center gap-3 text-[11px] text-muted-foreground">
-            <span
-              className="min-w-0 flex-1 truncate font-mono"
-              title={projectPath ?? undefined}
-            >
-              {projectPath || "No folder attached"}
-            </span>
-            <button
-              type="button"
-              onClick={branch.refresh}
-              disabled={!projectPath}
-              aria-label={`Branch: ${branch.label}. Refresh branch`}
-              data-canvas-branch={branch.status}
-              className="flex max-w-[45%] min-w-0 shrink-0 items-center gap-1.5 rounded-md border border-border/50 px-2 py-1 text-[11px] hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none"
-              title={`${branch.label}\n${projectPath || "No folder attached"}\nClick to refresh from Git`}
-            >
-              <GitBranchIcon className="size-3 shrink-0" />
-              <span className="truncate">{branch.label}</span>
-            </button>
-          </div>
           <button
             type="button"
             onClick={() => onOpenChat(threadId)}
             aria-label={`Open chat: ${thread.title || "Untitled chat"}`}
             aria-current={active ? "true" : undefined}
-            className="group flex h-14 min-w-0 shrink-0 items-center gap-3 rounded-lg border border-border/60 bg-background/40 px-3 text-left transition-colors hover:border-muted-foreground/40 hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-ring"
+            className="group flex h-14 min-w-0 shrink-0 items-center gap-3 rounded-xl border border-border/70 bg-background/65 px-3 text-left transition-colors hover:border-muted-foreground/40 hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-ring"
           >
             <MessageSquareIcon className="size-4 shrink-0 text-muted-foreground" />
             <span className="min-w-0 flex-1">
-              <span className="mb-1 flex min-w-0 items-center gap-2 text-[10px] leading-3 text-muted-foreground">
+              <span className="mb-1 flex min-w-0 items-center gap-2 text-[11px] leading-3 text-muted-foreground">
                 <span className="shrink-0">
                   {active ? "Active chat" : "Chat"}
                 </span>
@@ -368,16 +369,22 @@ export const CanvasProjectFrame = memo(function CanvasProjectFrame({
             <ToolButton title="Refresh all device previews" onClick={refresh}>
               <RefreshCwIcon className="size-3.5" />
             </ToolButton>
-            {CANVAS_DEVICE_PRESETS.map((device) => (
-              <ToolButton
-                key={device.id}
-                title={`Toggle ${device.label} preview`}
-                active={devices.some((item) => item.id === device.id)}
-                onClick={() => toggleDevice(device.id)}
-              >
-                {device.icon}
-              </ToolButton>
-            ))}
+            <div
+              role="group"
+              aria-label="Device previews"
+              className="flex items-center gap-0.5 rounded-lg border border-border/70 bg-background/60 p-0.5"
+            >
+              {CANVAS_DEVICE_PRESETS.map((device) => (
+                <ToolButton
+                  key={device.id}
+                  title={`Toggle ${device.label} preview`}
+                  active={devices.some((item) => item.id === device.id)}
+                  onClick={() => toggleDevice(device.id)}
+                >
+                  {device.icon}
+                </ToolButton>
+              ))}
+            </div>
             <ToolButton
               title="Toggle runtime pane (requests, endpoints, logs, tools)"
               active={Boolean(settings?.designRuntimePane)}
@@ -699,7 +706,11 @@ function ProjectDevice({
         onConsoleEntries={onConsoleEntries}
         onGuestChange={onGuestChange}
         onShortcut={onShortcut}
-        emptyState={emptyState}
+        emptyState={
+          <div className="max-w-full" style={{ zoom: 1 / slotScale }}>
+            {emptyState}
+          </div>
+        }
         hideLabel
       />
     )

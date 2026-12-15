@@ -121,11 +121,18 @@ describe("capability derivation", () => {
     }
   })
 
-  it("keeps fast mode on the Opus 4.5/4.6 window only", () => {
+  it("only infers Fast for known Claude releases without runtime flags", () => {
     expect(anthropicSupportsFastMode("claude-opus-4-5")).toBe(true)
     expect(anthropicSupportsFastMode("claude-opus-4-6")).toBe(true)
     expect(anthropicSupportsFastMode("claude-opus-4-7")).toBe(false)
     expect(anthropicSupportsFastMode("claude-sonnet-4-6")).toBe(false)
+    expect(anthropicSupportsFastMode("claude-opus-4-8")).toBe(false)
+    expect(anthropicSupportsFastMode("claude-opus-5")).toBe(true)
+    expect(anthropicSupportsFastMode("claude-opus-5-5[1m]")).toBe(true)
+    expect(anthropicSupportsFastMode("claude-fable-5-2")).toBe(true)
+    expect(anthropicSupportsFastMode("claude-fable-5-1")).toBe(false)
+    expect(anthropicSupportsFastMode("claude-sonnet-5-5")).toBe(false)
+    expect(anthropicSupportsFastMode("claude-opus-6")).toBe(false)
   })
 
   it("assigns tiers and labels by family", () => {
@@ -134,9 +141,7 @@ describe("capability derivation", () => {
     expect(anthropicModelTier("claude-sonnet-5")).toBe("Balanced")
     expect(anthropicModelTier("claude-haiku-4-5-20251001")).toBe("Fast")
     expect(anthropicModelDisplayName("claude-opus-5")).toBe("Claude Opus 5")
-    expect(anthropicModelDisplayName("claude-opus-4-8")).toBe(
-      "Claude Opus 4.8"
-    )
+    expect(anthropicModelDisplayName("claude-opus-4-8")).toBe("Claude Opus 4.8")
     expect(anthropicModelDisplayName("claude-haiku-4-5-20251001")).toBe(
       "Claude Haiku 4.5"
     )

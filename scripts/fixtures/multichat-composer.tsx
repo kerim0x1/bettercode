@@ -174,7 +174,7 @@ function ComposerFixture({
                   isLmStudio={false}
                   isStreaming={false}
                   voiceSetupComplete={true}
-                  deepgram={{ isRecording: false }}
+                  deepgram={voice.deepgram}
                   setTerminalOpen={noop}
                   setVoiceModalOpen={noop}
                   setAutonomousDialogOpen={noop}
@@ -200,8 +200,6 @@ export async function runComposerSmoke() {
     const url = String(input)
     const body = init?.body ? JSON.parse(String(init.body)) : {}
     requests.push({ url, body })
-    if (url.endsWith("/messages") && (!init?.method || init.method === "GET"))
-      return Response.json([])
     if (url.endsWith("/settings")) return Response.json({})
     if (url.includes("/chat/send"))
       return Response.json({
@@ -209,12 +207,18 @@ export async function runComposerSmoke() {
         turnId: "fixture-autonomous-turn",
       })
     if (url.includes("/workspace/project-")) return Response.json([])
+    if (url.endsWith("/workspace/open"))
+      return Response.json({ path: body.workspacePath })
+    if (url.endsWith("/projects")) return Response.json([])
     if (url.includes("/workspace/effective-rules"))
       return Response.json({ content: "", sources: [] })
     if (url.includes("/workspace/search"))
-      return Response.json([
-        { name: "right-file.ts", path: "src/right-file.ts", is_dir: false },
-      ])
+      return Response.json({
+        entries: [
+          { name: "right-file.ts", path: "src/right-file.ts", is_dir: false },
+        ],
+        truncated: false,
+      })
     if (url.includes("/git/is-repo")) return Response.json({ isGitRepo: false })
     if (url.includes("/git/status"))
       return Response.json({
@@ -227,7 +231,11 @@ export async function runComposerSmoke() {
     if (url.includes("/permission")) return Response.json({ status: "ok" })
     return originalFetch(input, init)
   }
-  useVoiceStore.setState({ setupComplete: true, init: async () => {} })
+  useVoiceStore.setState({
+    voiceEngine: "deepgram",
+    deepgramReady: true,
+    loaded: true,
+  })
   useChatStore.setState({
     activeThreadId: "left",
     draftsByThread: {
@@ -261,9 +269,21 @@ export async function runComposerSmoke() {
         `[smoke] Checking ${minimal ? "simple" : "extended"} composer inputs`
       )
       render(minimal)
+      // The old layout can still own the textarea until React commits the
+      // replacement. Never hold a reference to a detached form.
       await until(
-        () => Boolean(findComposerTextarea("right")),
-        "Both composers must mount"
+        () =>
+          ["left", "right"].every((id) => {
+            const input = findComposerTextarea(id)
+            return (
+              input?.form &&
+              input
+                .closest("[data-composer-layout]")
+                ?.getAttribute("data-composer-layout") ===
+                (minimal ? "simple" : "full")
+            )
+          }),
+        "Both composers must mount with the requested layout"
       )
       if (minimal) {
         assert(
@@ -275,9 +295,38 @@ export async function runComposerSmoke() {
           "[data-composer-thread]"
         )!
         assert(
-          rightScope.textContent?.includes("right-project") &&
-            !rightScope.textContent?.includes("left-project"),
-          "Context chips must use the pane's project"
+          !rightScope.querySelector("[data-project-picker]") &&
+            !rightScope.textContent?.includes("right-project"),
+          "The project picker must stay out of the input row"
+        )
+        click(
+          rightScope.querySelector<HTMLElement>('button[aria-label="Add"]')!
+        )
+        await until(
+          () => Boolean(findButton("Switch project")),
+          "The Add menu must offer project selection"
+        )
+        click(findButton("Switch project")!)
+        await until(
+          () =>
+            findButton("right-project")?.getAttribute("aria-current") ===
+              "true" &&
+            !findButton("left-project")?.hasAttribute("aria-current"),
+          "The project menu must mark the owning pane's project"
+        )
+        document.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+        )
+        await until(
+          () => !findButton("right-project"),
+          "Escape must dismiss the project picker"
+        )
+        assert(
+          rightScope.querySelector('[aria-label="Context window, 75% used"]') &&
+            findComposerTextarea("left")!
+              .closest("[data-composer-thread]")!
+              .querySelector('[aria-label="Context window, 10% used"]'),
+          "Simple context meters must reflect each pane's usage"
         )
       }
       const submitInput = findComposerTextarea("right")!
@@ -476,13 +525,30 @@ export async function runComposerSmoke() {
       click(document.getElementById("dictate-right")!)
       const callbacks = (
         window as unknown as {
-          fixtureVoice: { onFinal: (text: string) => void }
+          fixtureVoice: { onFinal: (text: string) => void; onEnd: () => void }
         }
       ).fixtureVoice
       assert(callbacks, "Voice capture must start")
-      callbacks.onFinal("dictation")
+      const recording = (thread: string) =>
+        findComposerTextarea(thread)?.form?.querySelector<HTMLElement>(
+          "[data-dictation-controls]"
+        )
       await until(
-        () => right.value.includes("dictation"),
+        () =>
+          !!recording("right")?.querySelector(
+            '[role="meter"][aria-valuenow="60"]'
+          ),
+        "The right composer must display the microphone level"
+      )
+      assert(!recording("left"), "The other pane must keep its own controls")
+      callbacks.onFinal("dictation")
+      click(
+        recording("right")!.querySelector<HTMLElement>(
+          'button[aria-label="Accept dictation"]'
+        )!
+      )
+      await until(
+        () => !recording("right") && right.value.includes("dictation"),
         "Dictation must stay with its captured composer"
       )
       assert(
@@ -498,13 +564,18 @@ export async function runComposerSmoke() {
       click(document.getElementById("save-voice-setup")!)
       const setupCallbacks = (
         window as unknown as {
-          fixtureVoice: { onFinal: (text: string) => void }
+          fixtureVoice: { onFinal: (text: string) => void; onEnd: () => void }
         }
       ).fixtureVoice
       const rightBeforeSetup = right.value
+      assert(
+        setupCallbacks !== callbacks,
+        "Saving setup must start a new voice capture"
+      )
       setupCallbacks.onFinal("left setup dictation")
       await until(
         () =>
+          !!recording("left") &&
           findComposerTextarea("left")!.value.includes("left setup dictation"),
         "Saving voice setup must retain the context menu's composer"
       )
@@ -512,10 +583,17 @@ export async function runComposerSmoke() {
         right.value === rightBeforeSetup,
         "Voice setup must not reuse the previous recording's composer"
       )
-      setComposerInput(findComposerTextarea("left"), "restored left")
+      click(
+        recording("left")!.querySelector<HTMLElement>(
+          'button[aria-label="Cancel dictation"]'
+        )!
+      )
       await until(
-        () => useChatStore.getState().getDraft("left") === "restored left",
-        "Left draft must settle after the voice setup check"
+        () =>
+          !recording("left") &&
+          findComposerTextarea("left")?.value === "restored left" &&
+          useChatStore.getState().getDraft("left") === "restored left",
+        "Cancelling dictation must restore the original left draft"
       )
 
       setComposerInput(findComposerTextarea("right"), "@right")
@@ -537,12 +615,26 @@ export async function runComposerSmoke() {
       const leftScope = findComposerTextarea("left")!.closest(
         "[data-composer-thread]"
       )!
-      click(findButton("Read-only", leftScope)!)
-      await until(
-        () => Boolean(findButton("Bypass Permission")),
-        "Permission menu must open"
+      const permissions = leftScope.querySelector<HTMLElement>(
+        'button[data-approval-trigger="read-only"]'
       )
-      click(findButton("Bypass Permission")!)
+      assert(permissions, "The owning composer must expose permissions")
+      click(permissions)
+      const fullAccess = () =>
+        document.querySelector<HTMLElement>(
+          '[data-approval-picker] [role="menuitemradio"][data-approval-option="bypass"]'
+        )
+      await until(
+        () => Boolean(fullAccess()?.textContent?.includes("Full access")),
+        "The approval picker must offer Full access"
+      )
+      assert(
+        document.querySelector(
+          '[data-approval-option="read-only"][aria-checked="true"]'
+        ),
+        "The approval picker must mark the current permission"
+      )
+      click(fullAccess()!)
       await until(
         () => Boolean(findButton("Enable Bypass")),
         "Bypass must require confirmation"
@@ -580,24 +672,19 @@ export async function runComposerSmoke() {
         }),
     } as NonNullable<typeof window.electronAPI>
     render(true)
-    await until(
-      () =>
-        Boolean(
-          findButton(
-            "left-project",
-            findComposerTextarea("left")!.closest("[data-composer-thread]")!
-          )
-        ),
-      "Project picker must mount"
-    )
+    const addTrigger = () =>
+      findComposerTextarea("left")
+        ?.closest('[data-composer-layout="simple"]')
+        ?.querySelector<HTMLElement>('button[aria-label="Add"]')
+    await until(() => Boolean(addTrigger()), "Add menu must mount")
     const beginFolderPick = async () => {
       finishFolder = undefined
-      click(
-        findButton(
-          "left-project",
-          findComposerTextarea("left")!.closest("[data-composer-thread]")!
-        )!
+      click(addTrigger()!)
+      await until(
+        () => Boolean(findButton("Switch project")),
+        "Add menu must offer project selection"
       )
+      click(findButton("Switch project")!)
       await until(
         () => Boolean(findButton("New project")),
         "Project menu must open"
@@ -628,6 +715,15 @@ export async function runComposerSmoke() {
     )
     const beforeClosedPicker = useChatStore.getState().threads.length
     finishFolder!("C:/discarded-project")
+    await until(
+      () =>
+        requests.some(
+          ({ url, body }) =>
+            url.endsWith("/workspace/open") &&
+            body.workspacePath === "C:/discarded-project"
+        ),
+      "The closed composer's pending folder dialog must finish registering the selected folder"
+    )
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
     assert(
       useChatStore.getState().threads.length === beforeClosedPicker,

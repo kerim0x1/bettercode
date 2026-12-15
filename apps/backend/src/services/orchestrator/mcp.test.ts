@@ -43,6 +43,7 @@ async function fixture() {
     settings: () => settings,
     allowed: () => true,
     load: () => null,
+    workerState: () => "available",
     persist: () => {},
     createThread: () => {},
     modelCatalog: async () => settings.orchestrator_team.members,
@@ -65,17 +66,16 @@ async function fixture() {
   )
   const session = await service.start(cwd)
   expect(await harness.resolveServer(cwd, session.threadId)).toBeNull()
-  service.prepareTurn(
-    chatSendSchema.parse({
-      threadId: session.threadId,
-      providerKind: "claude",
-      providerInstanceId: "claude",
-      modelId: "main",
-      projectPath: cwd,
-      chatMode: "agent",
-      message: "Work",
-    })
-  )
+  const message = chatSendSchema.parse({
+    threadId: session.threadId,
+    providerKind: "claude",
+    providerInstanceId: "claude",
+    modelId: "main",
+    projectPath: cwd,
+    chatMode: "agent",
+    message: "Work",
+  })
+  service.prepareTurn(message)
   const server = await harness.resolveServer(cwd, session.threadId)
   if (!server) throw new Error("Coordinator tools missing")
   const client = new Client({ name: "orchestrator-test", version: "1.0" })
@@ -85,10 +85,98 @@ async function fixture() {
       requestInit: { headers: server.headers },
     })
   )
-  return { service, harness, settings, session, server, client, cwd, dispatch }
+  return {
+    service,
+    harness,
+    settings,
+    session,
+    server,
+    client,
+    cwd,
+    dispatch,
+    message,
+  }
 }
 
 describe("coordinator-scoped MCP harness", () => {
+  it("exposes delegation tools to an Antigravity chat and dispatches the selected Codex worker", async () => {
+    const f = await fixture()
+    const body = chatSendSchema.parse({
+      threadId: "gemini-chat",
+      providerKind: "antigravity",
+      providerInstanceId: "antigravity",
+      modelId: "gemini-4-neon",
+      projectPath: f.cwd,
+      chatMode: "agent",
+      permissionLevel: "bypass",
+      message: "Review my changes",
+      orchestration: { enabled: true, providers: ["codex"] },
+    })
+    const turn = await f.service.prepareForTurn(body)
+    expect(turn.message).toContain("spawn_agent")
+    const server = await f.harness.resolveServer(f.cwd, body.thread_id)
+    if (!server) throw new Error("Missing Gemini coordinator tools")
+    const client = new Client({ name: "antigravity-test", version: "1.0" })
+    cleanups.push(() => client.close())
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(server.url), {
+        requestInit: { headers: server.headers },
+      })
+    )
+    const job = orchestratorJobSchema.parse(
+      (
+        await client.callTool({
+          name: "spawn_agent",
+          arguments: {
+            modelKey: "builder",
+            name: "Reviewer",
+            role: "Code review",
+            task: "Review the diff",
+            requestId: "review",
+          },
+        })
+      ).structuredContent
+    )
+    expect(f.dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        thread_id: job.threadId,
+        provider_kind: "codex",
+        model_id: "gpt-6-astra",
+        permission_level: "bypass",
+      })
+    )
+  })
+
+  it("requires a fresh Full Access credential and honors a live reduction on the same connection", async () => {
+    const f = await fixture()
+    const threadId = f.session.threadId
+    f.service.prepareTurn({ ...f.message, permission_level: "bypass" })
+    const server = await f.harness.resolveServer(f.cwd, threadId)
+    if (!server) throw new Error("Missing Full Access coordinator tools")
+    const spawn = (requestId: string) => ({
+      name: "spawn_task",
+      arguments: { memberId: "builder", requestId, task: "Build" },
+    })
+    await expect(f.client.callTool(spawn("stale"))).rejects.toThrow()
+    expect(f.dispatch).not.toHaveBeenCalled()
+    const client = new Client({ name: "coordinator", version: "1.0" })
+    cleanups.push(() => client.close())
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(server.url), {
+        requestInit: { headers: server.headers },
+      })
+    )
+    await client.callTool(spawn("one"))
+    expect(f.dispatch).toHaveBeenLastCalledWith(
+      expect.objectContaining({ permission_level: "bypass" })
+    )
+    f.service.restrictWorkerPermissions(threadId, "ask-on-edit")
+    await client.callTool(spawn("two"))
+    expect(f.dispatch).toHaveBeenLastCalledWith(
+      expect.objectContaining({ permission_level: "ask-on-edit" })
+    )
+  })
+
   it("gives workers scoped context tools without delegation or arbitrary thread reads", async () => {
     const f = await fixture()
     const job = f.service.spawn(
@@ -266,6 +354,27 @@ describe("coordinator-scoped MCP harness", () => {
       status: "completed",
       output: "Config updated. Tests pass.",
     })
+    const next = orchestratorJobSchema.parse(
+      (
+        await f.client.callTool({
+          name: "spawn_agent",
+          arguments: {
+            modelKey: "builder",
+            name: job.name,
+            role: "Verify",
+            requestId: "follow-up",
+            task: "Check the resulting config",
+          },
+        })
+      ).structuredContent
+    )
+    expect(next).toMatchObject({
+      threadId: job.threadId,
+      id: "follow-up",
+      output: "",
+    })
+    expect(f.dispatch).toHaveBeenCalledTimes(2)
+    expect(await f.harness.resolveServer(f.cwd, next.threadId)).not.toBeNull()
     expect(
       (
         await f.client.callTool({

@@ -1,404 +1,427 @@
-.workspace-overview-scroll {
-  container: workspace-overview / inline-size;
+.workspace-overview {
+  container: editor-home / inline-size;
+  height: 100%;
+  min-width: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  color: var(--foreground);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  background: var(--background);
+  scroll-padding-top: 54px;
+}
+
+/* The classic shell also hosts Editor, without the workbench palette. */
+html:not([data-ui="affect"]) .workspace-overview {
+  --demo-face: var(--background);
+  --demo-tile: color-mix(in srgb, var(--foreground) 5%, var(--background));
+  --demo-raised: var(--muted);
+  --sample-edge: var(--border);
+  --ui-label: var(--foreground);
+  --demo-grape: var(--chart-2);
+  --demo-pink: var(--chart-4);
+  --sample-amber: var(--warning);
+  --sample-red: var(--destructive);
+  --sample-green: var(--success);
 }
 
 .workspace-overview-content {
-  width: 100%;
-  max-width: 880px;
-  margin-inline: auto;
-  padding: 38px 32px 48px;
-}
-
-.workspace-overview-project {
+  width: min(100%, 1200px);
+  margin: 0 auto;
+  padding: clamp(16px, 2.8cqi, 32px) clamp(12px, 3.4cqi, 40px);
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: 16px;
 }
 
-.workspace-overview-project-icon {
-  display: grid;
-  place-items: center;
-  width: 58px;
-  height: 58px;
-  flex-shrink: 0;
-  border-radius: 15px;
-  background: color-mix(in oklab, var(--muted) 45%, transparent);
-  box-shadow: inset 0 0 0 1px
-    color-mix(in oklab, var(--border) 45%, transparent);
-}
-
-.workspace-overview-project-icon img {
-  width: 29px;
-  height: 29px;
-}
-.workspace-overview-eyebrow {
-  font-size: 11px;
-  color: var(--muted-foreground);
-}
-.workspace-overview-title {
-  margin-block: 3px 5px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 27px;
-  font-weight: 600;
-  letter-spacing: -0.035em;
-  line-height: 1.2;
-}
-.workspace-overview-path {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--muted-foreground);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  user-select: text;
-}
-
-.workspace-overview-actions {
+.workspace-overview-header {
   display: flex;
-  gap: 10px;
-  margin-block: 26px 20px;
-}
-.workspace-overview-search,
-.workspace-overview-preview {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 46px;
-  min-width: 0;
-  padding: 10px 13px;
-  border: 1px solid color-mix(in oklab, var(--border) 65%, transparent);
-  border-radius: 10px;
-  color: var(--muted-foreground);
-  background: color-mix(in oklab, var(--muted) 20%, transparent);
-  font-size: 12px;
-  text-align: left;
-  cursor: pointer;
-  transition:
-    background-color 140ms,
-    border-color 140ms,
-    color 140ms;
-}
-.workspace-overview-search {
-  flex: 1;
-}
-.workspace-overview-preview {
-  color: var(--foreground);
-  background: color-mix(in oklab, var(--muted) 45%, transparent);
-}
-.workspace-overview-search kbd {
-  flex-shrink: 0;
-  padding: 2px 5px;
-  border-radius: 4px;
-  background: color-mix(in oklab, var(--background) 70%, transparent);
-  box-shadow: 0 0 0 1px color-mix(in oklab, var(--border) 55%, transparent);
-  font-size: 10px;
-}
-.workspace-overview-search:hover,
-.workspace-overview-preview:hover {
-  background: color-mix(in oklab, var(--muted) 65%, transparent);
-  border-color: var(--border);
-  color: var(--foreground);
-}
-.workspace-overview-search:focus-visible,
-.workspace-overview-preview:focus-visible,
-.workspace-overview-file:focus-visible {
-  outline: 2px solid color-mix(in oklab, var(--ring) 60%, transparent);
-  outline-offset: 2px;
-}
-
-.workspace-overview-summary {
-  overflow: hidden;
-  border: 1px solid color-mix(in oklab, var(--border) 55%, transparent);
-  border-radius: 12px;
-  background: color-mix(in oklab, var(--muted) 12%, transparent);
-}
-.workspace-overview-metrics {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-}
-.workspace-overview-counts {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  padding-block: 18px;
-}
-.workspace-overview-counts > div {
-  padding-inline: 20px;
-}
-.workspace-overview-counts > div + div {
-  border-left: 1px solid color-mix(in oklab, var(--border) 45%, transparent);
-}
-.workspace-overview-counts dt,
-.workspace-overview-stack > p {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 11px;
-  color: var(--muted-foreground);
-}
-.workspace-overview-counts dt svg,
-.workspace-overview-stack > p svg {
-  width: 13px;
-  height: 13px;
-}
-.workspace-overview-counts dd {
-  margin-top: 7px;
-  font-size: 24px;
-  font-weight: 550;
-  line-height: 1.15;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.035em;
-}
-.workspace-overview-counts dd span {
-  margin-left: 2px;
-  font-size: 17px;
-  color: var(--muted-foreground);
-}
-.workspace-overview-stack {
-  align-self: center;
-  min-width: 0;
-  padding: 0 20px;
-  border-left: 1px solid color-mix(in oklab, var(--border) 45%, transparent);
-}
-.workspace-overview-stack > div {
-  display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  margin-top: 10px;
-}
-.workspace-overview-badge {
-  padding: 3px 7px;
-  border-radius: 5px;
-  background: color-mix(in oklab, var(--muted) 55%, transparent);
-  color: var(--foreground);
-  font-size: 11px;
-}
-.workspace-overview-scan-note {
-  padding: 10px 18px;
-  border-top: 1px solid color-mix(in oklab, var(--border) 40%, transparent);
-  background: color-mix(in oklab, var(--muted) 15%, transparent);
-  font-size: 11px;
+  h2 {
+    font-size: 1.24rem;
+    font-weight: 610;
+    letter-spacing: -0.035em;
+    line-height: 1.35;
+  }
+  p {
+    color: var(--muted-foreground);
+  }
+  > button {
+    flex-shrink: 0;
+    font-size: 0.755rem;
+    gap: 0.42rem;
+    height: 30px;
+    svg {
+      width: 14px;
+      height: 14px;
+    }
+  }
+  kbd {
+    color: var(--muted-foreground);
+    font-size: 0.688rem;
+    font-family: inherit;
+    padding-inline-start: 0.2rem;
+  }
 }
 
-.workspace-overview-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
-  align-items: start;
-  gap: 16px;
-  margin-top: 20px;
-}
-.workspace-overview-card {
-  min-width: 0;
-  overflow: hidden;
-  border: 1px solid color-mix(in oklab, var(--border) 55%, transparent);
-  border-radius: 12px;
-  background: color-mix(in oklab, var(--muted) 8%, transparent);
-}
-.workspace-overview-card-heading {
+.workspace-overview-path {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 18px 18px 14px;
+  margin-top: 0.18rem;
+  gap: 0.2rem;
+  .git-copy {
+    width: 1.4rem;
+    height: 1.4rem;
+    color: var(--muted-foreground);
+  }
 }
-.workspace-overview-card-heading h3 {
+
+.workspace-overview-header .workspace-overview-branch {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1 auto;
+  max-width: 44%;
+  gap: 0.28rem;
+  padding: 0.14rem 0.42rem;
+  font-size: 0.72rem;
+  border-radius: 6px;
+  background: var(--demo-raised, var(--muted));
+  color: var(--ui-label, var(--foreground));
+  &:hover {
+    background: var(--accent);
+    color: var(--accent-foreground);
+  }
+  svg {
+    flex: none;
+  }
+}
+
+.workspace-overview-metrics {
+  margin-top: -6px;
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  font-weight: 550;
-}
-.workspace-overview-card-heading h3 svg {
-  width: 15px;
-  height: 15px;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.85rem;
   color: var(--muted-foreground);
+  font-size: 0.74rem;
+  span {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.31rem;
+  }
+  svg {
+    width: 0.86rem;
+    height: 0.86rem;
+  }
+  span:nth-child(4) {
+    padding-left: 0.85rem;
+    border-left: 1px solid var(--border);
+  }
 }
-.workspace-overview-card-heading p {
-  margin-top: 5px;
-  font-size: 11px;
-  color: var(--muted-foreground);
-  text-wrap: pretty;
+
+/* The editor scrolls the map and its supporting information together. */
+.workspace-overview [data-repo-panel] {
+  height: auto;
+  gap: 0.64rem;
+  > .overflow-y-auto {
+    min-height: 0;
+    overflow: visible;
+  }
+  .file-tools {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding-block: 8px;
+    margin-block: -8px;
+    background: var(--background);
+    display: flex;
+    align-items: center;
+    gap: 0.42rem;
+    label {
+      display: flex;
+      align-items: center;
+      min-width: 0;
+      flex: 1;
+      gap: 0.48rem;
+      padding-inline: 0.62rem;
+      height: 33px;
+      border-radius: 8px;
+      border: 1px solid var(--input);
+      background: color-mix(in srgb, var(--foreground) 2%, var(--background));
+      color: var(--muted-foreground);
+      &:focus-within {
+        border-color: var(--ring);
+        box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring) 15%, transparent);
+      }
+    }
+    input {
+      min-width: 0;
+      flex: 1;
+      height: 100%;
+      background: none;
+      color: var(--foreground);
+      outline: none;
+      font-size: 0.795rem;
+      &::placeholder {
+        color: var(--muted-foreground);
+      }
+    }
+    svg {
+      width: 15px;
+      height: 15px;
+      flex-shrink: 0;
+    }
+    button {
+      flex-shrink: 0;
+      color: var(--muted-foreground);
+      font-size: 0.75rem;
+      &:hover,
+      &[aria-pressed="true"] {
+        color: var(--foreground);
+        background-color: var(--accent);
+      }
+    }
+    > button {
+      height: 32px;
+      gap: 6px;
+      small {
+        color: inherit;
+        font-size: 0.7rem;
+        line-height: 1.2;
+        min-width: 17px;
+        padding: 2px 4px;
+        border-radius: 4px;
+        background: var(--demo-raised, var(--muted));
+      }
+      &[aria-pressed="true"] {
+        color: var(--foreground);
+        border-color: color-mix(in srgb, var(--ring) 48%, var(--border));
+        svg {
+          color: var(--sample-amber, var(--warning));
+        }
+      }
+    }
+  }
+  .workspace-map-views {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 8px;
+    background: var(--demo-face, var(--muted));
+    border: 1px solid var(--border);
+    button {
+      width: 28px;
+      height: 26px;
+      border-radius: 5px;
+      &[aria-pressed="true"] {
+        background: var(--demo-raised, var(--accent));
+        box-shadow: var(--ui-lift);
+      }
+    }
+  }
+  .repo-map-agents {
+    margin: 0 0 0.58rem;
+  }
+  .repo-map-board {
+    margin-top: 0;
+  }
+  .repo-map-folder-label small {
+    margin-left: auto;
+    font-size: 0.68rem;
+    color: var(--muted-foreground);
+  }
+  [data-map-pages] {
+    font-size: 0.73rem;
+    button {
+      height: 25px;
+      width: 27px;
+    }
+  }
 }
-.workspace-overview-file-count {
-  min-width: 22px;
-  padding: 2px 5px;
-  border-radius: 5px;
-  background: color-mix(in oklab, var(--muted) 50%, transparent);
-  color: var(--muted-foreground);
+
+@container repo-map (width >= 640px) {
+  .workspace-overview [data-repo-layout="map"] {
+    .repo-map-board {
+      box-shadow: none;
+      background: none;
+    }
+    .repo-map-folder {
+      background-color: color-mix(
+        in srgb,
+        var(--foreground) 2%,
+        var(--background)
+      );
+      box-shadow: inset 0 0 0 1px var(--sample-edge);
+    }
+    .repo-map-folder-label {
+      height: 1.875rem;
+      padding-inline: 0.65rem;
+      gap: 0.38rem;
+      font-size: 0.75rem;
+      font-weight: 550;
+      color: var(--ui-label);
+    }
+    .repo-map-tile {
+      padding: 2px;
+    }
+    [data-repo-file] {
+      padding: 0.46rem;
+      gap: 0.16rem 0.35rem;
+      font-size: 0.77rem;
+      strong {
+        font-weight: 545;
+      }
+      &:not([data-tone], [data-changed], [data-faded], :hover, :focus-visible) {
+        background-color: color-mix(
+          in srgb,
+          var(--foreground) 4.5%,
+          var(--background)
+        );
+      }
+      &:focus-visible {
+        outline: 2px solid var(--ui-focus, var(--ring));
+        outline-offset: -2px;
+      }
+    }
+  }
+}
+
+.workspace-entry-points {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.24rem 0.3rem;
+  border-top: 1px solid var(--border);
+  align-items: center;
+  padding-top: 14px;
+  h3 {
+    color: var(--muted-foreground);
+    font-weight: 500;
+    margin-right: 0.38rem;
+    font-size: 0.74rem;
+  }
+  button {
+    height: 26px;
+    gap: 0.33rem;
+    font-size: 0.75rem;
+    font-weight: 490;
+  }
+}
+
+.workspace-languages {
+  color: var(--ui-label, var(--foreground));
+  font-size: 0.715rem;
+  :is(i, li) {
+    --tone: var(--sample-amber, var(--warning));
+    &:nth-child(2) {
+      --tone: var(--demo-grape, var(--chart-2));
+    }
+    &:nth-child(3) {
+      --tone: var(--sample-green, var(--success));
+    }
+    &:nth-child(4) {
+      --tone: var(--demo-pink, var(--chart-4));
+    }
+    &:nth-child(5) {
+      --tone: var(--warning);
+    }
+    &:nth-child(6) {
+      --tone: var(--muted-foreground);
+    }
+  }
+  div {
+    display: flex;
+    gap: 2px;
+    height: 5px;
+    border-radius: 5px;
+    overflow: hidden;
+    background: var(--muted);
+  }
+  i,
+  li::before {
+    background: var(--tone);
+  }
+  ul {
+    display: flex;
+    gap: 5px 16px;
+    flex-wrap: wrap;
+    margin-top: 10px;
+  }
+  li {
+    display: flex;
+    align-items: center;
+    gap: 0.32rem;
+  }
+  li::before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+  }
+  span {
+    color: var(--muted-foreground);
+  }
+}
+
+.workspace-mapping {
+  font-size: 0.77rem;
   text-align: center;
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-.workspace-overview-file-list {
-  padding: 0 6px 6px;
-}
-.workspace-overview-file {
-  display: flex;
-  width: 100%;
-  min-height: 65px;
-  align-items: center;
-  gap: 12px;
-  padding: 11px 12px;
-  border-radius: 7px;
-  text-align: left;
-  cursor: pointer;
-  transition: background-color 140ms;
-}
-.workspace-overview-file:hover {
-  background: color-mix(in oklab, var(--muted) 50%, transparent);
-}
-.workspace-overview-file-icon {
-  display: grid;
-  place-items: center;
-  width: 35px;
-  height: 35px;
-  flex-shrink: 0;
-  border-radius: 8px;
-  background: color-mix(in oklab, var(--muted) 30%, transparent);
-}
-.workspace-overview-file-icon img {
-  width: 20px;
-  height: 20px;
-}
-.workspace-overview-file-name {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12px;
-  font-weight: 550;
-}
-.workspace-overview-file-detail,
-.workspace-overview-file-path {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  margin-top: 3px;
-  font-size: 11px;
   color: var(--muted-foreground);
-}
-.workspace-overview-file-path {
-  font-family: var(--font-mono);
-  font-size: 10px;
-}
-.workspace-overview-file-arrow {
-  width: 14px;
-  height: 14px;
-  flex-shrink: 0;
-  color: var(--muted-foreground);
-  opacity: 0.45;
-  transition: opacity 140ms;
-}
-.workspace-overview-file:hover .workspace-overview-file-arrow,
-.workspace-overview-file:focus-visible .workspace-overview-file-arrow {
-  opacity: 1;
-}
-.workspace-overview-empty {
-  display: flex;
-  min-height: 180px;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 16px 20px 24px;
-}
-.workspace-overview-empty > p:last-child,
-.workspace-overview-no-types {
-  font-size: 12px;
-  line-height: 1.65;
-  color: var(--muted-foreground);
-  text-wrap: pretty;
-}
-.workspace-overview-no-types {
-  padding: 4px 18px 24px;
-}
-
-.workspace-overview-types-content {
-  padding: 4px 18px 18px;
-}
-.workspace-overview-language-bar {
-  display: flex;
-  height: 7px;
-  overflow: hidden;
-  border-radius: 3px;
-  background: var(--muted);
-}
-.workspace-overview-language-bar > span {
-  height: 100%;
-}
-.workspace-overview-language-list {
-  display: grid;
-  gap: 13px;
-  margin-top: 20px;
-}
-.workspace-overview-language-list li {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  min-width: 0;
-  font-size: 12px;
-}
-.workspace-overview-language-dot {
-  width: 7px;
-  height: 7px;
-  flex-shrink: 0;
-  border-radius: 50%;
-}
-.workspace-overview-language-percent {
-  color: var(--muted-foreground);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-.workspace-overview-loading {
-  margin-top: 20px;
-}
-.workspace-overview-state {
-  margin-top: 20px;
-  padding: 20px;
-  border-width: 1px;
-  border-radius: 12px;
-}
-
-@container workspace-overview (max-width: 640px) {
-  .workspace-overview-content {
-    padding: 28px 20px 36px;
-  }
-  .workspace-overview-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .workspace-overview-metrics {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .workspace-overview-stack {
-    padding: 0 20px 18px;
-    border-left: 0;
-  }
-  .workspace-overview-counts > div + div {
-    border-left: 0;
+  div {
+    display: grid;
+    gap: 4px;
+    grid-template-columns: repeat(4, 1fr);
+    grid-auto-rows: 76px;
+    margin-block: 1rem;
+    i {
+      background: var(--demo-tile, var(--muted));
+      border-radius: 7px;
+    }
+    i:first-child {
+      grid-row: span 2;
+    }
+    i:nth-child(3) {
+      grid-column: span 2;
+    }
   }
 }
 
-@container workspace-overview (max-width: 420px) {
-  .workspace-overview-content {
-    padding-inline: 16px;
+@container editor-home (width < 620px) {
+  .workspace-overview-header > button :is(kbd, span) {
+    display: none;
   }
-  .workspace-overview-project {
-    gap: 12px;
+  .workspace-overview-header > button {
+    width: 30px;
+    padding: 0;
   }
-  .workspace-overview-project-icon {
-    width: 46px;
-    height: 46px;
-    border-radius: 12px;
+  .workspace-overview-header h2 {
+    font-size: 1.06rem;
   }
-  .workspace-overview-title {
-    font-size: 23px;
+  .workspace-overview [data-repo-panel] .file-tools > button span {
+    display: none;
   }
-  .workspace-overview-actions {
-    flex-direction: column;
+}
+@container editor-home (width < 390px) {
+  .workspace-overview-header > div > div:first-child {
+    flex-wrap: wrap;
   }
-  .workspace-overview-preview {
-    justify-content: center;
+  .workspace-overview-header .workspace-overview-branch {
+    max-width: 100%;
+  }
+  .workspace-overview-header h2 {
+    max-width: calc(100% - 32px);
+  }
+  .workspace-overview [data-repo-panel] .file-tools {
+    flex-wrap: wrap;
+    label {
+      flex-basis: 100%;
+    }
+    > button span {
+      display: inline;
+    }
+    .workspace-map-views {
+      margin-left: auto;
+    }
   }
 }

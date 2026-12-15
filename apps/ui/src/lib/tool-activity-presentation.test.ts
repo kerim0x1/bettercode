@@ -586,6 +586,22 @@ describe("extractToolOutputText", () => {
 })
 
 describe("Codex, Claude, and Antigravity SDK tool classification", () => {
+  it("distinguishes Codex web queries from older filesystem calls with the same label", () => {
+    const describe = (input: Record<string, unknown>) =>
+      describeProviderToolActivity({ toolName: "web_search", input })
+    expect(describe({ query: "Wetter Bocholt" })).toMatchObject({
+      action: "web_search",
+      summary: "Searched the web",
+      pattern: "Wetter Bocholt",
+    })
+    expect(describe({ query: "count", path: "src" }).action).toBe("search")
+    expect(describe({ pattern: "count" }).action).toBe("search")
+    expect(describe({ variant: "Grep", query: "count" }).action).toBe("search")
+    expect(describe({ variant: "WebSearch", query: "count" }).action).toBe(
+      "web_search"
+    )
+  })
+
   it("classifies web search, web fetch, image, subagent, edit, and cross-chat tools distinctly", () => {
     expect(
       describeProviderToolActivity({

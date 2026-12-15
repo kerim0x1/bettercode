@@ -20,7 +20,12 @@ const emptyActivities: ThreadActivity[] = []
  */
 export type ThreadMeta = Omit<
   ChatThread,
-  "messages" | "usage" | "updatedAt" | "messageCount"
+  | "messages"
+  | "usage"
+  | "updatedAt"
+  | "messageCount"
+  | "lastMessage"
+  | "lastTurn"
 >
 
 function sameThreadMeta(a: ThreadMeta | null, b: ChatThread | null): boolean {
@@ -43,6 +48,7 @@ function sameThreadMeta(a: ThreadMeta | null, b: ChatThread | null): boolean {
     a.importedFrom?.sessionId === b.importedFrom?.sessionId &&
     a.session?.providerKind === b.session?.providerKind &&
     a.session?.providerInstanceId === b.session?.providerInstanceId &&
+    a.session?.cwd === b.session?.cwd &&
     a.session?.continuationKey === b.session?.continuationKey &&
     a.session?.activeTurnId === b.session?.activeTurnId &&
     a.session?.status === b.session?.status
@@ -55,6 +61,8 @@ function toThreadMeta(thread: ChatThread): ThreadMeta {
     usage: _usage,
     updatedAt: _updatedAt,
     messageCount: _messageCount,
+    lastMessage: _lastMessage,
+    lastTurn: _lastTurn,
     ...meta
   } = thread
   return meta
@@ -169,6 +177,11 @@ interface SidebarThreadEntrySig {
   readonly createdAt: string
   readonly messageCount: number | undefined
   readonly lastModel: string | undefined
+  readonly lastMessage: ChatThread["lastMessage"]
+  readonly lastTurn: ChatThread["lastTurn"]
+  readonly sessionStatus: string | null | undefined
+  readonly sessionUpdatedAt: string | null | undefined
+  readonly sessionError: string | null | undefined
   readonly activeTurnId: string | null | undefined
   readonly providerKind: string | null | undefined
   readonly providerInstanceId: string | null | undefined
@@ -191,6 +204,11 @@ function threadSidebarSig(
     createdAt: thread.createdAt,
     messageCount: thread.messageCount,
     lastModel: lastRecordedModelId(thread),
+    lastMessage: thread.lastMessage,
+    lastTurn: thread.lastTurn,
+    sessionStatus: thread.session?.status,
+    sessionUpdatedAt: thread.session?.updatedAt,
+    sessionError: thread.session?.lastError,
     activeTurnId: thread.session?.activeTurnId,
     providerKind: thread.session?.providerKind,
     providerInstanceId: thread.session?.providerInstanceId,
@@ -218,6 +236,14 @@ function sameSidebarSigs(
       x.createdAt !== y.createdAt ||
       x.messageCount !== y.messageCount ||
       x.lastModel !== y.lastModel ||
+      x.lastMessage?.role !== y.lastMessage?.role ||
+      x.lastMessage?.createdAt !== y.lastMessage?.createdAt ||
+      x.lastMessage?.dispatchStatus !== y.lastMessage?.dispatchStatus ||
+      x.lastTurn?.kind !== y.lastTurn?.kind ||
+      x.lastTurn?.createdAt !== y.lastTurn?.createdAt ||
+      x.sessionStatus !== y.sessionStatus ||
+      x.sessionUpdatedAt !== y.sessionUpdatedAt ||
+      x.sessionError !== y.sessionError ||
       x.activeTurnId !== y.activeTurnId ||
       x.providerKind !== y.providerKind ||
       x.providerInstanceId !== y.providerInstanceId ||
@@ -262,7 +288,7 @@ export function useSidebarThreads(
       }
       if (includeMessages) {
         const snapshot: SidebarThreadSnapshot = {
-          threads: s.threads,
+          threads: sidebarTitles(s.threads),
           messagesLoadedByThread: s.messagesLoadedByThread,
         }
         cacheRef.current = {
@@ -290,7 +316,7 @@ export function useSidebarThreads(
         return prev.snapshot
       }
       const snapshot: SidebarThreadSnapshot = {
-        threads: s.threads,
+        threads: sidebarTitles(s.threads),
         messagesLoadedByThread: s.messagesLoadedByThread,
       }
       cacheRef.current = {
@@ -305,4 +331,16 @@ export function useSidebarThreads(
     [includeMessages]
   )
   return useChatStore(select)
+}
+
+/** Present legacy worker titles consistently without renaming stored chats. */
+function sidebarTitles(threads: ChatThread[]) {
+  const legacy = (thread: ChatThread) =>
+    thread.parentThreadId && thread.title?.startsWith("[Agent] ")
+  if (!threads.some(legacy)) return threads
+  return threads.map((thread) =>
+    legacy(thread)
+      ? { ...thread, title: thread.title.replace(/^\[Agent\]/, "[Sub Agent]") }
+      : thread
+  )
 }

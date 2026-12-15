@@ -25,6 +25,7 @@ import {
   GitCommitHorizontalIcon,
   Loader2Icon,
   MessageSquareCheckIcon,
+  MonitorIcon,
   PencilIcon,
   PlusIcon,
   RefreshCwIcon,
@@ -384,9 +385,12 @@ export function SettingsHooksSection() {
 
       {!desktop ? (
         <SettingsSection title="Configured Hooks">
-          <p className="px-4 py-6 text-center text-sm text-muted-foreground">
-            Hooks are managed in the BetterC0de desktop app.
-          </p>
+          <SettingsRow
+            icon={<MonitorIcon />}
+            label="Hooks are managed in the BetterC0de desktop app."
+          >
+            {null}
+          </SettingsRow>
         </SettingsSection>
       ) : loadError ? (
         <SettingsSection title="Configured Hooks">

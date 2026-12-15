@@ -6,5 +6,9 @@
  * this surface is imported from outside the folder.
  */
 
-export { handleProviderEvent, type ProviderEventCallbacks } from "./handle"
+export {
+  finalizeLocalInterruption,
+  handleProviderEvent,
+  type ProviderEventCallbacks,
+} from "./handle"
 export { flushPendingDeltas } from "./delta-coalescing"

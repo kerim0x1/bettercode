@@ -46,6 +46,7 @@ import { countConsoleErrors, useConsoleLogStore } from "@/lib/console-log-store"
 import { usePreferencesStore } from "@/lib/preferences-store"
 import { resolveNewThreadContext } from "@/lib/thread-context"
 import { openAppWindow } from "@/lib/open-app-window"
+import { affectUI } from "@/lib/ui-preview"
 import { switchAppMode } from "@/lib/app-mode-switch"
 import type { AppMode } from "@/lib/preferences-store"
 import { pickFolder } from "@/services/backend/runtime"
@@ -76,10 +77,8 @@ type ElectronApi = {
  *    (`TitlebarModeSwitch`), menu bar (Edit / File / View / Window / Help)
  *  - Right: current project name (read-only), window controls
  *
- * Menu behavior switches between the Radix `<DropdownMenu>` (extended UI)
- * and our custom `<SimpleDropdown>` (simple UI) based on `chatUiStyle`
- * so the titlebar menus feel consistent with the rest of the UI chrome
- * in each mode.
+ * The workspace menu bar shares the keyboard navigation, shortcuts and
+ * focus handling of DropdownMenu. Classic keeps its input style preference.
  */
 type ComposerTabLite = {
   id: string
@@ -136,6 +135,7 @@ function TitlebarImpl({
   const consoleErrorCount = useConsoleLogStore((s) =>
     countConsoleErrors(s.logs)
   )
+  const sidebarOpen = usePreferencesStore((s) => s.sidebarOpen)
   const isFrameless = !!electronApi?.windowMinimize
   if (!isFrameless) return null
   const navigatorPlatform =
@@ -425,21 +425,23 @@ function TitlebarImpl({
         className="flex h-full shrink-0 items-center gap-0.5"
         style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
       >
-        <SidebarToggleButton />
-        <div className="mr-1.5">
-          <TitlebarModeSwitch
-            mode={appMode}
-            onSelect={selectMode}
-            onOpenWindow={
-              windowOpenWith
-                ? (event, mode) => {
-                    event.preventDefault()
-                    void openAppWindow(mode, undefined, { windowOpenWith })
-                  }
-                : undefined
-            }
-          />
-        </div>
+        {!affectUI && <SidebarToggleButton />}
+        {(!affectUI || !sidebarOpen) && (
+          <div className={cn("mr-1.5", affectUI && "max-[1000px]:hidden")}>
+            <TitlebarModeSwitch
+              mode={appMode}
+              onSelect={selectMode}
+              onOpenWindow={
+                windowOpenWith
+                  ? (event, mode) => {
+                      event.preventDefault()
+                      void openAppWindow(mode, undefined, { windowOpenWith })
+                    }
+                  : undefined
+              }
+            />
+          </div>
+        )}
         {(() => {
           const byLabel = Object.fromEntries(menus.map((m) => [m.label, m]))
           return ["Edit", "File", "View", "Window", "Help"]
@@ -453,7 +455,7 @@ function TitlebarImpl({
           traffic lights. */}
       <div className="flex h-full min-w-0 flex-1 items-center justify-end">
         <span className="mr-3 min-w-0 truncate text-[11px] text-muted-foreground/50">
-          {activeThreadProjectName || "BetterC0de"}
+          {activeThreadProjectName || (affectUI ? "" : "BetterC0de")}
         </span>
         <div
           className="flex h-full shrink-0 items-center"
@@ -524,15 +526,8 @@ type MenuDef = {
   }[]
 }
 
-/**
- * Render a single titlebar menu in the correct
- * dropdown flavor depending on the user's UI style — SimpleDropdown for
- * the "simple" UI mode, Radix DropdownMenu otherwise. Shared so we can
- * render the File menu on the left and Edit/View/Help on the right
- * without duplicating the item mapping.
- */
 function renderMenu(menu: MenuDef, chatUiStyle: string) {
-  if (chatUiStyle === "simple") {
+  if (!affectUI && chatUiStyle === "simple") {
     return (
       <SimpleDropdown
         key={menu.label}
@@ -570,7 +565,13 @@ function renderMenu(menu: MenuDef, chatUiStyle: string) {
           {menu.label}
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="min-w-[220px]">
+      <DropdownMenuContent
+        align="start"
+        className={cn(
+          "min-w-[220px]",
+          affectUI && "w-max max-w-[calc(100vw-16px)]"
+        )}
+      >
         {menu.items.map((item, i) =>
           item.label === "---" ? (
             <DropdownMenuSeparator key={i} />

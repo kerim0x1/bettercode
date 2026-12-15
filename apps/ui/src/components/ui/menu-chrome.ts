@@ -1,17 +1,16 @@
-/**
- * Popover + Command menus restated in SimpleDropdown's chrome, so every menu
- * in the composer row and the chat toolbar reads as one family. Left at their
- * defaults these menus came out visibly foreign — `rounded-3xl` panels with
- * `p-4`, and `text-sm` rows with `px-3 py-2` next to our `text-[11px]` rows
- * with `px-2 py-1`. If SimpleDropdown's look changes, this is the one place
- * to follow it.
- *
- * Radii are concentric: the panel pads by 4px, so its radius is the row
- * radius (`--radius`, 10px) plus 4px. Rows and the search field share the
- * inner radius, which is what makes the inset read as one surface instead
- * of a card with things stuck to its edges.
- */
+import { affectUI } from "@/lib/ui-preview"
+
+// Keep the classic translucent surface and its nested color overrides out
+// of the new workspace. The same styles apply to selects and submenus.
+export const MENU_OVERLAY = affectUI
+  ? "relative bg-popover"
+  : "animate-none! relative bg-popover/70 before:pointer-events-none before:absolute before:inset-0 before:-z-1 before:rounded-[inherit] before:backdrop-blur-2xl before:backdrop-saturate-150 **:data-[slot$=-item]:focus:bg-foreground/10 **:data-[slot$=-item]:data-highlighted:bg-foreground/10 **:data-[slot$=-separator]:bg-foreground/5 **:data-[slot$=-trigger]:focus:bg-foreground/10 **:data-[slot$=-trigger]:aria-expanded:bg-foreground/10! **:data-[variant=destructive]:focus:bg-foreground/10! **:data-[variant=destructive]:text-accent-foreground! **:data-[variant=destructive]:**:text-accent-foreground!"
+
+// Popover and Command menus share these classes with SimpleDropdown.
+// The utility classes retain classic geometry. The preview-menu hooks
+// pick up the workspace's colors and spacing from preview/menus.css.
 export const MENU_PANEL = [
+  "preview-menu",
   "gap-0 rounded-[calc(var(--radius)+4px)] border border-border/60 bg-popover/95 p-1 ring-0 backdrop-blur-sm",
   // Depth from layered transparent shadows; the border above is structure
   // (popover edge against a same-hue surface), not elevation.
@@ -29,11 +28,11 @@ export const MENU_PANEL = [
 ].join(" ")
 
 export const MENU_ITEM =
-  "min-h-7 whitespace-nowrap gap-2 rounded-[var(--radius)] px-2 py-1 text-[11px] font-normal text-popover-foreground transition-colors duration-100 data-selected:bg-accent/50 data-selected:text-foreground [&>svg]:size-3.5 [&>svg]:shrink-0 [&>svg]:text-muted-foreground data-selected:[&>svg]:text-foreground"
+  "preview-menu-item min-h-7 whitespace-nowrap gap-2 rounded-[var(--radius)] px-2 py-1 text-[11px] font-normal text-popover-foreground transition-colors duration-100 data-selected:bg-accent/50 data-selected:text-foreground [&>svg]:size-3.5 [&>svg]:shrink-0 [&>svg]:text-muted-foreground data-selected:[&>svg]:text-foreground"
 
 /** Second line under a row label: what the choice implies, never a repeat of it. */
 export const MENU_ITEM_HINT =
-  "mt-0.5 block truncate text-[10px] font-normal text-muted-foreground/70"
+  "preview-menu-hint mt-0.5 block truncate text-[10px] font-normal text-muted-foreground/70"
 
 /** Group headings on SimpleDropdownLabel's scale; list padding is the panel's. */
 export const MENU_LIST =
@@ -41,11 +40,11 @@ export const MENU_LIST =
 
 export const MENU_INPUT = "text-[11px]"
 
-export const MENU_SEPARATOR = "my-1 h-px bg-border/40"
+export const MENU_SEPARATOR = "preview-menu-separator my-1 h-px bg-border/40"
 
 /** Standalone heading for menus that are not a Command list (same scale). */
 export const MENU_HEADING =
-  "px-2 pt-1.5 pb-0.5 text-[9px] font-medium tracking-wider text-muted-foreground uppercase first:pt-0.5"
+  "preview-menu-label px-2 pt-1.5 pb-0.5 text-[9px] font-medium tracking-wider text-muted-foreground uppercase first:pt-0.5"
 
 /**
  * A non-interactive note at the foot of a menu: a statement about the
@@ -61,4 +60,4 @@ export const MENU_WIDTH_MD = "w-[256px]"
 
 /** MENU_ITEM for a plain button in a menu that is not a Command list. */
 export const MENU_BUTTON =
-  "flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-[var(--radius)] px-2 py-1 text-left text-[11px] font-normal text-popover-foreground transition-colors duration-100 hover:bg-accent/50 hover:text-foreground focus-visible:bg-accent/50 focus-visible:outline-none disabled:cursor-default disabled:opacity-50 disabled:hover:bg-transparent [&>svg]:size-3.5 [&>svg]:shrink-0 [&>svg]:text-muted-foreground hover:[&>svg]:text-foreground"
+  "preview-menu-item flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-[var(--radius)] px-2 py-1 text-left text-[11px] font-normal text-popover-foreground transition-colors duration-100 hover:bg-accent/50 hover:text-foreground focus-visible:bg-accent/50 focus-visible:outline-none disabled:cursor-default disabled:opacity-50 disabled:hover:bg-transparent [&>svg]:size-3.5 [&>svg]:shrink-0 [&>svg]:text-muted-foreground hover:[&>svg]:text-foreground"

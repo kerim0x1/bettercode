@@ -13,28 +13,11 @@ export type UsageProviderId = "claude" | "codex" | "grok"
  *  cannot report tokens (Grok today); `unavailable` means nothing installed. */
 export type UsageStatus = "ready" | "partial" | "unavailable" | "error"
 
-export interface UsageDailyPoint {
-  /** Local calendar day, `YYYY-MM-DD`. */
-  date: string
-  tokens: number
-  messages: number
-  sessions: number
-  /**
-   * USD at list prices for that day's priced models. Absent where the store
-   * keeps no per-model split for the day (or no model on it has a rate).
-   */
-  cost?: number
-}
-
-export interface UsageEntry {
-  id: string
-  label: string
-  value: number
-  /** 0..1 of the list total, filled in by the collector when meaningful. */
-  share?: number
-  /** USD at list prices, where a rate for this entry is known. */
-  cost?: number
-}
+import type {
+  UsageDailyPoint,
+  UsageEntry,
+} from "@betterc0de/schema/http-contracts"
+export type { UsageDailyPoint, UsageEntry }
 
 /** What the recorded tokens would cost at the providers' published rates. */
 export interface UsagePricing {

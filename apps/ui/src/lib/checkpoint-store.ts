@@ -14,7 +14,12 @@ import {
   type TurnDiffFileSummary,
 } from "@betterc0de/schema/checkpointing"
 import { createLogger } from "@/lib/logger"
-import { resolveWorkspaceFilePath } from "@/lib/editor-path"
+import {
+  isAbsoluteEditorPath,
+  resolveWorkspaceFilePath,
+  workspaceRelativeEditorPath,
+} from "@/lib/editor-path"
+import { editorWorkspaceKey } from "@/lib/editor-workspace"
 
 const log = createLogger("checkpoint-store")
 
@@ -169,7 +174,10 @@ interface CheckpointState {
     diff?: string
     diffFiles?: TurnDiffFileSummary[]
   }) => string | null
-  restoreCheckpoint: (checkpointId: string) => Promise<void>
+  restoreCheckpoint: (
+    checkpointId: string,
+    snapshotWorkspace?: string
+  ) => Promise<void>
   deleteCheckpoint: (id: string) => void
   deleteCheckpointsAfter: (
     threadId: string,
@@ -208,6 +216,75 @@ function splitPath(filePath: string): { cwd: string; relativePath: string } {
     cwd: normalized.slice(0, lastSlash),
     relativePath: normalized.slice(lastSlash + 1),
   }
+}
+
+/** Older snapshots can lack a project path. Check every absolute filename
+ * before writing anything, and keep the host's trust check rooted at the
+ * selected workspace even for deeply nested files. */
+export function snapshotFilesInWorkspace(
+  checkpoint: Checkpoint,
+  workspace: string | null
+) {
+  if (
+    !workspace ||
+    !isAbsoluteEditorPath(workspace) ||
+    checkpoint.checkpointRef
+  )
+    return null
+  const root = editorWorkspaceKey(workspace)
+  if (
+    checkpoint.projectPath &&
+    editorWorkspaceKey(checkpoint.projectPath) !== root
+  )
+    return null
+
+  const files = []
+  for (const [path, content] of Object.entries(checkpoint.files)) {
+    const relativePath = workspaceRelativeEditorPath(workspace, path)
+    if (
+      !relativePath ||
+      !editorWorkspaceKey(path).startsWith(root + "/") ||
+      isAbsoluteEditorPath(relativePath) ||
+      relativePath.split("/").includes("..")
+    )
+      return null
+    files.push({ cwd: workspace, relativePath, content })
+  }
+  return files
+}
+
+async function restoreSnapshotFiles(
+  checkpoint: Checkpoint,
+  workspace = checkpoint.projectPath
+) {
+  const files =
+    workspace === undefined
+      ? Object.entries(checkpoint.files).map(([path, content]) => ({
+          ...splitPath(path),
+          content,
+        }))
+      : snapshotFilesInWorkspace(checkpoint, workspace)
+  if (!files) {
+    throw new Error("That file snapshot does not match this workspace.")
+  }
+  if (files.length === 0) {
+    throw new Error("This checkpoint has no restorable file snapshot.")
+  }
+  // Keep the dialog locked until all pending writes have settled, even if
+  // one fails early. Snapshot writes are independent, unlike a Git restore.
+  const writes = await Promise.allSettled(
+    files.map(({ cwd, relativePath, content }) =>
+      writeFile(cwd, relativePath, content)
+    )
+  )
+  const failures = writes.filter((result) => result.status === "rejected")
+  if (failures.length === 0) return
+  const error = failures[0]!.reason
+  if (failures.length === writes.length) throw error
+  throw new Error(
+    `Restored ${writes.length - failures.length} of ${writes.length} files. ` +
+      (error instanceof Error ? error.message : "Check the workspace.")
+  )
 }
 
 async function getCurrentBranch(cwd?: string | null): Promise<string> {
@@ -365,14 +442,18 @@ export const useCheckpointStore = create<CheckpointState>((set, get) => ({
     return id
   },
 
-  restoreCheckpoint: async (checkpointId) => {
+  restoreCheckpoint: async (checkpointId, snapshotWorkspace) => {
     const checkpoint = get().checkpoints.find((cp) => cp.id === checkpointId)
     if (!checkpoint) return
 
     set({ isRestoring: true })
 
     try {
-      if (checkpoint.projectPath && checkpoint.checkpointRef) {
+      if (
+        snapshotWorkspace === undefined &&
+        checkpoint.projectPath &&
+        checkpoint.checkpointRef
+      ) {
         if (typeof checkpoint.turnNumber !== "number") {
           throw new Error(
             "This Git checkpoint has no server turn boundary and cannot be restored safely."
@@ -388,20 +469,9 @@ export const useCheckpointStore = create<CheckpointState>((set, get) => ({
               `Checkpoint turn ${checkpoint.turnNumber} could not be restored.`
           )
         }
-        set({ activeCheckpointId: checkpointId })
-        return
+      } else {
+        await restoreSnapshotFiles(checkpoint, snapshotWorkspace)
       }
-
-      const writes = Object.entries(checkpoint.files).map(
-        ([filePath, content]) => {
-          const { cwd, relativePath } = splitPath(filePath)
-          return writeFile(cwd, relativePath, content)
-        }
-      )
-      if (writes.length === 0) {
-        throw new Error("This checkpoint has no restorable file snapshot.")
-      }
-      await Promise.all(writes)
       set({ activeCheckpointId: checkpointId })
     } finally {
       set({ isRestoring: false })

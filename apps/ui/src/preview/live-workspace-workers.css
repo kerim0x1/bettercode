@@ -1,0 +1,235 @@
+[data-workbench] [data-live-workspace] .inspect-panel {
+  > .desk-heading button,
+  .workspace-folder .desk-heading button,
+  .worker-list .worker-earlier,
+  .workspace-run .run-top button {
+    color: var(--foreground);
+  }
+  > .desk-heading + section.workspace-run {
+    margin-top: 0;
+  }
+  .workspace-folder .compact-details {
+    padding: 0.48rem 0.7rem;
+    background: var(--demo-tile);
+    border: 1px solid var(--sample-edge);
+    border-radius: var(--radius-xl);
+    dl {
+      align-items: baseline;
+      gap: 0.16rem 0.76rem;
+    }
+    dd {
+      color: var(--foreground);
+      line-height: 1.12rem;
+    }
+    dd bdi {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+  }
+  .workspace-workers .desk-heading {
+    flex-wrap: wrap;
+    gap: 0.25rem 0.5rem;
+    margin-bottom: 0.55rem;
+  }
+  .workspace-workers :is(.desk-heading > span, p) {
+    color: var(--muted-foreground);
+    font-size: 0.73rem;
+  }
+  .worker-list {
+    border: 1px solid var(--sample-edge);
+    background: var(--demo-tile);
+    border-radius: var(--radius-xl);
+    padding: 0.2rem;
+    font-size: 0.73rem;
+    color: var(--muted-foreground);
+    ul > li + li,
+    > :not(:first-child) {
+      border-top: 1px solid var(--sample-edge);
+    }
+  }
+  .worker-chat {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "mark name status open"
+      "mark task time open";
+    align-items: center;
+    width: 100%;
+    text-align: left;
+    gap: 0.16rem 0.58rem;
+    padding: 0.55rem 0.56rem;
+    border-radius: var(--radius-lg);
+    line-height: 1.08rem;
+    &:hover,
+    &:focus-visible {
+      background: var(--demo-raised);
+    }
+    > svg {
+      grid-area: open;
+      width: 0.92rem;
+      height: 0.92rem;
+    }
+    .worker-mark {
+      grid-area: mark;
+      display: grid;
+      place-items: center;
+      width: 1.88rem;
+      height: 1.88rem;
+      border-radius: var(--radius-lg);
+      border: 1px solid var(--sample-edge);
+      background: var(--background);
+      color: var(--foreground);
+    }
+    .worker-name {
+      grid-area: name;
+      display: flex;
+      gap: 0.46rem;
+      align-items: baseline;
+      min-width: 0;
+      strong {
+        font-size: 0.815rem;
+        color: var(--foreground);
+        font-weight: 560;
+      }
+      small {
+        font-size: 0.71rem;
+      }
+    }
+    .worker-status {
+      display: inline-flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 0.18rem;
+      grid-area: status;
+      color: var(--ui-label);
+      font-size: 0.71rem;
+    }
+    .worker-task {
+      grid-area: task;
+    }
+    .worker-time {
+      grid-area: time;
+      font-size: 0.7rem;
+      text-align: right;
+    }
+  }
+  .worker-earlier,
+  .worker-history summary {
+    display: flex;
+    align-items: center;
+    justify-content: start;
+    gap: 0.36rem;
+    width: 100%;
+    height: 1.87rem;
+    font-size: 0.72rem;
+    color: var(--ui-label);
+    border-radius: var(--radius-md);
+    svg {
+      width: 0.83rem;
+      height: 0.83rem;
+    }
+    &:hover {
+      color: var(--foreground);
+    }
+  }
+  .worker-earlier[aria-expanded="true"] svg,
+  .worker-history[open] summary svg {
+    transform: rotate(90deg);
+  }
+  .worker-history {
+    margin: -0.3rem 0.56rem 0.2rem 3rem;
+    summary {
+      list-style: none;
+      height: 1.6rem;
+    }
+    ol {
+      border-left: 1px solid var(--ui-line);
+      margin: 0.28rem 0 0.7rem 0.35rem;
+      padding-left: 0.65rem;
+      overflow-wrap: anywhere;
+      color: var(--ui-label);
+    }
+    small {
+      display: block;
+      text-transform: capitalize;
+      font-size: 0.68rem;
+      color: var(--muted-foreground);
+      margin-bottom: 0.42rem;
+    }
+  }
+  /* The workers above already show task descriptions and status. */
+  .workspace-run {
+    background: var(--demo-tile);
+    border: 1px solid var(--sample-edge);
+    box-shadow: none;
+    border-radius: var(--radius-xl);
+    padding: 0;
+    .run-top {
+      padding: 0.65rem 0.82rem;
+    }
+    .run-core {
+      border: 0;
+      border-top: 1px solid var(--sample-edge);
+      border-radius: 0 0 var(--radius-xl) var(--radius-xl);
+      box-shadow: none;
+      background: transparent;
+    }
+    .run-metrics {
+      padding-block: 0.62rem;
+    }
+    .run-metrics strong {
+      display: flex;
+      align-items: baseline;
+      flex-wrap: wrap;
+      column-gap: 0.4rem;
+      font-size: 1rem;
+      margin-top: 0.12rem;
+      small {
+        font-size: 0.68rem;
+        color: var(--muted-foreground);
+        letter-spacing: normal;
+        font-weight: 400;
+      }
+    }
+    .run-lanes > button {
+      min-height: 2rem;
+    }
+    .run-role > span:first-child {
+      background: transparent;
+      width: 1.06rem;
+    }
+    .run-track > span {
+      height: 0.62rem;
+      border-radius: 0.18rem;
+    }
+    .run-track i {
+      background: color-mix(in srgb, var(--track) 58%, var(--demo-tile));
+    }
+  }
+}
+@container sample-panel (width < 24rem) {
+  [data-workbench] [data-live-workspace] .inspect-panel {
+    .worker-chat {
+      gap: 0.14rem 0.42rem;
+      padding-inline: 0.4rem;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      grid-template-areas: "mark name status" "mark task time";
+      > svg {
+        display: none;
+      }
+      .worker-mark {
+        width: 1.55rem;
+        height: 1.55rem;
+      }
+      .worker-name small {
+        display: none;
+      }
+    }
+    .worker-history {
+      margin-left: 2.37rem;
+    }
+    .workspace-run .run-metrics span {
+      white-space: normal;
+    }
+  }
+}

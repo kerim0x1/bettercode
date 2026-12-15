@@ -5,7 +5,7 @@ import { ConversationImportService } from "../../services/conversation-import/se
 import { contractResult, handleHttpContract } from "../contracts"
 
 /**
- * Importing earlier Claude Code and Codex conversations
+ * Importing T3 Code, Codex and Claude Code conversations
  * (`conversationImportList`, `conversationImportRun` in the shared
  * contracts). Desktop-only (`DESKTOP_ONLY_PATHS` in remote/http.ts): the
  * sessions are read from this computer's home folder.
@@ -31,7 +31,7 @@ export function registerConversationImportRoutes(
         withCheckpointRecoveryMutation(state, scope, run),
     }))
 
-  // `?provider=claude|codex`, `?project=<folder>`; `?refresh=1` reads every file again.
+  // `?provider=t3code|codex|claude`, `?project=<folder>`; `?refresh=1` reads every file again.
   api.get("/conversation-imports", async (c) => {
     const provider = c.req.query("provider")
     return contractResult(
@@ -39,7 +39,9 @@ export function registerConversationImportRoutes(
       "conversationImportList",
       await importer().list({
         provider:
-          provider === "claude" || provider === "codex" ? provider : null,
+          provider === "claude" || provider === "codex" || provider === "t3code"
+            ? provider
+            : null,
         project: c.req.query("project") ?? null,
         refresh: c.req.query("refresh") === "1",
       })

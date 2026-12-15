@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { cn } from "@/lib/utils"
 
 export type PaneDropTabZone = "left" | "right" | "top" | "bottom" | "center"
@@ -6,10 +6,19 @@ export type PaneDropTabZone = "left" | "right" | "top" | "bottom" | "center"
 export const PANE_TAB_DRAG_TYPE = "application/betterc0de-pane-tab"
 export const THREAD_DRAG_TYPE = "application/betterc0de-thread"
 
-function hasDragType(e: React.DragEvent): boolean {
+export const SAMPLE_DRAG_TYPE = "application/betterc0de-sample"
+const dropLabels = {
+  left: "Split left",
+  right: "Split right",
+  top: "Split above",
+  bottom: "Split below",
+  center: "Open as tab",
+}
+
+function hasDragType(e: React.DragEvent, threadType: string): boolean {
   return (
     e.dataTransfer.types.includes(PANE_TAB_DRAG_TYPE) ||
-    e.dataTransfer.types.includes(THREAD_DRAG_TYPE)
+    e.dataTransfer.types.includes(threadType)
   )
 }
 
@@ -21,10 +30,14 @@ function hasDragType(e: React.DragEvent): boolean {
  */
 export function PaneDropZone({
   children,
+  sample = false,
+  active = false,
   onDropTab,
   onDropThread,
 }: {
   children: ReactNode
+  sample?: boolean
+  active?: boolean
   onDropTab: (fromPaneId: string, tabId: string, zone: PaneDropTabZone) => void
   onDropThread?: (
     threadId: string,
@@ -32,6 +45,12 @@ export function PaneDropZone({
     zone: PaneDropTabZone
   ) => void
 }) {
+  const threadType = sample ? SAMPLE_DRAG_TYPE : THREAD_DRAG_TYPE
+  const root = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (sample && active)
+      root.current?.scrollIntoView({ block: "nearest", inline: "nearest" })
+  }, [sample, active])
   const [zone, setZone] = useState<PaneDropTabZone | null>(null)
 
   const zoneFromEvent = (
@@ -54,9 +73,11 @@ export function PaneDropZone({
 
   return (
     <div
+      ref={root}
+      data-sample-pane={sample ? (active ? "active" : "inactive") : undefined}
       className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
       onDragOver={(e) => {
-        if (!hasDragType(e)) return
+        if (!hasDragType(e, threadType)) return
         e.preventDefault()
         e.dataTransfer.dropEffect = "move"
         setZone(zoneFromEvent(e))
@@ -67,7 +88,7 @@ export function PaneDropZone({
         setZone(null)
       }}
       onDrop={(e) => {
-        if (!hasDragType(e)) {
+        if (!hasDragType(e, threadType)) {
           setZone(null)
           return
         }
@@ -80,9 +101,9 @@ export function PaneDropZone({
               e.dataTransfer.getData(PANE_TAB_DRAG_TYPE)
             )
             if (paneId && tabId) onDropTab(paneId, tabId, z)
-          } else if (e.dataTransfer.types.includes(THREAD_DRAG_TYPE)) {
+          } else if (e.dataTransfer.types.includes(threadType)) {
             const { threadId, label } = JSON.parse(
-              e.dataTransfer.getData(THREAD_DRAG_TYPE)
+              e.dataTransfer.getData(threadType)
             )
             if (threadId) onDropThread?.(threadId, label, z)
           }
@@ -92,7 +113,12 @@ export function PaneDropZone({
       }}
     >
       {children}
-      {zone && (
+      {zone && sample && (
+        <div data-sample-drop={zone}>
+          <span>{dropLabels[zone]}</span>
+        </div>
+      )}
+      {zone && !sample && (
         <div
           className={cn(
             "pointer-events-none absolute z-20 bg-primary/30 transition-all",

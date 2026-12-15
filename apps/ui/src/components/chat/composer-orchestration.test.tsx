@@ -247,6 +247,8 @@ describe("orchestration panel", () => {
     expect(named("Selected agent models").children).toHaveLength(2)
     const workBadge = named("Codex model, Codex")
     const personalBadge = named("Personal model, Personal account")
+    expect(workBadge.textContent).toContain("Codex model")
+    expect(personalBadge.textContent).toContain("Personal model")
     expect(host.textContent).toContain("Orchestration")
     expect(host.textContent).toContain("2 models")
     expect(host.textContent).not.toContain("High")
@@ -503,10 +505,12 @@ describe("orchestration panel", () => {
         { modelId: "test-grok" },
       ],
     })
-    // The headline counts the delegates; the status line stays empty.
-    expect(document.body.textContent).toContain(
-      "Claude model leads 2 delegates"
-    )
+    expect(document.body.textContent?.match(/Claude model/g)).toHaveLength(1)
+    expect(
+      document.querySelector(
+        '[data-slot="dropdown-menu-label"] [aria-live="polite"]'
+      )?.textContent
+    ).toBe("2 selected")
     expect(document.querySelector('[role="status"]')?.textContent).toBe("")
     expect(
       document.querySelectorAll('[data-slot="dropdown-menu-content"]')
@@ -515,6 +519,156 @@ describe("orchestration panel", () => {
     await key(document.activeElement!, "Escape")
     expect(document.querySelector('[role="menu"]')).toBeNull()
     expect(document.activeElement).toBe(trigger)
+  })
+
+  it("lets Gemini 4 Neon delegate to Codex through Antigravity", async () => {
+    const main: UiProvider = {
+      ...claude,
+      id: "antigravity",
+      providerKind: "antigravity",
+      providerInstanceId: "antigravity",
+      name: "Antigravity",
+      models: [
+        {
+          id: "gemini-4-neon",
+          name: "Gemini 4 Neon",
+          context: "1m",
+          tier: "Main",
+        },
+      ],
+    }
+    await render({
+      currentProvider: main,
+      currentModelName: "Gemini 4 Neon",
+      providers: [main, claude, codex, grok],
+    })
+    await open()
+    expect(document.querySelector('[role="menu"]')?.textContent).toContain(
+      "Gemini 4 Neon"
+    )
+    const toggle = named("Enable orchestration")
+    await click(toggle)
+    expect(toggle.getAttribute("aria-checked")).toBe("true")
+    expect(useOrchestrationDraft.getState().selection).toMatchObject({
+      enabled: true,
+      providers: ["codex"],
+      models: [
+        {
+          providerKind: "codex",
+          providerInstanceId: "work",
+          modelId: "test-codex",
+        },
+      ],
+    })
+  })
+
+  it("explains an unsupported main model beside its maker mark and keeps the catalog inspectable", async () => {
+    await render({
+      currentProvider: {
+        ...claude,
+        id: "cursor",
+        providerKind: "cursor",
+        name: "Cursor",
+      },
+      currentModelName: "Gemini 4 Neon",
+    })
+    await open()
+    const menu = document.querySelector('[role="menu"]')!
+    const description = document.getElementById(
+      menu.getAttribute("aria-describedby")!
+    )!
+    expect(description.textContent).toContain("Gemini 4 Neon")
+    expect(description.querySelector("img")?.src).toMatch(/gemini\.svg$/)
+    expect(description.querySelector('[role="status"]')?.textContent).toBe(
+      "This model can’t delegate here. Use Claude Code, Codex, Grok CLI or Antigravity."
+    )
+    expect(named("Enable orchestration").getAttribute("aria-disabled")).toBe(
+      "true"
+    )
+    const provider = named("OpenAI subagent models")
+    expect(provider.textContent).toContain("1 model")
+    await key(provider, "ArrowRight")
+    expect(named("Codex model").getAttribute("aria-disabled")).toBe("true")
+    await click(named("Codex model"))
+    expect(useOrchestrationDraft.getState().selection).toEqual({
+      enabled: false,
+    })
+    await key(provider, "ArrowLeft")
+    expect(provider.getAttribute("aria-expanded")).toBe("false")
+    await key(provider, "Escape")
+    expect(document.activeElement).toBe(named("Orchestration: Off"))
+  })
+
+  it("preserves a saved selection on an unsupported provider and still allows turning it off", async () => {
+    const saved: ChatOrchestration = {
+      enabled: true,
+      providers: ["codex"],
+      models: [
+        {
+          providerKind: "codex",
+          providerInstanceId: "work",
+          modelId: "test-codex",
+          reasoningEffort: "high",
+        },
+      ],
+    }
+    useOrchestrationDraft.getState().set(saved)
+    await render({
+      currentProvider: { ...claude, providerKind: "cursor", name: "Cursor" },
+      currentModelName: "Claude Sonnet",
+    })
+    await open()
+    expect(named("Codex model").getAttribute("aria-checked")).toBe("true")
+    expect(named("Codex model thinking").getAttribute("aria-disabled")).toBe(
+      "true"
+    )
+    expect(useOrchestrationDraft.getState().selection).toEqual(saved)
+    const toggle = named("Enable orchestration")
+    await click(toggle)
+    expect(useOrchestrationDraft.getState().selection).toEqual({
+      enabled: false,
+    })
+    expect(toggle.getAttribute("aria-disabled")).toBe("true")
+  })
+
+  it("keeps keyboard focus on the first and last selection and previews names only when collapsed", async () => {
+    await render()
+    await open()
+    await key(named("Enable orchestration"), "ArrowDown")
+    const provider = named("OpenAI subagent models")
+    expect(document.activeElement).toBe(provider)
+    await key(provider, "Enter")
+    await key(provider, "ArrowDown")
+    await key(document.activeElement!, "ArrowDown")
+    const model = named("Codex model")
+    expect(document.activeElement).toBe(model)
+    await key(model, " ")
+    expect(model.getAttribute("aria-checked")).toBe("true")
+    expect(document.activeElement).toBe(model)
+    expect(provider.textContent).not.toContain("Codex model")
+    expect(provider.textContent).toContain("1 of 1 selected")
+    await key(model, "Enter")
+    expect(model.getAttribute("aria-checked")).toBe("false")
+    expect(document.activeElement).toBe(model)
+    await key(model, "Enter")
+    await click(provider)
+    expect(provider.textContent).toContain("Codex model")
+    expect(document.querySelector('[aria-label="Codex model"]')).toBeNull()
+  })
+
+  it("waits for model discovery before suggesting a new connection", async () => {
+    await render({ providers: [claude, { ...codex, modelsReady: false }] })
+    await open()
+    expect(document.querySelector('[role="status"]')?.textContent).toBe(
+      "Loading subagent models…"
+    )
+    expect(named("OpenAI subagent models").textContent).toContain("Loading…")
+    await render()
+    expect(document.querySelector('[role="status"]')?.textContent).toBe("")
+    expect(named("OpenAI subagent models").textContent).toContain("1 model")
+    expect(
+      named("Enable orchestration").getAttribute("aria-disabled")
+    ).not.toBe("true")
   })
 
   it("toggles off a ready thread session through the existing stop flow", async () => {

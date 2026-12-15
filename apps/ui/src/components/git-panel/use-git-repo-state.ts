@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useState } from "react"
-import type { GitStatus } from "@betterc0de/schema"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { gitLog } from "@/services/backend/gitApi"
 import { useChatStore } from "@/lib/chat-store"
 import { resolveLiveThreadBranchUpdate } from "@/lib/git-thread-branch"
@@ -15,6 +14,37 @@ const log = createLogger("git-panel")
 const EMPTY_DIFF_STATS: Record<string, FileDiffStats> = {}
 const EMPTY_BRANCHES: string[] = []
 
+/** Load the checked-out branch on demand, independently of status polling. */
+export function useGitHistory(cwd: string, branch?: string, count = 30) {
+  const [history, setHistory] = useState<{
+    cwd: string
+    branch?: string
+    entries: GitLogEntry[] | null
+  } | null>(null)
+  const logRequest = useRef(0)
+  const refreshLog = useCallback(async () => {
+    // A previous checkout or manual refresh can finish after the latest one.
+    const request = ++logRequest.current
+    try {
+      const { commits } = await gitLog(cwd, count)
+      if (request === logRequest.current) {
+        setHistory({ cwd, branch, entries: commits })
+      }
+    } catch (err) {
+      if (request !== logRequest.current) return
+      log.warn("Failed to load git log", err)
+      setHistory({ cwd, branch, entries: null })
+    }
+  }, [cwd, branch, count])
+  return {
+    logEntries:
+      history?.cwd === cwd && history.branch === branch
+        ? history.entries
+        : undefined,
+    refreshLog,
+  }
+}
+
 /**
  * The git panel's data layer: backed by the shared workspace git store for
  * repo detection, status, diff stats and branch list, plus on-demand commit
@@ -27,6 +57,7 @@ export function useGitRepoState(cwd: string) {
   const {
     isRepo,
     status,
+    error: statusError,
     diffStats: workspaceDiffStats,
     branches: workspaceBranches,
     refresh: refreshWorkspaceGit,
@@ -42,8 +73,7 @@ export function useGitRepoState(cwd: string) {
     branch: string
   } | null>(null)
 
-  // Git log
-  const [logEntries, setLogEntries] = useState<GitLogEntry[]>([])
+  const { logEntries, refreshLog } = useGitHistory(cwd, status?.branch)
 
   const diffStats = workspaceDiffStats?.byFile ?? EMPTY_DIFF_STATS
   const branches = workspaceBranches?.branches ?? EMPTY_BRANCHES
@@ -94,31 +124,6 @@ export function useGitRepoState(cwd: string) {
     }
   }, [loadWorkspaceBranches])
 
-  const refreshLog = useCallback(async () => {
-    try {
-      const result = await gitLog(cwd, 30)
-      setLogEntries((result.commits || []) as GitLogEntry[])
-    } catch (err) {
-      log.warn("Failed to load git log", err)
-    }
-  }, [cwd])
-
-  /**
-   * Publish the status a remote fetch returned to the shared workspace git store.
-   */
-  const applyFetchedStatus = useCallback(
-    (next: GitStatus) => {
-      if (typeof window !== "undefined" && cwd) {
-        window.dispatchEvent(
-          new CustomEvent("betterc0de:git-mutated", {
-            detail: { cwd, kind: "fetch", status: next },
-          })
-        )
-      }
-    },
-    [cwd]
-  )
-
   useEffect(() => {
     syncActiveThreadBranch(status?.branch)
   }, [status?.branch, syncActiveThreadBranch])
@@ -126,7 +131,9 @@ export function useGitRepoState(cwd: string) {
   return {
     isRepo,
     status,
+    statusError,
     diffStats,
+    diffStatsTruncated: workspaceDiffStats?.truncated ?? false,
     branches,
     currentBranch,
     setCurrentBranch,
@@ -135,6 +142,5 @@ export function useGitRepoState(cwd: string) {
     refreshBranches,
     refreshLog,
     syncActiveThreadBranch,
-    applyFetchedStatus,
   }
 }

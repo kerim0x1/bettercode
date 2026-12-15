@@ -1,0 +1,204 @@
+.usage-resets {
+  container: resets / inline-size;
+  padding: clamp(0.9rem, 3cqi, 1.25rem);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.reset-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.4rem 1rem;
+  color: var(--muted-foreground);
+  font-size: 0.72rem;
+  h2 {
+    color: var(--foreground);
+  }
+}
+.reset-count {
+  min-width: 1.14rem;
+  padding: 0 0.3rem;
+  border-radius: 0.34rem;
+  background: color-mix(in srgb, var(--foreground) 7%, transparent);
+  color: var(--muted-foreground);
+  font-size: 0.69rem;
+  font-weight: 500;
+  text-align: center;
+}
+.reset-plot {
+  position: relative;
+  margin-top: 0.88rem;
+  padding-bottom: 1.5rem;
+  --reset-columns: clamp(10.5rem, 22cqi, 14rem) minmax(0, 1fr) 8rem;
+  --reset-gap: clamp(1.25rem, 3.2cqi, 2.25rem);
+}
+.reset-entry,
+.reset-scale {
+  display: grid;
+  grid-template-columns: var(--reset-columns);
+  column-gap: var(--reset-gap);
+}
+.reset-entry {
+  align-items: center;
+  row-gap: 0.75rem;
+  padding: 0.58rem 0;
+  color: var(--muted-foreground);
+  font-size: 0.72rem;
+  line-height: 1.1rem;
+  strong {
+    display: block;
+    font-weight: 555;
+    color: var(--foreground);
+    font-size: 0.8rem;
+    line-height: 1.22rem;
+  }
+}
+.reset-name {
+  display: flex;
+  align-items: center;
+  gap: 0.67rem;
+}
+.reset-logo {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 0.6rem;
+  background: color-mix(in srgb, var(--foreground) 4.5%, transparent);
+  border: 1px solid color-mix(in srgb, var(--foreground) 6%, transparent);
+}
+.reset-when {
+  text-align: right;
+  strong {
+    font-size: 0.91rem;
+    letter-spacing: -0.025em;
+  }
+}
+.reset-track {
+  position: relative;
+  z-index: 1;
+  background: color-mix(in srgb, var(--foreground) 8%, transparent);
+  height: 2px;
+  border-radius: 1rem;
+}
+.reset-duration {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  height: 12px;
+  color: var(--reset-color);
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0 0.56rem 0 0;
+    background: linear-gradient(
+      90deg,
+      color-mix(in srgb, currentColor 50%, transparent),
+      currentColor
+    );
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='12'%3E%3Crect width='3' height='12' rx='1.5'/%3E%3C/svg%3E")
+      right center repeat-x;
+  }
+}
+.reset-point,
+.reset-beyond {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translate(50%, -50%);
+  background: var(--background);
+}
+.reset-point {
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 50%;
+  border: 2px solid var(--background);
+  background: currentColor;
+  box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 16%, transparent);
+}
+.reset-scale {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  > div {
+    position: relative;
+    grid-column: 2;
+  }
+  span {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.4rem;
+    position: absolute;
+    inset-block: 0.25rem 0;
+    transform: translateX(-50%);
+    white-space: nowrap;
+    color: var(--muted-foreground);
+    font-size: 0.68rem;
+    &::before {
+      content: "";
+      flex: 1;
+      border-left: 1px dashed
+        color-mix(in srgb, var(--foreground) 13%, transparent);
+    }
+    &:first-child {
+      font-weight: 550;
+      color: var(--foreground);
+      &::before {
+        border-left-style: solid;
+      }
+    }
+  }
+}
+@container resets (width < 51rem) {
+  .reset-scale [data-near-start] {
+    display: none;
+  }
+}
+@container resets (width < 40rem) {
+  .reset-plot {
+    --reset-columns: minmax(0, 1fr) auto;
+    --reset-gap: 0.5rem;
+    margin-top: 0.6rem;
+    padding-bottom: 0.2rem;
+  }
+  .reset-entry {
+    padding: 0.72rem 0;
+    &:not(:last-child) {
+      margin-bottom: 0.45rem;
+    }
+  }
+  .reset-track {
+    grid-area: 2 / 1 / 3 / -1;
+    margin-inline: 0.35rem;
+  }
+  .reset-scale {
+    display: none;
+  }
+}
+@container resets (width < 19rem) {
+  .reset-name {
+    gap: 0.35rem;
+  }
+  .reset-logo {
+    border: 0;
+    background: transparent;
+    width: 1.12rem;
+  }
+  .reset-when {
+    max-width: 6rem;
+  }
+}
+@container resets (width < 16rem) {
+  .reset-when {
+    max-width: 4.65rem;
+  }
+  .reset-separator {
+    display: none;
+  }
+  .reset-when time > :last-child {
+    display: block;
+  }
+}

@@ -140,6 +140,59 @@ class FakeAntigravityRuntime implements AcpRuntime {
 }
 
 describe("AntigravityAcpAdapter", () => {
+  it("refreshes an existing Gemini session when delegation is switched on or off", async () => {
+    const threadId = "neon-chat" as ThreadId
+    const cwd = process.cwd()
+    const session = {
+      threadId,
+      cwd,
+      modelSelection: { instanceId: "antigravity", model: "gemini-4-neon" },
+    }
+    let enabled = false
+    const servers: unknown[] = []
+    const adapter = new AntigravityAcpAdapter({
+      binaryPath: "agy",
+      modelAccountIdentity: null,
+      resolveMcpServers: async () => [],
+      resolveOrchestratorServer: async (project, thread) =>
+        enabled && thread === threadId && project === cwd
+          ? {
+              type: "http",
+              url: "http://127.0.0.1:1234/mcp",
+              headers: { Authorization: "Bearer test-grant" },
+            }
+          : null,
+      runtimeFactory: ({ mcpServers }) => {
+        servers.push(mcpServers)
+        return new FakeAntigravityRuntime()
+      },
+    })
+    try {
+      await adapter.startSession(session)
+      expect(servers[0]).toEqual([])
+      enabled = true
+      expect(await adapter.needsSessionConfigurationRefresh(session)).toBe(true)
+      await adapter.startSession(session)
+      expect(servers[1]).toEqual([
+        {
+          name: "betterc0de_orchestrator",
+          type: "http",
+          url: "http://127.0.0.1:1234/mcp",
+          headers: [{ name: "Authorization", value: "Bearer test-grant" }],
+        },
+      ])
+      expect(await adapter.needsSessionConfigurationRefresh(session)).toBe(
+        false
+      )
+      enabled = false
+      expect(await adapter.needsSessionConfigurationRefresh(session)).toBe(true)
+      await adapter.startSession(session)
+      expect(servers[2]).toEqual([])
+    } finally {
+      await adapter.stopAll()
+    }
+  })
+
   it("applies model, thought_level, modes, and emits token usage events", async () => {
     const runtime = new FakeAntigravityRuntime()
     const adapter = new AntigravityAcpAdapter({

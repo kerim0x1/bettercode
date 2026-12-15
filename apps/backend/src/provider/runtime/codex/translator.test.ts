@@ -416,19 +416,16 @@ describe("translateCodexEvent", () => {
       decision: "deny",
     })
 
-    expect(
-      translate({
-        kind: "notification",
-        method: "serverRequest/resolved",
-        params: {
-          requestId: 42,
-        },
-      })[0]
-    ).toMatchObject({
+    const acknowledgement = translate({
+      kind: "notification",
+      method: "serverRequest/resolved",
+      params: { requestId: 42 },
+    })[0]
+    expect(acknowledgement).toMatchObject({
       type: "request.resolved",
       requestId: "42",
-      decision: "approve",
     })
+    expect(acknowledgement).not.toHaveProperty("decision")
 
     expect(
       translate({

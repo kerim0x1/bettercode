@@ -1,15 +1,8 @@
 import type { ProviderRuntimeEvent } from "../../contracts"
 import { randomUUID } from "node:crypto"
-import {
-  codexErrorNotificationSchema,
-} from "../protocol"
+import { codexErrorNotificationSchema } from "../protocol"
 import type { CodexNotificationContext } from "./context"
-import {
-  readOptionalString,
-  base,
-  readTurnId,
-  readRequestId,
-} from "./shared"
+import { readOptionalString, base, readTurnId, readRequestId } from "./shared"
 
 /**
  * Errors, model routing, configuration notices, account, MCP, remote
@@ -33,6 +26,7 @@ export function translateAccountEvents(
         out.push({
           ...base(threadId),
           type: "runtime.warning",
+          turnId: readTurnId(params),
           message: msg,
           willRetry: true,
           detail: d,
@@ -41,6 +35,7 @@ export function translateAccountEvents(
         out.push({
           ...base(threadId),
           type: "runtime.error",
+          turnId: readTurnId(params),
           message: msg,
           class: "provider_error",
           detail: d,

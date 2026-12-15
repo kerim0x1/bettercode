@@ -2,16 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ContextMenu } from "radix-ui"
 import {
   ClipboardPasteIcon,
-  HandIcon,
-  MagnetIcon,
   MaximizeIcon,
   MinusIcon,
-  MousePointer2Icon,
-  PanelLeftCloseIcon,
-  PanelLeftOpenIcon,
   PlusIcon,
-  Redo2Icon,
-  SparklesIcon,
   SquareDashedMousePointerIcon,
   StickyNoteIcon,
   FrameIcon,
@@ -20,7 +13,6 @@ import {
   SquareCheckBigIcon,
   SquareIcon,
   TypeIcon,
-  Undo2Icon,
 } from "lucide-react"
 import { normalizeBrowserElement } from "@betterc0de/schema"
 import {
@@ -54,7 +46,6 @@ import {
   type CanvasPoint,
 } from "@/lib/project-canvas"
 import type { SelectedElement } from "@/components/browser-preview/types"
-import { SelectBrowseToggle } from "@/components/browser-preview/select-browse-toggle"
 import { cssChangesPrompt } from "@/components/browser-preview/inspector-state"
 import { dispatchComposerDraftRestoreAfterSubmit } from "@/lib/composer-draft-events"
 import {
@@ -62,6 +53,7 @@ import {
   createCanvasNote,
   duplicateNote,
   moveNote,
+  noteRect,
   noteConnectors,
   NOTE_DEFAULT_HEIGHT,
   NOTE_DEFAULT_WIDTH,
@@ -159,13 +151,9 @@ import { CanvasNoteCard } from "./canvas-note-card"
 import { CanvasProjectFrame } from "./canvas-project-frame"
 import { CanvasProjectPicker } from "./canvas-project-picker"
 import { ToolButton, ToolbarDivider } from "./design-preview-controls"
-import { hasElectronApi } from "@/services/ipc-facade"
-
-/** Shortcuts named in tooltips, in the platform's own words. */
-const MOD_KEY =
-  typeof navigator !== "undefined" && /Mac/i.test(navigator.platform)
-    ? "\u2318"
-    : "Ctrl+"
+import { CanvasToolbar } from "./canvas-toolbar"
+import { CanvasAgentCursor } from "./canvas-agent-cursor"
+import { useCanvasAgent } from "@/hooks/use-canvas-agent"
 
 /** Whether dragged things snap to the edges and centres of the others. */
 const CANVAS_SNAP_KEY = "betterc0de-canvas-snap"
@@ -282,17 +270,6 @@ export function DesignCanvas({
   const [tool, setTool] = useState<"select" | "hand">("select")
   const filePicker = useRef<HTMLInputElement>(null)
   const [pickerOpen, setPickerOpen] = useState(false)
-  const selectionMode = useCanvasPreviewStore((state) => state.selectionMode)
-  const setSelectionMode = useCanvasPreviewStore(
-    (state) => state.setSelectionMode
-  )
-  const inspectorOpen = useCanvasPreviewStore((state) => state.inspectorOpen)
-  const setInspectorOpen = useCanvasPreviewStore(
-    (state) => state.setInspectorOpen
-  )
-  const pendingCssChanges = useCanvasPreviewStore(
-    (state) => state.inspector.cssChanges.length
-  )
   const focusedViewport = useCanvasPreviewStore(
     (state) => state.focus?.key ?? null
   )
@@ -315,7 +292,15 @@ export function DesignCanvas({
       })),
     [visible, settings]
   )
-  const bounds = useMemo(() => canvasBounds(rectangles), [rectangles])
+  const occupied = useMemo(() => {
+    const cards = new Map(rectangles.map((card) => [card.threadId, card]))
+    return [
+      ...rectangles,
+      ...objects,
+      ...notes.map((note) => noteRect(note, cards)),
+    ]
+  }, [rectangles, objects, notes])
+  const bounds = useMemo(() => canvasBounds(occupied), [occupied])
   const {
     zoom,
     pan,
@@ -405,21 +390,29 @@ export function DesignCanvas({
       (placement) => placement.threadId === activeThreadId
     )
     if (existing) {
-      if (initialSelection) fitBounds(canvasBounds(rectangles))
+      if (initialSelection) fitBounds(bounds)
       return
     }
-    const point = nextCanvasPosition(rectangles)
+    const point = nextCanvasPosition(occupied)
     setPlacements((previous) => [
       ...previous,
       { threadId: activeThreadId, ...point },
     ])
     fitBounds(
       canvasBounds([
-        ...rectangles,
+        ...occupied,
         { ...point, ...canvasProjectSize(settings[activeThreadId]) },
       ])
     )
-  }, [activeThreadId, threads, placements, rectangles, settings, fitBounds])
+  }, [
+    activeThreadId,
+    threads,
+    placements,
+    bounds,
+    occupied,
+    settings,
+    fitBounds,
+  ])
 
   const openChat = useCallback((threadId: string) => {
     const store = useChatStore.getState()
@@ -442,7 +435,7 @@ export function DesignCanvas({
       insertionPoint.current ??
       (existing
         ? { x: existing.x, y: existing.y }
-        : nextCanvasPosition(rectangles))
+        : nextCanvasPosition(occupied))
     insertionPoint.current = null
     setPlacements((previous) => [
       ...previous.filter((item) => item.threadId !== threadId),
@@ -452,7 +445,7 @@ export function DesignCanvas({
     openChat(threadId)
     fitBounds(
       canvasBounds([
-        ...rectangles,
+        ...occupied,
         {
           ...point,
           ...canvasProjectSize(
@@ -495,6 +488,14 @@ export function DesignCanvas({
       ),
     [cardRects]
   )
+  const agent = useCanvasAgent({
+    threadId: activeThreadId,
+    board: boardSnapshot,
+    cards: cardRects,
+    selection: selectedKeys,
+    apply: boardHistory.applyBatch,
+    fitBounds,
+  })
   /** Where a picked item sits now; a pinned note sits beside its card. */
   const placedAt = useCallback(
     (picked: { kind: SelectionKind; id: string }) => {
@@ -1538,6 +1539,29 @@ export function DesignCanvas({
       data-project-canvas
       className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
     >
+      <CanvasToolbar
+        threadId={activeThreadId}
+        projectCount={visible.length}
+        hand={panActive}
+        setTool={(next) => {
+          setTool(next)
+          canvasRef.current?.focus({ preventScroll: true })
+        }}
+        history={boardHistory}
+        snapping={snapping}
+        toggleSnapping={() => setSnapping((on) => !on)}
+        addProject={addProject}
+        addNote={addNote}
+        addObject={(kind) => {
+          if (kind === "image") filePicker.current?.click()
+          else if (kind === "frame" && selection.length) frameSelection()
+          else addObject(kind)
+        }}
+        sendChanges={sendCssToAI}
+        cancelEdits={
+          agent.activity && !agent.activity.complete ? agent.cancel : null
+        }
+      />
       <ContextMenu.Root modal={false}>
         <ContextMenu.Trigger asChild>
           <div
@@ -1986,6 +2010,7 @@ export function DesignCanvas({
                 <div
                   className="pointer-events-auto max-w-xs space-y-3 text-center"
                   data-canvas-controls
+                  data-empty-canvas=""
                 >
                   <p className="text-sm font-medium">Your project canvas</p>
                   <p className="text-xs leading-relaxed text-muted-foreground">
@@ -2097,137 +2122,20 @@ export function DesignCanvas({
                 onFit={fitFrameToContents}
               />
             )}
-            <div
-              data-canvas-controls
-              className="absolute top-3 left-3 z-40 flex max-w-[calc(100%-24px)] flex-wrap items-center gap-1 rounded-xl border border-border/60 bg-card/95 px-1.5 py-1 shadow-xl backdrop-blur-sm"
-            >
-              <ToolButton
-                active={!panActive}
-                title="Select (V)"
-                onClick={() => {
-                  setTool("select")
-                  canvasRef.current?.focus({ preventScroll: true })
-                }}
-              >
-                <MousePointer2Icon className="size-3.5" />
-              </ToolButton>
-              <ToolButton
-                active={panActive}
-                title="Hand — pan the canvas (H, or hold Alt / Space)"
-                onClick={() => {
-                  setTool("hand")
-                  canvasRef.current?.focus({ preventScroll: true })
-                }}
-              >
-                <HandIcon className="size-3.5" />
-              </ToolButton>
-              <ToolbarDivider />
-              <ToolButton
-                title={`Undo (${MOD_KEY}Z)`}
-                disabled={!boardHistory.canUndo}
-                onClick={() => {
-                  boardHistory.undo()
-                  canvasRef.current?.focus({ preventScroll: true })
-                }}
-              >
-                <Undo2Icon className="size-3.5" />
-              </ToolButton>
-              <ToolButton
-                title={`Redo (${MOD_KEY}Shift+Z)`}
-                disabled={!boardHistory.canRedo}
-                onClick={() => {
-                  boardHistory.redo()
-                  canvasRef.current?.focus({ preventScroll: true })
-                }}
-              >
-                <Redo2Icon className="size-3.5" />
-              </ToolButton>
-              <ToolButton
-                active={snapping}
-                title="Snap to other things while dragging"
-                onClick={() => setSnapping((on) => !on)}
-              >
-                <MagnetIcon className="size-3.5" />
-              </ToolButton>
-              <ToolbarDivider />
-              <button
-                type="button"
-                onClick={addProject}
-                className="flex h-7 items-center gap-1.5 rounded-md px-2 text-[11px] font-medium hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
-              >
-                <PlusIcon className="size-3.5" />
-                Add project
-              </button>
-              <ToolbarDivider />
-              <ToolButton title="Sticky note (N)" onClick={addNote}>
-                <StickyNoteIcon className="size-3.5" />
-              </ToolButton>
-              <ToolButton title="Text (T)" onClick={() => addObject("text")}>
-                <TypeIcon className="size-3.5" />
-              </ToolButton>
-              <ToolButton title="Shape (R)" onClick={() => addObject("shape")}>
-                <SquareIcon className="size-3.5" />
-              </ToolButton>
-              <ToolButton
-                title="Task card (Shift T)"
-                onClick={() => addObject("task")}
-              >
-                <SquareCheckBigIcon className="size-3.5" />
-              </ToolButton>
-              <ToolButton title="Frame (F)" onClick={() => addObject("frame")}>
-                <FrameIcon className="size-3.5" />
-              </ToolButton>
-              <ToolButton
-                title="Image (I) — or just paste one"
-                onClick={() => filePicker.current?.click()}
-              >
-                <ImageIcon className="size-3.5" />
-              </ToolButton>
-              <ToolButton
-                title="Embed a page (E) — or paste a link"
-                onClick={() => addObject("embed")}
-              >
-                <GlobeIcon className="size-3.5" />
-              </ToolButton>
-              <span className="px-2 text-[10px] text-muted-foreground tabular-nums">
-                {visible.length} {visible.length === 1 ? "project" : "projects"}
-              </span>
-              <ToolbarDivider />
-              <SelectBrowseToggle
-                selectionMode={selectionMode}
-                onToggle={() => setSelectionMode(!selectionMode)}
-                available={hasElectronApi()}
+            {agent.activity && (
+              <CanvasAgentCursor
+                key={agent.activity.token}
+                activity={agent.activity}
+                pan={pan}
+                zoom={zoom}
+                dismiss={agent.cancel}
               />
-              <ToolButton
-                active={inspectorOpen}
-                title="Elements — inspect and edit the focused preview"
-                onClick={() => setInspectorOpen(!inspectorOpen)}
-              >
-                {inspectorOpen ? (
-                  <PanelLeftCloseIcon className="size-3.5" />
-                ) : (
-                  <PanelLeftOpenIcon className="size-3.5" />
-                )}
-              </ToolButton>
-              {pendingCssChanges > 0 && (
-                <button
-                  type="button"
-                  onClick={sendCssToAI}
-                  className="flex h-7 items-center gap-1.5 rounded-md bg-primary px-2 text-[11px] font-medium text-primary-foreground hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-ring"
-                >
-                  <SparklesIcon className="size-3.5" />
-                  Send to AI
-                  <span className="rounded bg-primary-foreground/20 px-1 text-[10px] tabular-nums">
-                    {pendingCssChanges}
-                  </span>
-                </button>
-              )}
-            </div>
+            )}
             <div
               data-canvas-controls
               className="absolute right-3 bottom-3 z-40 flex items-center gap-0.5 rounded-lg border border-border/60 bg-card/95 px-1 py-0.5 shadow-lg backdrop-blur-sm"
             >
-              <ToolButton title="Fit all projects (Ctrl 0)" onClick={fit}>
+              <ToolButton title="Fit entire canvas (Ctrl 0)" onClick={fit}>
                 <MaximizeIcon className="size-3.5" />
               </ToolButton>
               <ToolbarDivider />
@@ -2348,7 +2256,7 @@ export function DesignCanvas({
               onSelect={fit}
             >
               <MaximizeIcon />
-              Fit all projects
+              Fit entire canvas
             </ContextMenu.Item>
             <ContextMenu.Separator className={MENU_SEPARATOR} />
             {clipboardReady && (

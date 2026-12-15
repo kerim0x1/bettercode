@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react"
+import { SampleTabContext } from "@/preview/sample-context"
 import { cn } from "@/lib/utils"
 import { Pane, type PaneChatBag } from "@/components/layout/panes/pane"
 import { PaneDropZone } from "@/components/layout/panes/pane-drop-zone"
@@ -22,6 +23,7 @@ const MIN_PANE_WIDTH = 320
 
 export function PaneGrid({
   layout,
+  sample = false,
   chatBag,
   setActivePane,
   closePane,
@@ -32,6 +34,7 @@ export function PaneGrid({
   openThreadOnPane,
 }: {
   layout: PaneLayout
+  sample?: boolean
   chatBag: PaneChatBag
   setActivePane: (id: string) => void
   closePane: (id: string) => void
@@ -74,6 +77,7 @@ export function PaneGrid({
   return (
     <div
       ref={containerRef}
+      data-multichat={sample && layout.panes.length > 1 ? "" : undefined}
       className={cn(
         "flex min-h-0 flex-1 gap-px bg-border/40",
         overflow && "overflow-x-auto"
@@ -84,12 +88,15 @@ export function PaneGrid({
           key={column[0]!.id}
           className={cn(
             "flex min-h-0 flex-col gap-px",
-            overflow ? "w-[320px] flex-none" : "min-w-0 flex-1"
+            overflow ? "w-[320px] flex-none" : "min-w-0 flex-1",
+            sample && overflow && "max-w-full min-w-0"
           )}
         >
           {column.map((pane) => (
             <PaneDropZone
               key={pane.id}
+              sample={sample}
+              active={pane.id === layout.activePaneId}
               onDropTab={(fromPaneId, tabId, zone) =>
                 moveTabToPane(
                   fromPaneId,
@@ -107,17 +114,21 @@ export function PaneGrid({
                 )
               }
             >
-              <Pane
-                pane={pane}
-                isActive={pane.id === layout.activePaneId}
-                canClose={layout.panes.length > 1}
-                chatBag={chatBag}
-                onActivate={() => setActivePane(pane.id)}
-                onClose={() => closePane(pane.id)}
-                onSelectTab={(tabId) => setActiveTab(pane.id, tabId)}
-                onCloseTab={(tabId) => closeTab(pane.id, tabId)}
-                onAddTab={(kind) => addTab(pane.id, kind)}
-              />
+              <SampleTabContext.Provider
+                value={sample ? pane.activeTabId : undefined}
+              >
+                <Pane
+                  pane={pane}
+                  isActive={pane.id === layout.activePaneId}
+                  canClose={layout.panes.length > 1}
+                  chatBag={chatBag}
+                  onActivate={() => setActivePane(pane.id)}
+                  onClose={() => closePane(pane.id)}
+                  onSelectTab={(tabId) => setActiveTab(pane.id, tabId)}
+                  onCloseTab={(tabId) => closeTab(pane.id, tabId)}
+                  onAddTab={(kind) => addTab(pane.id, kind)}
+                />
+              </SampleTabContext.Provider>
             </PaneDropZone>
           ))}
         </div>

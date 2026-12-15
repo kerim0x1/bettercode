@@ -1,3 +1,4 @@
+import { scopedToolActivityId } from "@betterc0de/schema/activity-tools"
 import { isRecord } from "@betterc0de/schema"
 import type { EventStore } from "../../persistence/eventStore"
 import type { ThreadActivityProjectionQuery } from "../../persistence/projections"
@@ -90,7 +91,17 @@ export function readThreadActivityFullOutput(
       // An unreadable row is the replayer's problem; it holds no output here.
       continue
     }
-    if (!projected || projected.activity_id !== activityId) continue
+    if (!projected) continue
+    // Older databases stored the unscoped id. Verify the turn as well as
+    // the id before reading a previous version's retained output.
+    if (
+      projected.activity_id !== activityId &&
+      (projected.turn_id !== activity.turn_id ||
+        projected.kind !== activity.kind ||
+        projected.activity_id !==
+          scopedToolActivityId(activityId, activity.kind, activity.turn_id))
+    )
+      continue
     const payload = isRecord(projected.payload) ? projected.payload : {}
     const primary = primaryToolActivityOutput(payload)
     if (!primary) return { status: "no_output" }

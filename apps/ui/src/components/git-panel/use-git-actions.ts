@@ -28,7 +28,73 @@ export interface UseGitActionsInput {
   refreshBranches: () => Promise<void>
   syncActiveThreadBranch: (branch: string | null | undefined) => void
   setCurrentBranch: (branch: string) => void
-  applyFetchedStatus: (status: GitStatus) => void
+}
+
+function useBranchActions(
+  {
+    cwd,
+    refreshBranches,
+    syncActiveThreadBranch,
+    setCurrentBranch,
+  }: UseGitActionsInput,
+  confirm: (action: GitConfirmAction) => void
+) {
+  const [newBranchName, setNewBranchName] = useState("")
+  const [branchError, setBranchError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const generation = useRef({ id: 0 })
+
+  useEffect(() => {
+    setNewBranchName("")
+    setBranchError(null)
+    setBusy(false)
+    const request = generation.current
+    return () => {
+      request.id++
+    }
+  }, [cwd])
+
+  async function checkout(branch: string, create: boolean) {
+    if (!branch || busy) return
+    const request = ++generation.current.id
+    setBusy(true)
+    setBranchError(null)
+    try {
+      await gitCheckoutBranch(cwd, branch, create)
+      if (generation.current.id !== request) return
+      if (create) setNewBranchName("")
+      setCurrentBranch(branch)
+      syncActiveThreadBranch(branch)
+      void refreshBranches()
+    } catch (err) {
+      if (generation.current.id !== request) return
+      const message = create
+        ? "Could not create branch"
+        : "Could not switch branch"
+      log.warn(message, branch, err)
+      setBranchError(err instanceof Error ? err.message : message)
+    } finally {
+      if (generation.current.id === request) setBusy(false)
+    }
+  }
+
+  return {
+    newBranchName,
+    busy,
+    branchError,
+    onNewBranchNameChange(name: string) {
+      setBranchError(null)
+      setNewBranchName(name)
+    },
+    onCreateBranch: () => checkout(newBranchName.trim(), true),
+    onCheckout(branch: string) {
+      confirm({
+        title: "Switch branch?",
+        description: `Switch the workspace to "${branch}"? Git will stop if local changes cannot be carried safely.`,
+        action: () => checkout(branch, false),
+      })
+    },
+  }
 }
 
 /**
@@ -36,17 +102,11 @@ export interface UseGitActionsInput {
  * its generation, remote fetch/push/pull progress and errors, branch creation
  * and checkout, staging, discarding and stashing. Destructive and remote
  * actions are not run directly; they set `confirmAction`, which the panel's
- * confirmation dialog runs.
+ * confirmation dialog runs. gitApi publishes successful mutations to the
+ * workspace store, including the status returned by fetch.
  */
-export function useGitActions({
-  cwd,
-  status,
-  refresh,
-  refreshBranches,
-  syncActiveThreadBranch,
-  setCurrentBranch,
-  applyFetchedStatus,
-}: UseGitActionsInput) {
+export function useGitActions(input: UseGitActionsInput) {
+  const { cwd, status, refresh } = input
   const [commitMsg, setCommitMsg] = useState("")
   const [commitError, setCommitError] = useState<string | null>(null)
   const [remoteError, setRemoteError] = useState<string | null>(null)
@@ -60,7 +120,7 @@ export function useGitActions({
   const [confirmAction, setConfirmAction] = useState<GitConfirmAction | null>(
     null
   )
-  const [newBranchName, setNewBranchName] = useState("")
+  const branchActions = useBranchActions(input, setConfirmAction)
   const commitGenerationRef = useRef({ id: 0 })
 
   useEffect(() => {
@@ -69,6 +129,7 @@ export function useGitActions({
     setRemoteError(null)
     setCommitMsg("")
     setCommitError(null)
+    setConfirmAction(null)
     setIsGeneratingCommit(false)
     const generation = commitGenerationRef.current
     const remoteGeneration = remoteFetchRef.current
@@ -99,14 +160,13 @@ export function useGitActions({
       }
       await gitCommit(cwd, commitMsg.trim())
       setCommitMsg("")
-      refresh()
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       log.warn("Git commit failed", err)
       setCommitError(message)
     }
     setIsCommitting(false)
-  }, [cwd, commitMsg, isCommitting, isGeneratingCommit, status, refresh])
+  }, [cwd, commitMsg, isCommitting, isGeneratingCommit, status])
 
   const handleGenerateCommitMessage = useCallback(async () => {
     if (!status || isGeneratingCommit || isCommitting) return
@@ -135,10 +195,8 @@ export function useGitActions({
     setIsFetching(true)
     setRemoteError(null)
     try {
-      const result = await gitFetch(cwd)
+      await gitFetch(cwd)
       if (request !== remoteFetchRef.current.id) return
-      // Ignore any local status poll that began before the fetch completed.
-      applyFetchedStatus(result.status)
       setLastFetchedAt(new Date())
     } catch (err) {
       if (request !== remoteFetchRef.current.id) return
@@ -147,7 +205,7 @@ export function useGitActions({
     } finally {
       if (request === remoteFetchRef.current.id) setIsFetching(false)
     }
-  }, [cwd, isFetching, isPushing, isPulling, isCommitting, applyFetchedStatus])
+  }, [cwd, isFetching, isPushing, isPulling, isCommitting])
 
   const handlePush = useCallback(() => {
     const branch = status?.branch || "main"
@@ -168,7 +226,6 @@ export function useGitActions({
           } else {
             await gitPush(cwd)
           }
-          refresh()
         } catch (err) {
           // Backend's git service classifies common push failures
           // (no upstream, no remote, auth, non-fast-forward, …) into
@@ -182,7 +239,7 @@ export function useGitActions({
         setIsPushing(false)
       },
     })
-  }, [cwd, status, refresh])
+  }, [cwd, status])
 
   const handlePull = useCallback(() => {
     setConfirmAction({
@@ -193,7 +250,6 @@ export function useGitActions({
         setRemoteError(null)
         try {
           await gitPull(cwd)
-          refresh()
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err)
           log.warn("Git pull failed", err)
@@ -202,7 +258,7 @@ export function useGitActions({
         setIsPulling(false)
       },
     })
-  }, [cwd, status, refresh])
+  }, [cwd, status])
 
   const handleDiscard = useCallback(
     (file: string) => {
@@ -212,9 +268,8 @@ export function useGitActions({
         action: async () => {
           try {
             await gitDiscard(cwd, file)
-            refresh()
           } catch {
-            refresh()
+            void refresh()
           }
         },
       })
@@ -226,86 +281,39 @@ export function useGitActions({
     async (file: string) => {
       try {
         await gitStage(cwd, [file])
-        refresh()
       } catch (err) {
         log.warn("Failed to stage file:", file, err)
       }
     },
-    [cwd, refresh]
+    [cwd]
   )
 
   const handleUnstageFile = useCallback(
     async (file: string) => {
       try {
         await gitUnstage(cwd, [file])
-        refresh()
       } catch (err) {
         log.warn("Failed to unstage file:", file, err)
       }
     },
-    [cwd, refresh]
+    [cwd]
   )
 
   const handleStageAll = useCallback(async () => {
     try {
       await gitStageAll(cwd)
-      refresh()
     } catch (err) {
       log.warn("Failed to stage all files", err)
     }
-  }, [cwd, refresh])
+  }, [cwd])
 
   const handleUnstageAll = useCallback(async () => {
     try {
       await gitUnstageAll(cwd)
-      refresh()
     } catch (err) {
       log.warn("Failed to unstage all files", err)
     }
-  }, [cwd, refresh])
-
-  const handleCheckout = useCallback(
-    (branch: string) => {
-      setConfirmAction({
-        title: "Switch branch?",
-        description: `Switch the workspace to "${branch}"? Git will stop if local changes cannot be carried safely.`,
-        action: async () => {
-          try {
-            await gitCheckoutBranch(cwd, branch)
-            setCurrentBranch(branch)
-            syncActiveThreadBranch(branch)
-            refresh()
-            refreshBranches()
-          } catch (err) {
-            log.warn("Failed to checkout branch:", branch, err)
-          }
-        },
-      })
-    },
-    [cwd, refresh, refreshBranches, syncActiveThreadBranch, setCurrentBranch]
-  )
-
-  const handleCreateBranch = useCallback(async () => {
-    const branch = newBranchName.trim()
-    if (!branch) return
-    try {
-      await gitCheckoutBranch(cwd, branch, true)
-      setNewBranchName("")
-      setCurrentBranch(branch)
-      syncActiveThreadBranch(branch)
-      refresh()
-      refreshBranches()
-    } catch (err) {
-      log.warn("Failed to create branch:", newBranchName, err)
-    }
-  }, [
-    cwd,
-    newBranchName,
-    refresh,
-    refreshBranches,
-    syncActiveThreadBranch,
-    setCurrentBranch,
-  ])
+  }, [cwd])
 
   const handleStash = useCallback(() => {
     setConfirmAction({
@@ -315,13 +323,12 @@ export function useGitActions({
       action: async () => {
         try {
           await gitStash(cwd)
-          refresh()
         } catch (err) {
           log.warn("Git stash failed", err)
         }
       },
     })
-  }, [cwd, refresh])
+  }, [cwd])
 
   const handleStashPop = useCallback(() => {
     setConfirmAction({
@@ -331,22 +338,20 @@ export function useGitActions({
       action: async () => {
         try {
           await gitStashPop(cwd)
-          refresh()
         } catch (err) {
           log.warn("Git stash pop failed", err)
         }
       },
     })
-  }, [cwd, refresh])
+  }, [cwd])
 
   const handleInit = useCallback(async () => {
     try {
       await gitInit(cwd)
-      refresh()
     } catch (err) {
       log.warn("Git init failed", err)
     }
-  }, [cwd, refresh])
+  }, [cwd])
 
   return {
     commitMsg,
@@ -363,8 +368,7 @@ export function useGitActions({
     lastFetchedAt,
     confirmAction,
     setConfirmAction,
-    newBranchName,
-    setNewBranchName,
+    branchActions,
     handleCommit,
     handleGenerateCommitMessage,
     handleFetch,
@@ -375,8 +379,6 @@ export function useGitActions({
     handleUnstageFile,
     handleStageAll,
     handleUnstageAll,
-    handleCheckout,
-    handleCreateBranch,
     handleStash,
     handleStashPop,
     handleInit,

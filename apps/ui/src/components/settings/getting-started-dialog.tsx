@@ -26,7 +26,10 @@ export function GettingStartedDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className={cn("sm:max-w-lg", isSimple && "gap-3 p-4")}>
+      <DialogContent
+        data-settings-dialog=""
+        className={cn("sm:max-w-lg", isSimple && "gap-3 p-4")}
+      >
         <DialogTitle>Getting Started</DialogTitle>
         <DialogDescription>Learn the basics of BetterC0de</DialogDescription>
         <div className={cn("text-sm", isSimple ? "space-y-2" : "space-y-4")}>
@@ -64,9 +67,9 @@ export function GettingStartedDialog({
           <div>
             <h4 className="mb-1 font-semibold">5. Configure providers</h4>
             <p className="text-xs text-muted-foreground">
-              Go to Settings &gt; Providers to sign in to Claude Code, Codex,
-              Cursor or Grok CLI, or add API keys for Anthropic, OpenAI, xAI and
-              OpenRouter. You can also use local models via LM Studio.
+              Open Settings &gt; Providers to check your Claude Code, Codex,
+              Antigravity, Cursor or Grok CLI account and choose which models
+              appear in chat.
             </p>
           </div>
         </div>

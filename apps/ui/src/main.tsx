@@ -15,6 +15,13 @@ import { prefetchStreamdownCodePlugin } from "@/components/ai-elements/streamdow
 import { initDesktopRuntimeConfig } from "@/services/backend/desktop-runtime-config"
 import { useAppearanceStore } from "@/lib/appearance-store"
 import { usePreferencesStore } from "@/lib/preferences-store"
+import { affectUI } from "@/lib/ui-preview"
+
+if (affectUI) {
+  document.documentElement.dataset.ui = "affect"
+  document.documentElement.toggleAttribute("data-neutral", true)
+  void import("./preview/index.css")
+}
 
 const log = createLogger("window")
 

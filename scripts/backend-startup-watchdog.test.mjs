@@ -65,6 +65,9 @@ function createShellFixture(timers, {
   settingsEncryptionKey = "",
   loginShellPath = null,
   runtimeHome = "/fixture/home",
+  isQuitting = () => false,
+  resolveClaudeCodeBinaryPathAsync,
+  verifyBackendHealth,
 } = {}) {
   const child = new EventEmitter()
   child.pid = 4242
@@ -110,7 +113,8 @@ function createShellFixture(timers, {
       return child
     },
     emitBackendStatus: (status, payload = {}) => statuses.push({ status, ...payload }),
-    isQuitting: () => false,
+    isQuitting,
+    resolveClaudeCodeBinaryPathAsync,
     getSettingsEncryptionKey: () => settingsEncryptionKey,
     resolveUserDataDir: () => "/fixture/data",
     resolveRuntimeHome: () => runtimeHome,
@@ -125,7 +129,7 @@ function createShellFixture(timers, {
     createBackendStartupWatchdog: (options) => createBackendStartupWatchdog({
       ...options, timerApi: timers.api,
     }),
-    verifyBackendHealth: async () => { healthChecks++ },
+    verifyBackendHealth: verifyBackendHealth ?? (async () => { healthChecks++ }),
   })
   return {
     backend,
@@ -283,6 +287,40 @@ test("the shell shuts down a silent child and never publishes late readiness", a
   shell.heartbeat()
   shell.ready()
   assert.equal(shell.healthChecks, 0)
+})
+
+test("quitting during CLI discovery never forks a late backend", async () => {
+  let quitting = false
+  const lookup = Promise.withResolvers()
+  const shell = createShellFixture(fakeTimers(), {
+    isQuitting: () => quitting,
+    resolveClaudeCodeBinaryPathAsync: () => lookup.promise,
+  })
+  const starting = shell.start()
+  quitting = true
+  await shell.backend.stopBackend()
+  const rejected = assert.rejects(starting, /shutting down/)
+  lookup.resolve(null)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(shell.forkOptions, null)
+  await rejected
+})
+
+test("a health probe completing during shutdown cannot announce a ready backend", async () => {
+  let quitting = false
+  const probe = Promise.withResolvers()
+  const shell = createShellFixture(fakeTimers(), {
+    isQuitting: () => quitting,
+    verifyBackendHealth: () => probe.promise,
+  })
+  const starting = shell.start()
+  shell.ready()
+  quitting = true
+  probe.resolve()
+  await assert.rejects(starting, /shutting down/)
+  assert.equal(shell.stopped, true)
+  assert.equal(shell.interceptors.length, 0)
+  assert.equal(shell.statuses.some(({ status }) => status === "ready"), false)
 })
 
 test("readiness counts only from the IPC channel, never from a stderr line", async () => {

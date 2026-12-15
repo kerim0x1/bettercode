@@ -9,6 +9,8 @@ import {
   FolderGit2Icon,
   GitBranchIcon,
   GitMergeIcon,
+  GitCommitVerticalIcon,
+  GitForkIcon,
   Loader2Icon,
   RefreshCwIcon,
 } from "lucide-react"
@@ -35,6 +37,9 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
+import { Delta } from "@/preview/patch-ui"
+import { affectUI } from "@/lib/ui-preview"
 import { handleError } from "@/lib/errors"
 import { pullRequestErrorMessage } from "@/lib/pull-request-create"
 import { askAgentToReview, workOnPullRequest } from "@/lib/pull-request-work"
@@ -56,6 +61,12 @@ const MERGE_LABEL: Record<MergeMethod, string> = {
   merge: "Create a merge commit",
   squash: "Squash and merge",
   rebase: "Rebase and merge",
+}
+
+const MERGE_ICON = {
+  merge: GitMergeIcon,
+  squash: GitCommitVerticalIcon,
+  rebase: GitForkIcon,
 }
 
 const CHECK_LOOK: Record<
@@ -168,7 +179,12 @@ export function PullRequestDetailView({
   ]
 
   return (
-    <div className="flex flex-col gap-4">
+    <Tabs
+      value={tab}
+      onValueChange={(value) => setTab(value as DetailTab)}
+      activationMode="manual"
+      className="pr-detail gap-4"
+    >
       <PullRequestHeader detail={detail} loading={loading} onReload={reload} />
       <PullRequestActions cwd={cwd} detail={detail} onChanged={reload} />
       {error ? (
@@ -176,51 +192,31 @@ export function PullRequestDetailView({
           {error}
         </p>
       ) : null}
-      <div
-        role="tablist"
-        aria-label="Pull request view"
-        className="flex w-fit items-center gap-0.5 rounded-xl bg-foreground/[0.05] p-1"
-      >
-        {tabs.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            role="tab"
-            aria-selected={tab === item.id}
-            aria-controls="pull-request-view"
-            onClick={() => setTab(item.id)}
-            className={cn(
-              "flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none active:scale-[0.96] motion-reduce:active:scale-100",
-              tab === item.id
-                ? "bg-foreground/[0.08] font-medium text-foreground"
-                : "text-muted-foreground hover:text-foreground"
-            )}
-          >
-            {item.label}
-            <span className="text-[11px] text-muted-foreground tabular-nums">
-              {item.count}
-            </span>
-          </button>
-        ))}
+      <div className="pr-toolbar">
+        <TabsList
+          aria-label="Pull request view"
+          variant={affectUI ? "line" : "default"}
+        >
+          {tabs.map((item) => (
+            <TabsTrigger key={item.id} value={item.id} className="text-xs">
+              {item.label}
+              <span className="text-[11px] text-muted-foreground tabular-nums">
+                {item.count}
+              </span>
+            </TabsTrigger>
+          ))}
+        </TabsList>
       </div>
-      <div id="pull-request-view" role="tabpanel" aria-label={tab}>
-        {tab === "conversation" ? (
-          <PullRequestConversation
-            cwd={cwd}
-            detail={detail}
-            onChanged={reload}
-          />
-        ) : tab === "checks" ? (
-          <ChecksList runs={detail.checkRuns} />
-        ) : (
-          <PullRequestFiles
-            cwd={cwd}
-            number={number}
-            headSha={detail.headSha}
-          />
-        )}
-      </div>
-    </div>
+      <TabsContent value="conversation">
+        <PullRequestConversation cwd={cwd} detail={detail} onChanged={reload} />
+      </TabsContent>
+      <TabsContent value="checks">
+        <ChecksList runs={detail.checkRuns} />
+      </TabsContent>
+      <TabsContent value="files">
+        <PullRequestFiles cwd={cwd} number={number} headSha={detail.headSha} />
+      </TabsContent>
+    </Tabs>
   )
 }
 
@@ -234,7 +230,7 @@ function PullRequestHeader({
   onReload: () => void
 }) {
   return (
-    <div className="flex flex-col gap-2">
+    <div className="pr-heading flex flex-col gap-2">
       <div className="flex items-start gap-3">
         <h2 className="min-w-0 flex-1 text-[18px] leading-snug font-semibold text-foreground">
           {detail.title}{" "}
@@ -266,7 +262,7 @@ function PullRequestHeader({
           </span>
           wants to merge into
         </span>
-        <span className="flex min-w-0 items-center gap-1 font-mono text-[11px]">
+        <span className="pr-branches flex min-w-0 items-center gap-1 font-mono text-[11px]">
           <GitBranchIcon aria-hidden="true" className="size-3 shrink-0" />
           <span className="truncate rounded bg-muted/60 px-1">
             {detail.baseBranch}
@@ -281,10 +277,14 @@ function PullRequestHeader({
         {detail.updatedAt ? (
           <span>updated {updatedAgo(detail.updatedAt)}</span>
         ) : null}
-        <span className="tabular-nums">
-          <span className="text-success">+{detail.additions}</span>{" "}
-          <span className="text-destructive">−{detail.deletions}</span>
-        </span>
+        {affectUI ? (
+          <Delta added={detail.additions} removed={detail.deletions} />
+        ) : (
+          <span className="tabular-nums">
+            <span className="text-success">+{detail.additions}</span>{" "}
+            <span className="text-destructive">−{detail.deletions}</span>
+          </span>
+        )}
         <ReviewDecisionBadge decision={detail.reviewDecision} />
         <CheckSummaryBadge checks={detail.checks} showLabel />
       </div>
@@ -321,7 +321,7 @@ function PullRequestActions({
   }
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="pr-actions flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <Button
           variant="outline"
@@ -453,17 +453,22 @@ function MergeBox({
   const allowed = (["squash", "merge", "rebase"] as const).filter(
     (method) => detail.repository.mergeMethods[method]
   )
-  const [method, setMethod] = useState<MergeMethod>(allowed[0] ?? "merge")
+  const [selection, setMethod] = useState<MergeMethod>(allowed[0] ?? "merge")
+  // The allowed methods can change when reloading the same pull request.
+  const method = allowed.includes(selection) ? selection : allowed[0]
   // The repository's own setting decides the default.
   const [deleteBranch, setDeleteBranch] = useState(
     detail.repository.deleteBranchOnMerge
   )
   const [merging, setMerging] = useState(false)
-  const blocker = mergeBlocker(detail)
+  const blocker =
+    mergeBlocker(detail) ??
+    (!method ? "No merge method is available for this repository." : null)
   const checksFailing = detail.checks.failed > 0
   const checksRunning = detail.checks.pending > 0
 
   const merge = async () => {
+    if (!method || merging || blocker) return
     const ok = await confirm({
       title: `Merge pull request #${detail.number}?`,
       description: `${MERGE_LABEL[method]} into ${detail.baseBranch}${deleteBranch && !detail.isCrossRepository ? `, then delete ${detail.headBranch} on GitHub` : ""}.${checksFailing ? " Some checks are failing." : checksRunning ? " Some checks are still running." : ""}`,
@@ -494,18 +499,20 @@ function MergeBox({
   }
 
   return (
-    <div className="flex flex-col gap-2 rounded-xl border border-border/50 bg-card/40 p-3">
+    <div className="pr-merge flex flex-col gap-2 rounded-xl border border-border/50 bg-card/40 p-3">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <GitMergeIcon
-          aria-hidden="true"
-          className={cn("size-4 shrink-0", STATUS_TONE_CLASS.merged)}
-        />
+        {!affectUI && (
+          <GitMergeIcon
+            aria-hidden="true"
+            className={cn("size-4 shrink-0", STATUS_TONE_CLASS.merged)}
+          />
+        )}
         <div className="flex min-w-48 flex-1 items-center gap-2">
           <label htmlFor={ids.method} className="sr-only">
             Merge method
           </label>
           <Select
-            value={method}
+            value={method ?? ""}
             onValueChange={(value) => setMethod(value as MergeMethod)}
             disabled={merging || allowed.length < 2}
           >
@@ -514,14 +521,20 @@ function MergeBox({
               size="sm"
               className="w-full max-w-64 text-xs"
             >
-              <SelectValue />
+              <SelectValue placeholder="No merge method available" />
             </SelectTrigger>
             <SelectContent position="popper">
-              {allowed.map((value) => (
-                <SelectItem key={value} value={value} className="text-xs">
-                  {MERGE_LABEL[value]}
-                </SelectItem>
-              ))}
+              {allowed.map((value) => {
+                const Icon = MERGE_ICON[value]
+                return (
+                  <SelectItem key={value} value={value} className="text-xs">
+                    {affectUI && (
+                      <Icon aria-hidden="true" className="size-3.5" />
+                    )}
+                    {MERGE_LABEL[value]}
+                  </SelectItem>
+                )
+              })}
             </SelectContent>
           </Select>
         </div>
@@ -579,14 +592,14 @@ function ChecksList({ runs }: { runs: readonly GitHubCheckRun[] }) {
     return (
       <p
         role="status"
-        className="rounded-xl border border-dashed border-border/60 px-4 py-10 text-center text-[12px] text-muted-foreground"
+        className="pr-empty rounded-xl border border-dashed border-border/60 px-4 py-10 text-center text-[12px] text-muted-foreground"
       >
         No checks ran on the latest commit.
       </p>
     )
   }
   return (
-    <ul className="flex flex-col divide-y divide-border/40 rounded-xl border border-border/50 bg-card/40">
+    <ul className="pr-checks flex flex-col divide-y divide-border/40 rounded-xl border border-border/50 bg-card/40">
       {runs.map((run, index) => {
         const look = CHECK_LOOK[run.status]
         const Icon = look.icon

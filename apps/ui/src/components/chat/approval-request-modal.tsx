@@ -29,7 +29,6 @@ import {
   derivePendingApprovals,
   derivePendingPlanApprovals,
 } from "@/lib/pending-approvals"
-import { usePreferencesStore } from "@/lib/preferences-store"
 import {
   ALWAYS_ALLOW_DESTINATIONS,
   ApprovalRequestContext,
@@ -37,6 +36,7 @@ import {
   buildAlwaysAllowUpdate,
   describeAlwaysAllowRules,
   submitApprovalDecision,
+  useApprovalIsReadOnly,
 } from "@/components/chat/approval-request-context"
 import { submitPlanApprovalDecision } from "@/components/chat/plan-approval-submit"
 import { MessageResponse } from "@/components/ai-elements/message"
@@ -161,8 +161,7 @@ export function ApprovalRequestModal() {
     }
   }
 
-  const isReadOnly =
-    usePreferencesStore((state) => state.permissionLevel) === "read-only"
+  const isReadOnly = useApprovalIsReadOnly(target?.threadId)
   // `null` when this call has no scope narrow enough to remember safely (a
   // chained or substituting command, a tool with no path, or a provider
   // suggestion that arrived unscoped). The dropdown is hidden in that case
@@ -188,6 +187,7 @@ export function ApprovalRequestModal() {
           user decides whether an agent may start editing. A tool approval is a
           few lines and stays narrow. */}
       <DialogContent
+        data-approval-dialog=""
         className={cn(
           "max-h-[85vh] overflow-x-hidden overflow-y-auto",
           planApproval && !approval ? "sm:max-w-2xl" : "sm:max-w-lg"
@@ -205,17 +205,17 @@ export function ApprovalRequestModal() {
               </DialogDescription>
             </DialogHeader>
             <ApprovalRequestContext approval={approval} />
-            {denyMessageOpen ? (
+            {denyMessageOpen && !approval.pluginId ? (
               <Textarea
                 value={denyMessage}
                 onChange={(event) => setDenyMessage(event.target.value)}
-                placeholder="Tell Claude why this was denied (optional feedback)…"
+                placeholder="Explain why you denied this request (optional)"
                 className="min-h-16 text-xs"
                 autoFocus
               />
             ) : null}
-            <DialogFooter className="sm:justify-between">
-              <div className="flex gap-2">
+            <DialogFooter className="flex-wrap sm:justify-between">
+              {!approval.pluginId && (
                 <Button
                   type="button"
                   variant="ghost"
@@ -234,8 +234,8 @@ export function ApprovalRequestModal() {
                   <MessageSquareIcon className="size-3.5" />
                   {denyMessageOpen ? "Send & deny" : "Deny with message"}
                 </Button>
-              </div>
-              <div className="flex gap-2">
+              )}
+              <div className="flex flex-wrap gap-2">
                 <Button
                   type="button"
                   variant="outline"
@@ -246,7 +246,7 @@ export function ApprovalRequestModal() {
                   <XIcon className="size-3.5" />
                   Deny
                 </Button>
-                {!isReadOnly && alwaysAllowScope ? (
+                {!approval.pluginId && !isReadOnly && alwaysAllowScope ? (
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <Button
@@ -259,7 +259,10 @@ export function ApprovalRequestModal() {
                         <ChevronDownIcon className="size-3.5" />
                       </Button>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
+                    <DropdownMenuContent
+                      align="end"
+                      className="max-w-[min(26rem,90vw)]"
+                    >
                       {ALWAYS_ALLOW_DESTINATIONS.map((destination) => (
                         <DropdownMenuItem
                           key={destination.id}
@@ -273,7 +276,7 @@ export function ApprovalRequestModal() {
                             })
                           }}
                         >
-                          <span className="flex flex-col items-start">
+                          <span className="flex min-w-0 flex-col items-start wrap-anywhere">
                             <span>{destination.label}</span>
                             <span className="font-mono text-[10px] text-muted-foreground">
                               {alwaysAllowScope}
@@ -334,7 +337,7 @@ export function ApprovalRequestModal() {
                 autoFocus
               />
             ) : null}
-            <DialogFooter className="sm:justify-between">
+            <DialogFooter className="flex-wrap sm:justify-between">
               <Button
                 type="button"
                 variant="ghost"
@@ -353,7 +356,7 @@ export function ApprovalRequestModal() {
                 <MessageSquareIcon className="size-3.5" />
                 {denyMessageOpen ? "Send feedback" : "Keep planning"}
               </Button>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <Button
                   type="button"
                   variant="outline"

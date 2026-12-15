@@ -1,3 +1,5 @@
+import { affectUI } from "@/lib/ui-preview"
+import { FileGlyph } from "@/preview/patch-ui"
 import {
   useCallback,
   useEffect,
@@ -13,11 +15,13 @@ import {
   FolderMinusIcon,
   FolderOpenIcon,
   PencilIcon,
+  Trash2Icon,
 } from "lucide-react"
 import type { ChatThread } from "@betterc0de/schema"
 import {
   draggedThreadIds,
   useChatDragStore,
+  useSidebarRowMenu,
 } from "@/components/sidebar/chat-row-behavior"
 import { Button } from "@/components/ui/button"
 import {
@@ -32,13 +36,11 @@ import type { ChatFolder } from "@/lib/chat-folders"
 import { cn } from "@/lib/utils"
 
 /**
- * The compact chat list's own folders, pinned above the rest of the list.
+ * Folder list's personal folders, pinned above the automatic projects.
  *
- * A folder keeps its chats in the order the user gave them, and they never
- * move to Inactive. Folders and their chats reorder by dragging: a chat
- * dropped on a folder's header joins it at the end, dropped between two of
- * its chats lands there, and dropped on the list below leaves its folder; a
- * folder dropped above or below another moves there. A 2px `primary` line
+ * Folders keep the user's order. Drop a chat on a folder's header to append
+ * it, between two chats to place it there or on the projects below to take
+ * it out. Drag a folder above or below another to reorder it. A 2px `primary` line
  * shows where a drop lands. The folder menu (rename, move up/down, remove)
  * and the chat menu's "Move to folder" do the same without a pointer.
  * Dragging a row that is part of a multi-selection moves every selected
@@ -111,34 +113,36 @@ export function TaskFolders({
   threadsById,
   filtering,
   header,
-  labelFeed = false,
+  inset = false,
   renderRow,
   onPlaceThreads,
   onMoveFolder,
   onShiftFolder,
   onRenameFolder,
   onRemoveFolder,
+  onDeleteFolder,
   onVisibleOrderChange,
   children,
 }: {
   folders: ChatFolder[]
   /** The chats the folders show (filters applied; pinned and snoozed out). */
   threadsById: ReadonlyMap<string, ChatThread>
-  /** A search or project filter is on: folders without a match hide. */
+  /** Search and date filters hide folders without matching chats. */
   filtering: boolean
   /** Above the folders (the Pinned group), inside the drag area. */
   header?: ReactNode
-  /** Label the unfiled chats "Chats" even without folders. */
-  labelFeed?: boolean
+  /** Match the simple project's eight-pixel outer gutter. */
+  inset?: boolean
   renderRow: (thread: ChatThread) => ReactNode
   onPlaceThreads: (threadIds: string[], placement: ChatFolderPlacement) => void
   onMoveFolder: (folderId: string, beforeId: string | null) => void
   onShiftFolder: (folderId: string, step: -1 | 1) => void
   onRenameFolder: (folderId: string) => void
   onRemoveFolder: (folderId: string) => void
+  onDeleteFolder?: (folder: ChatFolder, visibleCount: number) => void
   /** The chats of open folders, top to bottom (Ctrl/Cmd+number order). */
   onVisibleOrderChange?: (threadIds: string[]) => void
-  /** The unfiled chats and Inactive; dropping a chat here unfiles it. */
+  /** The automatic projects. Dropping a chat here unfiles it. */
   children: ReactNode
 }) {
   const [drag, setDrag] = useState<Drag | null>(null)
@@ -275,7 +279,7 @@ export function TaskFolders({
         <div onDragOver={() => setTarget(null)}>{header}</div>
       ) : null}
       {shown.length > 0 ? (
-        <div className="flex flex-col gap-1 pb-1">
+        <div className={cn("flex flex-col gap-1 pb-1", inset && "px-2")}>
           {shown.map(({ folder, threads }, index) => {
             const nextFolderId = shown[index + 1]?.folder.id ?? null
             const open = !collapsed.has(folder.id)
@@ -332,6 +336,11 @@ export function TaskFolders({
                   onShift={(step) => onShiftFolder(folder.id, step)}
                   onRename={() => onRenameFolder(folder.id)}
                   onRemove={() => onRemoveFolder(folder.id)}
+                  onDelete={
+                    onDeleteFolder
+                      ? () => onDeleteFolder(folder, threads.length)
+                      : undefined
+                  }
                   {...intoHandlers}
                 />
                 {open ? (
@@ -429,9 +438,14 @@ export function TaskFolders({
           if (target?.kind === "unfile") drop(event)
         }}
       >
-        {shown.length > 0 || labelFeed ? (
-          <div className="flex h-7 items-center gap-2 px-2 pt-1 text-[11px] font-medium text-sidebar-foreground/45">
-            Chats
+        {shown.length > 0 ? (
+          <div
+            className={cn(
+              "flex h-7 items-center gap-2 pt-1 text-[11px] font-medium text-sidebar-foreground/65",
+              inset ? "px-4" : "px-2"
+            )}
+          >
+            Projects
             {unfiling ? (
               <span className="ml-auto font-normal text-primary">
                 Take out of folder
@@ -459,6 +473,7 @@ function FolderHeader({
   onShift,
   onRename,
   onRemove,
+  onDelete,
 }: {
   folder: ChatFolder
   count: number
@@ -474,11 +489,17 @@ function FolderHeader({
   onShift: (step: -1 | 1) => void
   onRename: () => void
   onRemove: () => void
+  onDelete?: () => void
 }) {
   const Icon = open ? FolderOpenIcon : FolderIcon
+  const { menuOpen, setMenuOpen, menuPosition, onContextMenu, onMenuKeyDown } =
+    useSidebarRowMenu()
+  const hasChats = folder.thread_ids.length > 0
   return (
     <div
       draggable
+      onContextMenu={onContextMenu}
+      onKeyDown={onMenuKeyDown}
       onDragStart={onDragStart}
       onDragOver={onDragOver}
       onDrop={onDrop}
@@ -495,14 +516,18 @@ function FolderHeader({
         onClick={onToggle}
         className="flex h-7 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md pl-2 text-left focus-visible:outline-2 focus-visible:outline-ring"
       >
-        <Icon
-          aria-hidden="true"
-          strokeWidth={1.75}
-          className={cn(
-            "size-3.5 shrink-0",
-            highlighted ? "text-primary" : "text-sidebar-foreground/60"
-          )}
-        />
+        {affectUI ? (
+          <FileGlyph name={folder.name} folder expanded={open} />
+        ) : (
+          <Icon
+            aria-hidden="true"
+            strokeWidth={1.75}
+            className={cn(
+              "size-3.5 shrink-0",
+              highlighted ? "text-primary" : "text-sidebar-foreground/60"
+            )}
+          />
+        )}
         <span className="truncate text-[12px] font-medium text-sidebar-foreground/90">
           {folder.name}
         </span>
@@ -510,7 +535,7 @@ function FolderHeader({
           {count}
         </span>
       </button>
-      <DropdownMenu>
+      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger asChild>
           <Button
             variant="ghost"
@@ -521,7 +546,12 @@ function FolderHeader({
             <EllipsisIcon className="size-3" />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" side="right">
+        <DropdownMenuContent
+          align="start"
+          side="right"
+          {...menuPosition}
+          className="w-56"
+        >
           <DropdownMenuItem onClick={onRename}>
             <PencilIcon className="size-3.5" />
             Rename
@@ -535,10 +565,21 @@ function FolderHeader({
             Move down
           </DropdownMenuItem>
           <DropdownMenuSeparator />
-          <DropdownMenuItem onClick={onRemove}>
-            <FolderMinusIcon className="size-3.5" />
-            Remove folder
-          </DropdownMenuItem>
+          {hasChats && (
+            <DropdownMenuItem onSelect={onRemove}>
+              <FolderMinusIcon className="size-3.5" />
+              Remove folder only
+            </DropdownMenuItem>
+          )}
+          {(!hasChats || onDelete) && (
+            <DropdownMenuItem
+              variant="destructive"
+              onSelect={hasChats ? onDelete : onRemove}
+            >
+              <Trash2Icon className="size-3.5" />
+              {hasChats ? "Delete folder and chats…" : "Delete folder"}
+            </DropdownMenuItem>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
     </div>

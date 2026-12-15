@@ -133,12 +133,16 @@ function toolContext(
     const call = asRecord(raw)
     const name = readString(call, "name")?.slice(0, 120)
     if (!name) return []
+    // A disconnected or interrupted client closes the activity indicator
+    // locally. Only a provider result can confirm what happened on disk.
     const status =
-      call.state === "output-available"
-        ? "completed"
-        : call.state === "output-error"
-          ? "failed"
-          : "no confirmed outcome"
+      call.outcomeUnknown === true
+        ? "no confirmed outcome"
+        : call.state === "output-available"
+          ? "completed"
+          : call.state === "output-error"
+            ? "failed"
+            : "no confirmed outcome"
     return [{ name, status }]
   })
   return tools.length > 0 ? tools : undefined

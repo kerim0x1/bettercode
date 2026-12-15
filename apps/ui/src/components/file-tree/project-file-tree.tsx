@@ -6,22 +6,8 @@ import {
   useState,
   useSyncExternalStore,
 } from "react"
-import { ChevronRightIcon, RefreshCwIcon } from "lucide-react"
-import { HugeiconsIcon } from "@hugeicons/react"
-import { FileAddIcon, FolderAddIcon } from "@hugeicons/core-free-icons"
-import { cn } from "@/lib/utils"
-import { getFolderIconUrl } from "@/lib/file-icons"
 import { useConfirm } from "@/components/dialogs/confirm-provider"
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible"
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip"
+import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible"
 import { getThreadStream, useChatStore } from "@/lib/chat-store"
 import { confirmCloseDirtyEditorTabs } from "@/lib/editor-close-confirmation"
 import { useEditorStore } from "@/lib/editor-store"
@@ -32,6 +18,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { ProjectFileTreeLoader } from "@/lib/project-file-tree-loader"
 import { InlineCreateInput } from "@/components/file-tree/inline-create-input"
+import { ProjectTreeHeader } from "@/components/file-tree/project-tree-header"
 import { createTreeEntry, treeCreateErrorMessage } from "@/lib/file-tree-create"
 import { toast } from "@/lib/toast"
 import {
@@ -63,6 +50,8 @@ import {
   isPathInWorkspace,
   normalizeWorkspaceGitKey,
 } from "@/lib/workspace-git-store"
+
+export { fileTreeCountLabel } from "@/components/file-tree/project-tree-header"
 
 interface CachedProjectTreeState {
   loader: ProjectFileTreeLoader
@@ -155,15 +144,6 @@ function splitTreeEntryPath(
   }
 }
 
-/** Loaded entries are not a project-wide file count. */
-export function fileTreeCountLabel(totalCount: number) {
-  return {
-    text: `${totalCount} loaded`,
-    title:
-      "Files and folders loaded so far. Open a folder to load its contents.",
-  }
-}
-
 /**
  * Top-level project file tree shown in the agent-mode right sidebar.
  *
@@ -182,20 +162,24 @@ export function fileTreeCountLabel(totalCount: number) {
  */
 export function ProjectFileTree({
   projectPath,
+  sectionTitle,
   open,
   onOpenChange,
   defaultOpen = false,
   openStorageKey,
   onFileSelect,
+  renderFileStatus,
   completeRootListing = false,
 }: {
   projectPath: string
+  sectionTitle?: string
   completeRootListing?: boolean
   open?: boolean
   onOpenChange?: (open: boolean) => void
   defaultOpen?: boolean
   openStorageKey?: string
   onFileSelect?: (path: string, options?: FileTreeOpenOptions) => void
+  renderFileStatus?: (relativePath: string) => React.ReactNode
 }) {
   const confirm = useConfirm()
   const cachedTree = useMemo(
@@ -741,13 +725,6 @@ export function ProjectFileTree({
 
   if (!projectPath || (!loaded && !completeRootListing)) return null
 
-  const folderName =
-    projectPath
-      .replace(/[/\\]+$/, "")
-      .split(/[/\\]/)
-      .pop() || "Project"
-  const countLabel = fileTreeCountLabel(totalCount)
-
   return (
     <Collapsible
       open={isOpen}
@@ -756,106 +733,15 @@ export function ProjectFileTree({
       aria-busy={moving}
       {...dragHandlers}
     >
-      <div
-        data-file-tree-drop-target={
-          dragState.targetDirectory === "" && !dragState.insertion
-            ? "true"
-            : undefined
-        }
-        className={cn(
-          "sticky top-0 z-10 flex min-h-10 items-center rounded-md bg-sidebar",
-          dragState.targetDirectory === "" &&
-            !dragState.insertion &&
-            "bg-sidebar-accent ring-1 ring-sidebar-ring ring-inset"
-        )}
-      >
-        <CollapsibleTrigger
-          type="button"
-          aria-label={`Workspace: ${folderName}`}
-          title={`${projectPath}\nDrop files or folders here to move them to the workspace root`}
-          className="flex min-h-10 min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 text-left text-xs font-medium text-sidebar-foreground transition-colors hover:bg-sidebar-accent focus-visible:outline focus-visible:outline-ring"
-        >
-          <ChevronRightIcon
-            aria-hidden="true"
-            className={cn(
-              "size-3 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none",
-              isOpen && "rotate-90"
-            )}
-          />
-          <img
-            src={getFolderIconUrl(isOpen, projectPath, true)}
-            alt=""
-            draggable={false}
-            className="size-[18px] shrink-0"
-          />
-          <span className="min-w-0 flex-1 truncate">{folderName}</span>
-          {loaded && !loadError && (
-            <span
-              className="min-w-4 shrink-0 rounded bg-muted/45 px-1 text-center text-[10px] text-muted-foreground tabular-nums"
-              title={countLabel.title}
-            >
-              {countLabel.text}
-            </span>
-          )}
-        </CollapsibleTrigger>
-        <div
-          role="group"
-          aria-label="Workspace file actions"
-          className="flex shrink-0 items-center"
-        >
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <button
-                type="button"
-                onClick={() => startCreate(projectPath, "file")}
-                aria-label="New file"
-                className="inline-flex size-10 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:outline focus-visible:outline-ring"
-              >
-                <HugeiconsIcon
-                  icon={FileAddIcon}
-                  aria-hidden="true"
-                  className="size-4 shrink-0"
-                  strokeWidth={2}
-                />
-              </button>
-            </TooltipTrigger>
-            <TooltipContent side="bottom">New file</TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <button
-                type="button"
-                onClick={() => startCreate(projectPath, "folder")}
-                aria-label="New folder"
-                className="inline-flex size-10 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:outline focus-visible:outline-ring"
-              >
-                <HugeiconsIcon
-                  icon={FolderAddIcon}
-                  aria-hidden="true"
-                  className="size-4 shrink-0"
-                  strokeWidth={2}
-                />
-              </button>
-            </TooltipTrigger>
-            <TooltipContent side="bottom">New folder</TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <button
-                type="button"
-                onClick={refreshTree}
-                aria-label="Refresh workspace files"
-                className="inline-flex size-10 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:outline focus-visible:outline-ring"
-              >
-                <RefreshCwIcon aria-hidden="true" className="size-4" />
-              </button>
-            </TooltipTrigger>
-            <TooltipContent side="bottom">
-              Refresh workspace files
-            </TooltipContent>
-          </Tooltip>
-        </div>
-      </div>
+      <ProjectTreeHeader
+        projectPath={projectPath}
+        sectionTitle={sectionTitle}
+        open={isOpen}
+        count={loaded && !loadError ? totalCount : undefined}
+        dropTarget={dragState.targetDirectory === "" && !dragState.insertion}
+        onCreate={startCreate}
+        onRefresh={refreshTree}
+      />
       {moving && (
         <p role="status" className="px-2 py-1 text-xs text-muted-foreground">
           Moving…
@@ -918,6 +804,7 @@ export function ProjectFileTree({
                 revealedPath={revealedPath}
                 dragState={dragState}
                 onFileSelect={onFileSelect}
+                renderFileStatus={renderFileStatus}
                 creating={creating}
                 renaming={renaming}
                 onStartCreate={startCreate}

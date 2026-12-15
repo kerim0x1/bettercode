@@ -63,6 +63,7 @@ function inertMembers(): Members {
     worktreeRegistry: { listAll: () => [], findByThread: () => null },
     providerSessionBindings: {
       getLatestForThread: () => null,
+      listForThread: () => [],
       list: () => [],
     },
     threadActivities: {

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { loadThreads } from "./coreApi"
 import {
   buildRemoteWsUrl,
   configureRemoteBackend,
@@ -25,6 +26,81 @@ beforeEach(() => {
       setItem: (key: string, value: string) => storage.set(key, value),
       removeItem: (key: string) => storage.delete(key),
     },
+  })
+})
+
+describe("chat summary pagination", () => {
+  const thread = (n: number) => ({
+    id: "thread-" + n,
+    title: "Work " + n,
+    projectName: "Project",
+    projectPath: "/checkout",
+    branch: "feature/" + n,
+    messages: [],
+    createdAt: "2026-01-08T10:00:00Z",
+    updatedAt: "2026-01-08T10:01:00Z",
+  })
+
+  function page(rows: unknown[], next?: string) {
+    return Response.json(rows, {
+      headers: next ? { "X-Next-Cursor": next } : {},
+    })
+  }
+
+  it.each(["local_sidecar", "remote_http"] as const)(
+    "loads older folders and agents through summary pages on %s",
+    async (mode) => {
+      const baseUrl = "http://127.0.0.1:3773"
+      window.__BETTERC0DE__ = { port: 3773, mode, baseUrl }
+      const first = Array.from({ length: 100 }, (_, i) => thread(i))
+      const fetchMock = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(page(first, "one+/="))
+        .mockResolvedValueOnce(
+          page(
+            [{ ...thread(99), title: "older duplicate" }, thread(100)],
+            "two"
+          )
+        )
+        .mockResolvedValueOnce(page([thread(101)]))
+      vi.stubGlobal("fetch", fetchMock)
+      const result = await loadThreads()
+      expect(result).toHaveLength(102)
+      expect(result[99].title).toBe("Work 99")
+      expect(result[101]).toMatchObject({ branch: "feature/101", messages: [] })
+      expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+        baseUrl + "/api/v1/threads",
+        baseUrl + "/api/v1/threads?limit=200&cursor=one%2B%2F%3D",
+        baseUrl + "/api/v1/threads?limit=200&cursor=two",
+      ])
+    }
+  )
+
+  it("stops a repeated cursor and does not request another page without a cursor", async () => {
+    window.__BETTERC0DE__ = { port: 3773, mode: "local_sidecar" }
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(page([thread(0)], "same"))
+      .mockResolvedValueOnce(page([thread(1)], "same"))
+      .mockResolvedValueOnce(page([thread(2)]))
+    vi.stubGlobal("fetch", fetchMock)
+    expect(await loadThreads()).toHaveLength(2)
+    expect(await loadThreads()).toHaveLength(1)
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
+
+  it("cancels the next read when the owner closes during a page", async () => {
+    window.__BETTERC0DE__ = { port: 3773, mode: "local_sidecar" }
+    const controller = new AbortController()
+    const fetchMock = vi.fn<typeof fetch>().mockImplementationOnce(async () => {
+      controller.abort()
+      return page([thread(0)], "more")
+    })
+    vi.stubGlobal("fetch", fetchMock)
+    await expect(loadThreads(controller.signal)).rejects.toMatchObject({
+      name: "AbortError",
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -184,6 +260,58 @@ describe("local sidecar runtime config", () => {
     }
     expect(getConfig().mode).toBe("remote_http")
     expect(getBackendMode()).toBe("remote_http")
+  })
+})
+
+describe("browser sample isolation", () => {
+  async function loadRuntime(search = "?ui=affect&demo=on") {
+    window.location.search = search
+    vi.resetModules()
+    return import("./runtime")
+  }
+
+  it("keeps background listeners, reads and writes off the desktop port", async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal("fetch", fetchMock)
+    const runtime = await loadRuntime()
+    const offline = { code: "BACKEND_UNAVAILABLE" }
+
+    await expect(runtime.whenBackendReady()).rejects.toMatchObject(offline)
+    expect(() => runtime.getConfig()).toThrow(/browser demo/)
+    await expect(runtime.invoke("/providers/status")).rejects.toMatchObject(
+      offline
+    )
+    await expect(
+      runtime.invoke("/settings", { method: "PATCH", body: {} })
+    ).rejects.toMatchObject(offline)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it("still discovers the default port without an explicit demo request", async () => {
+    const runtime = await loadRuntime("?ui=affect&view=thinking")
+    await expect(runtime.whenBackendReady()).resolves.toBe(3773)
+    expect(runtime.getConfig().port).toBe(3773)
+  })
+
+  it("keeps the desktop bridge and paired browsers live even with the demo query", async () => {
+    window.electronAPI = {} as NonNullable<Window["electronAPI"]>
+    window.__BETTERC0DE__ = { port: 4321, mode: "electron" }
+    const desktop = await loadRuntime()
+    await expect(desktop.whenBackendReady()).resolves.toBe(4321)
+    expect(desktop.getConfig().port).toBe(4321)
+
+    delete window.electronAPI
+    window.__BETTERC0DE__ = { port: 4773, mode: "remote_http" }
+    const paired = await loadRuntime()
+    await expect(paired.whenBackendReady()).resolves.toBe(4773)
+    expect(paired.getConfig().mode).toBe("remote_http")
+  })
+
+  it("preserves a manually configured remote runtime", async () => {
+    storage.set("betterc0de.backend.mode", "remote_http")
+    const runtime = await loadRuntime()
+    expect(runtime.isOfflineDemo()).toBe(false)
+    await expect(runtime.whenBackendReady()).resolves.toBe(0)
   })
 })
 

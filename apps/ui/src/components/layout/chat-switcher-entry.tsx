@@ -1,4 +1,6 @@
 import type { ChatThread } from "@betterc0de/schema"
+import { affectUI } from "@/lib/ui-preview"
+import { FileGlyph } from "@/preview/patch-ui"
 import {
   CheckIcon,
   FolderIcon,
@@ -152,7 +154,11 @@ export function ChatSwitcherEntry({
             title={thread?.projectPath || project}
             className="flex min-w-0 items-center gap-1"
           >
-            <FolderIcon className="size-3" strokeWidth={1.5} />
+            {affectUI && thread?.projectPath ? (
+              <FileGlyph name={thread.projectPath} root size={14} />
+            ) : (
+              <FolderIcon className="size-3" strokeWidth={1.5} />
+            )}
             <span className="truncate">{project}</span>
           </span>
           {thread?.branch && (

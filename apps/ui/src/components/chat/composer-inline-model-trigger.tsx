@@ -22,7 +22,6 @@ import {
   CheckIcon,
   ChevronDownIcon,
   BrainIcon,
-  ZapIcon,
   LayersIcon,
   RocketIcon,
 } from "lucide-react"
@@ -32,17 +31,15 @@ import { cn } from "@/lib/utils"
 import {
   getModelThinkingOptions,
   modelUltrafastOption,
-  supportsModelFastMode,
 } from "@/lib/model-capabilities"
 import {
   setComposerUltrafastMode,
   useComposerUltrafastMode,
 } from "@/lib/composer-speed"
-import {
-  resolveDefaultProvider,
-  resolveProviderModelSwitchSelection,
-} from "@/lib/provider-model-selection"
+import { resolveDefaultProvider } from "@/lib/provider-model-selection"
 import type { ComposerFooterProps } from "./chat-composer-types"
+import { FastModeButton } from "./composer-model-panel"
+import { useModelMenu } from "./use-model-menu"
 import {
   CompareChipModels,
   ComposerCompareHint,
@@ -60,28 +57,24 @@ export function ComposerInlineModelTrigger(props: ComposerFooterProps) {
     setFastMode,
     currentModelName,
     selectedProvider,
-    currentProvider,
     selectedModel,
-    setSelectedModel,
-    setSelectedProviderId,
-    contextWindow,
-    setContextWindow,
-    providers,
-    favoriteEntries,
-    isLmStudio,
+    providers: allProviders,
     setModelPickerOpen,
   } = props
 
-  const triggerProvider = selectedProvider ?? resolveDefaultProvider(providers)
+  const triggerProvider =
+    selectedProvider ?? resolveDefaultProvider(allProviders)
+  const { providers, favoriteEntries, currentProvider } = useModelMenu({
+    providers: allProviders,
+    favoriteEntries: props.favoriteEntries,
+    currentProvider: props.currentProvider ?? selectedProvider,
+  })
   // Shift/Ctrl/⌘-click in a new chat: one prompt to several models.
   const compare = useComposerCompare(props)
   const thinkingOptions = useMemo(
     () => getModelThinkingOptions(currentProvider, selectedModel),
     [currentProvider, selectedModel]
   )
-  const fastModeSupported =
-    Boolean(selectedModel) &&
-    supportsModelFastMode(currentProvider, selectedModel)
   // Codex models with OpenAI's Ultrafast tier; it keeps Fast mode on.
   const ultrafastSupported =
     Boolean(selectedModel) &&
@@ -98,31 +91,14 @@ export function ComposerInlineModelTrigger(props: ComposerFooterProps) {
         model: fav.model,
       }))
     }
-    const provider =
-      currentProvider ?? selectedProvider ?? resolveDefaultProvider(providers)
+    const provider = currentProvider ?? resolveDefaultProvider(providers)
     if (!provider) return []
     return provider.models.slice(0, MAX_RECENT_MODELS).map((model) => ({
       key: `${provider.id}:${model.id}`,
       provider,
       model,
     }))
-  }, [favoriteEntries, currentProvider, selectedProvider, providers])
-
-  const selectProviderModel = (
-    provider: (typeof providers)[number],
-    modelId: string
-  ) => {
-    const next = resolveProviderModelSwitchSelection({
-      provider,
-      modelId,
-      thinkingMode,
-      contextWindow,
-    })
-    setSelectedProviderId(next.providerId)
-    setSelectedModel(next.modelId, next.providerId)
-    setContextWindow(next.contextWindow, next.providerId)
-    setThinkingMode(next.thinkingMode, next.providerId)
-  }
+  }, [favoriteEntries, currentProvider, providers])
 
   if (!triggerProvider) return null
 
@@ -166,24 +142,32 @@ export function ComposerInlineModelTrigger(props: ComposerFooterProps) {
         collisionPadding={12}
         className="w-72 max-w-[calc(100vw-16px)] p-1.5"
       >
-        <div className="flex items-center gap-2 rounded-md bg-accent/40 px-2 py-1.5">
-          <ProviderIcon
-            provider={triggerProvider}
-            className={cn(
-              "size-4 shrink-0",
-              (triggerProvider.providerKind ?? triggerProvider.id) ===
-                "openai" && "size-[18px]"
+        {currentProvider && (
+          <div className="flex items-center gap-2 rounded-md bg-accent/40 px-2 py-1.5">
+            <ProviderIcon
+              provider={currentProvider}
+              className="size-4 shrink-0"
+            />
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
+                Model
+              </div>
+              <div className="truncate text-xs font-semibold text-foreground">
+                {currentModelName}
+              </div>
+            </div>
+            {!compare.active && (
+              <FastModeButton
+                inDropdown
+                threadId={threadId}
+                currentProvider={currentProvider}
+                selectedModel={selectedModel}
+                fastMode={fastMode}
+                setFastMode={setFastMode}
+              />
             )}
-          />
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
-              Model
-            </div>
-            <div className="truncate text-xs font-semibold text-foreground">
-              {currentModelName}
-            </div>
           </div>
-        </div>
+        )}
 
         {recentEntries.length > 0 && (
           <>
@@ -196,11 +180,9 @@ export function ComposerInlineModelTrigger(props: ComposerFooterProps) {
               return (
                 <DropdownMenuItem
                   key={key}
-                  onClick={(event) => {
-                    if (compare.handleModelClick(event, provider, model.id))
-                      return
-                    selectProviderModel(provider, model.id)
-                  }}
+                  onClick={(event) =>
+                    compare.handleModelClick(event, provider, model.id)
+                  }
                   onKeyDown={(event) =>
                     compare.handleModelKeyDown(event, provider, model.id)
                   }
@@ -233,101 +215,67 @@ export function ComposerInlineModelTrigger(props: ComposerFooterProps) {
           </DropdownMenuItem>
         )}
 
-        <DropdownMenuSeparator />
-
-        <div className="px-2 py-1 text-[10px] tracking-wide text-muted-foreground uppercase">
-          Thinking
-        </div>
-        {isLmStudio ? (
-          <div className="flex items-center gap-2 px-2 py-1.5 text-[11px] text-muted-foreground">
-            <BrainIcon className="size-3.5 opacity-50" />
-            <span>LM Studio handles reasoning</span>
-          </div>
-        ) : thinkingOptions.length === 0 ? (
-          <div className="flex items-center gap-2 px-2 py-1.5 text-[11px] text-muted-foreground">
-            <BrainIcon className="size-3.5 opacity-50" />
-            <span>No thinking options for this model</span>
-          </div>
-        ) : (
-          <ThinkingEffortSlider
-            options={thinkingOptions}
-            thinkingMode={thinkingMode}
-            modelName={currentModelName}
-            selectionKey={JSON.stringify([
-              threadId,
-              currentProvider?.id,
-              selectedModel,
-            ])}
-            onSelect={(mode) => setThinkingMode(mode, currentProvider?.id)}
-            className="w-full"
-          />
-        )}
-
-        {fastModeSupported && (
+        {currentProvider && (
           <>
             <DropdownMenuSeparator />
-            <DropdownMenuItem
-              onSelect={(event) => {
-                event.preventDefault()
-                setFastMode(!fastMode)
-              }}
-              className="gap-2"
-            >
-              <ZapIcon
-                className={cn(
-                  "size-3.5",
-                  fastMode ? "text-amber-400" : "text-muted-foreground"
-                )}
-                strokeWidth={2}
-                fill={fastMode ? "currentColor" : "none"}
-              />
-              <span className="flex-1 text-sm">Fast mode</span>
-              <span
-                className={cn(
-                  "rounded-full border px-2 py-0.5 text-[10px] font-medium",
-                  fastMode
-                    ? "border-amber-400/40 bg-amber-400/10 text-amber-400"
-                    : "border-border/60 bg-muted/40 text-muted-foreground"
-                )}
-              >
-                {fastMode ? "On" : "Off"}
-              </span>
-            </DropdownMenuItem>
-          </>
-        )}
 
-        {ultrafastSupported && (
-          <DropdownMenuItem
-            onSelect={(event) => {
-              event.preventDefault()
-              if (!ultrafastMode) setFastMode(true)
-              setComposerUltrafastMode(
-                threadId,
-                currentProvider?.id,
-                !ultrafastMode
-              )
-            }}
-            className="gap-2"
-          >
-            <RocketIcon
-              className={cn(
-                "size-3.5",
-                ultrafastMode ? "text-amber-400" : "text-muted-foreground"
-              )}
-              strokeWidth={2}
-            />
-            <span className="flex-1 text-sm">Ultrafast</span>
-            <span
-              className={cn(
-                "rounded-full border px-2 py-0.5 text-[10px] font-medium",
-                ultrafastMode
-                  ? "border-amber-400/40 bg-amber-400/10 text-amber-400"
-                  : "border-border/60 bg-muted/40 text-muted-foreground"
-              )}
-            >
-              {ultrafastMode ? "On" : "Off"}
-            </span>
-          </DropdownMenuItem>
+            <div className="px-2 py-1 text-[10px] tracking-wide text-muted-foreground uppercase">
+              Thinking
+            </div>
+            {thinkingOptions.length === 0 ? (
+              <div className="flex items-center gap-2 px-2 py-1.5 text-[11px] text-muted-foreground">
+                <BrainIcon className="size-3.5 opacity-50" />
+                <span>No thinking options for this model</span>
+              </div>
+            ) : (
+              <ThinkingEffortSlider
+                options={thinkingOptions}
+                thinkingMode={thinkingMode}
+                modelName={currentModelName}
+                selectionKey={JSON.stringify([
+                  threadId,
+                  currentProvider?.id,
+                  selectedModel,
+                ])}
+                onSelect={(mode) => setThinkingMode(mode, currentProvider?.id)}
+                className="w-full"
+              />
+            )}
+
+            {ultrafastSupported && (
+              <DropdownMenuItem
+                onSelect={(event) => {
+                  event.preventDefault()
+                  if (!ultrafastMode) setFastMode(true)
+                  setComposerUltrafastMode(
+                    threadId,
+                    currentProvider?.id,
+                    !ultrafastMode
+                  )
+                }}
+                className="gap-2"
+              >
+                <RocketIcon
+                  className={cn(
+                    "size-3.5",
+                    ultrafastMode ? "text-amber-400" : "text-muted-foreground"
+                  )}
+                  strokeWidth={2}
+                />
+                <span className="flex-1 text-sm">Ultrafast</span>
+                <span
+                  className={cn(
+                    "rounded-full border px-2 py-0.5 text-[10px] font-medium",
+                    ultrafastMode
+                      ? "border-amber-400/40 bg-amber-400/10 text-amber-400"
+                      : "border-border/60 bg-muted/40 text-muted-foreground"
+                  )}
+                >
+                  {ultrafastMode ? "On" : "Off"}
+                </span>
+              </DropdownMenuItem>
+            )}
+          </>
         )}
         <ComposerCompareHint compare={compare} />
       </DropdownMenuContent>

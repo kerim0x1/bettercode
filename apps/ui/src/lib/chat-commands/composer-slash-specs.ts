@@ -124,7 +124,7 @@ export const COMPOSER_SLASH_SPECS: readonly SlashCommandRunSpec<SlashCommandRun>
     },
     {
       names: ["model-next", "next-model", "model-cycle", "model.cycle_recent"],
-      run: (run) => {
+      run: async (run) => {
         const {
           selectedProvider,
           selectedProviderId,
@@ -133,7 +133,8 @@ export const COMPOSER_SLASH_SPECS: readonly SlashCommandRunSpec<SlashCommandRun>
           setSelectedProviderId,
           setSelectedModel,
         } = run
-        run.output = applyModelCycleCommand({
+        run.output = await applyModelCycleCommand({
+          confirmModelSwitch: run.confirmModelSwitch,
           items: buildModelCycleItems(providers),
           direction: 1,
           selectedProviderId: selectedProvider?.id ?? selectedProviderId,
@@ -151,7 +152,7 @@ export const COMPOSER_SLASH_SPECS: readonly SlashCommandRunSpec<SlashCommandRun>
         "prev-model",
         "model.cycle_recent_reverse",
       ],
-      run: (run) => {
+      run: async (run) => {
         const {
           selectedProvider,
           selectedProviderId,
@@ -160,7 +161,8 @@ export const COMPOSER_SLASH_SPECS: readonly SlashCommandRunSpec<SlashCommandRun>
           setSelectedProviderId,
           setSelectedModel,
         } = run
-        run.output = applyModelCycleCommand({
+        run.output = await applyModelCycleCommand({
+          confirmModelSwitch: run.confirmModelSwitch,
           items: buildModelCycleItems(providers),
           direction: -1,
           selectedProviderId: selectedProvider?.id ?? selectedProviderId,
@@ -178,7 +180,7 @@ export const COMPOSER_SLASH_SPECS: readonly SlashCommandRunSpec<SlashCommandRun>
         "favorite-model-next",
         "model.cycle_favorite",
       ],
-      run: (run) => {
+      run: async (run) => {
         const {
           selectedProvider,
           selectedProviderId,
@@ -187,7 +189,8 @@ export const COMPOSER_SLASH_SPECS: readonly SlashCommandRunSpec<SlashCommandRun>
           setSelectedProviderId,
           setSelectedModel,
         } = run
-        run.output = applyModelCycleCommand({
+        run.output = await applyModelCycleCommand({
+          confirmModelSwitch: run.confirmModelSwitch,
           items: buildFavoriteModelCycleItems(favoriteEntries),
           direction: 1,
           selectedProviderId: selectedProvider?.id ?? selectedProviderId,
@@ -228,7 +231,7 @@ export const COMPOSER_SLASH_SPECS: readonly SlashCommandRunSpec<SlashCommandRun>
         "favorite-model-previous",
         "model.cycle_favorite_reverse",
       ],
-      run: (run) => {
+      run: async (run) => {
         const {
           selectedProvider,
           selectedProviderId,
@@ -237,7 +240,8 @@ export const COMPOSER_SLASH_SPECS: readonly SlashCommandRunSpec<SlashCommandRun>
           setSelectedProviderId,
           setSelectedModel,
         } = run
-        run.output = applyModelCycleCommand({
+        run.output = await applyModelCycleCommand({
+          confirmModelSwitch: run.confirmModelSwitch,
           items: buildFavoriteModelCycleItems(favoriteEntries),
           direction: -1,
           selectedProviderId: selectedProvider?.id ?? selectedProviderId,

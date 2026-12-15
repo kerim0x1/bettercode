@@ -485,14 +485,14 @@
 }
 
 /* Hide scrollbar on chat scroll container — only target the actual scroll element */
-.chat-scrollbar-hidden [data-stick-to-bottom-scroll] {
+.chat-scrollbar-hidden .chat-scroll-viewport {
   scrollbar-width: none;
   -ms-overflow-style: none;
 }
-.chat-scrollbar-hidden [data-stick-to-bottom-scroll]::-webkit-scrollbar {
+.chat-scrollbar-hidden .chat-scroll-viewport::-webkit-scrollbar {
   display: none;
 }
-.chat-scrollbar-visible [data-stick-to-bottom-scroll] {
+.chat-scrollbar-visible .chat-scroll-viewport {
   scrollbar-width: thin;
   -ms-overflow-style: auto;
 }
@@ -1136,8 +1136,14 @@
 
 /* Active agent labels only: completed steps keep their normal, static text. */
 @keyframes agent-activity-shimmer {
-  0%, 15% { background-position: 100% 0; }
-  85%, 100% { background-position: -100% 0; }
+  0%,
+  15% {
+    background-position: 100% 0;
+  }
+  85%,
+  100% {
+    background-position: -100% 0;
+  }
 }
 
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
@@ -1519,17 +1525,25 @@
 }
 
 /* Editor chats share the composer, but must fit a much narrower surface. */
-.editor-chat-panel [data-slot="input-group-addon"][data-align="block-end"] > .contents {
+.editor-chat-panel
+  [data-slot="input-group-addon"][data-align="block-end"]
+  > .contents {
   display: flex;
   width: 100%;
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 0.375rem;
 }
-.editor-chat-panel [data-slot="input-group-addon"][data-align="block-end"] > .contents > * {
+.editor-chat-panel
+  [data-slot="input-group-addon"][data-align="block-end"]
+  > .contents
+  > * {
   flex-shrink: 0;
 }
-.editor-chat-panel [data-slot="input-group-addon"][data-align="block-end"] > .contents > :last-child {
+.editor-chat-panel
+  [data-slot="input-group-addon"][data-align="block-end"]
+  > .contents
+  > :last-child {
   margin-left: auto;
 }
 .editor-chat-panel .grid textarea[data-slot="input-group-control"] {

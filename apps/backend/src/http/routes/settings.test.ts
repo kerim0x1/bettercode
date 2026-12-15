@@ -12,18 +12,24 @@ describe("settings routes", () => {
   const dirs: string[] = []
 
   beforeEach(() => {
-    vi.stubEnv("BETTERC0DE_SETTINGS_KEY", Buffer.alloc(32, 13).toString("base64"))
+    vi.stubEnv(
+      "BETTERC0DE_SETTINGS_KEY",
+      Buffer.alloc(32, 13).toString("base64")
+    )
     __resetMasterKeyCache()
   })
 
   afterEach(() => {
     vi.unstubAllEnvs()
     __resetMasterKeyCache()
-    for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
+    for (const dir of dirs.splice(0))
+      fs.rmSync(dir, { recursive: true, force: true })
   })
 
   function appWithSettings() {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "betterc0de-settings-route-"))
+    const dir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "betterc0de-settings-route-")
+    )
     dirs.push(dir)
     const settings = new SettingsService(path.join(dir, "settings.json"))
     const api = new Hono()
@@ -43,14 +49,42 @@ describe("settings routes", () => {
   it("persists the opt-in team configuration and rejects ambiguous or unbounded teams", async () => {
     const { api, settings } = appWithSettings()
     expect(settings.get().orchestrator_enabled).toBe(false)
-    const main = { providerKind: "claude", providerInstanceId: "claude", modelId: "fable-test" }
-    const worker = { id: "builder", name: "Builder", role: "Implement", providerKind: "codex", providerInstanceId: "codex", modelId: "gpt-6-astra" }
+    const main = {
+      providerKind: "claude",
+      providerInstanceId: "claude",
+      modelId: "fable-test",
+    }
+    const worker = {
+      id: "builder",
+      name: "Builder",
+      role: "Implement",
+      providerKind: "codex",
+      providerInstanceId: "codex",
+      modelId: "gpt-6-astra",
+    }
     const team = { main, members: [worker], maxConcurrent: 2, maxTasks: 12 }
-    const saved = await api.request("/settings", { method: "PATCH", headers: desktopHeaders, body: JSON.stringify({ patch: { orchestrator_enabled: true, orchestrator_team: team } }) })
+    const saved = await api.request("/settings", {
+      method: "PATCH",
+      headers: desktopHeaders,
+      body: JSON.stringify({
+        patch: { orchestrator_enabled: true, orchestrator_team: team },
+      }),
+    })
     expect(saved.status).toBe(200)
-    expect(await saved.json()).toMatchObject({ orchestrator_enabled: true, orchestrator_team: team })
-    for (const invalid of [{ ...team, maxConcurrent: 5 }, { ...team, members: [worker, worker] }, { ...team, members: [] }]) {
-      const result = await api.request("/settings", { method: "PATCH", headers: desktopHeaders, body: JSON.stringify({ patch: { orchestrator_team: invalid } }) })
+    expect(await saved.json()).toMatchObject({
+      orchestrator_enabled: true,
+      orchestrator_team: team,
+    })
+    for (const invalid of [
+      { ...team, maxConcurrent: 5 },
+      { ...team, members: [worker, worker] },
+      { ...team, members: [] },
+    ]) {
+      const result = await api.request("/settings", {
+        method: "PATCH",
+        headers: desktopHeaders,
+        body: JSON.stringify({ patch: { orchestrator_team: invalid } }),
+      })
       expect(result.status).toBe(400)
       expect(settings.get().orchestrator_team).toEqual(team)
     }
@@ -75,13 +109,26 @@ describe("settings routes", () => {
   it("explains invalid provider environment fields without exposing their values", async () => {
     const { api } = appWithSettings()
     const response = await api.request("/settings", {
-      method: "PATCH", headers: desktopHeaders,
-      body: JSON.stringify({ patch: { provider_instances: { personal: { instanceId: "personal", driver: "claude", environment: [{ name: "", value: "private-value" }] } } } }),
+      method: "PATCH",
+      headers: desktopHeaders,
+      body: JSON.stringify({
+        patch: {
+          provider_instances: {
+            personal: {
+              instanceId: "personal",
+              driver: "claude",
+              environment: [{ name: "", value: "private-value" }],
+            },
+          },
+        },
+      }),
     })
     expect(response.status).toBe(400)
-    const body = await response.json() as { code: string; error: string }
+    const body = (await response.json()) as { code: string; error: string }
     expect(body.code).toBe("invalid_settings_patch")
-    expect(body.error).toContain("provider_instances.personal.environment.0.name")
+    expect(body.error).toContain(
+      "provider_instances.personal.environment.0.name"
+    )
     expect(JSON.stringify(body)).not.toContain("private-value")
   })
 
@@ -90,11 +137,13 @@ describe("settings routes", () => {
     const response = await api.request("/settings", {
       method: "PATCH",
       headers: desktopHeaders,
-      body: JSON.stringify({ patch: {
-        deepgram_api_key: { set: "synthetic-voice-key" },
-        voice_mic_device_id: "",
-        voice_language: "de",
-      } }),
+      body: JSON.stringify({
+        patch: {
+          deepgram_api_key: { set: "synthetic-voice-key" },
+          voice_mic_device_id: "",
+          voice_language: "de",
+        },
+      }),
     })
     expect(response.status).toBe(200)
     const body: unknown = await response.json()
@@ -111,13 +160,16 @@ describe("settings routes", () => {
     const response = await api.request("/settings", {
       method: "PATCH",
       headers: desktopHeaders,
-      body: JSON.stringify({ patch: { unknown_voice_option: "private-value" } }),
+      body: JSON.stringify({
+        patch: { unknown_voice_option: "private-value" },
+      }),
     })
     expect(response.status).toBe(400)
     const body: unknown = await response.json()
     expect(body).toMatchObject({
       code: "invalid_settings_patch",
-      error: "Invalid settings fields: unknown_voice_option. Check the values and try again.",
+      error:
+        "Invalid settings fields: unknown_voice_option. Check the values and try again.",
     })
     expect(JSON.stringify(body)).not.toContain("private-value")
   })
@@ -156,14 +208,17 @@ describe("settings routes", () => {
     const { settings } = appWithSettings()
     settings.update({ deepgram_api_key: { set: "stored-deepgram-key" } })
     const request = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ access_token: "temporary-jwt", expires_in: 30 }), {
-        status: 200,
-        headers: desktopHeaders,
-      }),
+      new Response(
+        JSON.stringify({ access_token: "temporary-jwt", expires_in: 30 }),
+        {
+          status: 200,
+          headers: desktopHeaders,
+        }
+      )
     )
 
     await expect(
-      createDeepgramAccessToken(settings, request as unknown as typeof fetch),
+      createDeepgramAccessToken(settings, request as unknown as typeof fetch)
     ).resolves.toEqual({ accessToken: "temporary-jwt", expiresIn: 30 })
     expect(request).toHaveBeenCalledWith(
       "https://api.deepgram.com/v1/auth/grant",
@@ -172,7 +227,7 @@ describe("settings routes", () => {
         headers: expect.objectContaining({
           Authorization: "Token stored-deepgram-key",
         }),
-      }),
+      })
     )
   })
 
@@ -181,10 +236,35 @@ describe("settings routes", () => {
     async (body) => {
       const { settings } = appWithSettings()
       settings.update({ deepgram_api_key: { set: "private-key" } })
-      const request = vi.fn<typeof fetch>().mockResolvedValue(new Response(body))
-      await expect(createDeepgramAccessToken(settings, request)).rejects.toMatchObject({
+      const request = vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(new Response(body))
+      await expect(
+        createDeepgramAccessToken(settings, request)
+      ).rejects.toMatchObject({
         statusCode: 502,
         code: "deepgram_token_invalid",
+      })
+    }
+  )
+
+  it.each([
+    [403, "deepgram_grant_forbidden"],
+    [401, "deepgram_key_invalid"],
+    [429, "deepgram_rate_limited"],
+  ] as const)(
+    "distinguishes Deepgram HTTP %i without passing through upstream data",
+    async (status, code) => {
+      const { settings } = appWithSettings()
+      settings.update({ deepgram_api_key: { set: "stored-key" } })
+      const request = vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(new Response("private-error", { status }))
+      await expect(
+        createDeepgramAccessToken(settings, request)
+      ).rejects.toMatchObject({
+        code,
+        message: expect.not.stringContaining("private-error"),
       })
     }
   )
@@ -193,10 +273,14 @@ describe("settings routes", () => {
     const { settings } = appWithSettings()
     settings.update({ deepgram_api_key: { set: "private-key" } })
     const cancel = vi.fn()
-    const request = vi.fn<typeof fetch>().mockResolvedValue(new Response(
-      new ReadableStream({ cancel }), { status: 503 }
-    ))
-    await expect(createDeepgramAccessToken(settings, request)).rejects.toMatchObject({ statusCode: 502 })
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(
+        new Response(new ReadableStream({ cancel }), { status: 503 })
+      )
+    await expect(
+      createDeepgramAccessToken(settings, request)
+    ).rejects.toMatchObject({ statusCode: 502 })
     expect(cancel).toHaveBeenCalledOnce()
   })
 })

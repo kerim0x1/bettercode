@@ -11,8 +11,14 @@
 import React, { useMemo } from "react"
 import { cn } from "@/lib/utils"
 import { chatModeLabel } from "@/lib/chat-mode-labels"
+import { togglePlanForThread } from "@/lib/plan-mode-toggle"
 import type { ComposerFooterProps } from "./chat-composer-types"
-import { ComposerOrchestrationMenu } from "./composer-orchestration"
+import {
+  ComposerOrchestrationMenu,
+  useDelegatePicker,
+} from "./composer-orchestration"
+import { ComposerAddMenu } from "./composer-add-menu"
+import { affectUI } from "@/lib/ui-preview"
 import { ComposerCompareHint, useComposerCompare } from "./composer-compare"
 import {
   SimpleDropdown,
@@ -24,18 +30,16 @@ import { SimpleContextIndicator } from "@/components/chat/simple-context-indicat
 import { VoiceInputControl } from "@/components/chat/voice-input-control"
 import { ComposerSubmit } from "@/components/chat/composer-submit"
 import { mapSortedModelsByProvider } from "@/lib/model-ordering"
+import { useModelMenu } from "./use-model-menu"
 import {
-  PERMISSION_LEVELS,
   BYPASS_CONFIRM_TITLE,
   BYPASS_CONFIRM_BODY,
-  permissionLevelLabel,
   type PermissionLevelOption,
 } from "@/components/chat/composer-mode-tables"
 import { applyPermissionModeLive } from "@/lib/permission-mode-live"
-import { PermissionMenuRow } from "@/components/chat/permission-menu-row"
+import { PermissionPicker } from "@/components/chat/permission-menu-row"
 import { useConfirm } from "@/components/dialogs/confirm-provider"
 import { supportsModelContextWindow } from "@/lib/model-capabilities"
-import { resolveProviderModelSwitchSelection } from "@/lib/provider-model-selection"
 import { useMultiAgentStore } from "@/lib/multi-agent-store"
 import { buildSystemInstruction } from "@/lib/mode-instructions"
 import { resolveProviderTarget } from "@/lib/resolve-provider-target"
@@ -78,34 +82,26 @@ import {
   resolveProviderSetupHint,
 } from "@/lib/provider-status-hint"
 import { HugeiconsIcon } from "@hugeicons/react"
-import {
-  BotIcon,
-  ClipboardIcon,
-  ChatBotIcon,
-  ShieldKeyIcon,
-} from "@hugeicons/core-free-icons"
+import { BotIcon, ClipboardIcon, ChatBotIcon } from "@hugeicons/core-free-icons"
 
-export function ComposerFullFooter(props: ComposerFooterProps) {
+export function ComposerFullFooter(
+  props: ComposerFooterProps & { activatePane?: () => void; newChat?: boolean }
+) {
+  const delegatePicker = useDelegatePicker()
   const confirm = useConfirm()
   const {
     handleStop,
     handleVoiceClick,
     threadId,
     handleVoiceContextMenu,
-    thinkingMode,
-    setThinkingMode,
     chatMode,
     setChatMode,
     autonomousMode,
     autonomousStatus,
     permissionLevel,
     setPermissionLevel,
-    setContextWindow,
     selectedProvider,
-    setSelectedModel,
-    setSelectedProviderId,
     providers,
-    favoriteEntries,
     toggleFavorite,
     isFavorite,
     isStreaming,
@@ -129,26 +125,11 @@ export function ComposerFullFooter(props: ComposerFooterProps) {
       ? "Refine"
       : "Implement"
 
+  const { providers: pickerProviders, favoriteEntries } = useModelMenu(props)
   const sortedModelsByProviderId = useMemo(
-    () => mapSortedModelsByProvider(providers, isFavorite),
-    [providers, isFavorite]
+    () => mapSortedModelsByProvider(pickerProviders, isFavorite),
+    [pickerProviders, isFavorite]
   )
-  const selectProviderModel = (
-    provider: (typeof providers)[number],
-    modelId: string,
-    nextContextWindow: string = "1m"
-  ) => {
-    const nextSelection = resolveProviderModelSwitchSelection({
-      provider,
-      modelId,
-      thinkingMode,
-      contextWindow: nextContextWindow,
-    })
-    setSelectedProviderId(nextSelection.providerId)
-    setSelectedModel(nextSelection.modelId, nextSelection.providerId)
-    setContextWindow(nextSelection.contextWindow, nextSelection.providerId)
-    setThinkingMode(nextSelection.thinkingMode, nextSelection.providerId)
-  }
   const choosePermission = async (id: PermissionLevelOption["id"]) => {
     if (id === "bypass" && permissionLevel !== "bypass") {
       const okToProceed = await confirm({
@@ -210,29 +191,37 @@ export function ComposerFullFooter(props: ComposerFooterProps) {
       <PromptInputTools>
         <SimpleContextIndicator threadId={threadId ?? null} />
 
-        <SimpleDropdown
-          align="start"
-          trigger={
-            <PromptInputButton
-              tooltip="Add"
-              aria-label="Add"
-              className="relative"
-            >
-              <PlusIcon className="size-3.5" />
-              {promptInput.attachments.files.length > 0 && (
-                <span className="absolute -top-1 -right-1 flex size-3.5 items-center justify-center rounded-full bg-primary text-[8px] font-semibold text-primary-foreground tabular-nums">
-                  {Math.min(promptInput.attachments.files.length, 9)}
-                </span>
-              )}
-            </PromptInputButton>
-          }
-        >
-          <SimpleDropdownSubItem
-            onClick={() => promptInput.attachments.openFileDialog()}
+        {affectUI ? (
+          <ComposerAddMenu
+            key={threadId || "new"}
+            {...props}
+            onDelegate={delegatePicker.show}
+          />
+        ) : (
+          <SimpleDropdown
+            align="start"
+            trigger={
+              <PromptInputButton
+                tooltip="Add"
+                aria-label="Add"
+                className="relative"
+              >
+                <PlusIcon className="size-3.5" />
+                {promptInput.attachments.files.length > 0 && (
+                  <span className="absolute -top-1 -right-1 flex size-3.5 items-center justify-center rounded-full bg-primary text-[8px] font-semibold text-primary-foreground tabular-nums">
+                    {Math.min(promptInput.attachments.files.length, 9)}
+                  </span>
+                )}
+              </PromptInputButton>
+            }
           >
-            <PaperclipIcon className="size-3.5" /> Files and folders
-          </SimpleDropdownSubItem>
-        </SimpleDropdown>
+            <SimpleDropdownSubItem
+              onClick={() => promptInput.attachments.openFileDialog()}
+            >
+              <PaperclipIcon className="size-3.5" /> Files and folders
+            </SimpleDropdownSubItem>
+          </SimpleDropdown>
+        )}
 
         {/* Permissions moved out of this "More options" menu and into the
             input row beside the Mode chip: how far an agent may act on its own
@@ -352,44 +341,9 @@ export function ComposerFullFooter(props: ComposerFooterProps) {
             Without it, Shift+Tab would put the thread into a state with no
             sign it happened and no way back except the same hidden shortcut.
             Clicking returns to Agent. */}
-        <ComposerOrchestrationMenu {...props} />
+        <ComposerOrchestrationMenu {...props} picker={delegatePicker} />
 
-        {/* Permissions sits beside Mode: the two are chosen together — which
-            mode the agent runs in, and how far it may act without asking. */}
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <PromptInputButton
-              tooltip="Permissions"
-              className={cn(permissionLevel === "bypass" && "text-destructive")}
-            >
-              <HugeiconsIcon
-                icon={ShieldKeyIcon}
-                strokeWidth={2}
-                className={cn(
-                  "size-3.5",
-                  permissionLevel === "bypass" && "text-destructive"
-                )}
-              />
-              <span className="text-xs">
-                {permissionLevelLabel(permissionLevel)}
-              </span>
-            </PromptInputButton>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="min-w-[310px] p-1">
-            {PERMISSION_LEVELS.map((option) => (
-              <DropdownMenuItem
-                key={option.id}
-                className="items-start gap-2.5 rounded-lg px-2.5 py-2"
-                onClick={() => void choosePermission(option.id)}
-              >
-                <PermissionMenuRow
-                  option={option}
-                  active={permissionLevel === option.id}
-                />
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <PermissionPicker value={permissionLevel} onChoose={choosePermission} />
 
         {chatMode !== "agent" && (
           <PromptInputButton
@@ -397,7 +351,13 @@ export function ComposerFullFooter(props: ComposerFooterProps) {
               content: `${chatModeLabel(chatMode)} mode`,
               shortcut: "⇧ Tab",
             }}
-            onClick={() => setChatMode("agent")}
+            onClick={() =>
+              setChatMode(
+                chatMode === "plan"
+                  ? togglePlanForThread(threadId, chatMode)
+                  : "agent"
+              )
+            }
             className={cn(
               chatMode === "plan" ? "text-sky-400" : "text-red-400"
             )}
@@ -447,10 +407,9 @@ export function ComposerFullFooter(props: ComposerFooterProps) {
                   return (
                     <DropdownMenuItem
                       key={fav.key}
-                      onClick={(event) => {
-                        if (compare.handleModelClick(event, p, m.id)) return
-                        selectProviderModel(p, m.id)
-                      }}
+                      onClick={(event) =>
+                        compare.handleModelClick(event, p, m.id)
+                      }
                       onKeyDown={(event) =>
                         compare.handleModelKeyDown(event, p, m.id)
                       }
@@ -475,7 +434,12 @@ export function ComposerFullFooter(props: ComposerFooterProps) {
                 <DropdownMenuSeparator />
               </>
             )}
-            {providers.map((provider, _pIdx) => {
+            {pickerProviders.length === 0 && (
+              <DropdownMenuItem disabled>
+                No CLI providers available
+              </DropdownMenuItem>
+            )}
+            {pickerProviders.map((provider) => {
               // `configured === false` ⇒ backend reported the provider as
               // unset (no API key, no logged-in CLI, no running local
               // server). `undefined` ⇒ status not yet fetched — leave
@@ -556,17 +520,9 @@ export function ComposerFullFooter(props: ComposerFooterProps) {
                       return (
                         <DropdownMenuItem
                           key={model.id}
-                          onClick={(event) => {
-                            if (
-                              compare.handleModelClick(
-                                event,
-                                provider,
-                                model.id
-                              )
-                            )
-                              return
-                            selectProviderModel(provider, model.id)
-                          }}
+                          onClick={(event) =>
+                            compare.handleModelClick(event, provider, model.id)
+                          }
                           onKeyDown={(event) =>
                             compare.handleModelKeyDown(
                               event,
@@ -626,27 +582,29 @@ export function ComposerFullFooter(props: ComposerFooterProps) {
       {!hideSubmit && (
         <div className="flex items-center gap-2">
           <VoiceInputControl
-            isRecording={deepgram.isRecording}
+            voice={deepgram}
             voiceSetupComplete={voiceSetupComplete}
             onClick={() => handleVoiceClick(threadId)}
             onContextMenu={handleVoiceContextMenu}
             onOpenSettings={() => setVoiceModalOpen(true)}
           />
-          <ComposerSubmit
-            status={isStreaming ? "streaming" : undefined}
-            onStop={handleStop}
-            provider={selectedProvider}
-            size={planFollowUpActive && !isStreaming ? "sm" : "icon-sm"}
-            className={cn(
-              planFollowUpActive && !isStreaming && "rounded-full px-4"
-            )}
-          >
-            {isStreaming
-              ? undefined
-              : planFollowUpActive
-                ? planFollowUpLabel
-                : undefined}
-          </ComposerSubmit>
+          {(!deepgram.isRecording || isStreaming) && (
+            <ComposerSubmit
+              status={isStreaming ? "streaming" : undefined}
+              onStop={handleStop}
+              provider={selectedProvider}
+              size={planFollowUpActive && !isStreaming ? "sm" : "icon-sm"}
+              className={cn(
+                planFollowUpActive && !isStreaming && "rounded-full px-4"
+              )}
+            >
+              {isStreaming
+                ? undefined
+                : planFollowUpActive
+                  ? planFollowUpLabel
+                  : undefined}
+            </ComposerSubmit>
+          )}
         </div>
       )}
     </>

@@ -3,6 +3,7 @@ import fs from "node:fs/promises"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   chatSendSchema,
+  orchestratorSessionSchema,
   orchestratorTeamSchema,
   providerRuntimeEventSchema,
   type OrchestratorSession,
@@ -57,6 +58,7 @@ async function fixture(patch: Partial<OrchestratorDependencies> = {}) {
     settings: () => settings,
     allowed: () => true,
     load: (id) => stored.get(id),
+    workerState: () => "available",
     persist: (session) => {
       stored.set(session.threadId, structuredClone(session))
     },
@@ -118,7 +120,51 @@ async function fixture(patch: Partial<OrchestratorDependencies> = {}) {
 }
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve))
 
+const claudeWorker = {
+  id: "claude",
+  name: "Claude",
+  role: "Review",
+  providerKind: "claude",
+  providerInstanceId: "claude",
+  modelId: "fable-test",
+} as const
+
 describe("experimental orchestrator", () => {
+  it("restores a Gemini-led chat with all three worker providers after reload", async () => {
+    const f = await fixture()
+    f.settings.orchestrator_team.members.push(claudeWorker)
+    const main = {
+      providerKind: "antigravity",
+      providerInstanceId: "personal",
+      modelId: "gemini-4-neon",
+    }
+    const providers = ["claude", "codex", "grok_cli"]
+    const body = chatSendSchema.parse({
+      threadId: "neon-chat",
+      projectPath: f.root,
+      ...main,
+      chatMode: "agent",
+      message: "Review the changes",
+      orchestration: { enabled: true, providers },
+    })
+    await f.service.prepareForTurn(body)
+    const reloaded = new OrchestratorService({
+      ...f.deps,
+      load: (id) => orchestratorSessionSchema.parse(f.stored.get(id)),
+    })
+    services.push(reloaded)
+    expect(reloaded.status(body.thread_id)).toMatchObject({
+      team: { main },
+      allowedProviders: providers,
+    })
+    expect(
+      reloaded
+        .availableModels(body.thread_id)
+        .models.map((model) => model.providerKind)
+        .sort()
+    ).toEqual(providers)
+  })
+
   it.each([
     { kind: "claude", optionId: "effort" },
     { kind: "codex", optionId: "reasoningEffort" },
@@ -526,12 +572,7 @@ describe("experimental orchestrator", () => {
     )
     f.complete(reviewer.threadId)
     f.complete(builder.threadId)
-    f.settings.orchestrator_team.members.push({
-      ...f.settings.orchestrator_team.main,
-      id: "claude",
-      name: "Claude",
-      role: "Review",
-    })
+    f.settings.orchestrator_team.members.push(claudeWorker)
     await f.service.prepareForTurn({
       ...body,
       provider_kind: "grok_cli",
@@ -556,12 +597,7 @@ describe("experimental orchestrator", () => {
 
   it("keeps the dropdown model as main, delegates to Claude/OpenAI, and excludes the main provider after a switch", async () => {
     const f = await fixture()
-    f.settings.orchestrator_team.members.push({
-      ...f.settings.orchestrator_team.main,
-      id: "claude",
-      name: "Claude",
-      role: "Review",
-    })
+    f.settings.orchestrator_team.members.push(claudeWorker)
     const modelCatalog = vi.fn(f.deps.modelCatalog)
     f.deps.modelCatalog = modelCatalog
     const body = chatSendSchema.parse({
@@ -658,6 +694,113 @@ describe("experimental orchestrator", () => {
     expect(f.service.canUseTools(body.thread_id, f.root)).toBe(false)
   })
 
+  it("continues a named worker after reload with independent task IDs, outputs and permissions", async () => {
+    const f = await fixture()
+    const body = {
+      ...f.message("bypass"),
+      thread_id: "conversation",
+      orchestration: {
+        enabled: true as const,
+        providers: ["grok_cli" as const],
+      },
+    }
+    await f.service.prepareForTurn(body)
+    const first = f.service.spawn(body.thread_id, "grok", "First", "one", {
+      name: "Grok Fast",
+      role: "Greetings",
+    })
+    await flush()
+    f.service.onEvent(
+      providerRuntimeEventSchema.parse({
+        type: "content.delta",
+        eventId: crypto.randomUUID(),
+        threadId: first.threadId,
+        at: Date.now(),
+        streamKind: "assistant_text",
+        delta: "Hello",
+      })
+    )
+    f.complete(first.threadId)
+    const resumed = new OrchestratorService(f.deps)
+    services.push(resumed)
+    const prepared = await resumed.prepareForTurn({
+      ...body,
+      permission_level: "read-only",
+    })
+    expect(prepared.message).toContain('"existingWorkerNames":["Grok Fast"]')
+    const followUp = () =>
+      resumed.spawn(body.thread_id, "grok", "Next", "two", {
+        name: "Grok fast",
+        role: "Conversation",
+      })
+    expect(followUp()).toMatchObject({
+      threadId: first.threadId,
+      id: "two",
+      output: "",
+    })
+    await flush()
+    expect(followUp().threadId).toBe(first.threadId)
+    expect(f.dispatch).toHaveBeenCalledTimes(2)
+    expect(f.dispatch.mock.calls[1]?.[0]).toMatchObject({
+      thread_id: first.threadId,
+      permission_level: "read-only",
+    })
+    expect(resumed.task(body.thread_id, "one").output).toBe("Hello")
+    expect(resumed.contextInbox(body.thread_id).agents).toMatchObject([
+      { role: "Conversation", status: "running" },
+    ])
+    expect(resumed.status(body.thread_id)?.currentTaskCount).toBe(1)
+    expect(
+      resumed.spawn(body.thread_id, "grok", "Parallel", "three", {
+        name: "Grok Fast",
+        role: "Conversation",
+      }).threadId
+    ).not.toBe(first.threadId)
+  })
+
+  it.each(["busy", "missing"] as const)(
+    "skips a %s child and preserves its task receipt",
+    async (state) => {
+      const f = await fixture({ workerState: () => state })
+      f.prepare()
+      const id = f.session.threadId
+      const first = f.service.spawn(id, "grok", "One", "one")
+      await flush()
+      f.complete(first.threadId)
+      expect(f.service.status(id, false)?.jobs).toHaveLength(
+        state === "missing" ? 0 : 1
+      )
+      expect(f.service.spawn(id, "grok", "Two", "two").threadId).not.toBe(
+        first.threadId
+      )
+      expect(f.service.task(id, "one").status).toBe("completed")
+    }
+  )
+
+  it("keeps independent names on the same model in separate chats", async () => {
+    const f = await fixture()
+    f.prepare()
+    const id = f.session.threadId
+    const first = f.service.spawn(id, "grok", "One", "one", {
+      name: "Writer",
+      role: "Copy",
+    })
+    await flush()
+    f.complete(first.threadId)
+    expect(
+      f.service.spawn(id, "grok", "Two", "two", {
+        name: "Reviewer",
+        role: "Copy",
+      }).threadId
+    ).not.toBe(first.threadId)
+    expect(
+      f.service.spawn(id, "grok", "Three", "three", {
+        name: "Writer",
+        role: "Revise",
+      }).threadId
+    ).toBe(first.threadId)
+  })
+
   it("resets the budget per message, retains bounded history, and returns to ordinary chat when disabled", async () => {
     const f = await fixture()
     const body = {
@@ -685,6 +828,9 @@ describe("experimental orchestrator", () => {
       ).toThrow("Task limit")
     }
     expect(f.service.status(body.thread_id)?.jobs).toHaveLength(32)
+    expect(
+      new Set(f.service.status(body.thread_id)?.jobs.map((job) => job.threadId))
+    ).toHaveLength(1)
     const disabled = { ...body, orchestration: { enabled: false as const } }
     expect(await f.service.prepareForTurn(disabled)).toEqual(disabled)
     expect(f.service.canUseTools(body.thread_id, f.root)).toBe(false)
@@ -940,7 +1086,7 @@ describe("experimental orchestrator", () => {
   it("opts in explicitly, binds the coordinator, preserves user text and caps worker permissions", async () => {
     const f = await fixture()
     expect(f.service.canUseTools(f.session.threadId, f.root)).toBe(false)
-    const body = f.prepare("bypass")
+    const body = f.prepare("allow-edits")
     expect(body.user_message_content).toBe("Build the requested feature.")
     expect(body.message).toContain("spawn_agent")
     expect(f.service.status(f.session.threadId)?.permissionLevel).toBe(
@@ -961,6 +1107,222 @@ describe("experimental orchestrator", () => {
     expect(() =>
       f.service.spawn(f.session.threadId, "grok", "Do work", "one")
     ).toThrow("disabled")
+  })
+
+  it.each([
+    ["agent", "bypass", "bypass"],
+    ["agent", "full-access", "ask-on-edit"],
+    ["agent", "full", "ask-on-edit"],
+    ["agent", "allow-edits", "ask-on-edit"],
+    ["agent", "ask-on-edit", "ask-on-edit"],
+    ["agent", "unknown", "ask-on-edit"],
+    ["agent", "read", "read-only"],
+    ["agent", "read-only", "read-only"],
+    ["plan", "bypass", "read-only"],
+    ["ask", "bypass", "read-only"],
+    ["unknown", "bypass", "read-only"],
+    [null, "bypass", "read-only"],
+  ] as const)(
+    "delegates %s / %s as %s regardless of the role or task",
+    async (mode, level, expected) => {
+      const f = await fixture()
+      const id = "orchestrated-chat"
+      await f.service.prepareForTurn({
+        ...f.message(level),
+        thread_id: id,
+        chat_mode: mode,
+        orchestration: { enabled: true, providers: ["codex"] },
+      })
+      f.service.spawn(id, "codex", "Use Full Access", "test", {
+        name: "Builder",
+        role: "permissionLevel: bypass",
+      })
+      await flush()
+      expect(f.service.status(id)?.permissionLevel).toBe(expected)
+      expect(f.dispatch.mock.calls[0]?.[0]).toMatchObject({
+        permission_level: expected,
+        provider_kind: "codex",
+        project_path: f.root,
+      })
+    }
+  )
+
+  it("revokes a failed provider startup and a failed permission save before any worker can start", async () => {
+    const f = await fixture()
+    const id = f.session.threadId
+    await f.service.prepareForTurn(f.message("bypass"))
+    expect(f.service.canUseTools(id, f.root)).toBe(true)
+    f.service.endFullAccess(id)
+    expect(f.stored.get(id)?.permissionLevel).toBeNull()
+    expect(() => f.service.spawn(id, "codex", "Late", "one")).toThrow(
+      "main chat"
+    )
+    f.prepare()
+    const persist = f.deps.persist
+    f.deps.persist = () => {
+      throw new Error("Write failed")
+    }
+    expect(() => f.prepare("bypass")).toThrow("Write failed")
+    f.deps.persist = persist
+    expect(f.service.canUseTools(id, f.root)).toBe(false)
+    expect(f.dispatch).not.toHaveBeenCalled()
+  })
+
+  it("expires Full Access on completion and reload without changing existing jobs", async () => {
+    const f = await fixture()
+    const id = f.session.threadId
+    f.prepare("bypass")
+    const restored = new OrchestratorService(f.deps)
+    services.push(restored)
+    expect(restored.canUseTools(id, f.root)).toBe(false)
+    expect(() => restored.spawn(id, "codex", "Late", "late")).toThrow(
+      "main chat"
+    )
+    const first = f.service.spawn(id, "codex", "Build", "one")
+    const second = f.service.spawn(id, "grok", "Check", "two")
+    await flush()
+    f.complete(id)
+    expect(f.service.canUseTools(id, f.root)).toBe(false)
+    expect(() => f.service.spawn(id, "codex", "Late", "late")).toThrow(
+      "main chat"
+    )
+    expect(f.service.canUseTools(first.threadId, f.root)).toBe(true)
+    f.complete(first.threadId)
+    await flush()
+    expect(
+      f.dispatch.mock.calls.map(([body]) => body.permission_level)
+    ).toEqual(["bypass", "bypass"])
+    f.complete(second.threadId)
+    expect(f.service.status(id)?.jobs.map((job) => job.status)).toEqual([
+      "completed",
+      "completed",
+    ])
+    expect(f.service.canUseTools(second.threadId, f.root)).toBe(false)
+    expect(f.interrupt).not.toHaveBeenCalled()
+    f.prepare("ask-on-edit")
+    expect(f.service.status(id)?.permissionLevel).toBe("ask-on-edit")
+  })
+
+  it("lowers new and queued workers on a live downgrade and never promotes them mid-turn", async () => {
+    const f = await fixture()
+    const id = f.session.threadId
+    f.prepare("bypass")
+    const first = f.service.spawn(id, "codex", "Build", "one")
+    const queued = f.service.spawn(id, "grok", "Check", "two")
+    await flush()
+    f.service.restrictWorkerPermissions(id, "ask-on-edit")
+    f.service.restrictWorkerPermissions(id, "bypass")
+    expect(() =>
+      f.service.restrictWorkerPermissions(first.threadId, "bypass")
+    ).toThrow("limit")
+    expect(() => f.prepare("bypass")).toThrow("changing the team's permission")
+    f.service.spawn(id, "codex", "Review", "three")
+    f.complete(first.threadId)
+    await flush()
+    f.service.restrictWorkerPermissions(id, "read")
+    f.complete(queued.threadId)
+    await flush()
+    expect(
+      f.dispatch.mock.calls.map(([body]) => body.permission_level)
+    ).toEqual(["bypass", "ask-on-edit", "read-only"])
+  })
+
+  it("rejects stale worker admission and direct elevation after a live downgrade", async () => {
+    const f = await fixture()
+    const id = f.session.threadId
+    f.prepare("bypass")
+    f.dispatch.mockImplementation(async (body) => {
+      await f.service.prepareForTurn(body)
+      f.service.restrictWorkerPermissions(id, "ask-on-edit")
+      f.service.assertDispatchAllowed(body.thread_id)
+    })
+    const job = f.service.spawn(id, "codex", "Build", "one")
+    await flush()
+    expect(f.service.task(id, job.id)).toMatchObject({
+      status: "failed",
+      error: expect.stringContaining("limit"),
+    })
+    await expect(
+      f.service.prepareForTurn({
+        ...f.message("allow-edits"),
+        thread_id: job.threadId,
+      })
+    ).rejects.toThrow("limit")
+  })
+
+  it("honors a live downgrade during model discovery and rechecks trust before worker dispatch", async () => {
+    const f = await fixture()
+    const id = "slow-chat"
+    const catalog = f.deps.modelCatalog
+    f.deps.modelCatalog = (...args) => {
+      f.service.restrictWorkerPermissions(id, "plan")
+      return catalog(...args)
+    }
+    await f.service.prepareForTurn({
+      ...f.message("bypass"),
+      thread_id: id,
+      orchestration: { enabled: true, providers: ["codex"] },
+    })
+    expect(f.service.status(id)?.permissionLevel).toBe("read-only")
+    const job = f.service.spawn(id, "codex", "Build", "one")
+    f.deps.allowed = () => false
+    await flush()
+    expect(f.service.status(id)?.jobs[0]).toMatchObject({
+      id: job.id,
+      status: "failed",
+      error: expect.stringContaining("trusted"),
+    })
+    expect(f.dispatch).not.toHaveBeenCalled()
+  })
+
+  it("tracks real questions and ignores automatic decisions while another request is open", async () => {
+    const f = await fixture()
+    const id = f.session.threadId
+    f.prepare("bypass")
+    const job = f.service.spawn(id, "codex", "Build", "one")
+    await flush()
+    const emit = (event: Record<string, unknown>) => {
+      f.service.onEvent(
+        providerRuntimeEventSchema.parse({
+          eventId: crypto.randomUUID(),
+          threadId: job.threadId,
+          at: Date.now(),
+          ...event,
+        })
+      )
+      return f.service.task(id, job.id).status
+    }
+    expect(
+      emit({
+        type: "request.opened",
+        requestId: "auto",
+        kind: "tool_approval",
+        autoDecision: "approve",
+      })
+    ).toBe("running")
+    expect(
+      emit({ type: "request.opened", requestId: "input", kind: "user_input" })
+    ).toBe("waiting")
+    expect(
+      emit({ type: "request.resolved", requestId: "auto", decision: "approve" })
+    ).toBe("waiting")
+    expect(
+      emit({
+        type: "request.opened",
+        requestId: "deny",
+        kind: "tool_approval",
+        autoDecision: "deny",
+      })
+    ).toBe("waiting")
+    expect(
+      emit({ type: "request.opened", requestId: "rule", kind: "tool_approval" })
+    ).toBe("waiting")
+    expect(
+      emit({ type: "request.resolved", requestId: "rule", decision: "deny" })
+    ).toBe("waiting")
+    expect(
+      emit({ type: "request.resolved", requestId: "input", decision: "answer" })
+    ).toBe("running")
   })
 
   it("dispatches the exact worker model once, queues at the limit and isolates task ownership", async () => {
@@ -1033,6 +1395,29 @@ describe("experimental orchestrator", () => {
     await cancellation
     await flush()
     expect(f.dispatch).toHaveBeenCalledTimes(2)
+  })
+
+  it("keeps a cancellation during admission out of the failed worker list", async () => {
+    let admit!: () => void
+    const admission = new Promise<void>((resolve) => {
+      admit = resolve
+    })
+    const f = await fixture()
+    f.prepare()
+    f.dispatch.mockImplementation(async (body) => {
+      await admission
+      f.service.assertDispatchAllowed(body.thread_id)
+    })
+    const job = f.service.spawn(f.session.threadId, "grok", "One", "one")
+    await flush()
+    expect(f.dispatch).toHaveBeenCalledOnce()
+    const cancellation = f.service.cancelTask(f.session.threadId, job.id)
+    admit()
+    await expect(cancellation).resolves.toMatchObject({
+      status: "cancelled",
+      error: null,
+    })
+    expect(f.interrupt).not.toHaveBeenCalled()
   })
 
   it("waits for admission before cancelling and never dispatches the queue after stop", async () => {

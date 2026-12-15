@@ -1,4 +1,5 @@
 import { create } from "zustand"
+import { affectUI } from "./ui-preview"
 import type { ImportedTheme } from "@betterc0de/schema"
 import {
   getCustomTheme,
@@ -227,10 +228,8 @@ export interface AppearanceState {
   // "detailed" = project/branch strip, permissions, reasoning and context
   // meter.
   composerStyle: ComposerStyle
-  // Left sidebar chat list layout: "folders" = project-grouped tree
-  // (default), "cards" = flat task-card feed (provider avatar, branch,
-  // status per row), "compact" = the same feed as two-line rows (status,
-  // title; repo, branch and model beneath).
+  // Only Folder list groups chats by personal folder or project. Both
+  // task layouts show one feed across all projects with active chats first.
   chatSidebarLayout: "folders" | "cards" | "compact"
   animationsEnabled: boolean
   fileContextEnabled: boolean
@@ -469,7 +468,9 @@ function applyTemplate(templateId: string) {
   }
 }
 
-const DEFAULT_UI_FONT_STACK = '"Figtree Variable", sans-serif'
+const DEFAULT_UI_FONT_STACK = affectUI
+  ? '"Inter Variable", sans-serif'
+  : '"Figtree Variable", sans-serif'
 const DEFAULT_CODE_FONT_STACK =
   '"Fira Code", "Cascadia Code", Consolas, monospace'
 const DEFAULT_TERMINAL_FONT_STACK =
@@ -491,6 +492,13 @@ function applyToDOM(state: AppearanceSnapshot) {
 
   // Apply template first
   applyTemplate(state.template)
+  if (affectUI) {
+    root.toggleAttribute(
+      "data-neutral",
+      (state.template === "default-dark" || state.template === "white") &&
+        state.intensity === 0
+    )
+  }
 
   // Border radius
   root.style.setProperty("--radius", `${state.radius}rem`)

@@ -1,4 +1,6 @@
 import React, { useCallback, useState } from "react"
+import { affectUI } from "@/lib/ui-preview"
+import { FileGlyph } from "@/preview/patch-ui"
 import {
   ArrowUpIcon,
   CheckIcon,
@@ -43,7 +45,7 @@ import {
   openInEditor,
 } from "@/services/backend/gitApi"
 import { pickFolder } from "@/services/backend/runtime"
-import { runThreadAction } from "@/lib/thread-confirm"
+import { deleteChatDialog, runThreadAction } from "@/lib/thread-confirm"
 
 /**
  * The thin toolbar that sits above the chat messages (or in side-panel mode,
@@ -311,7 +313,18 @@ export function ChatToolbar({
               editorCompact ? "px-1.5 text-[10px]" : "gap-1.5 text-xs"
             )}
           >
-            <FolderOpenIcon className={editorCompact ? "size-3" : "size-3.5"} />
+            {affectUI ? (
+              <FileGlyph
+                name={thread.projectPath}
+                root
+                expanded
+                size={editorCompact ? 14 : 16}
+              />
+            ) : (
+              <FolderOpenIcon
+                className={editorCompact ? "size-3" : "size-3.5"}
+              />
+            )}
             {thread.projectName}
           </Badge>
         ) : (
@@ -707,7 +720,8 @@ export function ChatToolbar({
             <DropdownMenuItem
               onClick={async () => {
                 const newTitle = await prompt({
-                  title: "Rename thread",
+                  title: "Rename chat",
+                  inputLabel: "Chat title",
                   defaultValue: thread.title,
                   confirmLabel: "Rename",
                 })
@@ -725,13 +739,11 @@ export function ChatToolbar({
               onClick={() =>
                 runThreadAction(
                   "delete",
-                  {
-                    title: "Delete chat?",
-                    description:
-                      "This chat and all its messages will be permanently deleted.",
-                    action: () =>
-                      useChatStore.getState().deleteThread(thread.id),
-                  },
+                  deleteChatDialog(
+                    thread.title,
+                    () => useChatStore.getState().deleteThread(thread.id),
+                    "immediate"
+                  ),
                   onConfirm
                 )
               }

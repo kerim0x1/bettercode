@@ -9,6 +9,7 @@ import { Trash2Icon } from "lucide-react"
 import type { CliPlugin } from "@betterc0de/schema"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
+import { affectUI } from "@/lib/ui-preview"
 import { pluginMatches } from "@/lib/marketplace-view"
 import {
   PluginCard,
@@ -188,7 +189,9 @@ export function InstalledSection({
           <MarketplaceNote>
             {query.trim()
               ? `Nothing installed matches "${query.trim()}".`
-              : "Nothing installed yet. Skills, MCP servers and plugins you add show up here."}
+              : affectUI
+                ? "MCP servers you add will appear here."
+                : "Nothing installed yet. Skills, MCP servers and plugins you add show up here."}
           </MarketplaceNote>
         )}
       </div>

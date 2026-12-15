@@ -116,7 +116,7 @@ export function usePersistedThreads() {
           const settingsBeforeLoad = useChatStore.getState().settingsByThread
           const autonomyBeforeLoad = useChatStore.getState().autonomyByThread
           const resumesBeforeLoad = useChatResumeStore.getState().byThread
-          const threads = await loadThreads()
+          const threads = await loadThreads(signal)
           if (cancelled()) return
           if (!Array.isArray(threads)) throw new Error("Invalid thread list")
 

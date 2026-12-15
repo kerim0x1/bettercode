@@ -14,10 +14,12 @@ import {
 } from "./jsonl"
 import {
   addDay,
+  addDayModel,
   addTokens,
   countMax,
   localDay,
   modelLabel,
+  modelDetail,
   percent,
   summarize,
   topEntries,
@@ -27,7 +29,6 @@ import {
   PriceBook,
   normalizeModelId,
   priceModels,
-  dayCost,
   tokenTotal,
   type PricedTokens,
 } from "./pricing"
@@ -803,8 +804,13 @@ export async function collectClaudeUsage(options: {
 
   const notes: string[] = []
   const stats = readStatsCache(home)
+  const tokens = emptyTokenBreakdown()
+  tokens.reasoning = reasoning
   const modelTokens = new Map<string, PricedTokens>()
-  const addModel = (id: string, add: Partial<PricedTokens>) => {
+  const models = new Map<string, number>()
+  let unsplitTokens = 0
+  const addModel = (id: string, add: PricedTokens, includeInTotal = true) => {
+    if (!tokenTotal(add)) return
     // A dated id (`claude-haiku-4-5-20251001`) is the same model as its alias.
     const model = normalizeModelId(id)
     const current = modelTokens.get(model) ?? {
@@ -814,12 +820,20 @@ export async function collectClaudeUsage(options: {
       cacheWrite5m: 0,
       cacheWrite1h: 0,
     }
-    current.input += add.input ?? 0
-    current.output += add.output ?? 0
-    current.cacheRead += add.cacheRead ?? 0
-    current.cacheWrite5m += add.cacheWrite5m ?? 0
-    current.cacheWrite1h += add.cacheWrite1h ?? 0
+    current.input += add.input
+    current.output += add.output
+    current.cacheRead += add.cacheRead
+    current.cacheWrite5m += add.cacheWrite5m
+    current.cacheWrite1h += add.cacheWrite1h
     modelTokens.set(model, current)
+    if (includeInTotal) {
+      addTokens(tokens, {
+        input: add.input,
+        output: add.output,
+        cacheRead: add.cacheRead,
+        cacheWrite: add.cacheWrite5m + add.cacheWrite1h,
+      })
+    }
   }
   // The share of cache writes taken at the 1-hour TTL, measured on the
   // transcripts. The stats cache records a single cache-write figure, so the
@@ -835,17 +849,29 @@ export async function collectClaudeUsage(options: {
   const ratio1h =
     observed5m + observed1h > 0 ? observed1h / (observed5m + observed1h) : 0
 
-  const addTranscriptDays = (after: string | null) => {
-    for (const [date, byModel] of transcriptDayModels) {
-      if (after !== null && date <= after) continue
-      for (const [model, entry] of Object.entries(byModel)) {
-        addModel(model, {
-          input: entry[0],
-          output: entry[1],
-          cacheRead: entry[2],
-          cacheWrite5m: entry[3],
-          cacheWrite1h: entry[4],
-        })
+  const cachedModels = new Set<string>()
+  const addTranscriptDays = (cutoff: string | null) => {
+    for (const [date, recorded] of transcriptDayTokens) {
+      // A cutoff only covers models with a lifetime count in the cache.
+      // For uncached days the raw tally includes replies with no model ID.
+      const cachedDay =
+        cachedModels.size > 0 && (cutoff === null || date <= cutoff)
+      if (!cachedDay) addTokens(tokens, recorded)
+      for (const [model, entry] of Object.entries(
+        transcriptDayModels.get(date) ?? {}
+      )) {
+        if (cachedDay && cachedModels.has(normalizeModelId(model))) continue
+        addModel(
+          model,
+          {
+            input: entry[0],
+            output: entry[1],
+            cacheRead: entry[2],
+            cacheWrite5m: entry[3],
+            cacheWrite1h: entry[4],
+          },
+          cachedDay
+        )
       }
     }
   }
@@ -854,7 +880,13 @@ export async function collectClaudeUsage(options: {
     // `modelUsage` is the only all-time record: Claude prunes transcripts and
     // `dailyModelTokens` reaches back a few months at most. Totals therefore
     // start from it and add only the transcript days it has not seen yet.
-    const cutoff = stats.lastComputedDate ?? ""
+    const cutoff =
+      stats.lastComputedDate ??
+      stats.dailyModelTokens
+        .map((day) => day.date)
+        .sort()
+        .at(-1) ??
+      null
     const scale = measureStatsScale(scan.values, stats)
     if (scale) {
       notes.push(
@@ -863,15 +895,18 @@ export async function collectClaudeUsage(options: {
     }
     for (const [model, usage] of Object.entries(stats.modelUsage)) {
       const factor = scale?.forModel(model) ?? UNSCALED
-      const cacheWrite = usage.cacheWrite * factor.cacheWrite
+      // Round the scaled total once. Rounding both halves can add a token.
+      const cacheWrite = Math.round(usage.cacheWrite * factor.cacheWrite)
+      const cacheWrite1h = Math.round(cacheWrite * ratio1h)
       addModel(model, {
         input: Math.round(usage.input * factor.input),
         output: Math.round(usage.output * factor.output),
         cacheRead: Math.round(usage.cacheRead * factor.cacheRead),
-        cacheWrite5m: Math.round(cacheWrite * (1 - ratio1h)),
-        cacheWrite1h: Math.round(cacheWrite * ratio1h),
+        cacheWrite5m: cacheWrite - cacheWrite1h,
+        cacheWrite1h,
       })
     }
+    for (const model of modelTokens.keys()) cachedModels.add(model)
     addTranscriptDays(cutoff)
     // Days the CLI has already pruned: tokens per model where the cache has
     // them, message and session counts for everything older.
@@ -879,7 +914,18 @@ export async function collectClaudeUsage(options: {
       if (transcriptDays.has(entry.date)) continue
       let dayTokens = 0
       for (const [model, value] of Object.entries(entry.tokensByModel)) {
+        const before = Math.round(dayTokens)
         dayTokens += value * (scale?.forDayTotal(model) ?? 1)
+        // Round the running total once so the model rows add up to the day.
+        const recorded = Math.round(dayTokens) - before
+        addDayModel(daily, entry.date, model, recorded)
+        const id = normalizeModelId(model)
+        if (!cachedModels.has(id)) {
+          // A daily-only cache can retain a model total without a split.
+          // Keep the tokens in All without inferring input/output or cost.
+          models.set(id, (models.get(id) ?? 0) + recorded)
+          unsplitTokens += recorded
+        }
       }
       addDay(daily, entry.date, { tokens: Math.round(dayTokens) })
     }
@@ -891,17 +937,8 @@ export async function collectClaudeUsage(options: {
     addTranscriptDays(null)
   }
 
-  const models = new Map<string, number>()
-  const tokens = emptyTokenBreakdown()
-  tokens.reasoning = reasoning
   for (const [model, entry] of modelTokens) {
-    models.set(model, tokenTotal(entry))
-    addTokens(tokens, {
-      input: entry.input,
-      output: entry.output,
-      cacheRead: entry.cacheRead,
-      cacheWrite: entry.cacheWrite5m + entry.cacheWrite1h,
-    })
+    models.set(model, (models.get(model) ?? 0) + tokenTotal(entry))
   }
 
   const priceBook = new PriceBook(options.dataDir)
@@ -909,23 +946,22 @@ export async function collectClaudeUsage(options: {
   // the stats cache remembers carry one total per model, which can't be
   // priced, so they stay without a cost instead of a guess.
   for (const [date, byModel] of transcriptDayModels) {
-    const cost = dayCost(
-      priceBook,
-      Object.entries(byModel).map(
-        ([model, entry]) =>
-          [
-            model,
-            {
-              input: entry[0],
-              output: entry[1],
-              cacheRead: entry[2],
-              cacheWrite5m: entry[3],
-              cacheWrite1h: entry[4],
-            },
-          ] as const
+    for (const [model, entry] of Object.entries(byModel)) {
+      const usage = {
+        input: entry[0],
+        output: entry[1],
+        cacheRead: entry[2],
+        cacheWrite5m: entry[3],
+        cacheWrite1h: entry[4],
+      }
+      addDayModel(
+        daily,
+        date,
+        model,
+        tokenTotal(usage),
+        modelDetail(priceBook, model, usage)
       )
-    )
-    if (cost !== null) addDay(daily, date, { cost })
+    }
   }
   const priceNotes: string[] = []
   if (stats && observed1h > 0) {
@@ -939,8 +975,7 @@ export async function collectClaudeUsage(options: {
     priceNotes
   )
 
-  const totalTokens =
-    tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite
+  const totalTokens = modelTokensTotal(tokens) + unsplitTokens
   const sessionCount = Math.max(sessions.size, stats?.totalSessions ?? 0)
   const summary = summarize({
     daily,
@@ -1032,6 +1067,7 @@ export async function collectClaudeUsage(options: {
   const modelEntries: UsageEntry[] = topEntries(models, 20).map((entry) => ({
     ...entry,
     label: modelLabel(entry.id),
+    ...modelDetail(priceBook, entry.id, modelTokens.get(entry.id)),
     ...(costByModel.has(entry.id) ? { cost: costByModel.get(entry.id) } : {}),
   }))
 

@@ -1,4 +1,4 @@
-import { asRecord, readTrimmed } from "@betterc0de/schema"
+import { asRecord, isRecord, readString, readTrimmed } from "@betterc0de/schema"
 import { randomUUID } from "node:crypto"
 import { EventEmitter } from "node:events"
 import {
@@ -27,7 +27,10 @@ import {
 } from "./AcpSessionConfig"
 import {
   acpPromptCapabilities,
+  acpTurnOutcome,
   createAcpRuntime,
+  extractTextContentFromToolCallContent,
+  isTerminalTool,
   type AcpEvent,
   type AcpExit,
   type AcpMode,
@@ -39,6 +42,7 @@ import {
   type AcpRuntimeProfile,
   type AcpRuntimeSettings,
   type AcpStarted,
+  type AcpToolCallState,
 } from "./AcpRuntimeBase"
 import {
   redactAcpMcpSecrets,
@@ -64,6 +68,7 @@ import {
 import { logger } from "../../../observability/logger"
 import {
   configuredAgentAllowMayAutoApprove,
+  currentAgentPermissionRuntimeContext,
   evaluateConfiguredAgentToolPermission,
 } from "../../agent-permission-runtime"
 import { providerRuntimeModeForLevel } from "../../permissions"
@@ -415,24 +420,25 @@ export class AcpAdapterBase<
         null,
         this.profile.modelProbeThreadId
       )
+      let completedProbe = false
       try {
         const started = await runtime.start()
         const live = this.profile.models.fromStarted(started)
-        const models =
-          live.length > 0 || this.profile.models.isEmptyAuthoritative?.(started)
-            ? mergeAcpCustomModels(live, this.options.customModels ?? [])
-            : fallback
+        const authoritative =
+          live.length > 0 ||
+          this.profile.models.isEmptyAuthoritative?.(started) === true
+        const models = authoritative
+          ? mergeAcpCustomModels(live, this.options.customModels ?? [])
+          : fallback
         if (identity === this.modelsCacheIdentity) {
           this.modelsCache = { checkedAt: Date.now(), value: models }
-          if (
-            live.length > 0 ||
-            this.profile.models.isEmptyAuthoritative?.(started)
-          )
+          if (authoritative)
             this.profile.models.onLiveModels?.(this.options, live, identity)
         }
+        completedProbe = authoritative
         return models
       } finally {
-        await this.closeTrackedRuntime(runtime)
+        await this.closeTrackedRuntime(runtime, completedProbe)
       }
     } catch {
       if (identity === this.modelsCacheIdentity)
@@ -574,9 +580,21 @@ export class AcpAdapterBase<
         }
       }) ?? (() => {})
     runtime.onPermissionRequest(async (permissionRequest) => {
-      if (!context || context.stopped) {
+      const request = asRecord(permissionRequest.raw)
+      if (
+        !context ||
+        context.stopped ||
+        (request.sessionId !== undefined &&
+          request.sessionId !== context.session.providerThreadId) ||
+        asRecord(request._meta).isReplay === true
+      ) {
         return { outcome: { outcome: "cancelled" } }
       }
+      const allowOnce = selectPermissionOption(request, ["allow_once"])
+      const rejectOnce = selectPermissionOption(request, [
+        "reject_once",
+        "reject",
+      ])
       const permissionTool = canonicalRequestTypeFromAcpKind(
         permissionRequest.kind
       )
@@ -598,25 +616,14 @@ export class AcpAdapterBase<
             reason: ceiling.reason,
           },
         })
-        return {
-          outcome: {
-            outcome: "selected",
-            optionId:
-              selectRejectPermissionOption(permissionRequest.raw) ??
-              "reject-once",
-          },
-        }
+        return permissionOutcome(rejectOnce)
       }
       const durable = evaluateConfiguredAgentToolPermission({
         threadId: key,
         toolName: permissionTool,
         toolInput: permissionRequest.raw,
       })
-      if (
-        durable &&
-        durable.source !== "default" &&
-        durable.decision === "deny"
-      ) {
+      if (durable?.decision === "deny") {
         this.emitEvent({
           ...this.eventBase(key),
           turnId: context.activeTurnId ?? undefined,
@@ -626,41 +633,25 @@ export class AcpAdapterBase<
             reason: durable.reason,
           },
         })
-        return {
-          outcome: {
-            outcome: "selected",
-            optionId:
-              selectRejectPermissionOption(permissionRequest.raw) ??
-              "reject-once",
-          },
-        }
+        return permissionOutcome(rejectOnce)
       }
-      if (
+      const live = currentAgentPermissionRuntimeContext(key)
+      const granted =
         durable &&
         durable.source !== "default" &&
         durable.decision === "allow" &&
         configuredAgentAllowMayAutoApprove(key)
-      ) {
-        return {
-          outcome: {
-            outcome: "selected",
-            optionId:
-              selectAllowPermissionOption(permissionRequest.raw) ??
-              "allow-once",
-          },
-        }
-      }
-      if (
+      // The session mode can lag a live downgrade. A bound turn must still
+      // have explicit bypass and a default policy, with no trust restriction.
+      const bypass =
         context.permissionRuntimeMode === "full-access" &&
-        (!durable || durable.source === "default")
-      ) {
-        const autoApproved = selectAutoApprovedPermissionOption(
-          permissionRequest.raw
-        )
-        if (autoApproved) {
-          return { outcome: { outcome: "selected", optionId: autoApproved } }
-        }
-      }
+        (!live
+          ? !durable
+          : durable?.source === "default" &&
+            providerRuntimeModeForLevel(live.permissionLevel) ===
+              "full-access" &&
+            configuredAgentAllowMayAutoApprove(key))
+      if (allowOnce && (granted || bypass)) return permissionOutcome(allowOnce)
       const requestId = randomUUID()
       const turnId = context.activeTurnId ?? undefined
       const decisionPromise = waitForApprovalDecision(
@@ -679,6 +670,9 @@ export class AcpAdapterBase<
             payload: permissionRequest.raw,
           },
           type: "request.opened",
+          // Only a one-shot approval can be delegated to the hub. Preserve
+          // ACP's real request type, detail and raw arguments for policy and UI.
+          ...(allowOnce ? { kind: "tool_approval" as const } : {}),
           payload: {
             requestType: permissionTool,
             detail:
@@ -707,17 +701,11 @@ export class AcpAdapterBase<
             decision.kind === "tool_approval" ? decision.decision : "deny",
         },
       })
-      return {
-        outcome: {
-          outcome: "selected",
-          optionId:
-            decision.kind === "tool_approval" && decision.decision === "approve"
-              ? (selectAllowPermissionOption(permissionRequest.raw) ??
-                "allow-once")
-              : (selectRejectPermissionOption(permissionRequest.raw) ??
-                "reject-once"),
-        },
-      }
+      return permissionOutcome(
+        decision.kind === "tool_approval" && decision.decision === "approve"
+          ? (allowOnce ?? selectPermissionOption(request, ["allow_always"]))
+          : rejectOnce
+      )
     })
     this.profile.registerExtensions?.(runtime, {
       threadKey: key,
@@ -991,16 +979,14 @@ export class AcpAdapterBase<
         !Array.isArray(result.usage)
           ? result.usage
           : undefined
+      const stopReason = readTrimmed(result, "stopReason") ?? null
       this.emitEvent({
         ...this.eventBase(key),
         turnId,
         type: "turn.completed",
         payload: {
-          state:
-            readTrimmed(result, "stopReason") === "cancelled"
-              ? "cancelled"
-              : "completed",
-          stopReason: readTrimmed(result, "stopReason") ?? null,
+          ...acpTurnOutcome(stopReason, this.profile.label),
+          stopReason,
           ...(turnUsage ? { usage: turnUsage } : {}),
           ...(input.dispatchTurnId
             ? { dispatchTurnId: input.dispatchTurnId }
@@ -1232,35 +1218,89 @@ export class AcpAdapterBase<
           "session/update"
         )
         return
-      case "tool.updated":
+      case "tool.started":
+      case "tool.updated": {
+        const tool = event.toolCall
+        const status = runtimeItemStatusFromAcpToolStatus(tool.status)
+        const type = isTerminalTool(tool)
+          ? "item.completed"
+          : event.type === "tool.started"
+            ? "item.started"
+            : "item.updated"
+        const content = extractTextContentFromToolCallContent(tool.data.content)
+        const output = tool.data.rawOutput
+        const streams = asRecord(output)
+        const outputText =
+          typeof output === "string"
+            ? output
+            : [streams.stdout, streams.stderr]
+                .filter((value) => typeof value === "string")
+                .join("") || readString(streams, "text", "output", "content")
+        const progress = outputText || content
+        // A terminal result can contain just exit metadata. Carry the text
+        // sent as ACP content alongside it, including on failure.
+        const data =
+          type === "item.completed" &&
+          !outputText &&
+          content &&
+          (isRecord(output) || output === undefined || output === "")
+            ? {
+                ...tool.data,
+                rawOutput: isRecord(output)
+                  ? { ...output, text: content }
+                  : content,
+              }
+            : tool.data
+        if (event.raw !== undefined)
+          this.logNative(threadId, "session/update", event.raw, "acp.jsonrpc")
+        this.emitEvent({
+          ...this.eventBase(threadId),
+          turnId: context.activeTurnId ?? undefined,
+          itemId: tool.toolCallId,
+          ...(event.raw !== undefined
+            ? {
+                raw: {
+                  source: "acp.jsonrpc" as const,
+                  method: "session/update",
+                  payload: event.raw,
+                },
+              }
+            : {}),
+          type,
+          payload: {
+            itemType: canonicalItemTypeFromAcpToolKind(tool.kind),
+            ...(status ? { status } : {}),
+            ...(tool.title ? { title: tool.title } : {}),
+            ...(tool.detail ? { detail: tool.detail } : {}),
+            ...(type === "item.updated" && progress !== undefined
+              ? { output: progress }
+              : {}),
+            data,
+          },
+        })
+        return
+      }
+      case "content.replace":
+      case "reasoning.replace":
         this.logNative(threadId, "session/update", event.raw, "acp.jsonrpc")
         this.emitEvent({
           ...this.eventBase(threadId),
           turnId: context.activeTurnId ?? undefined,
-          itemId: event.toolCall.toolCallId,
+          itemId: event.itemId,
           raw: {
             source: "acp.jsonrpc",
             method: "session/update",
             payload: event.raw,
           },
-          type:
-            event.toolCall.status === "completed" ||
-            event.toolCall.status === "failed"
-              ? "item.completed"
-              : "item.updated",
-          payload: {
-            itemType: canonicalItemTypeFromAcpToolKind(event.toolCall.kind),
-            ...(runtimeItemStatusFromAcpToolStatus(event.toolCall.status)
-              ? {
-                  status: runtimeItemStatusFromAcpToolStatus(
-                    event.toolCall.status
-                  ),
-                }
-              : {}),
-            ...(event.toolCall.title ? { title: event.toolCall.title } : {}),
-            ...(event.toolCall.detail ? { detail: event.toolCall.detail } : {}),
-            data: event.toolCall.data,
-          },
+          ...(event.type === "content.replace"
+            ? {
+                type: event.type,
+                payload: { streamKind: "assistant_text", text: event.text },
+              }
+            : {
+                type: event.type,
+                payload: { streamKind: "reasoning_text", text: event.text },
+              }),
         })
         return
       case "content.delta":
@@ -1286,6 +1326,7 @@ export class AcpAdapterBase<
         this.emitEvent({
           ...this.eventBase(threadId),
           turnId: context.activeTurnId ?? undefined,
+          ...(event.itemId ? { itemId: event.itemId } : {}),
           raw: {
             source: "acp.jsonrpc",
             method: "session/update",
@@ -1396,14 +1437,20 @@ export class AcpAdapterBase<
       })
   }
 
-  private async closeTrackedRuntime(runtime: AcpRuntime): Promise<void> {
+  private async closeTrackedRuntime(
+    runtime: AcpRuntime,
+    completedProbe = false
+  ): Promise<void> {
     let context = this.runtimeCleanupQuarantines.get(runtime)
     if (!context) {
       context = { runtime, ...newCleanupQuarantineState() }
       this.runtimeCleanupQuarantines.set(runtime, context)
     }
     if (context.closePromise) return await context.closePromise
-    const closePromise = runtime.close()
+    const closePromise =
+      completedProbe && !context.attempts
+        ? runtime.close({ idleModelProbe: true })
+        : runtime.close()
     context.closePromise = closePromise
     try {
       await closePromise
@@ -1531,6 +1578,15 @@ export class AcpAdapterBase<
         version: "0.0.0",
       },
       protocolLogger: (event) => {
+        // Text and tool updates already have a structural trace after audience
+        // filtering. Never log the unsanitized frame a second time.
+        const frame = asRecord(event.payload)
+        if (frame.method === "session/update") {
+          const update = asRecord(asRecord(frame.params).update)
+          const type = readTrimmed(update, "sessionUpdate")
+          if (type?.startsWith("agent_") || type?.startsWith("tool_call"))
+            return
+        }
         this.logNative(
           threadIdForLogs,
           "acp.protocol",
@@ -1813,7 +1869,7 @@ function canonicalItemTypeFromAcpToolKind(kind: string | undefined): string {
 }
 
 function runtimeItemStatusFromAcpToolStatus(
-  status: "pending" | "inProgress" | "completed" | "failed" | undefined
+  status: AcpToolCallState["status"]
 ): string | undefined {
   switch (status) {
     case "pending":
@@ -1823,21 +1879,17 @@ function runtimeItemStatusFromAcpToolStatus(
       return "completed"
     case "failed":
       return "failed"
+    case "cancelled":
+      return "cancelled"
     default:
       return undefined
   }
 }
 
-function selectAutoApprovedPermissionOption(raw: unknown): string | undefined {
-  return selectPermissionOption(raw, ["allow_always", "allow_once"])
-}
-
-function selectAllowPermissionOption(raw: unknown): string | undefined {
-  return selectPermissionOption(raw, ["allow_once", "allow_always"])
-}
-
-function selectRejectPermissionOption(raw: unknown): string | undefined {
-  return selectPermissionOption(raw, ["reject_once", "reject_always", "reject"])
+function permissionOutcome(optionId: string | undefined) {
+  return optionId
+    ? { outcome: { outcome: "selected", optionId } }
+    : { outcome: { outcome: "cancelled" } }
 }
 
 function selectPermissionOption(
@@ -1849,7 +1901,15 @@ function selectPermissionOption(
   for (const kind of kinds) {
     const option = options.find((entry) => asRecord(entry).kind === kind)
     const optionId = readTrimmed(asRecord(option), "optionId")
-    if (optionId) return optionId
+    // ACP replies identify an option by id alone. An ambiguous id could
+    // also describe a permanent choice, even if the first entry says once.
+    if (
+      optionId &&
+      options.filter(
+        (entry) => readTrimmed(asRecord(entry), "optionId") === optionId
+      ).length === 1
+    )
+      return optionId
   }
   return undefined
 }

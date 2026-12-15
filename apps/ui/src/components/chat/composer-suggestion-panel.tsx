@@ -14,11 +14,13 @@ export function ComposerSuggestionPanel({
   title,
   detail,
   toolbar,
+  className,
   children,
   notice,
 }: {
   title: string
   detail?: string
+  className?: string
   toolbar?: ReactNode
   children: ReactNode
   notice?: ReactNode
@@ -26,9 +28,15 @@ export function ComposerSuggestionPanel({
   return (
     <section
       aria-label={title}
-      className="overflow-hidden rounded-2xl border border-border/60 bg-sidebar text-foreground shadow-[0_12px_32px_-16px_rgba(0,0,0,0.6)]"
+      className={cn(
+        "overflow-hidden rounded-2xl border border-border/60 bg-sidebar text-foreground shadow-[0_12px_32px_-16px_rgba(0,0,0,0.6)]",
+        className
+      )}
     >
-      <div className="flex h-9 items-center gap-2 border-b border-border/40 pr-4 pl-1.5">
+      <div
+        data-suggestion-header
+        className="flex h-9 items-center gap-2 border-b border-border/40 pr-4 pl-1.5"
+      >
         {toolbar ?? (
           <span className="pl-2.5 text-[11px] font-medium text-muted-foreground">
             {title}
@@ -40,7 +48,10 @@ export function ComposerSuggestionPanel({
           </span>
         )}
       </div>
-      <div className="max-h-72 overflow-y-auto overscroll-contain p-1.5">
+      <div
+        data-suggestion-list
+        className="max-h-72 overflow-y-auto overscroll-contain p-1.5"
+      >
         {children}
       </div>
       {notice}

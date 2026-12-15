@@ -17,6 +17,7 @@ import {
   WifiSyncIcon,
   Wrench01Icon,
 } from "@hugeicons/core-free-icons"
+import { affectUI } from "@/lib/ui-preview"
 
 /** The Settings rail's groups, in order. */
 export const settingsTabGroups = [
@@ -42,7 +43,7 @@ export const settingsTabs = [
     icon: Settings01Icon,
     description: "Updates, chat history and reset",
     keywords:
-      "updates version autosave save archive archived restore delete confirm reset import conversations claude code codex sessions",
+      "updates version autosave save archive archived restore delete confirm reset import auto-import automatic chats conversations t3 code t3code claude code codex sessions",
   },
   {
     id: "appearance",
@@ -84,9 +85,9 @@ export const settingsTabs = [
     group: "Agents",
     label: "Providers",
     icon: CpuIcon,
-    description: "CLI sign-ins, API keys, and which models appear",
+    description: "CLI accounts, instances and model visibility",
     keywords:
-      "models api key cli claude codex openai anthropic grok xai cursor openrouter lm studio login",
+      "models cli claude codex grok cursor antigravity gemini agy login sign-in",
   },
   {
     id: "rules",
@@ -99,10 +100,12 @@ export const settingsTabs = [
   {
     id: "skills",
     group: "Agents",
-    label: "Skills & Subagents",
+    label: affectUI ? "Subagents" : "Skills & Subagents",
     icon: MagicWand01Icon,
-    description: "Manage skills and sub-agent configs",
-    keywords: "agents subagents skill",
+    description: affectUI
+      ? "Manage the roles and instructions for subagents"
+      : "Manage skills and sub-agent configs",
+    keywords: affectUI ? "agents subagents" : "agents subagents skill",
   },
   {
     id: "tools",
@@ -158,8 +161,9 @@ export const settingsTabs = [
     label: "Compatibility",
     icon: FileSyncIcon,
     description: "What this project's config files set up (read-only)",
-    keywords:
-      "betterc0de.json config policy commands agents.md claude.md skills providers",
+    keywords: affectUI
+      ? "betterc0de.json config policy commands agents.md claude.md providers"
+      : "betterc0de.json config policy commands agents.md claude.md skills providers",
   },
   {
     id: "experimental",

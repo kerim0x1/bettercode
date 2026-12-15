@@ -1,5 +1,8 @@
-import { useEffect, useRef } from "react"
-import { usePromptInputController } from "@/components/ai-elements/prompt-input"
+import { useEffect, useRef, useState } from "react"
+import {
+  type AttachmentDrafts,
+  usePromptInputController,
+} from "@/components/ai-elements/prompt-input"
 import { useChatStore } from "@/lib/chat-store"
 import {
   RESTORE_COMPOSER_DRAFT_EVENT,
@@ -7,6 +10,31 @@ import {
 } from "@/lib/composer-draft-events"
 
 const DRAFT_SYNC_DEBOUNCE_MS = 200
+
+// Each mounted pane owns its unsent files. They are never persisted or shared
+// with another pane, and deleting a conversation also releases its files.
+export function usePaneAttachmentDrafts(
+  threadId?: string | null,
+  sampleTab?: string
+) {
+  const [drafts] = useState<AttachmentDrafts>(() => new Map())
+  useEffect(() => {
+    if (sampleTab) return
+    const prune = () => {
+      if (!drafts.size) return
+      const { threads } = useChatStore.getState()
+      for (const id of drafts.keys()) {
+        if (!threads.some((thread) => thread.id === id)) drafts.delete(id)
+      }
+    }
+    // The thread that just left the screen may itself have been deleted.
+    prune()
+    return useChatStore.subscribe((state, previous) => {
+      if (state.threads.length < previous.threads.length) prune()
+    })
+  }, [drafts, threadId, sampleTab])
+  return drafts
+}
 
 /** ChatComposer keys its controller by thread and initializes it from that draft. */
 export function ComposerDraftSync({

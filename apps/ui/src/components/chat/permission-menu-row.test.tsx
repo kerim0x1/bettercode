@@ -51,10 +51,10 @@ describe("PermissionMenuRow", () => {
     expect(new Set(names).size, names.join(",")).toBe(names.length)
   })
 
-  it("names the unguarded preset with a disabled shield, not a warning sign", () => {
-    // A warning triangle can mean anything. A shield switched off says the
-    // guardrails are gone rather than merely loosened.
-    expect(iconName(render("bypass"))).toBe("shield-off")
+  it("identifies manual, provider and bypass approval with distinct action icons", () => {
+    expect(iconName(render("ask-on-edit"))).toBe("hand")
+    expect(iconName(render("default"))).toBe("circle-check")
+    expect(iconName(render("bypass"))).toBe("shield-alert")
   })
 
   it("colours the unguarded preset and nothing else", () => {

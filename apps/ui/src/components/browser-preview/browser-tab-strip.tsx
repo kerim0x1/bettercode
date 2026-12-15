@@ -1,6 +1,8 @@
 import { PlusIcon, XIcon } from "lucide-react"
+import { useWorkspaceTabs } from "@/components/ui/workspace-tabs"
 import { pageLabel } from "@/lib/browser-address"
 import { useBrowserStore } from "@/lib/browser-store"
+import { affectUI } from "@/lib/ui-preview"
 import { cn } from "@/lib/utils"
 import { BrowserPageIcon } from "./browser-page-icon"
 
@@ -15,11 +17,13 @@ export function BrowserTabStrip({ className }: { className?: string }) {
   const activateTab = useBrowserStore((state) => state.activateTab)
   const closeTab = useBrowserStore((state) => state.closeTab)
   const openTab = useBrowserStore((state) => state.openTab)
+  const { activeTab, onKeyDown } = useWorkspaceTabs(activeTabId, affectUI)
 
   return (
     <div className={cn("flex min-w-0 flex-1 items-center gap-0.5", className)}>
       <div
         role="tablist"
+        onKeyDown={onKeyDown}
         aria-label="Browser tabs"
         className="flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
@@ -29,6 +33,7 @@ export function BrowserTabStrip({ className }: { className?: string }) {
           return (
             <div
               key={tab.id}
+              ref={active ? activeTab : undefined}
               className={cn(
                 "group/tab flex h-7 max-w-[168px] min-w-[72px] shrink items-center rounded-md transition-colors duration-150",
                 active

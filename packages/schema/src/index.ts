@@ -1,5 +1,6 @@
 export * from "./json-read"
 export * from "./domain"
+export * from "./assistant-text"
 export * from "./provider-instance"
 export * from "./provider-runtime"
 export * from "./model-selection"

@@ -1,5 +1,9 @@
 import { randomUUID } from "node:crypto"
 import {
+  ORCHESTRATOR_SERVER,
+  type OrchestratorServer,
+} from "../../../services/orchestrator/mcp"
+import {
   CODE_SEARCH_SERVER,
   type CodeSearchServer,
 } from "../../../services/code-search/contracts"
@@ -33,7 +37,12 @@ import {
   pendingRequestKindFromDecisionKind,
   StalePendingProviderRequestError,
 } from "../pendingRequestErrors"
-import { readTurnId } from "./translator/shared"
+import {
+  codexRecord,
+  notificationThreadId,
+  readTurnId,
+} from "./translator/shared"
+import type { CodexEventStream } from "./translator/event-stream"
 
 import {
   CHAT_BRIDGE_SERVER,
@@ -42,9 +51,7 @@ import {
 
 export interface CodexSessionStartOptions {
   readonly codeSearchServer?: CodeSearchServer | null
-  readonly orchestratorServer?:
-    | import("../../../services/orchestrator/mcp").OrchestratorServer
-    | null
+  readonly orchestratorServer?: OrchestratorServer | null
   readonly chatBridgeServer?: ChatBridgeServerDescriptor | null
   readonly cwd?: string | null
   readonly env?: NodeJS.ProcessEnv
@@ -96,6 +103,7 @@ export interface CodexNativeEvent {
   readonly method?: string
   readonly params?: unknown
   readonly requestId?: string
+  readonly mcpApproval?: { tool: string; input: Record<string, unknown> }
   readonly stderr?: CodexStderrLine
   readonly exit?: { code: number | null; signal: NodeJS.Signals | null }
   readonly error?: string
@@ -109,11 +117,23 @@ export interface CodexNativeEvent {
 const STDERR_WARNING_WINDOW_MS = 60_000
 
 interface PendingServerRequest {
+  readonly rpcId: number | string
   readonly jsonRpcMethod: string
+  readonly mcpToolConsent?: boolean
   readonly params: unknown
   readonly respond: (result: unknown) => void
   readonly respondError: (code: number, message: string) => void
   readonly requestId: string
+  readonly child?: { threadId: string; turnId: string }
+}
+
+function requestsUserInput(request: PendingServerRequest): boolean {
+  return (
+    (request.jsonRpcMethod === "mcpServer/elicitation/request" &&
+      !request.mcpToolConsent) ||
+    request.jsonRpcMethod === "tool/requestUserInput" ||
+    request.jsonRpcMethod === "item/tool/requestUserInput"
+  )
 }
 
 export class CodexSessionRuntime extends EventEmitter {
@@ -138,6 +158,11 @@ export class CodexSessionRuntime extends EventEmitter {
   /** Stop pressed before the turn id was known; sent once it arrives. */
   private interruptQueued = false
   private lastCompletedTurnId: string | null = null
+  private completedCleanly = false
+  private readonly runningChildThreads = new Map<
+    string,
+    { turnId: string | undefined; rootTurnId: string | null }
+  >()
   private lastStderrWarningAt = 0
   private agentVersion: string | null = null
   private startOptions: CodexSessionStartOptions | null = null
@@ -146,7 +171,13 @@ export class CodexSessionRuntime extends EventEmitter {
     PendingServerRequest
   >()
 
-  constructor(private readonly spawnOptions: SpawnOptions) {
+  constructor(
+    private readonly spawnOptions: SpawnOptions,
+    private readonly lineage?: Pick<
+      CodexEventStream,
+      "ownsChild" | "takeMcpApproval"
+    >
+  ) {
     super()
     this.rpc = new CodexRpcClient(spawnOptions)
   }
@@ -220,11 +251,21 @@ export class CodexSessionRuntime extends EventEmitter {
    * with a fresh `thread/start` and reset history-seeding state so the next
    * turn replays stored conversation context.
    */
-  async recoverFreshThread(): Promise<string> {
+  async recoverFreshThread(
+    permissions: Required<
+      Pick<CodexSessionStartOptions, "approvalPolicy" | "sandbox">
+    >
+  ): Promise<string> {
     if (!this.initialized || !this.startOptions) {
       throw new Error("codex session not initialized")
     }
-    const freshThreadId = await this.startFreshThread(this.startOptions)
+    // The failed turn may have tightened or relaxed the session's original
+    // defaults. Its replacement thread must inherit that same resolved policy.
+    const freshThreadId = await this.startFreshThread({
+      ...this.startOptions,
+      ...permissions,
+    })
+    this.retireChildRequests()
     this.providerThreadId = freshThreadId
     this.activeTurnId = null
     this.resumedExistingThread = false
@@ -264,6 +305,7 @@ export class CodexSessionRuntime extends EventEmitter {
     if (params.collaborationMode !== undefined)
       payload.collaborationMode = params.collaborationMode
     this.interruptQueued = false
+    this.completedCleanly = false
     this.turnStartInFlight = true
     const started = this.rpc.call("turn/start", payload)
     this.turnStart = started
@@ -361,6 +403,7 @@ export class CodexSessionRuntime extends EventEmitter {
       threadId: this.providerThreadId,
       numTurns,
     })
+    this.retireChildRequests()
     this.activeTurnId = null
     this.successfulTurnCount = Math.max(0, this.successfulTurnCount - numTurns)
   }
@@ -377,7 +420,10 @@ export class CodexSessionRuntime extends EventEmitter {
       )
     }
 
-    if (entry.jsonRpcMethod === "mcpServer/elicitation/request") {
+    if (
+      entry.jsonRpcMethod === "mcpServer/elicitation/request" &&
+      !entry.mcpToolConsent
+    ) {
       if (
         decision.kind !== "user_input" &&
         decision.kind !== "user_input_reject"
@@ -394,6 +440,7 @@ export class CodexSessionRuntime extends EventEmitter {
           method: "item/tool/requestUserInput/answered",
           requestId,
           params: {
+            ...entry.child,
             requestId,
             answers: {},
             rejected: true,
@@ -410,6 +457,7 @@ export class CodexSessionRuntime extends EventEmitter {
         method: "item/tool/requestUserInput/answered",
         requestId,
         params: {
+          ...entry.child,
           requestId,
           answers: decision.answers,
         },
@@ -439,6 +487,7 @@ export class CodexSessionRuntime extends EventEmitter {
         method: "item/requestApproval/decision",
         requestId,
         params: {
+          ...entry.child,
           requestId,
           method: entry.jsonRpcMethod,
           decision: decision.decision,
@@ -447,11 +496,8 @@ export class CodexSessionRuntime extends EventEmitter {
       return
     }
 
-    const requiresUserInput =
-      entry.jsonRpcMethod === "tool/requestUserInput" ||
-      entry.jsonRpcMethod === "item/tool/requestUserInput"
     if (
-      requiresUserInput
+      requestsUserInput(entry)
         ? decision.kind !== "user_input" &&
           decision.kind !== "user_input_reject"
         : decision.kind !== "tool_approval"
@@ -463,14 +509,22 @@ export class CodexSessionRuntime extends EventEmitter {
     }
     this.pendingServerRequests.delete(requestId)
     if (decision.kind === "tool_approval") {
-      entry.respond({
-        decision: decision.decision === "approve" ? "accept" : "decline",
-      })
+      const approved = decision.decision === "approve"
+      // Scope MCP consent to this invocation. Never persist an SDK-wide
+      // "always" decision that would skip future workspace checks.
+      entry.respond(
+        entry.mcpToolConsent
+          ? approved
+            ? { action: "accept", content: {} }
+            : { action: "decline" }
+          : { decision: approved ? "accept" : "decline" }
+      )
       this.emit("event", {
         kind: "notification",
         method: "item/requestApproval/decision",
         requestId,
         params: {
+          ...entry.child,
           requestId,
           method: entry.jsonRpcMethod,
           decision: decision.decision,
@@ -484,6 +538,7 @@ export class CodexSessionRuntime extends EventEmitter {
           method: "item/tool/requestUserInput/answered",
           requestId,
           params: {
+            ...entry.child,
             requestId,
             answers: {},
             rejected: true,
@@ -505,6 +560,7 @@ export class CodexSessionRuntime extends EventEmitter {
         method: "item/tool/requestUserInput/answered",
         requestId,
         params: {
+          ...entry.child,
           requestId,
           answers,
         },
@@ -513,27 +569,105 @@ export class CodexSessionRuntime extends EventEmitter {
   }
 
   async close(): Promise<void> {
+    // Give a completed, idle server a chance to release its helpers. Never
+    // delay cancellation of a turn, an approval or a running child agent.
+    const idle =
+      this.completedCleanly &&
+      !this.closing &&
+      !this.turnStartInFlight &&
+      !this.activeTurnId &&
+      !this.interruptQueued &&
+      !this.pendingServerRequests.size &&
+      !this.runningChildThreads.size
     this.closing = true
     this.activeTurnId = null
     this.interruptQueued = false
     this.pendingServerRequests.clear()
-    await this.rpc.close()
+    await this.rpc.close({ idle })
+  }
+
+  private retireChildRequests(threadId?: string): void {
+    for (const [id, request] of this.pendingServerRequests) {
+      if (!request.child || (threadId && request.child.threadId !== threadId))
+        continue
+      this.respondToRequest(
+        id,
+        requestsUserInput(request)
+          ? { kind: "user_input_reject" }
+          : { kind: "tool_approval", decision: "deny" }
+      )
+    }
+  }
+
+  /** External servers can supply their own elicitation metadata. Only our
+   * session-bound servers are known never to elicit input themselves. */
+  private takeBuiltinToolApproval(raw: unknown) {
+    const params = codexRecord(raw)
+    if (!params || !this.activeTurnId || !this.startOptions) return
+    const { serverName } = params
+    if (
+      (serverName === ORCHESTRATOR_SERVER &&
+        this.startOptions.orchestratorServer) ||
+      (serverName === CHAT_BRIDGE_SERVER &&
+        this.startOptions.chatBridgeServer) ||
+      (serverName === CODE_SEARCH_SERVER && this.startOptions.codeSearchServer)
+    )
+      return this.lineage?.takeMcpApproval(params)
   }
 
   private wireRpcListeners(): void {
     this.rpc.setServerRequestHandler(
-      (method, params, respond, respondError) => {
+      (method, params, respond, respondError, rpcId) => {
         if (!isCodexHandledServerRequestMethod(method)) {
           respondError(-32601, `unsupported method: ${method}`)
           return
         }
-        if (this.isStaleTurn(readTurnId(params))) {
+        const sender = notificationThreadId(params)
+        const turnId = readTurnId(params)
+        let child: PendingServerRequest["child"]
+        if (sender && sender !== this.providerThreadId) {
+          const running = this.runningChildThreads.get(sender)
+          if (
+            !this.providerThreadId ||
+            !this.activeTurnId ||
+            !turnId ||
+            running?.turnId !== turnId ||
+            running.rootTurnId !== this.activeTurnId ||
+            !this.lineage?.ownsChild(
+              this.providerThreadId,
+              this.activeTurnId,
+              sender
+            )
+          ) {
+            respondError(
+              -32000,
+              "The request does not belong to an active child turn."
+            )
+            return
+          }
+          child = { threadId: sender, turnId }
+        } else if (this.isStaleTurn(turnId)) {
           respondError(-32000, "The request belongs to a previous turn.")
           return
         }
-        const requestId = extractRequestId(params) || randomUUID()
+        // Native item ids can repeat across agents. A reply is always bound
+        // to the original RPC callback, even for simultaneous identical ids.
+        const requestId = child
+          ? randomUUID()
+          : extractRequestId(params) || randomUUID()
+        if (this.pendingServerRequests.has(requestId)) {
+          respondError(-32000, "The request is already pending.")
+          return
+        }
+        const mcpApproval =
+          method === "mcpServer/elicitation/request"
+            ? this.takeBuiltinToolApproval(params)
+            : undefined
         this.pendingServerRequests.set(requestId, {
+          rpcId,
           jsonRpcMethod: method,
+          mcpToolConsent: Boolean(mcpApproval),
+          child,
           params,
           respond,
           respondError,
@@ -544,12 +678,42 @@ export class CodexSessionRuntime extends EventEmitter {
           method,
           params,
           requestId,
+          ...(mcpApproval ? { mcpApproval } : {}),
         }
         this.emit("event", native)
       }
     )
 
     this.rpc.onNotification("*", (m, params) => {
+      if (m === "serverRequest/resolved") {
+        // Codex acknowledges our own replies by transport ID. A local
+        // decision already closed the host request, including denials.
+        // Only a still-open request can be resolved by another client.
+        const detail = codexRecord(params)
+        const sender = notificationThreadId(params)
+        const turn = readTurnId(params)
+        const pending = [...this.pendingServerRequests.values()].find(
+          (entry) =>
+            entry.rpcId === detail?.requestId &&
+            (!sender ||
+              sender === (entry.child?.threadId ?? this.providerThreadId)) &&
+            (!turn || turn === readTurnId(entry.params))
+        )
+        if (!pending) return
+        this.pendingServerRequests.delete(pending.requestId)
+        this.emit("event", {
+          kind: "notification",
+          method: m,
+          requestId: pending.requestId,
+          params: {
+            ...detail,
+            ...pending.child,
+            requestId: pending.requestId,
+            ...(requestsUserInput(pending) ? { decision: "answer" } : {}),
+          },
+        } satisfies CodexNativeEvent)
+        return
+      }
       if (process.env.BETTERC0DE_TRACE_PROVIDER_EVENTS === "1") {
         // [REASON-TRACE:CODEX-RPC-IN]
         const _p = (params ?? {}) as Record<string, unknown>
@@ -559,12 +723,37 @@ export class CodexSessionRuntime extends EventEmitter {
           `[REASON-TRACE:CODEX-RPC-IN] method=${m} keys=${Object.keys(_p).join(",")} itemType=${_itemType}`
         )
       }
-      if (m === "turn/started") {
+      // Child turns share the transport. Only the session's own thread can
+      // change the interrupt target or clear a pending turn.
+      const sender = notificationThreadId(params)
+      const own =
+        !sender || !this.providerThreadId || sender === this.providerThreadId
+      if (!own && sender) {
+        const running = this.runningChildThreads.get(sender)
+        const turnId = readTurnId(params)
+        if (m === "turn/started") {
+          if (running && running.turnId !== turnId)
+            this.retireChildRequests(sender)
+          this.runningChildThreads.set(sender, {
+            turnId,
+            rootTurnId: this.activeTurnId,
+          })
+        } else if (
+          m === "thread/closed" ||
+          ((m === "turn/completed" || m === "turn/aborted") &&
+            (!turnId || running?.turnId === turnId))
+        ) {
+          this.retireChildRequests(sender)
+          this.runningChildThreads.delete(sender)
+        }
+      }
+      if (own && m === "turn/started") {
         const turnId = readStartedTurnId(params) ?? undefined
         if (this.isStaleTurn(turnId)) return
+        this.completedCleanly = false
         if (turnId) this.activeTurnId = turnId
       }
-      if (m === "turn/completed" || m === "turn/aborted") {
+      if (own && (m === "turn/completed" || m === "turn/aborted")) {
         const flatId = (params as { id?: unknown } | null)?.id
         const completedId =
           (m === "turn/completed"
@@ -574,6 +763,10 @@ export class CodexSessionRuntime extends EventEmitter {
         // Filter before emitting: the adapter clears dispatch correlation
         // on terminal notifications, and the hub cannot undo that change.
         if (this.isStaleTurn(completedId)) return
+        this.retireChildRequests()
+        this.completedCleanly =
+          m === "turn/completed" &&
+          codexRecord(codexRecord(params)?.turn)?.status === "completed"
         this.lastCompletedTurnId = completedId ?? this.activeTurnId
         this.activeTurnId = null
         this.interruptQueued = false
@@ -584,7 +777,7 @@ export class CodexSessionRuntime extends EventEmitter {
         params,
       }
       this.emit("event", native)
-      if (m === "turn/started") this.flushQueuedInterrupt()
+      if (own && m === "turn/started") this.flushQueuedInterrupt()
     })
 
     this.rpc.onStderr((line) => {
@@ -731,7 +924,7 @@ function threadOpenParams(
           config: {
             ...(options.orchestratorServer !== undefined
               ? {
-                  "mcp_servers.betterc0de_orchestrator":
+                  [`mcp_servers.${ORCHESTRATOR_SERVER}`]:
                     options.orchestratorServer
                       ? {
                           url: options.orchestratorServer.url,

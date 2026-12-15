@@ -275,6 +275,8 @@ export interface UsageDailyPoint {
    * keeps no per-model split for the day (or no model on it has a rate).
    */
   cost?: number
+  /** Model totals for this date when present in the CLI's local history. */
+  models?: UsageEntry[]
 }
 
 export interface UsageEntry {
@@ -285,6 +287,9 @@ export interface UsageEntry {
   share?: number
   /** USD at list prices, where a rate is known. */
   cost?: number
+  /** Only model entries with retained usage details carry these splits. */
+  breakdown?: UsagePricing["breakdown"]
+  charges?: UsagePricing["breakdown"]
 }
 
 export interface UsagePricing {
@@ -382,6 +387,15 @@ export interface ProviderUsageReport {
   error?: string
 }
 
+const usageBreakdownSchema = z
+  .object({
+    input: num,
+    output: num,
+    cacheRead: num,
+    cacheWrite: num,
+  })
+  .passthrough()
+
 const usageEntrySchema: RecordSchema<UsageEntry> = z
   .object({
     id: text,
@@ -389,6 +403,8 @@ const usageEntrySchema: RecordSchema<UsageEntry> = z
     value: num,
     share: num.optional(),
     cost: num.optional(),
+    breakdown: usageBreakdownSchema.optional(),
+    charges: usageBreakdownSchema.optional(),
   })
   .passthrough()
 
@@ -437,6 +453,7 @@ const providerUsageReportSchema: RecordSchema<ProviderUsageReport> = z
           messages: num,
           sessions: num,
           cost: num.optional(),
+          models: z.array(usageEntrySchema).optional(),
         })
         .passthrough()
     ),
@@ -444,14 +461,7 @@ const providerUsageReportSchema: RecordSchema<ProviderUsageReport> = z
       .object({
         currency: z.literal("USD"),
         total: num,
-        breakdown: z
-          .object({
-            input: num,
-            output: num,
-            cacheRead: num,
-            cacheWrite: num,
-          })
-          .passthrough(),
+        breakdown: usageBreakdownSchema,
         pricedTokens: num,
         unpricedTokens: num,
         unpricedModels: z.array(text),

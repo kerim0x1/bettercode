@@ -11,7 +11,10 @@ import type {
   StoredAutomation,
 } from "../../services/automations/store"
 import { githubSignature } from "../../services/automations/webhook"
-import { registerAutomationWebhookRoute } from "./automations"
+import {
+  registerAutomationRoutes,
+  registerAutomationWebhookRoute,
+} from "./automations"
 
 class MemoryStore implements AutomationStore {
   automations: StoredAutomation[] = []
@@ -89,6 +92,83 @@ const post = (
     headers: { "Content-Type": "application/json", ...headers },
     body,
   })
+
+describe("POST /automations/draft", () => {
+  const proposal = {
+    name: "Check tests",
+    prompt: "Summarize failures.",
+    trigger: {
+      type: "schedule",
+      schedule: { kind: "interval", every: 2, unit: "hours" },
+    },
+  }
+  const body = JSON.stringify({ request: "Check tests", threadId: "chat-1" })
+  const headers = { Authorization: "Bearer desktop-bearer" }
+
+  async function draftApp() {
+    const { service, started } = await setup(false)
+    const messages = [{ role: "user", content: "Check CI." }]
+    const listMessages = vi.fn(() => messages)
+    const generateAutomationDraft = vi.fn(async () => proposal)
+    const state = {
+      config: { authToken: "desktop-bearer" },
+      threads: { listMessages },
+      chatHelpers: { generateAutomationDraft },
+    } as unknown as AppState
+    automationServices.set(state, service)
+    const app = new Hono()
+    registerAutomationRoutes(app, state)
+    return {
+      app,
+      service,
+      started,
+      listMessages,
+      generateAutomationDraft,
+      messages,
+    }
+  }
+
+  it("checks desktop access before reading a chat or prompting a model", async () => {
+    const { app, listMessages, generateAutomationDraft } = await draftApp()
+    expect((await post(app, "/automations/draft", body)).status).toBe(403)
+    expect(
+      (await post(app, "/automations/draft", '{"request":" "}', headers)).status
+    ).toBe(400)
+    expect(listMessages).not.toHaveBeenCalled()
+    expect(generateAutomationDraft).not.toHaveBeenCalled()
+  })
+
+  it("only reads the selected chat and never starts or stores the proposed automation", async () => {
+    const {
+      app,
+      service,
+      started,
+      listMessages,
+      generateAutomationDraft,
+      messages,
+    } = await draftApp()
+    const before = service.list()
+    const response = await post(app, "/automations/draft", body, headers)
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual(proposal)
+    expect(listMessages).toHaveBeenCalledWith("chat-1", {
+      limit: 16,
+      light: true,
+    })
+    expect(generateAutomationDraft).toHaveBeenCalledWith(
+      "Check tests",
+      messages
+    )
+    await post(app, "/automations/draft", '{"request":" No chat "}', headers)
+    expect(generateAutomationDraft).toHaveBeenLastCalledWith(
+      "No chat",
+      undefined
+    )
+    expect(listMessages).toHaveBeenCalledTimes(1)
+    expect(service.list()).toEqual(before)
+    expect(started).toEqual([])
+  })
+})
 
 describe("POST /hooks/automations/:id/:token", () => {
   it("starts a run without a session", async () => {

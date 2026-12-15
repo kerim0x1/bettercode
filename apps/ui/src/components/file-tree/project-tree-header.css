@@ -1,0 +1,190 @@
+[data-project-file-tree] {
+  container: project-tree / inline-size;
+}
+
+.project-folder-icon {
+  flex: none;
+  width: 1.125rem;
+  height: 1.125rem;
+  color: var(--sample-amber, var(--foreground));
+  fill: color-mix(in srgb, currentColor 18%, transparent);
+  stroke-width: 1.7;
+}
+
+.project-tree-header {
+  --tree-muted: var(--ui-label, var(--muted-foreground));
+  --tree-edge: var(--sample-edge, var(--border));
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  padding: 0.25rem;
+  margin-bottom: 0.27rem;
+  gap: 0.25rem;
+  background: var(--demo-tile, var(--muted));
+  border: 1px solid var(--tree-edge);
+  border-radius: 0.625rem;
+  color: var(--foreground);
+
+  &[data-file-tree-drop-target] {
+    border-color: var(--ui-focus, var(--ring));
+    background: var(--demo-raised, var(--accent));
+  }
+
+  button {
+    border-radius: 0.4rem;
+    cursor: pointer;
+    transition:
+      background-color 140ms ease,
+      color 140ms ease;
+    &:focus-visible {
+      outline: 2px solid var(--ui-focus, var(--ring));
+      outline-offset: -2px;
+    }
+    &:hover,
+    &:focus-visible {
+      background: color-mix(in srgb, var(--foreground) 7%, transparent);
+      color: var(--foreground);
+    }
+  }
+}
+
+.project-tree-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex: 1;
+  min-width: 0;
+  min-height: 1.875rem;
+  padding-inline: 0.25rem;
+  text-align: left;
+  font-size: 0.805rem;
+  letter-spacing: -0.015em;
+  font-weight: 575;
+
+  .project-tree-arrow {
+    width: 0.8rem;
+    height: 0.8rem;
+    flex: none;
+    color: var(--tree-muted);
+    transition: transform 150ms ease;
+  }
+  &[aria-expanded="true"] .project-tree-arrow {
+    transform: rotate(90deg);
+  }
+  .project-tree-count {
+    min-width: 1.125rem;
+    flex: none;
+    padding-inline: 0.31rem;
+    border-radius: 0.32rem;
+    font-size: 0.68rem;
+    font-weight: 510;
+    line-height: 1.125rem;
+    text-align: center;
+    letter-spacing: 0;
+    color: var(--tree-muted);
+    background: color-mix(in srgb, var(--foreground) 7%, transparent);
+  }
+}
+
+.project-tree-actions {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 0.1rem;
+  color: var(--tree-muted);
+
+  button {
+    width: 1.75rem;
+    height: 1.75rem;
+    &:last-child {
+      position: relative;
+      margin-left: 0.4rem;
+      &::before {
+        position: absolute;
+        left: -0.31rem;
+        width: 1px;
+        height: 0.875rem;
+        background: var(--ui-line, var(--border));
+        content: "";
+      }
+    }
+    &[aria-busy] {
+      color: var(--sample-amber, var(--primary));
+      cursor: progress;
+    }
+    svg {
+      width: 0.925rem;
+      height: 0.925rem;
+      stroke-width: 1.75;
+    }
+  }
+}
+
+@container project-tree (width < 20rem) {
+  .project-tree-header {
+    gap: 0.125rem;
+  }
+  .project-tree-toggle {
+    gap: 0.25rem;
+    padding-inline: 0;
+    font-size: 0.75rem;
+  }
+  .project-tree-actions {
+    gap: 0;
+    button {
+      width: 1.62rem;
+    }
+  }
+}
+
+@container project-tree (width < 18rem) {
+  .project-tree-toggle .project-tree-count {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .project-tree-header button {
+    min-height: 2.5rem;
+    min-width: 2.5rem;
+  }
+  @container project-tree (width < 22.5rem) {
+    .project-tree-toggle .project-tree-count {
+      display: none;
+    }
+  }
+  @container project-tree (width < 18.5rem) {
+    .project-tree-header {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .project-tree-toggle {
+      padding-inline: 0.25rem;
+      .project-tree-count {
+        display: block;
+      }
+    }
+    .project-tree-actions {
+      border-top: 1px solid var(--tree-edge);
+      button {
+        flex: 1;
+        &:last-child {
+          margin-left: 0;
+          &::before {
+            display: none;
+          }
+        }
+      }
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-project-file-tree]
+    .project-tree-header
+    :is(button, .project-tree-arrow) {
+    transition: none;
+  }
+}

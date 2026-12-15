@@ -11,6 +11,7 @@ import {
   Trash2Icon,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { affectUI } from "@/lib/ui-preview"
 import { toast } from "@/lib/toast"
 import { SettingsSection } from "@/components/settings/atoms"
 import { Button } from "@/components/ui/button"
@@ -191,7 +192,11 @@ export function SettingsImportedThemesSection() {
   return (
     <SettingsSection
       title="Imported themes"
-      description="Any VS Code color theme works here — Cursor and custom themes use the same format. The theme colors the whole workbench, the editor and code in chat."
+      description={
+        affectUI
+          ? "Use a VS Code or Cursor theme across the workspace, editor and code in chat."
+          : "Any VS Code color theme works here — Cursor and custom themes use the same format. The theme colors the whole workbench, the editor and code in chat."
+      }
     >
       <div className="space-y-3 px-4 py-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -263,7 +268,18 @@ export function SettingsImportedThemesSection() {
           </p>
         )}
 
-        {themes === null ? (
+        {affectUI && error ? (
+          <p
+            role="status"
+            title={error}
+            className="flex items-center gap-2 text-xs text-muted-foreground"
+          >
+            <PaletteIcon className="size-4 shrink-0" strokeWidth={1.5} />
+            {error === "Failed to fetch"
+              ? "Imported themes are unavailable while the desktop service is offline."
+              : error}
+          </p>
+        ) : themes === null ? (
           <p className="text-[11px] text-muted-foreground">Loading…</p>
         ) : themes.length === 0 ? (
           <div className="flex items-center gap-2 rounded-lg border border-dashed border-border/60 px-3 py-4 text-[11px] text-muted-foreground">
@@ -281,7 +297,9 @@ export function SettingsImportedThemesSection() {
             onRemove={(summary) => void remove(summary)}
           />
         )}
-        {error && <p className="text-[11px] text-destructive">{error}</p>}
+        {!affectUI && error && (
+          <p className="text-[11px] text-destructive">{error}</p>
+        )}
       </div>
 
       <Dialog open={pasteOpen} onOpenChange={setPasteOpen}>

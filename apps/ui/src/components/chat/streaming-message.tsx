@@ -1,10 +1,6 @@
 import { memo, useMemo } from "react"
 import { BrainIcon, CheckIcon, ClockIcon } from "lucide-react"
-import {
-  Message,
-  MessageContent,
-  MessageResponse,
-} from "@/components/ai-elements/message"
+import { Message, MessageContent } from "@/components/ai-elements/message"
 import {
   LiveThinkingTimer,
   Reasoning,
@@ -26,10 +22,16 @@ import {
   QueueSectionTrigger,
 } from "@/components/ai-elements/queue"
 import { AgentActivity } from "@/components/ai-elements/agent-activity"
+import { AnswerHeading, turnProvider } from "./answer-heading"
+import { AssistantResponse } from "./assistant-response"
+import { TurnThinking } from "./turn-thinking"
+import { affectUI } from "@/lib/ui-preview"
 import type { ReasoningSegment } from "@/lib/chat/types"
 import { PlanImplementationCard } from "@/components/chat/plan-implementation-card"
 import type { SetPlanModalContent } from "@/lib/plan-modal"
-import { ToolCallGroup } from "@/components/chat/tool-call-group"
+import type { ToolCallGroupWorkEntry } from "./tool-call-group"
+import { layoutTurnTools, TurnToolSequence } from "./turn-tool-sequence"
+import type { ToolCallData } from "./tool-call-item"
 import { ChatImageGallery } from "@/components/chat/chat-image-gallery"
 import {
   extractImagesFromTools,
@@ -38,21 +40,7 @@ import {
 import { buildReasoningSummary } from "@/lib/reasoning-summary"
 import { combineStreamingReasoning } from "@/lib/streaming-reasoning"
 
-type StreamingTool = {
-  id: string
-  name: string
-  input: unknown
-  output?: unknown
-  state?: string
-  providerKind?: string
-  providerInstanceId?: string
-  sessionId?: string
-  taskId?: string
-  parentTaskId?: string
-  agentId?: string
-  parentAgentId?: string
-  parentToolId?: string
-}
+const NO_WORK: ToolCallGroupWorkEntry[] = []
 
 type StreamingDiff = {
   path: string
@@ -68,21 +56,49 @@ type StreamingTask = {
   completed: boolean
 }
 
+function useStreamingToolLayout(
+  streamingText: string,
+  streamingTools: ToolCallData[],
+  streamingWork: ToolCallGroupWorkEntry[],
+  allowSplit: boolean
+) {
+  // Only the prefix through the last tool boundary (and four characters
+  // of paragraph lookahead) can change the layout of interleaved calls.
+  const prefixLength = useMemo(() => {
+    if (!allowSplit) return 0
+    let end = 0
+    for (const tool of streamingTools) {
+      const offset = tool.assistantTextOffset
+      if (offset && Number.isSafeInteger(offset)) end = Math.max(end, offset)
+    }
+    return end > 0 ? end + 4 : 0
+  }, [allowSplit, streamingTools])
+  const prefix = streamingText.slice(0, prefixLength)
+  const { sections, remaining: tail } = useMemo(
+    () => layoutTurnTools(prefix, streamingTools, streamingWork, allowSplit),
+    [prefix, streamingTools, streamingWork, allowSplit]
+  )
+  const remaining = streamingText.slice(prefix.length - tail.length)
+  return { sections, remaining }
+}
+
 /**
  * The assistant "bubble" shown while a streaming turn is in progress.
  *
  * Layers (shown top-to-bottom as they become available):
- *  - Model/time metadata belongs to the turn header above the user message.
+ *  - The same agent and model heading as the finished answer.
  *  - One reasoning disclosure for the turn, followed by the tool timeline.
  *  - Streaming body — one of three views based on content:
  *      * If we're in plan mode and the partial text already parses as a
  *        structured plan, render a clickable "Generating plan..." card
  *        that opens the live preview.
- *      * Otherwise, if we have streaming text, render any file diff cards
- *        and task queue above the prose.
+ *      * Show diffs and task progress as soon as they arrive, even before prose.
  *      * Before content arrives, show a quiet animated activity pill.
  */
 function StreamingMessageInner({
+  modelId,
+  providerKind: turnProviderKind,
+  streamingWork = NO_WORK,
   streamingText,
   streamingPlanText,
   streamingTools,
@@ -106,9 +122,12 @@ function StreamingMessageInner({
   showGenericToolOutput = false,
   concealCodeBlocks = false,
 }: {
+  modelId?: string | null
+  providerKind?: string
+  streamingWork?: ToolCallGroupWorkEntry[]
   streamingText: string
   streamingPlanText: string
-  streamingTools: StreamingTool[]
+  streamingTools: ToolCallData[]
   streamingDiffs: StreamingDiff[]
   streamingTasks: StreamingTask[]
   reasoningText: string
@@ -134,28 +153,46 @@ function StreamingMessageInner({
     () => combineStreamingReasoning(reasoningSegments, reasoningText),
     [reasoningSegments, reasoningText]
   )
+  const candidates = useMemo(
+    () =>
+      extractImagesFromTools(streamingTools, workspaceRoot, {
+        streaming: true,
+        onlyCreatedOrEdited: true,
+      }),
+    [streamingTools, workspaceRoot]
+  )
   const streamingImages = useMemo(() => {
-    const candidates = extractImagesFromTools(streamingTools, workspaceRoot, {
-      streaming: true,
-      onlyCreatedOrEdited: true,
-    })
     if (candidates.length === 0) return candidates
     const mdKeys = extractMarkdownImageKeys(streamingText, workspaceRoot)
     return mdKeys.size > 0
       ? candidates.filter((img) => !mdKeys.has(img.id))
       : candidates
-  }, [streamingTools, streamingText, workspaceRoot])
+  }, [candidates, streamingText, workspaceRoot])
+  const hasReasoning = showThinking && Boolean(reasoning.text || isReasoning)
+  const providerKind =
+    turnProviderKind ?? turnProvider(streamingTools, streamingWork)
+  const { sections, remaining } = useStreamingToolLayout(
+    streamingText,
+    streamingTools,
+    streamingWork,
+    !isPlanStreaming && !streamingPlanText
+  )
   const hasVisibleBody = Boolean(
-    reasoning.text ||
-    isReasoning ||
+    hasReasoning ||
+    streamingWork.length > 0 ||
     streamingTools.length > 0 ||
+    streamingDiffs.length > 0 ||
+    streamingTasks.length > 0 ||
     streamingImages.length > 0 ||
     streamingText ||
     isPlanStreaming ||
     streamingPlanText
   )
   return (
-    <Message from="assistant">
+    <Message from="assistant" data-streaming-answer="">
+      {affectUI && (
+        <AnswerHeading modelId={modelId} providerKind={providerKind} />
+      )}
       <MessageContent
         className={
           compact
@@ -163,7 +200,22 @@ function StreamingMessageInner({
             : undefined
         }
       >
-        {showThinking && (reasoning.text || isReasoning) && (
+        {affectUI && showThinking && (
+          <TurnThinking
+            text={reasoning.text}
+            tools={streamingTools}
+            work={streamingWork}
+            streaming
+            waiting={!hasVisibleBody}
+            reasoning={isReasoning}
+            answering={Boolean(streamingText || streamingPlanText)}
+            startedAt={reasoningStartedAt}
+            turnStartedAt={turnStartedAt}
+            durationMs={reasoning.durationSeconds * 1000}
+            showSummary={showReasoningSummaries}
+          />
+        )}
+        {!affectUI && hasReasoning && (
           <Reasoning
             data-slot="turn-reasoning"
             isStreaming={isReasoning}
@@ -202,11 +254,18 @@ function StreamingMessageInner({
           </Reasoning>
         )}
 
-        {streamingTools.length > 0 && (
-          <ToolCallGroup
-            tools={streamingTools}
+        {(streamingTools.length > 0 || streamingWork.length > 0) && (
+          <TurnToolSequence
+            key={turnStartedAt}
+            sections={sections}
+            response={{
+              modelId,
+              providerKind,
+              concealCodeBlocks,
+              workspaceRoot,
+            }}
             streaming
-            defaultOpen={showToolDetails}
+            showToolDetails={showToolDetails}
             shellToolPartsExpanded={shellToolPartsExpanded}
             editToolPartsExpanded={editToolPartsExpanded}
             showGenericOutput={showGenericToolOutput}
@@ -231,7 +290,7 @@ function StreamingMessageInner({
             streaming
             workspaceRoot={workspaceRoot}
           />
-        ) : streamingText ? (
+        ) : hasVisibleBody || (affectUI && showThinking) ? (
           <>
             {streamingDiffs.length > 0 && (
               <ChatFileChanges
@@ -240,16 +299,11 @@ function StreamingMessageInner({
               />
             )}
             {streamingTasks.length > 0 && (
-              <Queue className="mb-3">
+              <Queue className="not-prose mb-3" data-turn-tasks="">
                 <QueueSection>
                   <QueueSectionTrigger>
                     <QueueSectionLabel
-                      label={
-                        streamingTasks.every((t) => t.completed)
-                          ? "completed"
-                          : "in progress"
-                      }
-                      count={streamingTasks.length}
+                      label={`${streamingTasks.filter((task) => task.completed).length} of ${streamingTasks.length} tasks completed`}
                       icon={<CheckIcon className="size-3.5" />}
                     />
                   </QueueSectionTrigger>
@@ -258,8 +312,21 @@ function StreamingMessageInner({
                       {streamingTasks.map((task, i) => (
                         <QueueItem key={i}>
                           <div className="flex items-center gap-2.5">
-                            <QueueItemIndicator completed={task.completed} />
-                            <QueueItemContent completed={task.completed}>
+                            {task.completed ? (
+                              <CheckIcon
+                                className="size-3.5 shrink-0 text-success"
+                                aria-hidden="true"
+                              />
+                            ) : (
+                              <QueueItemIndicator />
+                            )}
+                            <QueueItemContent
+                              completed={task.completed}
+                              className="line-clamp-none wrap-anywhere"
+                            >
+                              <span className="sr-only">
+                                {task.completed ? "Completed " : "Pending "}
+                              </span>
                               {task.text}
                             </QueueItemContent>
                           </div>
@@ -273,44 +340,61 @@ function StreamingMessageInner({
             {/* Not `isAnimating`: the answer should land as text, not
                 type itself out. The per-token fade made a finished reply feel
                 slower than it was and fought with the shimmer above it. */}
-            <MessageResponse
-              concealCodeBlocks={concealCodeBlocks}
-              workspaceRoot={workspaceRoot}
-              streaming
-            >
-              {streamingText}
-            </MessageResponse>
+            {remaining && (
+              <AssistantResponse
+                modelId={modelId}
+                providerKind={providerKind}
+                concealCodeBlocks={concealCodeBlocks}
+                workspaceRoot={workspaceRoot}
+                streaming
+              >
+                {remaining}
+              </AssistantResponse>
+            )}
           </>
-        ) : !reasoning.text && !isReasoning && streamingTools.length === 0 ? (
+        ) : (
           <AgentActivity
             state="breathing"
-            label={shimmerPhase >= 2 ? "Still working..." : "Thinking..."}
+            label={
+              shimmerPhase >= 2
+                ? "Still working..."
+                : affectUI
+                  ? "Working..."
+                  : "Thinking..."
+            }
             startedAt={turnStartedAt}
+            className="turn-waiting"
           />
-        ) : null}
-
-        {hasVisibleBody && typeof turnStartedAt === "number" && (
-          <div
-            data-slot="live-working-timer"
-            className="not-prose mt-1 flex flex-wrap items-center gap-2 text-[10.5px] text-muted-foreground/75"
-          >
-            <span className="inline-flex items-center gap-1">
-              <ClockIcon className="size-3 shrink-0" aria-hidden="true" />
-              <LiveElapsedTime
-                startedAt={turnStartedAt}
-                prefix="Working"
-                className="font-medium text-muted-foreground"
-              />
-            </span>
-            {!isReasoning && reasoning.durationSeconds > 0 && (
-              <span className="inline-flex items-center gap-1 text-muted-foreground/65 tabular-nums">
-                <span aria-hidden="true">·</span>
-                <BrainIcon className="size-3 shrink-0" aria-hidden="true" />
-                Thought {formatDuration(reasoning.durationSeconds * 1000)}
-              </span>
-            )}
-          </div>
         )}
+
+        {hasVisibleBody &&
+          (!affectUI ||
+            !showThinking ||
+            streamingText ||
+            streamingPlanText ||
+            !hasReasoning) &&
+          typeof turnStartedAt === "number" && (
+            <div
+              data-slot="live-working-timer"
+              className="not-prose mt-1 flex flex-wrap items-center gap-2 text-[10.5px] text-muted-foreground/75"
+            >
+              <span className="inline-flex items-center gap-1">
+                <ClockIcon className="size-3 shrink-0" aria-hidden="true" />
+                <LiveElapsedTime
+                  startedAt={turnStartedAt}
+                  prefix="Working"
+                  className="font-medium text-muted-foreground"
+                />
+              </span>
+              {!isReasoning && reasoning.durationSeconds > 0 && (
+                <span className="inline-flex items-center gap-1 text-muted-foreground/65 tabular-nums">
+                  <span aria-hidden="true">·</span>
+                  <BrainIcon className="size-3 shrink-0" aria-hidden="true" />
+                  Thought {formatDuration(reasoning.durationSeconds * 1000)}
+                </span>
+              )}
+            </div>
+          )}
       </MessageContent>
     </Message>
   )

@@ -141,11 +141,16 @@ export function readItemText(item: Record<string, unknown>): string {
   if (msg && typeof msg === "object") {
     const r = msg as Record<string, unknown>
     if (typeof r.text === "string" && r.text.trim()) return r.text
+    if (Array.isArray(r.content)) return readReasoningSummary(r.content)
   }
+  if (Array.isArray(item.content)) return readReasoningSummary(item.content)
   return ""
 }
 
-export function readReasoningSummary(summary: unknown): string {
+export function readReasoningSummary(
+  summary: unknown,
+  separator = "\n"
+): string {
   if (typeof summary === "string") return summary.trim()
   if (!Array.isArray(summary)) return ""
   return summary
@@ -160,7 +165,7 @@ export function readReasoningSummary(summary: unknown): string {
       }
       return ""
     })
-    .join("\n")
+    .join(separator)
     .trim()
 }
 
@@ -349,8 +354,8 @@ export function normalizeUsageSnapshot(
 function normalizeUsageBreakdown(
   record: Record<string, unknown>
 ): Record<string, unknown> | null | undefined {
-  const last = usageRecord(record.last ?? record.last_token_usage)
-  const total = usageRecord(record.total ?? record.total_token_usage)
+  const last = codexRecord(record.last ?? record.last_token_usage)
+  const total = codexRecord(record.total ?? record.total_token_usage)
   if (!last && !total) return undefined
   const lastTokens = last
     ? readNumberFromRecord(last, "totalTokens", "total_tokens")
@@ -395,10 +400,17 @@ function normalizeUsageBreakdown(
   return out
 }
 
-function usageRecord(value: unknown): Record<string, unknown> | null {
+export function codexRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null
+}
+
+export function notificationThreadId(value: unknown): string | undefined {
+  const params = codexRecord(value)
+  const id =
+    params?.threadId ?? params?.thread_id ?? codexRecord(params?.thread)?.id
+  return typeof id === "string" && id ? id : undefined
 }
 
 export function normalizePlanSteps(
@@ -423,6 +435,29 @@ const MAX_INLINE_IMAGE_BASE64_CHARS = 44_000
 
 export function normalizeCodexToolName(item: Record<string, unknown>): string {
   const type = normalizeCodexItemType(item.type ?? item.itemType)
+  // The item's kind/name can describe an agent or delivery phase, not a tool.
+  if (
+    [
+      "agent message",
+      "assistant message",
+      "user message",
+      "sub agent activity",
+      "reasoning",
+      "plan",
+    ].includes(type)
+  )
+    return ""
+  if (type === "dynamic tool call" || type === "function call output") {
+    const namespace = readOptionalString(item, ["namespace"])
+    const tool = readOptionalString(item, [
+      "tool",
+      "toolName",
+      "tool_name",
+      "name",
+    ])
+    if (namespace && tool && !tool.startsWith(`${namespace}.`))
+      return `${namespace}.${tool}`
+  }
   if (type.includes("mcp")) {
     const server = readOptionalString(item, [
       "server",
@@ -486,22 +521,15 @@ export function isCodexToolItem(item: Record<string, unknown>): boolean {
     type.includes("web search") ||
     type.includes("collab agent") ||
     type.includes("tool") ||
-    type.includes("function_call")
+    type === "function call"
   )
 }
 
 export function compactCodexToolPayload(
   item: Record<string, unknown>
-): Record<string, unknown> {
-  const input =
-    item.input ??
-    item.arguments ??
-    item.params ??
-    item.command ??
-    item.changes ??
-    item.path
-  if (input && typeof input === "object" && !Array.isArray(input))
-    return input as Record<string, unknown>
+): unknown {
+  const input = item.input ?? item.arguments ?? item.params
+  if (input !== undefined && input !== null) return input
   const out: Record<string, unknown> = {}
   if (typeof item.command === "string") out.command = item.command
   if (typeof item.cwd === "string") out.cwd = item.cwd
@@ -518,16 +546,17 @@ export function compactCodexToolPayload(
     "saved_path",
     "imagePath",
     "image_path",
-    "server",
-    "tool",
     "receiverThreadIds",
     "receiver_thread_ids",
+    "model",
+    "reasoningEffort",
     "action",
   ]) {
     if (item[key] !== undefined) out[key] = item[key]
   }
-  if (Object.keys(out).length > 0) return out
-  return item
+  // On completion the envelope can contain a result, metadata or image data.
+  // Only actual arguments belong in the persisted tool input.
+  return Object.keys(out).length > 0 ? out : undefined
 }
 
 function compactCodexImageOutput(
@@ -690,8 +719,16 @@ export function readToolOutput(item: Record<string, unknown>): unknown {
     "stdout",
     "stderr",
   ]) {
-    if (item[key] !== undefined) return extractMcpContentImages(item[key])
+    if (item[key] != null) return extractMcpContentImages(item[key])
   }
+  // Output may have arrived only as streaming chunks. Returning the entire
+  // command or MCP request here would overwrite that output with its input.
+  if (
+    type.includes("command") ||
+    type === "mcp tool call" ||
+    type === "dynamic tool call"
+  )
+    return undefined
   if (Array.isArray(item.changes) && item.changes.length > 0) {
     return {
       ...(typeof item.path === "string" ? { path: item.path } : {}),
@@ -703,7 +740,9 @@ export function readToolOutput(item: Record<string, unknown>): unknown {
 }
 
 export function readToolError(item: Record<string, unknown>): string | null {
-  const error = item.error
+  const error = item.error ?? item.failure
+  if (codexRecord(error)?.type === "usageLimitExceeded")
+    return "Image generation usage limit reached"
   if (typeof error === "string" && error) return error
   if (error && typeof error === "object") {
     const message = (error as Record<string, unknown>).message
@@ -711,7 +750,24 @@ export function readToolError(item: Record<string, unknown>): string | null {
   }
   const status =
     typeof item.status === "string" ? item.status.toLowerCase() : ""
-  if (status === "failed" || status === "error")
+  if (status === "declined" || status === "denied")
+    return "Tool request declined"
+  if (
+    status === "canceled" ||
+    status === "cancelled" ||
+    status === "interrupted"
+  )
+    return "Tool request cancelled"
+  const exitCode = readOptionalNumber(item, ["exitCode", "exit_code"])
+  if (exitCode !== undefined && exitCode !== 0)
+    return `Command exited with code ${exitCode}`
+  const result = codexRecord(item.result)
+  if (
+    status === "failed" ||
+    status === "error" ||
+    item.success === false ||
+    result?.isError === true
+  )
     return readStringField(item, ["message"]) || "Tool failed"
   return null
 }
@@ -789,12 +845,23 @@ export function patchUpdatedDiff(params: unknown): {
   for (const change of changes) {
     if (!change || typeof change !== "object") continue
     const entry = change as Record<string, unknown>
-    const diff = readOptionalString(entry, ["diff"])
+    const diff = readStringField(entry, ["diff"])
     const path = readOptionalString(entry, ["path"])
-    if (diff) deltas.push(diff)
+    if (diff) {
+      // Some app-server updates are per-file hunks without Git's header.
+      // Supply the path to the shared diff parser and keep hunk bytes intact.
+      const bareHunk = diff.startsWith("@@") && path && !/[\r\n]/.test(path)
+      deltas.push(bareHunk ? `diff --git a/${path} b/${path}\n${diff}` : diff)
+    }
     if (path) paths.push(path)
   }
-  const delta = deltas.join("\n")
+  const delta = deltas.reduce(
+    (previous, next) =>
+      previous && !previous.endsWith("\n")
+        ? previous + "\n" + next
+        : previous + next,
+    ""
+  )
   if (!delta) return null
   return {
     itemId:

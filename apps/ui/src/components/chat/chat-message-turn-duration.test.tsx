@@ -26,13 +26,18 @@ function message(
   return { id: `${role}-${createdAt}`, role, content, createdAt } as ChatMessage
 }
 
-function renderTurn(messages: ChatMessage[], idx: number): string {
+function renderTurn(
+  messages: ChatMessage[],
+  idx: number,
+  imported = false
+): string {
   return renderToStaticMarkup(
     <ChatMessageItem
       msg={messages[idx]}
       idx={idx}
       messages={messages}
       activeThreadId="thread-1"
+      imported={imported}
       onRetry={() => {}}
       onOpenConfirm={() => {}}
       onOpenPlanModal={() => {}}
@@ -66,6 +71,22 @@ const ANSWERED_IN_90_SECONDS = [
 ]
 
 describe("turn duration under an answer", () => {
+  it("keeps restore in the toolbar of earlier local answers only", () => {
+    const continued = [
+      ...ANSWERED_IN_90_SECONDS,
+      message("user", "2026-08-23T10:02:00.000Z", "continue"),
+    ]
+    const actions = actionsBlock(renderTurn(continued, 1))
+    expect(actions).toContain("Revert to here")
+    expect(actions).toContain("Restore checkpoint")
+    expect(actions).toContain('aria-haspopup="dialog"')
+    expect(renderTurn(continued, 1, true)).not.toContain("Restore checkpoint")
+    expect(renderTurn(ANSWERED_IN_90_SECONDS, 1)).not.toContain(
+      "Restore checkpoint"
+    )
+    expect(renderTurn(continued, 0)).not.toContain("Restore checkpoint")
+  })
+
   it("shows how long the turn took, with a clock", () => {
     const html = renderTurn(ANSWERED_IN_90_SECONDS, 1)
     expect(html).toContain("Total time for this turn")
