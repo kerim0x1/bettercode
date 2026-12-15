@@ -3,6 +3,7 @@ import {
   DEFAULT_GIT_TEXT_GENERATION_MODEL,
   DEFAULT_GIT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   modelSelectionSchema,
+  type AutomationProposal,
   type ModelSelection,
 } from "@betterc0de/schema"
 import { HttpError } from "../errors"
@@ -40,6 +41,10 @@ import type {
   NativeTextGenerator,
 } from "./native-text-generation"
 import { getProjectModelDefaults } from "./workspace"
+import {
+  buildAutomationDraftPrompt,
+  parseAutomationDraft,
+} from "./automations/draft"
 
 /**
  * LLM-driven helpers for short, throwaway prompts that power the chat UI:
@@ -286,6 +291,30 @@ export class ChatLlmHelpers {
     const parsed = parseJsonObject(stripFences(result))
     const content = parsed ? stringField(parsed, "content") : null
     return { content: content?.trim() || result.trim() }
+  }
+
+  async generateAutomationDraft(
+    request: string,
+    messages?: readonly unknown[]
+  ): Promise<AutomationProposal> {
+    const prompt = buildAutomationDraftPrompt(request, messages)
+    const result = await this.runTextGenerationTurn({
+      cwd: null,
+      prompt,
+      schemaName: "automationDraft",
+      system: TEXT_GENERATION_SYSTEM_PROMPT,
+      maxTokens: 2400,
+      // A selected conversation must not be forwarded to a fallback provider.
+      allowHelperFallback: messages === undefined,
+    }).catch(() => null)
+    if (!result?.trim()) {
+      throw new HttpError(
+        503,
+        "Could not generate a draft. Check your text generation model or set up the automation manually.",
+        "automation_draft_unavailable"
+      )
+    }
+    return parseAutomationDraft(result)
   }
 
   async extractQuestions(

@@ -35,7 +35,7 @@ const base: Props = {
 
 describe("ChatMessageItem memo comparator", () => {
   it("re-renders the previous answer when a newer message arrives", () => {
-    // The restore-checkpoint divider only shows under answers that are not
+    // The restore-checkpoint action only shows under answers that are not
     // the last message, so the flag flip must reach the render.
     expect(
       chatMessageItemPropsEqual(base, {

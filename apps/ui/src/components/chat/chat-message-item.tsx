@@ -34,11 +34,7 @@ import {
   extractImagesFromTools,
   extractMarkdownImageKeys,
 } from "@/lib/chat-images"
-import {
-  Checkpoint,
-  CheckpointIcon,
-  CheckpointTrigger,
-} from "@/components/ai-elements/checkpoint"
+import { Checkpoint } from "@/components/ai-elements/checkpoint"
 import { formatTime } from "@/lib/format"
 import { getModelInfo } from "@/lib/get-model-info"
 import {
@@ -123,9 +119,8 @@ function freshTranscript(
  * answer names its recorded model. ModelSwitchNotice marks a change.
  * Activity-derived tool calls (`activityTools`/`activityWork`, supplied by
  * chat-transcript) render inside the assistant block after the thinking row,
- * matching the streaming twin's order, instead of floating above the
- * message. For assistant messages that aren't the last one, a quiet
- * checkpoint divider is appended below as the turn boundary.
+ * matching the streaming twin's order. Earlier local answers include
+ * Restore checkpoint in the same toolbar.
  *
  * State access:
  *  - `msg` + derived state comes in by prop (pure render).
@@ -174,7 +169,7 @@ function ChatMessageItemInner({
   isLastMessage?: boolean
   /**
    * Imported from another CLI's session: its turn left no checkpoint here,
-   * so it gets no Restore checkpoint divider.
+   * so it gets no Restore checkpoint action.
    */
   imported?: boolean
   /** Turn time in ms (null: not measurable); derived from `messages` when omitted. */
@@ -579,7 +574,7 @@ function ChatMessageItemInner({
         {msg.role === "assistant" && (
           <MessageToolbar
             data-answer-toolbar=""
-            className="mt-1 justify-start gap-2"
+            className="@container/answer mt-1 flex-wrap justify-start gap-2"
           >
             {(() => {
               const ms = workedMs
@@ -623,7 +618,7 @@ function ChatMessageItemInner({
                 </span>
               )
             })()}
-            <MessageActions>
+            <MessageActions className="flex-auto flex-wrap">
               <MessageAction
                 tooltip="Copy"
                 className="text-muted-foreground hover:text-foreground"
@@ -661,25 +656,16 @@ function ChatMessageItemInner({
               >
                 <UndoIcon className="size-3.5" />
               </MessageAction>
+              {!imported && !(isLastMessage ?? idx >= messages.length - 1) && (
+                <Checkpoint
+                  disabled={!activeThreadId}
+                  onClick={() => openRestore("both")}
+                />
+              )}
             </MessageActions>
           </MessageToolbar>
         )}
       </Message>
-
-      {msg.role === "assistant" &&
-        !imported &&
-        !(isLastMessage ?? idx >= messages.length - 1) && (
-          <Checkpoint>
-            <CheckpointIcon />
-            <CheckpointTrigger
-              tooltip="Choose what to restore at this reply"
-              disabled={!activeThreadId}
-              onClick={() => openRestore("both")}
-            >
-              Restore checkpoint
-            </CheckpointTrigger>
-          </Checkpoint>
-        )}
     </React.Fragment>
   )
 }

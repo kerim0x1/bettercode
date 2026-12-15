@@ -2,7 +2,6 @@ import { useEffect, useId, useRef, useState } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { MoleculesIcon } from "@hugeicons/core-free-icons"
 import {
-  ORCHESTRATOR_PROVIDER_LABELS,
   chatOrchestrationSchema,
   orchestrationForMain,
   orchestratorModelKey,
@@ -40,6 +39,7 @@ import {
 } from "@/lib/model-capabilities"
 import { cn } from "@/lib/utils"
 import { builtinProviders } from "@/lib/builtin-providers"
+import { modelIconProvider } from "@/lib/model-vendor-logo"
 import type { UiProvider } from "@/lib/provider-types"
 import {
   subagentModelChoices,
@@ -54,12 +54,7 @@ import {
   OrchestrationThinkingPanel,
   focusThinkingSlider,
 } from "./orchestration-model-menu"
-import {
-  MENU_HEADING,
-  MENU_ITEM_HINT,
-  MENU_NOTE,
-  MENU_SEPARATOR,
-} from "@/components/ui/menu-chrome"
+import { MENU_HEADING } from "@/components/ui/menu-chrome"
 import { useChatStore } from "@/lib/chat-store"
 import { useSettingsStore } from "@/lib/settings-store"
 import {
@@ -81,10 +76,6 @@ type Props = Pick<
   | "currentModelName"
   | "isStreaming"
 >
-const PROVIDERS = orchestratorProviderSchema.options.map((kind) => ({
-  kind,
-  label: ORCHESTRATOR_PROVIDER_LABELS[kind],
-}))
 
 function useSelection(
   threadId: Props["threadId"],
@@ -155,68 +146,6 @@ function useOrchestrationEditor(
   return { worker, busy, error, locked, change }
 }
 
-/** Provider groups; those with selected models start expanded on each open. */
-function DelegateGroups({
-  initialGroup,
-  workers,
-  choices,
-  selectedModels,
-  providers,
-  disabled,
-  onChange,
-}: {
-  initialGroup?: OrchestratorProvider
-  workers: ReadonlyArray<{ kind: OrchestratorProvider }>
-  choices: readonly SubagentModelChoice[]
-  selectedModels: readonly OrchestratorSelectedModel[]
-  providers: Props["providers"]
-  disabled: boolean
-  onChange: (
-    kind: OrchestratorProvider,
-    models: OrchestratorSelectedModel[]
-  ) => void
-}) {
-  const [expanded, setExpanded] = useState<ReadonlySet<OrchestratorProvider>>(
-    () => {
-      const groups = new Set(selectedModels.map((model) => model.providerKind))
-      if (initialGroup) groups.add(initialGroup)
-      return groups
-    }
-  )
-  return (
-    <>
-      {workers.map(({ kind }, index) => (
-        <OrchestrationProviderGroup
-          key={kind}
-          kind={kind}
-          choices={choices.filter(
-            (choice) => choice.value.providerKind === kind
-          )}
-          selected={selectedModels.filter(
-            (model) => model.providerKind === kind
-          )}
-          disabled={disabled}
-          loading={providers.some(
-            (provider) =>
-              provider.providerKind === kind && provider.modelsReady === false
-          )}
-          last={index === workers.length - 1}
-          expanded={expanded.has(kind)}
-          onExpandedChange={(open) =>
-            setExpanded((current) => {
-              const next = new Set(current)
-              if (open) next.add(kind)
-              else next.delete(kind)
-              return next
-            })
-          }
-          onChange={(models) => onChange(kind, models)}
-        />
-      ))}
-    </>
-  )
-}
-
 // Add opens the existing picker with a provider expanded. The user still
 // explicitly chooses a model before any delegation setting changes.
 export function useDelegatePicker() {
@@ -235,8 +164,12 @@ export function ComposerOrchestrationMenu({
   providers,
   currentProvider,
   currentModelName,
+  selectedModel,
   isStreaming,
-}: Props & { picker?: ReturnType<typeof useDelegatePicker> }) {
+}: Props & {
+  picker?: ReturnType<typeof useDelegatePicker>
+  selectedModel?: string
+}) {
   const titleId = useId()
   const descriptionId = useId()
   const selection = useSelection(threadId, currentProvider)
@@ -246,30 +179,36 @@ export function ComposerOrchestrationMenu({
   )
   const mainKind = currentProvider?.providerKind
   const supported = isOrchestratorMainProvider(mainKind)
-  const workers = PROVIDERS.filter(({ kind }) => kind !== mainKind)
   const choices = subagentModelChoices(providers, mainKind)
   const selectedModels = selectedSubagentModels(selection, choices)
-  const available = workers.filter(({ kind }) =>
-    choices.some((choice) => choice.value.providerKind === kind)
-  )
-  const firstAvailable = available[0]
-  // A state that needs attention replaces the selection count in the footer.
-  const status = busy
-    ? "Saving selection…"
-    : worker
-      ? "Workers cannot delegate further."
-      : !supported
-        ? "Choose Claude Code, Codex, Grok CLI or Antigravity in the model picker."
-        : isStreaming
-          ? "You can edit the selection after this turn finishes."
-          : !available.length
-            ? "Connect another provider in Settings to get started."
-            : null
-  const lead =
-    currentModelName || currentProvider?.name || "Choose a main model"
-  const headline = selection.enabled
-    ? `${currentModelName || "The main agent"} leads ${selectedModels.length} ${selectedModels.length === 1 ? "delegate" : "delegates"}`
-    : "Let the main agent delegate to other models."
+  const groups = orchestratorProviderSchema.options
+    .filter((kind) => kind !== mainKind)
+    .map((kind) => ({
+      kind,
+      choices: choices.filter((choice) => choice.value.providerKind === kind),
+      selected: selectedModels.filter((model) => model.providerKind === kind),
+      loading: providers.some(
+        (provider) =>
+          provider.providerKind === kind && provider.modelsReady === false
+      ),
+    }))
+  const firstAvailable = groups.find((group) => group.choices.length)
+    ?.choices[0]
+  const showTotal = groups.filter((group) => group.selected.length).length > 1
+  const lead = currentModelName || currentProvider?.name || "No model selected"
+  let status: string | null = null
+  if (busy) status = "Saving selection…"
+  else if (worker) status = "Workers cannot delegate further."
+  else if (!supported)
+    status = currentProvider
+      ? "This model can’t delegate here. Use Claude Code, Codex, Grok CLI or Antigravity."
+      : "Choose Claude Code, Codex, Grok CLI or Antigravity in the model picker."
+  else if (isStreaming)
+    status = "You can edit the selection after this turn finishes."
+  else if (!firstAvailable)
+    status = groups.some((group) => group.loading)
+      ? "Loading subagent models…"
+      : "Connect another provider in Settings to get started."
   return (
     <DropdownMenu
       modal={false}
@@ -299,17 +238,22 @@ export function ComposerOrchestrationMenu({
         aria-busy={busy}
         className={cn(
           ORCHESTRATION_MENU_CLASS,
-          "max-h-[min(520px,var(--radix-dropdown-menu-content-available-height))] w-[300px] max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain motion-reduce:animate-none"
+          "max-h-[min(520px,var(--radix-dropdown-menu-content-available-height))] w-80 max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain motion-reduce:animate-none"
         )}
       >
-        <div className="flex items-center gap-2 py-0.5 pr-0.5 pl-2">
-          <OrchestrationIcon className="size-3.5 shrink-0 text-muted-foreground" />
-          <h2 id={titleId} className="text-[12px] leading-5 font-medium">
-            Orchestration
-          </h2>
-          <span className="rounded-[4px] border border-border px-1 text-[9px] leading-3.5 font-medium tracking-wider text-muted-foreground uppercase">
-            Experimental
-          </span>
+        <div className="flex items-center gap-2 py-1 pr-0.5 pl-2">
+          <OrchestrationIcon className="size-4 shrink-0" />
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+            <h2
+              id={titleId}
+              className="text-[0.8125rem] leading-5 font-semibold"
+            >
+              Orchestration
+            </h2>
+            <span className="text-[0.6875rem] leading-4 text-popover-foreground/70">
+              Experimental
+            </span>
+          </div>
           {/* A menu item keeps keyboard order inside the menu; the track is
               drawn like the shared Switch, which cannot nest in a menuitem. */}
           <DropdownMenuCheckboxItem
@@ -318,7 +262,7 @@ export function ComposerOrchestrationMenu({
             disabled={
               locked || (!selection.enabled && (!supported || !firstAvailable))
             }
-            className="ml-auto shrink-0 rounded-[var(--radius)] p-1.5 [&>[data-slot=dropdown-menu-checkbox-item-indicator]]:hidden"
+            className="ml-auto shrink-0 cursor-pointer rounded-[var(--radius)] p-1.5 focus-visible:ring-2 focus-visible:ring-ring [&>[data-slot=dropdown-menu-checkbox-item-indicator]]:hidden"
             onSelect={(event) => event.preventDefault()}
             onCheckedChange={(enabled) => {
               if (!enabled) {
@@ -327,98 +271,101 @@ export function ComposerOrchestrationMenu({
               }
               // Start with one delegate, the first provider's top model;
               // the user adds more from its group.
-              const first =
-                firstAvailable &&
-                choices.find(
-                  (choice) => choice.value.providerKind === firstAvailable.kind
-                )
-              if (first) void change(orchestrationWithModels([first.value]))
+              if (firstAvailable)
+                void change(orchestrationWithModels([firstAvailable.value]))
             }}
           >
             <span
               aria-hidden="true"
               className={cn(
                 "flex h-4 w-7 items-center rounded-full p-0.5 transition-colors motion-reduce:transition-none",
-                selection.enabled ? "bg-primary" : "bg-input/90"
+                selection.enabled ? "bg-primary" : "bg-popover-foreground/45"
               )}
             >
               <span
                 className={cn(
-                  "size-3 rounded-full bg-background shadow-sm transition-transform motion-reduce:transition-none",
+                  "size-3 rounded-full shadow-sm transition-transform motion-reduce:transition-none",
                   selection.enabled
-                    ? "translate-x-3 dark:bg-primary-foreground"
-                    : "dark:bg-foreground"
+                    ? "translate-x-3 bg-primary-foreground"
+                    : "bg-popover dark:bg-popover-foreground"
                 )}
               />
             </span>
           </DropdownMenuCheckboxItem>
         </div>
-        <p id={descriptionId} className={cn(MENU_ITEM_HINT, "mt-0 px-2")}>
-          {headline}
-        </p>
-        <div className={MENU_SEPARATOR} />
-        {/* The team as a tree: the main agent is the root, providers branch
-            from its line and models from theirs (see the model menu). */}
-        <div className="relative flex h-9 items-center gap-2 px-2">
-          {workers.length > 0 && (
+        <div
+          id={descriptionId}
+          className="my-1 rounded-[var(--radius)] bg-popover-foreground/5 p-2"
+        >
+          <div className="flex items-center gap-2">
+            <span aria-hidden="true" className="shrink-0">
+              {currentProvider ? (
+                <ProviderIcon
+                  provider={modelIconProvider(currentProvider, {
+                    id: selectedModel ?? currentModelName,
+                    name: currentModelName,
+                  })}
+                  className="size-4"
+                />
+              ) : (
+                <OrchestrationIcon className="size-4" />
+              )}
+            </span>
             <span
-              aria-hidden="true"
-              className="absolute top-[26px] bottom-0 left-[15.5px] w-px bg-muted-foreground/30"
-            />
-          )}
-          <span
-            aria-hidden="true"
-            className="flex size-4 shrink-0 items-center justify-center"
-          >
-            {currentProvider ? (
-              <ProviderIcon provider={currentProvider} className="size-4" />
-            ) : (
-              <OrchestrationIcon className="size-4 text-muted-foreground" />
-            )}
-          </span>
-          <span
-            className="min-w-0 flex-1 truncate text-[12px] font-medium"
-            title={currentModelName}
-          >
-            {lead}
-          </span>
-          <span className="shrink-0 text-[11px] text-muted-foreground">
-            Main agent
-          </span>
-        </div>
-        <DelegateGroups
-          // Turning orchestration on opens the group that got the delegate.
-          key={selection.enabled ? "on" : "off"}
-          initialGroup={picker?.provider}
-          workers={workers}
-          choices={choices}
-          selectedModels={selectedModels}
-          providers={providers}
-          disabled={locked || !supported}
-          onChange={(kind, models) =>
-            void change(
-              orchestrationWithModels([
-                ...selectedModels.filter(
-                  (model) => model.providerKind !== kind
-                ),
-                ...models,
-              ])
-            )
-          }
-        />
-        {/* Only a state that needs attention; the headline already counts
-            the delegates. */}
-        <p role="status" className={cn(MENU_NOTE, !status && "sr-only")}>
-          {status}
-        </p>
-        {error && (
+              className="min-w-0 flex-1 truncate text-[0.8125rem] font-medium"
+              title={lead}
+            >
+              {lead}
+            </span>
+            <span className="shrink-0 text-[0.6875rem] text-popover-foreground/75">
+              Main agent
+            </span>
+          </div>
           <p
-            role="alert"
-            className="px-2 pt-1 pb-0.5 text-[11px] leading-4 text-destructive"
+            role="status"
+            className={cn(
+              "mt-1 text-xs leading-4 text-balance text-popover-foreground/85",
+              !status && "sr-only"
+            )}
           >
-            {error}
+            {status}
           </p>
-        )}
+          {error && (
+            <p
+              role="alert"
+              className="mt-1 text-xs leading-4 wrap-anywhere text-destructive"
+            >
+              {error}
+            </p>
+          )}
+        </div>
+        <DropdownMenuLabel className="flex items-center justify-between px-2 text-[0.6875rem] font-medium">
+          Subagents
+          <span
+            aria-live="polite"
+            className={cn("tabular-nums", !showTotal && "sr-only")}
+          >
+            {selectedModels.length > 0 && `${selectedModels.length} selected`}
+          </span>
+        </DropdownMenuLabel>
+        {groups.map((group) => (
+          <OrchestrationProviderGroup
+            key={group.kind}
+            {...group}
+            initiallyExpanded={picker?.provider === group.kind}
+            disabled={locked || !supported}
+            onChange={(models) =>
+              void change(
+                orchestrationWithModels([
+                  ...selectedModels.filter(
+                    (model) => model.providerKind !== group.kind
+                  ),
+                  ...models,
+                ])
+              )
+            }
+          />
+        ))}
       </DropdownMenuContent>
     </DropdownMenu>
   )

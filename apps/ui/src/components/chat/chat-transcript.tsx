@@ -32,8 +32,6 @@ import {
   useId,
 } from "react"
 import { useStickToBottomContext } from "use-stick-to-bottom"
-import { HugeiconsIcon } from "@hugeicons/react"
-import { CubeIcon } from "@hugeicons/core-free-icons"
 import { getModelInfo } from "@/lib/get-model-info"
 import { logoNeedsDarkInvert } from "@/lib/logo-invert"
 import {
@@ -50,7 +48,7 @@ import type { ToolCallData } from "./tool-call-item"
 import "@/preview/live-chat.css"
 import type { ReasoningSegment } from "@/lib/chat/types"
 import { Button } from "@/components/ui/button"
-import { CheckIcon, ShieldAlertIcon, XIcon } from "lucide-react"
+import { ArrowRightIcon, CheckIcon, ShieldAlertIcon, XIcon } from "lucide-react"
 import { EmptyStateHero } from "@/components/chat/empty-state-hero"
 import { chatContentWidth } from "./chat-layout"
 import {
@@ -1587,50 +1585,42 @@ function workEntryProviderFields(
   }
 }
 
-/**
- * Subtle centered divider row announcing a mid-chat model change
- * (Codex-style: "◇ Model switched from X to Y").
- */
+/** A single turn boundary with the incoming model's mark. */
 export function ModelSwitchNotice({ from, to }: { from: string; to: string }) {
-  const fromInfo = getModelInfo(from)
+  const fromName = getModelInfo(from)?.name || from
   const toInfo = getModelInfo(to)
-  const fromName = fromInfo?.name || from
   const toName = toInfo?.name || to
-  // The row announces which model takes over, so it carries that model's mark.
-  // Falls back to the generic cube for an unknown id, which `getModelInfo`
-  // reports with an empty logo rather than null.
-  const toLogo = toInfo?.logo || ""
+  const toLogo = toInfo?.logo
   return (
     <div
-      className="flex items-center gap-3 py-1 text-[11px] text-muted-foreground/70"
-      title="The model changed for the following turn."
+      role="note"
+      className="not-prose flex min-w-0 items-center justify-center gap-3 text-xs leading-5 text-muted-foreground"
+      title={`Model switched from ${fromName} to ${toName}.`}
     >
-      <span className="h-px min-w-6 flex-1 bg-border/45" aria-hidden="true" />
-      <span className="flex shrink-0 items-center gap-1.5">
-        {toLogo ? (
-          <img
-            src={toLogo}
-            alt=""
-            className={cn(
-              "size-3.5 shrink-0 object-contain",
-              logoNeedsDarkInvert(toLogo) && "dark:invert"
-            )}
-            onError={(e) => {
-              ;(e.target as HTMLImageElement).style.display = "none"
-            }}
-          />
-        ) : (
-          <HugeiconsIcon
-            icon={CubeIcon}
-            strokeWidth={1.75}
-            className="size-3.5"
-          />
-        )}
-        <span>
-          Model switched from {fromName} to {toName}.
+      <span className="h-px flex-1 bg-border" aria-hidden="true" />
+      <span className="flex min-w-0 items-center gap-2">
+        <span className="sr-only">Model switched from </span>
+        <span className="min-w-0 truncate">{fromName}</span>
+        <ArrowRightIcon className="size-3.5 shrink-0" aria-hidden="true" />
+        <span className="sr-only"> to </span>
+        <span className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
+          {toLogo && (
+            <img
+              src={toLogo}
+              alt=""
+              className={cn(
+                "size-3.5 shrink-0 object-contain",
+                logoNeedsDarkInvert(toLogo) && "dark:invert"
+              )}
+              onError={(event) => {
+                event.currentTarget.hidden = true
+              }}
+            />
+          )}
+          <span className="min-w-0 truncate">{toName}</span>
         </span>
       </span>
-      <span className="h-px min-w-6 flex-1 bg-border/45" aria-hidden="true" />
+      <span className="h-px flex-1 bg-border" aria-hidden="true" />
     </div>
   )
 }

@@ -18,6 +18,7 @@ import { modelSelectionSchema } from "./model-selection"
 export const AUTOMATION_LIMITS = {
   maxAutomations: 100,
   maxNameChars: 120,
+  maxRequestChars: 4_000,
   maxPromptChars: 32_000,
   maxProjectPathChars: 4_096,
   /** Runs and webhook deliveries kept per automation. */
@@ -141,6 +142,23 @@ export const automationInputSchema = z
 export type AutomationInput = z.infer<typeof automationInputSchema>
 /** What a client sends: `webhookSecret` may be left out. */
 export type AutomationInputBody = z.input<typeof automationInputSchema>
+
+/** Generation can suggest the task and trigger only. The editor owns access and execution. */
+export const automationProposalSchema = automationInputSchema.pick({
+  name: true,
+  prompt: true,
+  trigger: true,
+})
+export type AutomationProposal = z.infer<typeof automationProposalSchema>
+export const automationDraftRequestSchema = z
+  .object({
+    request: z.string().trim().min(1).max(AUTOMATION_LIMITS.maxRequestChars),
+    threadId: z.string().trim().min(1).max(512).optional(),
+  })
+  .strict()
+export type AutomationDraftRequest = z.infer<
+  typeof automationDraftRequestSchema
+>
 
 export const AUTOMATION_RUN_TRIGGERS = [
   "schedule",

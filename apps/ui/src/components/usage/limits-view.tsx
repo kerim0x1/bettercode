@@ -7,27 +7,21 @@ import {
   type ReactNode,
 } from "react"
 import {
-  ActivityIcon,
-  BookOpenIcon,
-  CalendarDaysIcon,
   CircleCheckIcon,
   GaugeIcon,
   HourglassIcon,
   InfoIcon,
-  LayersIcon,
-  MessagesSquareIcon,
   OctagonAlertIcon,
   RotateCwIcon,
-  TimerIcon,
   TrendingDownIcon,
   TrendingUpIcon,
   TriangleAlertIcon,
-  WorkflowIcon,
   type LucideIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { affectUI } from "@/lib/ui-preview"
 import { UsageDial } from "./usage-dashboard"
+import { DriversCard } from "./usage-drivers"
 import { ResetTimelineCard } from "./reset-timeline"
 import { ProviderIcon } from "@/components/provider-icon"
 import {
@@ -171,89 +165,6 @@ function limitWindows(
       }),
     }
   })
-}
-
-interface LimitItem {
-  name: string
-  share: string | null
-}
-
-interface LimitDetail {
-  /** Leading share, as in `92% of your usage was at >150k context`. */
-  share: string | null
-  text: string
-  /** `Top skills` and its entries, where the line is a ranked list. */
-  label: string | null
-  items: LimitItem[]
-}
-
-interface LimitGroup {
-  title: string
-  meta: string[]
-  details: LimitDetail[]
-}
-
-/** Turns one line of the provider's limits breakdown back into its parts. */
-function parseLimitDetail(text: string): LimitDetail {
-  const ranked = /^Top\s+([^:]+):\s*(.+)$/.exec(text)
-  if (ranked) {
-    const items = ranked[2]
-      .split(",")
-      .map((part) => part.trim())
-      .filter(Boolean)
-      .map((part) => {
-        const withShare = /^(.*?)\s+(\d+(?:\.\d+)?%)$/.exec(part)
-        return withShare
-          ? { name: withShare[1], share: withShare[2] }
-          : { name: part, share: null }
-      })
-    return { share: null, text, label: `Top ${ranked[1]}`, items }
-  }
-  const leading = /^(\d+(?:\.\d+)?%)\s+(.*)$/.exec(text)
-  if (leading) {
-    return { share: leading[1], text: leading[2], label: null, items: [] }
-  }
-  return { share: null, text, label: null, items: [] }
-}
-
-/**
- * The CLI nests limit details under a window heading by indenting them, and
- * the details are structured data written as prose. Parsing them back into
- * a share, a label and its items is what lets the card lay them out.
- */
-function limitGroups(notes: readonly string[]): {
-  groups: LimitGroup[]
-  intro: string[]
-} {
-  const groups: LimitGroup[] = []
-  const intro: string[] = []
-  for (const line of notes) {
-    const text = line.trim()
-    if (!text) continue
-    if (/^\s/.test(line) && groups.length > 0) {
-      groups.at(-1)?.details.push(parseLimitDetail(text))
-      continue
-    }
-    // `Last 24h · 2323 requests · 12 sessions`
-    const heading = /^(Last\s+\S+)\s*·\s*(.*)$/.exec(text)
-    if (heading) {
-      groups.push({
-        title: heading[1],
-        meta: heading[2]
-          .split("·")
-          .map((part) => part.trim())
-          .filter(Boolean),
-        details: [],
-      })
-      continue
-    }
-    if (/^Last\b/.test(text)) {
-      groups.push({ title: text, meta: [], details: [] })
-      continue
-    }
-    intro.push(text)
-  }
-  return { groups, intro }
 }
 
 /**
@@ -1094,183 +1005,5 @@ function PaceRow({ item }: { item: LimitWindow }) {
         {used}% used · {pace.elapsedPercent}% of the window passed
       </p>
     </div>
-  )
-}
-
-function DriversCard({
-  provider,
-  notes,
-  style,
-}: {
-  provider: UsageProviderId
-  notes: readonly string[]
-  style: CSSProperties
-}) {
-  const drivers = useMemo(
-    () =>
-      limitGroups(
-        affectUI
-          ? notes.filter((note) => !/^\s*(top )?skills?\s*:/i.test(note))
-          : notes
-      ),
-    [notes]
-  )
-  if (drivers.groups.length === 0 && drivers.intro.length === 0) return null
-  return (
-    <section
-      aria-label={`What drives your ${USAGE_PROVIDER_LABEL[provider]} usage`}
-      style={style}
-      className={cn(ENTER, CARD, "space-y-3 p-5")}
-    >
-      <h2 className="flex items-center gap-2 text-[13px] font-semibold">
-        <ActivityIcon
-          aria-hidden="true"
-          className={DETAIL_ICON}
-          strokeWidth={1.5}
-        />
-        What drives your {USAGE_PROVIDER_LABEL[provider]} usage
-      </h2>
-      {drivers.groups.map((group) => (
-        <div
-          key={group.title}
-          className="overflow-hidden rounded-xl border border-border/40 bg-foreground/[0.02]"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border/30 px-4 py-3 text-[10px] text-muted-foreground">
-            <span className="flex items-center gap-2 font-medium text-foreground">
-              <CalendarDaysIcon
-                aria-hidden="true"
-                className={DETAIL_ICON}
-                strokeWidth={1.5}
-              />
-              {group.title}
-            </span>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              {group.meta.map((part) => {
-                const Icon = /sessions|chats/i.test(part)
-                  ? MessagesSquareIcon
-                  : ActivityIcon
-                return (
-                  <span
-                    key={part}
-                    className="flex items-center gap-1.5 tabular-nums"
-                  >
-                    <Icon
-                      aria-hidden="true"
-                      className="size-3"
-                      strokeWidth={1.5}
-                    />
-                    {part}
-                  </span>
-                )
-              })}
-            </div>
-          </div>
-          <div className="grid divide-y divide-border/30 @[760px]/usage:grid-cols-3 @[760px]/usage:divide-x @[760px]/usage:divide-y-0">
-            {group.details
-              .filter((detail) => !detail.label)
-              .map((detail) => (
-                <LimitDetailRow key={detail.text} detail={detail} />
-              ))}
-          </div>
-          {group.details
-            .filter((detail) => detail.label)
-            .map((detail) => (
-              <LimitDetailRow key={detail.text} detail={detail} />
-            ))}
-        </div>
-      ))}
-      {drivers.intro.length > 0 && (
-        <div className="flex items-start gap-2 text-muted-foreground">
-          <InfoIcon
-            aria-hidden="true"
-            className="mt-0.5 size-3 shrink-0"
-            strokeWidth={1.5}
-          />
-          <div className="space-y-1">
-            {drivers.intro.map((line) => (
-              <p key={line} className="text-[10px] leading-relaxed">
-                {line}
-              </p>
-            ))}
-          </div>
-        </div>
-      )}
-    </section>
-  )
-}
-
-/**
- * One line of the provider's limits breakdown. A leading share becomes a
- * number the eye can scan down the column; a ranked list becomes chips,
- * because "Top skills: /a 6%, /b 3%" is a table written as a sentence.
- */
-function LimitDetailRow({ detail }: { detail: LimitDetail }) {
-  if (detail.label) {
-    const Icon = /subagents/i.test(detail.label) ? WorkflowIcon : BookOpenIcon
-    return (
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border/30 px-4 py-3">
-        <p className="flex items-center gap-2 text-[10px] text-muted-foreground">
-          <Icon aria-hidden="true" className={DETAIL_ICON} strokeWidth={1.5} />
-          {detail.label}
-        </p>
-        <div className="flex flex-wrap gap-2">
-          {detail.items.map((item) => (
-            <span
-              key={item.name}
-              className="flex max-w-full items-baseline gap-2 rounded-md border border-border/40 bg-foreground/[0.03] px-2 py-1 text-[10px]"
-            >
-              <span className="min-w-0 break-words">{item.name}</span>
-              {item.share && (
-                <span className="shrink-0 text-muted-foreground tabular-nums">
-                  {item.share}
-                </span>
-              )}
-            </span>
-          ))}
-        </div>
-      </div>
-    )
-  }
-  if (detail.share) {
-    const driver = /context/i.test(detail.text)
-      ? { label: "Large context", icon: LayersIcon }
-      : /subagent/i.test(detail.text)
-        ? { label: "Subagent activity", icon: WorkflowIcon }
-        : /sessions active|hours/i.test(detail.text)
-          ? { label: "Long sessions", icon: TimerIcon }
-          : { label: "Usage pattern", icon: ActivityIcon }
-    const value = Math.max(0, Math.min(100, Number.parseFloat(detail.share)))
-    return (
-      <div className="flex min-w-0 flex-col p-4">
-        <p className="flex items-center gap-2 text-[11px] font-medium">
-          <driver.icon
-            aria-hidden="true"
-            className={DETAIL_ICON}
-            strokeWidth={1.5}
-          />
-          {driver.label}
-        </p>
-        <p className="mt-4 text-[26px] leading-none font-medium tracking-[-0.035em] tabular-nums">
-          {detail.share}
-        </p>
-        <p className="mt-2 flex-1 text-[11px] leading-relaxed text-muted-foreground">
-          {detail.text}
-        </p>
-        <div
-          aria-hidden="true"
-          className="mt-4 h-1 overflow-hidden rounded-full bg-foreground/[0.06]"
-        >
-          <span
-            className="block h-full origin-left rounded-full bg-primary/60"
-            style={{ transform: `scaleX(${value / 100})` }}
-          />
-        </div>
-      </div>
-    )
-  }
-  return (
-    <p className="p-4 text-[11px] leading-relaxed text-muted-foreground">
-      {detail.text}
-    </p>
   )
 }

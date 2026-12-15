@@ -586,7 +586,9 @@ export function AutomationsPage({
             <Button
               size="sm"
               className="h-7 rounded-md px-2.5 text-[11.5px]"
-              disabled={automations === null}
+              disabled={
+                automations === null || (!Workflow && editor?.mode === "create")
+              }
               onClick={openCreate}
             >
               <PlusIcon aria-hidden="true" className="size-3.5" />

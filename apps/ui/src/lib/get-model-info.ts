@@ -49,8 +49,8 @@ export function getModelInfo(
     }
   if (/^o\d+(?:-|$)/i.test(openAiId))
     return { name: openAiId, logo: providerLogo("openai-api") }
-  // OpenRouter-style `vendor/model` ids: a readable name and the maker's mark.
-  if (modelId.includes("/")) {
+  // Router slugs and versioned Gemini IDs can arrive without a catalog entry.
+  if (modelId.includes("/") || /^gemini-\d/i.test(modelId)) {
     return {
       name: prettyModelId(modelId),
       logo: modelVendor({ id: modelId })?.logo ?? "",

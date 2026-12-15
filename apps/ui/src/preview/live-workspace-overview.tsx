@@ -3,23 +3,15 @@ import { useShallow } from "zustand/react/shallow"
 import {
   Activity,
   ArrowUpRight,
-  Brain,
   Check,
   ChevronRight,
   Clock3,
   Layers,
   ListChecks,
   RotateCw,
-  ShieldCheck,
-  TriangleAlert,
   Wrench,
 } from "lucide-react"
-import type {
-  ChatThread,
-  OrchestratorSession,
-  ThreadActivity,
-} from "@betterc0de/schema"
-import { compareActivities } from "@betterc0de/schema/activity-tools"
+import type { ChatThread, OrchestratorSession } from "@betterc0de/schema"
 import { WorkspaceSources } from "@/components/layout/workspace-overview-card"
 import { ProviderIcon } from "@/components/provider-icon"
 import { Button } from "@/components/ui/button"
@@ -53,6 +45,7 @@ import { compactModel } from "./compact-info"
 import { useLiveChatBranches } from "./live-fleet-data"
 import { closeLivePage, openLivePage } from "./live-navigation"
 import { useLiveOrchestration } from "./live-orchestration"
+import { ActivityLog } from "./live-workspace-activity"
 import {
   WorkspaceChanges,
   type WorkspaceFileActions,
@@ -73,126 +66,6 @@ type OverviewProps = Omit<WorkspaceFileActions, "projectPath"> & {
   projectPath: string | null
   setWorkspaceTab: (tab: WorkspaceTab) => void
   emptyFolder: React.ReactNode
-}
-
-const activityIcons = {
-  tool: Wrench,
-  info: Activity,
-  approval: ShieldCheck,
-  error: TriangleAlert,
-  thinking: Brain,
-}
-
-function ActivityItem({ event }: { event: ThreadActivity }) {
-  const Icon = activityIcons[event.tone] ?? Activity
-  const label = event.kind
-    .replace(/^turn\.proposed\.completed$/, "Plan proposed")
-    .replace(/^turn\.proposed\./, "plan.")
-    .replace(/[._-]+/g, " ")
-    .replace(/^./, (c) => c.toUpperCase())
-  const time = new Date(event.createdAt)
-  return (
-    <li data-tone={event.tone}>
-      <span aria-hidden="true">
-        <Icon />
-      </span>
-      <div>
-        <strong>{event.summary || label}</strong>
-        {event.summary && event.summary !== label && (
-          <small title={event.kind}>{label}</small>
-        )}
-      </div>
-      <time dateTime={event.createdAt} title={time.toLocaleString()}>
-        {time.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-      </time>
-    </li>
-  )
-}
-
-function ActivityLog({
-  events,
-  compact,
-  open,
-}: {
-  events: ThreadActivity[]
-  compact: boolean
-  open: () => void
-}) {
-  const [limit, setLimit] = useState(50)
-  const [filter, setFilter] = useState("all")
-  const visible = useMemo(
-    () =>
-      events
-        .filter(
-          (event) =>
-            event.kind !== "context-window.updated" &&
-            event.kind !== "tool.updated" &&
-            (compact || filter === "all" || event.tone === filter)
-        )
-        .sort(compareActivities)
-        .reverse(),
-    [events, filter, compact]
-  )
-  return (
-    <>
-      <div className="desk-heading">
-        <h3>{compact ? "Recent activity" : "Activity"}</h3>
-        {compact && (
-          <Button variant="ghost" size="xs" onClick={open}>
-            View all <ArrowUpRight />
-          </Button>
-        )}
-      </div>
-      {!compact && (
-        <div
-          role="group"
-          aria-label="Filter activity"
-          className="activity-filters"
-        >
-          {(["all", "tool", "approval", "error"] as const).map((tone) => (
-            <Button
-              key={tone}
-              size="xs"
-              variant="ghost"
-              aria-pressed={tone === filter}
-              onClick={() => setFilter(tone)}
-            >
-              {
-                {
-                  all: "All",
-                  tool: "Tools",
-                  approval: "Approvals",
-                  error: "Errors",
-                }[tone]
-              }
-            </Button>
-          ))}
-        </div>
-      )}
-      <ol className="live-activity">
-        {visible.slice(0, compact ? 3 : limit).map((event) => (
-          <ActivityItem key={event.id} event={event} />
-        ))}
-      </ol>
-      {!visible.length && (
-        <p className="text-xs text-muted-foreground" role="status">
-          {compact || filter === "all"
-            ? "No recorded activity yet."
-            : "No matching activity."}
-        </p>
-      )}
-      {!compact && visible.length > limit && (
-        <Button
-          className="mt-2"
-          size="xs"
-          variant="outline"
-          onClick={() => setLimit(limit + 50)}
-        >
-          Show earlier activity
-        </Button>
-      )}
-    </>
-  )
 }
 
 interface Lane {

@@ -102,6 +102,11 @@
       padding-inline: 0;
       border-color: var(--border);
     }
+    /* The composer carries the focus ring around the input and its actions. */
+    [data-automation-composer] textarea[data-slot] {
+      box-shadow: none;
+      font-size: 0.875rem;
+    }
   }
   [data-automation-detail] {
     > header h2 {

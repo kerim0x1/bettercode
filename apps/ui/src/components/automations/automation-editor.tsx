@@ -1,6 +1,9 @@
-import { useCallback, useId, useState } from "react"
-import { FolderGit2Icon, GitBranchIcon } from "lucide-react"
-import type { AutomationView } from "@betterc0de/schema"
+import { useCallback, useEffect, useId, useRef, useState } from "react"
+import { ArrowLeftIcon, FolderGit2Icon, GitBranchIcon } from "lucide-react"
+import {
+  describeAutomationSchedule,
+  type AutomationView,
+} from "@betterc0de/schema"
 import {
   BYPASS_CONFIRM_ACTION,
   BYPASS_CONFIRM_BODY,
@@ -21,7 +24,10 @@ import {
 import { Textarea } from "@/components/ui/textarea"
 import {
   automationInputFromDraft,
+  draftFromProposal,
   draftProblems,
+  draftSchedule,
+  formatAutomationMoment,
   type AutomationDraft,
 } from "@/lib/automations"
 import { cn } from "@/lib/utils"
@@ -38,6 +44,7 @@ import {
 } from "./automation-fields"
 import { AutomationModelFields } from "./automation-model-fields"
 import { AutomationProjectField } from "./automation-project-field"
+import { AutomationSetup, type AutomationBrief } from "./automation-setup"
 import { AutomationTriggerFields } from "./automation-trigger-fields"
 
 function errorMessage(error: unknown): string {
@@ -161,6 +168,13 @@ export function AutomationEditor({
 }) {
   const nameId = useId()
   const promptId = useId()
+  const guided = mode === "create" && !workflow
+  const [describe, setDescribe] = useState(guided)
+  const [brief, setBrief] = useState<AutomationBrief | null>(null)
+  const review = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    if (guided && !describe) review.current?.focus()
+  }, [guided, describe])
   const [draft, setDraft] = useState(initial)
   const [showProblems, setShowProblems] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -168,8 +182,40 @@ export function AutomationEditor({
   const change = useCallback((patch: Partial<AutomationDraft>) => {
     setDraft((current) => ({ ...current, ...patch }))
   }, [])
+  if (describe) {
+    return (
+      <AutomationSetup
+        previous={brief}
+        onCancel={onCancel}
+        onContinue={(next, proposal) => {
+          if (proposal) {
+            const projectPath = next.chat?.projectPath || initial.projectPath
+            setDraft(draftFromProposal({ ...initial, projectPath }, proposal))
+          } else if (!brief) {
+            change({
+              prompt: next.request.trim(),
+              projectPath: next.chat?.projectPath || initial.projectPath,
+            })
+          }
+          setBrief(next)
+          setDescribe(false)
+          setShowProblems(false)
+          setSaveError(null)
+        }}
+      />
+    )
+  }
   const problems = draftProblems(draft, { now, secretConfigured })
   const shown = showProblems ? problems : {}
+  const schedule = draftSchedule(draft)
+  const triggerSummary =
+    draft.triggerKind === "webhook"
+      ? "When the webhook is called"
+      : !schedule || problems.schedule
+        ? "Check the schedule below"
+        : schedule.kind === "once"
+          ? formatAutomationMoment(schedule.at, now)
+          : describeAutomationSchedule(schedule)
   const title =
     (mode === "edit" ? "Edit " : "New ") +
     (workflow ? "workflow" : "automation")
@@ -209,10 +255,41 @@ export function AutomationEditor({
       }}
     >
       <div>
-        <h2 className="text-[18px] font-semibold text-foreground">{title}</h2>
+        {guided && (
+          <div className="mb-2 flex items-center gap-2 text-xs font-medium">
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="-ml-2 h-7 gap-1.5 px-2 text-xs text-muted-foreground"
+              disabled={saving}
+              onClick={() => setDescribe(true)}
+            >
+              <ArrowLeftIcon aria-hidden="true" className="size-3.5" />
+              1. Describe
+            </Button>
+            <span aria-hidden="true" className="h-px w-6 bg-border" />
+            <span aria-current="step">2. Review</span>
+          </div>
+        )}
+        <h2
+          ref={review}
+          tabIndex={guided ? -1 : undefined}
+          className="text-[18px] font-semibold text-foreground outline-none"
+        >
+          {guided ? "Review automation" : title}
+        </h2>
         <p className="mt-0.5 text-[12px] text-muted-foreground">
-          Each run starts a new chat in Agent mode, titled with the name and the
-          date.
+          {guided ? (
+            <>
+              <span className="font-medium text-foreground">
+                {triggerSummary}
+              </span>{" "}
+              · Each run starts a new chat in Agent mode.
+            </>
+          ) : (
+            "Each run starts a new chat in Agent mode, titled with the name and the date."
+          )}
         </p>
       </div>
 

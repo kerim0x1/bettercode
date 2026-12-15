@@ -86,6 +86,7 @@ const data = vi.hoisted(() => {
     }[],
     gitError: "",
     refresh: vi.fn(),
+    loadBranches: vi.fn(),
     plans: [] as PlanEntry[],
   }
 })
@@ -99,6 +100,11 @@ vi.mock("@/lib/workspace-git-store", async (importOriginal) => ({
     diffStats: { byFile: { "mixed.ts": { additions: 4, deletions: 2 } } },
     error: data.gitError || null,
     refresh: data.refresh,
+    loadBranches: data.loadBranches,
+    branches: {
+      current: data.gitStatus.branch,
+      branches: [data.gitStatus.branch, "main"],
+    },
   }),
 }))
 vi.mock("@/lib/chat-store", () => ({
@@ -579,6 +585,91 @@ describe("live workspace", () => {
     expect(setWorkspaceTab).toHaveBeenCalledWith("files")
   })
 
+  it("shows the current branch once, refreshes the active Git view and confirms checkout", async () => {
+    const checkout = vi.spyOn(gitApi, "gitCheckoutBranch").mockResolvedValue()
+    const log = vi.spyOn(gitApi, "gitLog").mockResolvedValue({
+      commits: [
+        { hash: "abcd123456", author: "Ada", message: "Add schema", date: "" },
+      ],
+    })
+    await render("git")
+    const editor = host.querySelector("textarea")
+    const tabs = host.querySelectorAll<HTMLButtonElement>(
+      '.git-view-toolbar [role="tab"]'
+    )
+    expect(tabs).toHaveLength(3)
+    const selectTab = async (index: number) => {
+      await act(async () => tabs[index].focus())
+      expect(tabs[index].getAttribute("aria-selected")).toBe("true")
+    }
+    await selectTab(1)
+    expect(host.querySelector(".git-log-entry")?.textContent).toContain(
+      "Add schema"
+    )
+    await click('button[aria-label="Refresh git status"]')
+    expect(log).toHaveBeenCalledTimes(2)
+    await selectTab(2)
+    const panel = host.querySelector(".live-git")!
+    expect(panel.textContent?.split(data.gitStatus.branch)).toHaveLength(2)
+    expect(panel.querySelectorAll(".git-branch-row")).toHaveLength(1)
+    await click('button[aria-label="Refresh git status"]')
+    expect(data.loadBranches).toHaveBeenCalledTimes(2)
+    await click(".git-branch-row")
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+      "Switch branch?"
+    )
+    expect(checkout).not.toHaveBeenCalled()
+    const cancel = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')
+    ).find((button) => button.textContent === "Cancel")
+    await act(async () => cancel!.click())
+    await selectTab(0)
+    expect(host.querySelector("textarea")).toBe(editor)
+    expect(checkout).not.toHaveBeenCalled()
+  })
+  it("keeps a failed branch draft for correction and clears it after creation", async () => {
+    const checkout = vi
+      .spyOn(gitApi, "gitCheckoutBranch")
+      .mockRejectedValueOnce(new Error("Invalid branch name"))
+      .mockResolvedValueOnce()
+    await render("git")
+    const tabs = host.querySelectorAll<HTMLButtonElement>(
+      '.git-view-toolbar [role="tab"]'
+    )
+    await act(async () => tabs[2].focus())
+    const input = host.querySelector<HTMLInputElement>(
+      '[aria-label="New branch name"]'
+    )!
+    const type = (value: string) =>
+      act(() => {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value"
+        )!.set!.call(input, value)
+        input.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+    type("main")
+    await act(async () => input.form!.requestSubmit())
+    expect(checkout).not.toHaveBeenCalled()
+    type("bad branch")
+    await click('.git-new-branch [type="submit"]')
+    expect(host.querySelector(".git-branch-error")?.textContent).toBe(
+      "Invalid branch name"
+    )
+    expect(input.value).toBe("bad branch")
+    type(" feature/changes ")
+    await act(async () => input.form!.requestSubmit())
+    expect(checkout).toHaveBeenLastCalledWith(
+      data.thread.worktreePath,
+      "feature/changes",
+      true
+    )
+    expect(input.value).toBe("")
+    expect(host.querySelector(".git-branch-error")).toBeNull()
+    expect(
+      host.querySelector(".git-repository-summary strong")?.textContent
+    ).toBe("feature/changes")
+  })
   it("keeps the Git commit editor mounted during a staged review", async () => {
     await render("git")
     const editor = host.querySelector("textarea")
@@ -785,17 +876,74 @@ describe("live workspace", () => {
       worktreePath: "",
     })
     expect(host.querySelectorAll(".live-activity li")).toHaveLength(2)
-    const filter = [...host.querySelectorAll("button")].find(
-      (button) => button.textContent === "Approvals"
+    const tabs = host.querySelectorAll<HTMLButtonElement>(
+      '[aria-label="Filter activity"] [role="tab"]'
     )
-    act(() => filter!.click())
+    expect(Array.from(tabs, (tab) => tab.textContent)).toEqual([
+      "All2",
+      "Tools0",
+      "Approvals1",
+      "Errors0",
+    ])
+    await act(async () => tabs[2].focus())
+    expect(tabs[2].getAttribute("aria-selected")).toBe("true")
     expect(host.querySelectorAll(".live-activity li")).toHaveLength(1)
     expect(host.textContent).toContain("Check permissions")
     expect(host.querySelector(".live-activity small")?.textContent).toBe(
       "Approval requested"
     )
+    await act(async () => tabs[3].focus())
+    expect(
+      host.querySelector('.activity-feed [role="status"]')?.textContent
+    ).toBe("No errors recorded.")
     await render("activity", null)
     expect(host.textContent).toContain("Choose a chat")
+  })
+  it("keeps repeated session exits distinct and groups the visible history by local date", async () => {
+    const events = [
+      {
+        kind: "session.exited",
+        summary: "Provider session exited",
+        createdAt: "2026-03-23T12:41:08",
+      },
+      {
+        kind: "session.exited",
+        summary: "Provider session exited",
+        createdAt: "2026-03-23T12:41:54",
+      },
+      {
+        kind: "tool.updated",
+        summary: "Progress",
+        createdAt: "2026-03-23T12:41:55",
+      },
+      {
+        kind: "context-window.updated",
+        summary: "Context",
+        createdAt: "2026-03-23T12:41:56",
+      },
+    ].map((event, index) => ({
+      ...data.events[0],
+      ...event,
+      id: "session-" + index,
+    }))
+    data.events.push(...events)
+    try {
+      await render("activity")
+      expect(
+        host.querySelector(".activity-filters .panel-count")?.textContent
+      ).toBe("4")
+      expect(host.querySelectorAll(".activity-day")).toHaveLength(2)
+      const recent = host.querySelector(".live-activity")!
+      expect(
+        Array.from(recent.querySelectorAll("time"), (node) => node.dateTime)
+      ).toEqual([events[1].createdAt, events[0].createdAt])
+      expect(recent.querySelector("small")).toBeNull()
+      expect(recent.querySelector("strong")?.textContent).toBe(
+        "Provider session exited"
+      )
+    } finally {
+      data.events.splice(-events.length)
+    }
   })
   it("keeps a hidden browser inactive, docks a terminal and avoids duplicate terminal panes", async () => {
     await render("browser")

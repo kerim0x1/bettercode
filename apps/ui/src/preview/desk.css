@@ -21,7 +21,8 @@
     min-height: 0;
     overflow: auto;
     scrollbar-width: thin;
-    padding: clamp(0.78rem, 4.3cqi, 1.35rem);
+    --inspect-padding: clamp(0.78rem, 4.3cqi, 1.35rem);
+    padding: var(--inspect-padding);
     font-size: 0.8rem;
     letter-spacing: -0.012em;
     font-variant-numeric: tabular-nums;
