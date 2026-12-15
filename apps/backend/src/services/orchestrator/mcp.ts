@@ -33,6 +33,21 @@ const scopeSchema = z
   .strict()
 const taskId = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/)
 
+let orchestratorMcpSdkPromise: Promise<
+  readonly [
+    typeof import("@modelcontextprotocol/sdk/server/mcp.js"),
+    typeof import("@modelcontextprotocol/sdk/server/streamableHttp.js"),
+  ]
+> | null = null
+
+function loadOrchestratorMcpSdk() {
+  orchestratorMcpSdkPromise ??= Promise.all([
+    import("@modelcontextprotocol/sdk/server/mcp.js"),
+    import("@modelcontextprotocol/sdk/server/streamableHttp.js"),
+  ])
+  return orchestratorMcpSdkPromise
+}
+
 /** Local transport scoped to a team thread and project; workers get context tools only. */
 export class OrchestratorMcpHarness {
   private readonly key = randomBytes(32)
@@ -194,10 +209,7 @@ export class OrchestratorMcpHarness {
     let server: McpServer | null = null
     try {
       const [{ McpServer: McpServerCtor }, { StreamableHTTPServerTransport }] =
-        await Promise.all([
-          import("@modelcontextprotocol/sdk/server/mcp.js"),
-          import("@modelcontextprotocol/sdk/server/streamableHttp.js"),
-        ])
+        await loadOrchestratorMcpSdk()
       controller.signal.throwIfAborted()
       server = this.createServer(McpServerCtor, scope, controller.signal)
       const transport = new StreamableHTTPServerTransport({

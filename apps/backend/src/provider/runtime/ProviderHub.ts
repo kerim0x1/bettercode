@@ -86,11 +86,7 @@ import type {
 } from "./ProviderHubTypes"
 import { ProviderSessionRegistry } from "./ProviderSessionRegistry"
 import { ProviderBackendQuarantines } from "./ProviderBackendQuarantines"
-import {
-  ProviderStatusService,
-  isProviderMetadataChangedEvent,
-  readProviderMetadataChangedCwd,
-} from "./ProviderStatusService"
+import { ProviderStatusService } from "./ProviderStatusService"
 import { ProviderTurnCapacity } from "./ProviderTurnCapacity"
 
 // The hub's data shapes and errors live in ProviderHubTypes / ProviderHubErrors
@@ -598,12 +594,7 @@ export class ProviderHub {
         const terminalAdmission = suppressSessionExitCorrelation
           ? null
           : this.observeTurnLifecycle(normalized, generation)
-        if (isProviderMetadataChangedEvent(normalized)) {
-          this.invalidateInstanceMetadata(
-            normalized.providerInstanceId ?? instance.instanceId,
-            readProviderMetadataChangedCwd(normalized)
-          )
-        }
+        this.status.handleRuntimeMetadataEvent(instance.instanceId, normalized)
         let terminalEmissionFailure: unknown
         try {
           this.approvals.deliver(instance, normalized)
@@ -801,8 +792,16 @@ export class ProviderHub {
     return this.status.refreshInstanceMetadata(instanceId, input)
   }
 
-  invalidateInstanceMetadata(instanceId: string, cwd?: string | null): void {
-    this.status.invalidateInstanceMetadata(instanceId, cwd)
+  invalidateInstanceMetadata(
+    instanceId: string,
+    cwd?: string | null,
+    metadataKind?: string
+  ): void {
+    this.status.invalidateInstanceMetadata(instanceId, cwd, metadataKind)
+  }
+
+  prewarmWorkspace(cwd?: string | null): void {
+    if (this.acceptingWork) this.status.prewarmWorkspace(cwd)
   }
 
   listSessions(
@@ -2069,6 +2068,11 @@ export class ProviderHub {
       // adapter.sendTurn(). Keep the admission fenced until that dispatch
       // promise has either returned or rejected.
       await admission.dispatchQuiesced
+      if (admission.sharedToken)
+        this.threadTurnCoordinator?.markTurnFinalizing(
+          threadId,
+          admission.sharedToken
+        )
       if (this.afterTurn) await this.afterTurn(terminalEvent)
     } catch (hookError) {
       finalFailure =

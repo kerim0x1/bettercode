@@ -405,6 +405,10 @@ function describeModel(
     : builtinProviders.find(
         (candidate) => candidate.providerKind === selected.providerKind
       )
+  const name =
+    choice?.name ??
+    account?.models.find((model) => model.id === selected.modelId)?.name ??
+    selected.modelId
   const effort = selected.reasoningEffort ?? "auto"
   const options = choice
     ? orchestrationThinkingOptions(choice)
@@ -424,12 +428,10 @@ function describeModel(
     key,
     selected,
     choice,
-    name:
-      choice?.name ??
-      account?.models.find((model) => model.id === selected.modelId)?.name ??
-      selected.modelId,
+    name,
     accountName: account?.name ?? selected.providerInstanceId,
-    provider,
+    provider:
+      provider && modelIconProvider(provider, { id: selected.modelId, name }),
     effort,
     effortLabel:
       effort === "auto"

@@ -2841,6 +2841,7 @@ export class ProviderRuntimeIngestion {
     event: LegacyProviderEvent,
     strict = false
   ): boolean {
+    if (!SESSION_LIFECYCLE_EVENT_TYPES.has(event.event_type)) return true
     const target = providerSessionLifecycleTarget(event)
     if (!target) return true
     let current: ProviderRuntimeSessionLifecycleSnapshot | null = null
@@ -3735,6 +3736,24 @@ function providerSessionLifecycleTarget(
     payload,
   }
 }
+
+const SESSION_LIFECYCLE_EVENT_TYPES = new Set<string>([
+  "session.started",
+  "thread.started",
+  "session.configured",
+  "session.state.changed",
+  "session_state_changed",
+  "session.exited",
+  "session_exited",
+  "turn_started",
+  "turn.started",
+  "turn_completed",
+  "turn.completed",
+  "turn_interrupted",
+  "turn.aborted",
+  "turn_error",
+  "runtime.error",
+])
 
 function providerSessionLifecycle(
   event: LegacyProviderEvent,

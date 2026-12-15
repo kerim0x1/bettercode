@@ -1,5 +1,7 @@
 import {
+  CHAT_REMOTE_REQUEST_MAX_BYTES,
   chatAttachmentsSchema,
+  exceedsRemoteAttachmentLimit,
   type ChatAttachment,
 } from "@betterc0de/schema/chat-attachment"
 import {
@@ -63,7 +65,7 @@ export const DEMO_PROTOCOL: RemoteProtocol = {
     accessLevel: "full",
     // The demo's terminal is a pretend shell (./terminal.ts).
     terminalGranted: true,
-    maxRequestBytes: 2 * 1024 * 1024,
+    maxRequestBytes: CHAT_REMOTE_REQUEST_MAX_BYTES,
     features: [
       REMOTE_FEATURES.threadsGet,
       REMOTE_FEATURES.threadsRename,
@@ -415,6 +417,11 @@ export class DemoBackend {
     if (!thread) throw new Error("Chat not found.")
     const text = String(body.message ?? body.userMessageContent ?? "").trim()
     // The desktop's own rule for attachments (@betterc0de/schema).
+    if (exceedsRemoteAttachmentLimit(body))
+      throw new RemoteApiError(
+        "Remote attachments may not exceed 1 MiB each.",
+        400
+      )
     const parsed = chatAttachmentsSchema.safeParse(body.attachments ?? [])
     if (!parsed.success) {
       throw new RemoteApiError(

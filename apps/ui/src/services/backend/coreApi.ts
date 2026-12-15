@@ -99,9 +99,14 @@ export const saveThread = (thread: unknown) =>
     body: thread,
   })
 
-export const upsertThreadMeta = (thread: unknown) =>
+// Messages have their own endpoint. Re-sending them on every metadata PATCH
+// would exhaust the request limit as soon as a chat contains large files.
+export const upsertThreadMeta = ({
+  messages: _messages,
+  ...thread
+}: ChatThread) =>
   invokeContract("updateThread", {
-    id: (thread as { id: string }).id,
+    id: thread.id,
     args: { thread },
     method: "PATCH",
     body: thread,

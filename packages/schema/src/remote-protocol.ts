@@ -18,8 +18,9 @@ import { z } from "zod"
  *
  *   1  desktops that predate this block (bootstrap has no `protocol`)
  *   2  this block, the app version gate, a `code` on every refusal
+ *   3  thread orchestration settings can include Antigravity worker models
  */
-export const REMOTE_API_VERSION = 2
+export const REMOTE_API_VERSION = 3
 
 /** The oldest phone app release the desktop still serves. */
 export const REMOTE_MIN_CLIENT_VERSION = "0.1.0-beta.1"

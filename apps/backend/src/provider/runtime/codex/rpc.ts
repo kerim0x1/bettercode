@@ -197,20 +197,24 @@ export class CodexRpcClient extends EventEmitter {
     const allArgs = ["app-server", ...(args ?? [])]
     let spawnCommand = binaryPath
     let spawnArgs: string[] = allArgs
+    let spawnEnv: NodeJS.ProcessEnv | undefined = env
     let viaCmd = false
     if (isWindows) {
       const directExe =
         path.isAbsolute(binaryPath) && /\.exe$/i.test(binaryPath)
       if (!directExe) {
-        // Unwrap npm/pnpm `.cmd` shims (`codex.cmd`) directly to `node.exe` +
-        // script or target `.exe`, eliminating the `cmd.exe /d /s /c` hop
-        // (~100-250ms per spawn) and leaving a cleaner child tree to terminate.
+        // Unwrap npm/pnpm `.cmd` shims (`codex.cmd`) directly to the native
+        // `codex.exe` binary (or `node.exe` + script for test/custom shims),
+        // eliminating `cmd.exe` and `node.exe -> codex.js` wrapper hops.
         const unwrapped = /\.(?:cmd|bat)$/i.test(binaryPath)
           ? await unwrapWindowsCmdShim(binaryPath)
           : null
         if (unwrapped) {
           spawnCommand = unwrapped.command
           spawnArgs = [...unwrapped.prefixArgs, ...allArgs]
+          if (unwrapped.extraEnv) {
+            spawnEnv = { ...(env ?? {}), ...unwrapped.extraEnv }
+          }
         } else {
           viaCmd = true
           spawnCommand = resolveComSpec()
@@ -220,7 +224,7 @@ export class CodexRpcClient extends EventEmitter {
     }
     const child = spawn(spawnCommand, spawnArgs, {
       cwd,
-      env: sanitizedChildEnvironment(env),
+      env: sanitizedChildEnvironment(spawnEnv),
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
       windowsVerbatimArguments: viaCmd,
@@ -658,48 +662,110 @@ function truncateForMessage(value: string, maxLength: number): string {
   return `${value.slice(0, maxLength - 3)}...`
 }
 
+interface UnwrappedWindowsShim {
+  readonly command: string
+  readonly prefixArgs: ReadonlyArray<string>
+  readonly extraEnv?: Readonly<Record<string, string>>
+}
+
 const windowsShimCache = new Map<
   string,
   {
     readonly expiresAt: number
-    readonly value: {
-      readonly command: string
-      readonly prefixArgs: ReadonlyArray<string>
-    } | null
+    readonly value: UnwrappedWindowsShim | null
   }
 >()
 
-async function unwrapWindowsCmdShim(shimPath: string): Promise<{
-  readonly command: string
-  readonly prefixArgs: ReadonlyArray<string>
-} | null> {
+const WINDOWS_SHIM_CACHE_TTL_MS = 5 * 60_000
+
+/**
+ * When an npm `.cmd` shim points to `@openai/codex/bin/codex.js`, resolve the
+ * packaged native `codex.exe` directly to skip booting Node V8 + `codex.js`
+ * + grandchild process proxy (~150ms per spawn on Windows).
+ */
+function resolveNativeCodexExeFromNpmScript(
+  scriptPath: string
+): UnwrappedWindowsShim | null {
+  if (!/[\\/]@openai[\\/]codex[\\/]bin[\\/]codex\.js$/i.test(scriptPath)) {
+    return null
+  }
+  const triple =
+    process.arch === "arm64"
+      ? "aarch64-pc-windows-msvc"
+      : "x86_64-pc-windows-msvc"
+  const platformPkg =
+    process.arch === "arm64"
+      ? "@openai/codex-win32-arm64"
+      : "@openai/codex-win32-x64"
+  let packageRoot = path.dirname(path.dirname(scriptPath))
+  try {
+    packageRoot = fs.realpathSync(packageRoot)
+  } catch {
+    // Keep lexical package root if realpath fails.
+  }
+  const candidates = [
+    path.join(
+      packageRoot,
+      "node_modules",
+      ...platformPkg.split("/"),
+      "vendor",
+      triple,
+      "bin",
+      "codex.exe"
+    ),
+    path.join(packageRoot, "vendor", triple, "bin", "codex.exe"),
+  ]
+  for (const candidate of candidates) {
+    try {
+      if (fs.statSync(candidate).isFile()) {
+        return {
+          command: candidate,
+          prefixArgs: [],
+          extraEnv: {
+            CODEX_MANAGED_PACKAGE_ROOT: packageRoot,
+            CODEX_MANAGED_BY_NPM: "1",
+          },
+        }
+      }
+    } catch {
+      // Candidate not present; try next or fall back to node.exe + codex.js.
+    }
+  }
+  return null
+}
+
+async function unwrapWindowsCmdShim(
+  shimPath: string
+): Promise<UnwrappedWindowsShim | null> {
   const key = shimPath.toLowerCase()
   const cached = windowsShimCache.get(key)
   if (cached && Date.now() < cached.expiresAt) return cached.value
 
   const target = await readWindowsShimTarget(shimPath)
-  let resolved: {
-    readonly command: string
-    readonly prefixArgs: ReadonlyArray<string>
-  } | null = null
+  let resolved: UnwrappedWindowsShim | null = null
   if (target) {
     if (!isClaudeSdkScriptPath(target)) {
       if (/\.exe$/i.test(target)) {
         resolved = { command: target, prefixArgs: [] }
       }
     } else {
-      const bundledNode = path.join(path.dirname(shimPath), "node.exe")
-      const nodeExe = fs.existsSync(bundledNode)
-        ? bundledNode
-        : resolveExecutableOnPath("node", { platform: "win32" })
-      if (nodeExe && /\.exe$/i.test(nodeExe)) {
-        resolved = { command: nodeExe, prefixArgs: [target] }
+      const nativeCodex = resolveNativeCodexExeFromNpmScript(target)
+      if (nativeCodex) {
+        resolved = nativeCodex
+      } else {
+        const bundledNode = path.join(path.dirname(shimPath), "node.exe")
+        const nodeExe = fs.existsSync(bundledNode)
+          ? bundledNode
+          : resolveExecutableOnPath("node", { platform: "win32" })
+        if (nodeExe && /\.exe$/i.test(nodeExe)) {
+          resolved = { command: nodeExe, prefixArgs: [target] }
+        }
       }
     }
   }
   if (windowsShimCache.size >= 16) windowsShimCache.clear()
   windowsShimCache.set(key, {
-    expiresAt: Date.now() + 15_000,
+    expiresAt: Date.now() + WINDOWS_SHIM_CACHE_TTL_MS,
     value: resolved,
   })
   return resolved

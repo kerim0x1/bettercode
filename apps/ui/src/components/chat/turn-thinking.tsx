@@ -46,6 +46,7 @@ type TurnThinkingProps = {
   turnStartedAt?: number | null
   streaming?: boolean
   waiting?: boolean
+  preparing?: boolean
   reasoning?: boolean
   answering?: boolean
   stopped?: boolean
@@ -62,6 +63,7 @@ export const TurnThinking = memo(function TurnThinking({
   turnStartedAt,
   streaming,
   waiting,
+  preparing,
   reasoning,
   answering,
   stopped,
@@ -88,6 +90,7 @@ export const TurnThinking = memo(function TurnThinking({
   return (
     <ThinkingState
       active={active}
+      preparing={preparing}
       startedAt={wholeTurn ? turnStartedAt : startedAt}
       durationMs={wholeTurn ? 0 : durationMs}
       summary={

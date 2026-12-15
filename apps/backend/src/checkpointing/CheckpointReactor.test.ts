@@ -23,6 +23,74 @@ function turnEvent(
 }
 
 describe("CheckpointReactor", () => {
+  it("does not reserve a partial checkpoint or delay dispatch in a large workspace", async () => {
+    const emitEvent = vi.fn()
+    const captureCheckpoint = vi.fn(async () => undefined)
+    const allocateTurnSlot = vi.fn(() => ({ slot: 0, turnCount: 1 }))
+    const exceedsSnapshotBudget = vi
+      .fn()
+      .mockResolvedValueOnce(true)
+      .mockResolvedValue(false)
+    const reactor = new CheckpointReactor({
+      eventBus: new EventEmitter(),
+      threads: { getThreadProjectPath: () => "/repo" },
+      logger: logger(),
+      isGitRepo: async () => true,
+      isSnapshotEnabled: async () => undefined,
+      exceedsSnapshotBudget,
+      captureCheckpoint,
+      allocateTurnSlot,
+      emitEvent,
+      diffCheckpoints: async () => ({ diff: "" }),
+    })
+    const payload = { dispatchTurnId: "first" }
+    await reactor.prepareTurn(turnEvent("turn_started", payload))
+    await reactor.ingest(
+      turnEvent("turn_started", { ...payload, turn_id: "native-id" })
+    )
+    await reactor.finalizeTurn(turnEvent("turn_completed", payload))
+    expect(exceedsSnapshotBudget).toHaveBeenCalledTimes(1)
+    expect(emitEvent).toHaveBeenCalledTimes(1)
+    expect(emitEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event_type: "runtime.warning",
+        payload: expect.objectContaining({
+          code: "checkpoint_too_large",
+          dispatchTurnId: "first",
+        }),
+      })
+    )
+    expect(captureCheckpoint).not.toHaveBeenCalled()
+    expect(allocateTurnSlot).not.toHaveBeenCalled()
+    await reactor.prepareTurn(
+      turnEvent("turn_started", { dispatchTurnId: "second" })
+    )
+    await reactor.finalizeTurn(
+      turnEvent("turn_completed", { dispatchTurnId: "second" })
+    )
+    expect(captureCheckpoint).toHaveBeenCalledTimes(2)
+    expect(allocateTurnSlot).toHaveBeenCalledTimes(1)
+    await reactor.stop()
+  })
+
+  it("honors explicitly required checkpoints and still refuses a failed baseline", async () => {
+    const exceedsSnapshotBudget = vi.fn(async () => true)
+    const reactor = new CheckpointReactor({
+      eventBus: new EventEmitter(),
+      threads: { getThreadProjectPath: () => "/repo" },
+      logger: logger(),
+      isGitRepo: async () => true,
+      isSnapshotEnabled: async () => true,
+      exceedsSnapshotBudget,
+      captureCheckpoint: vi.fn().mockRejectedValue(new Error("capture failed")),
+    })
+    await expect(
+      reactor.prepareTurn(turnEvent("turn_started", { turn_id: "first" }))
+    ).rejects.toThrow("capture failed")
+    expect(exceedsSnapshotBudget).not.toHaveBeenCalled()
+    await reactor.stop()
+  })
+
   it("keeps delimiter-containing thread and turn identities separate", async () => {
     const emitted: LegacyProviderEvent[] = []
     const captureCheckpoint = vi.fn(async () => undefined)

@@ -40,6 +40,13 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
+import { isRemoteRuntime } from "@/services/backend/runtime"
+import {
+  CHAT_ATTACHMENT_MAX_URL_CHARS,
+  CHAT_ATTACHMENT_REQUEST_MAX_BYTES,
+  CHAT_ATTACHMENTS_MAX_COUNT,
+  CHAT_REMOTE_REQUEST_MAX_BYTES,
+} from "@betterc0de/schema/chat-attachment"
 import type { ChatStatus, FileUIPart, SourceDocumentUIPart } from "ai"
 import {
   CornerDownLeftIcon,
@@ -106,13 +113,11 @@ const blobToDataUrl = async (blob: Blob): Promise<string | null> => {
   })
 }
 
-const DATA_URL_BASE64_MARKER = ";base64,"
 const IMAGE_JPEG_QUALITIES = [0.8, 0.85, 0.7, 0.55, 0.4] as const
 
-function dataUrlBase64Bytes(dataUrl: string): number {
-  const markerIndex = dataUrl.indexOf(DATA_URL_BASE64_MARKER)
-  if (markerIndex === -1) return 0
-  return dataUrl.slice(markerIndex + DATA_URL_BASE64_MARKER.length).length
+// Check the padded payload without first encoding every image candidate.
+function base64Length(blob: Blob): number {
+  return Math.ceil(blob.size / 3) * 4
 }
 
 function isImageFile(file: File): boolean {
@@ -219,9 +224,9 @@ export async function prepareImageAttachmentFile(
 ): Promise<File | null> {
   if (!policy || !isImageFile(file)) return file
 
-  const originalDataUrl = await blobToDataUrl(file)
-  if (!originalDataUrl) return null
-  const originalBase64Bytes = dataUrlBase64Bytes(originalDataUrl)
+  const originalBase64Bytes = base64Length(file)
+  if (!policy.autoResize && originalBase64Bytes > policy.maxBase64Bytes)
+    return null
 
   const loaded = await loadImageSource(file)
   if (!loaded) {
@@ -273,11 +278,7 @@ export async function prepareImageAttachmentFile(
           candidate.mime,
           candidate.quality
         )
-        if (!blob) continue
-        const dataUrl = await blobToDataUrl(blob)
-        if (!dataUrl || dataUrlBase64Bytes(dataUrl) > policy.maxBase64Bytes) {
-          continue
-        }
+        if (!blob || base64Length(blob) > policy.maxBase64Bytes) continue
         return new File([blob], filenameForMime(file.name, candidate.mime), {
           lastModified: file.lastModified,
           type: candidate.mime,
@@ -791,6 +792,78 @@ export type PromptInputProps = Omit<
   ) => void | boolean | Promise<void | boolean>
 }
 
+/** Prepare one file at a time and stop before sending a partial message. */
+async function prepareAttachments(
+  files: InternalAttachmentItem[],
+  policy: PromptInputProps["imageAttachmentPolicy"],
+  onError: PromptInputProps["onError"]
+): Promise<FileUIPart[] | null> {
+  if (!files.length) return []
+  if (files.length > CHAT_ATTACHMENTS_MAX_COUNT) {
+    onError?.({
+      code: "max_files",
+      message: `Attach up to ${CHAT_ATTACHMENTS_MAX_COUNT} files per message.`,
+    })
+    return null
+  }
+  const maxBytes = isRemoteRuntime()
+    ? CHAT_REMOTE_REQUEST_MAX_BYTES
+    : CHAT_ATTACHMENT_REQUEST_MAX_BYTES
+  const converted: FileUIPart[] = []
+  let total = 0
+  for (const { _sourceFile, filename, mediaType, type, url } of files) {
+    const name = filename || "This file"
+    const unreadable = () => {
+      onError?.({
+        code: "attachment",
+        message: `Could not read ${filename || "the selected file"}. Reattach it and try again.`,
+      })
+      return null
+    }
+    const tooLarge = () => {
+      onError?.({
+        code: "max_file_size",
+        message: `${name} is too large to send. Choose a smaller file.`,
+      })
+      return null
+    }
+    const item: FileUIPart = { filename, mediaType, type, url }
+    if (_sourceFile) {
+      try {
+        const file = await prepareImageAttachmentFile(_sourceFile, policy)
+        if (!file) {
+          onError?.({
+            code: "image_attachment",
+            message: `${name} exceeds this project's image limits. Resize it or choose a smaller image.`,
+          })
+          return null
+        }
+        if (base64Length(file) > CHAT_ATTACHMENT_MAX_URL_CHARS)
+          return tooLarge()
+        const dataUrl = await blobToDataUrl(file)
+        if (!dataUrl) return unreadable()
+        item.filename = file.name
+        item.mediaType = file.type || mediaType
+        item.url = dataUrl
+      } catch {
+        return unreadable()
+      }
+    } else if (!url || url.startsWith("blob:")) return unreadable()
+    if (item.url.length > CHAT_ATTACHMENT_MAX_URL_CHARS) return tooLarge()
+    // Data URLs are ASCII. Dispatch checks the entire request, including history.
+    total += item.url.length
+    if (total >= maxBytes) {
+      onError?.({
+        code: "max_file_size",
+        message: `These attachments exceed the ${maxBytes / 1024 / 1024} MiB message limit after encoding. Send fewer or smaller files.`,
+      })
+      return null
+    }
+    converted.push(item)
+  }
+  return converted
+}
+
 export const PromptInput = ({
   className,
   accept,
@@ -1125,47 +1198,12 @@ export const PromptInput = ({
           })()
 
       try {
-        // Convert blob URLs to data URLs asynchronously. We read the retained
-        // source File via FileReader rather than `fetch(blob:...)` — the
-        // renderer's CSP `connect-src` blocks blob fetches, so the old
-        // approach failed silently.
-        const internalFiles = files as InternalAttachmentItem[]
-        const converted = await Promise.all(
-          internalFiles.map(
-            async ({ id: _id, size: _size, _sourceFile, ...item }) => {
-              if (_sourceFile && item.url?.startsWith("blob:")) {
-                const preparedFile = await prepareImageAttachmentFile(
-                  _sourceFile,
-                  imageAttachmentPolicy
-                )
-                if (!preparedFile) {
-                  onError?.({
-                    code: "image_attachment",
-                    message:
-                      "Image exceeds the configured BetterC0de attachment limits.",
-                  })
-                  return null
-                }
-                const dataUrl = await blobToDataUrl(preparedFile)
-                if (!dataUrl) {
-                  const message = "Could not read the selected attachment."
-                  onError?.({ code: "attachment", message })
-                  throw new Error(message)
-                }
-                return {
-                  ...item,
-                  filename: preparedFile.name,
-                  mediaType: preparedFile.type || item.mediaType,
-                  url: dataUrl,
-                }
-              }
-              return item
-            }
-          )
+        const convertedFiles = await prepareAttachments(
+          files,
+          imageAttachmentPolicy,
+          onError
         )
-        const convertedFiles: FileUIPart[] = converted.filter(
-          (item): item is FileUIPart => Boolean(item)
-        )
+        if (!convertedFiles) return
 
         const result = await onSubmit({ files: convertedFiles, text }, event)
         if (result === false) return

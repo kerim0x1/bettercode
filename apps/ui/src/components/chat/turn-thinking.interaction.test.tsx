@@ -172,6 +172,34 @@ describe("Thinking in the redesigned transcript", () => {
     expect(toggle().getAttribute("aria-expanded")).toBe("false")
   })
 
+  it("distinguishes preparation from provider thinking without restarting the clock", () => {
+    vi.useFakeTimers()
+    const turnStartedAt = Date.now()
+    act(() =>
+      root.render(
+        <StreamingMessage {...base} turnStartedAt={turnStartedAt} preparing />
+      )
+    )
+    act(() => vi.advanceTimersByTime(20100))
+    expect(trail().querySelector('[role="status"]')?.textContent).toContain(
+      "Preparing turn"
+    )
+    expect(trail().textContent).not.toContain("Thinking")
+    act(() =>
+      root.render(
+        <StreamingMessage
+          {...base}
+          turnStartedAt={turnStartedAt}
+          providerKind="codex"
+        />
+      )
+    )
+    expect(trail().querySelector('[role="status"]')?.textContent).toContain(
+      "Thinking"
+    )
+    expect(trail().querySelector(".thought-time")?.textContent).toBe("20s")
+  })
+
   it("counts time before any output without simulating sources or steps", () => {
     vi.useFakeTimers()
     act(() =>

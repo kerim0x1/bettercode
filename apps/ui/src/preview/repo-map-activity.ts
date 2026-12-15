@@ -321,7 +321,8 @@ export function useRepoMapActivity(
       selected?.settings?.orchestration?.enabled)
   const { session } = useLiveOrchestration(
     team ? lead : null,
-    !!lead && liveTurns.has(lead)
+    !!lead && liveTurns.has(lead),
+    lead
   )
 
   const sources = useMemo(() => {

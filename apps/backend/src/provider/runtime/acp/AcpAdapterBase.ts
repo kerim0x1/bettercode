@@ -339,6 +339,7 @@ export class AcpAdapterBase<
   readonly provider: ProviderKind
   readonly displayName: string
   readonly capabilities = CAPABILITIES
+  readonly supportsLiveRuntimeModeChange = true
 
   private readonly bus = new EventEmitter()
   private readonly sessions = new Map<string, SessionContext>()
@@ -822,24 +823,29 @@ export class AcpAdapterBase<
   }): Promise<boolean> {
     const context = this.sessions.get(input.threadId)
     if (!context) return false
-    if (this.options.resolveOrchestratorServer) {
-      const server = input.cwd
-        ? await this.options.resolveOrchestratorServer(
-            input.cwd,
-            input.threadId
-          )
-        : null
-      if (context.orchestrationConfig !== JSON.stringify(server ?? null)) {
-        return true
-      }
+    const [server, bridge] = await Promise.all([
+      this.options.resolveOrchestratorServer
+        ? input.cwd
+          ? this.options.resolveOrchestratorServer(input.cwd, input.threadId)
+          : Promise.resolve(null)
+        : Promise.resolve(undefined),
+      this.options.resolveChatBridgeServer
+        ? input.cwd
+          ? this.options.resolveChatBridgeServer(input.cwd, input.threadId)
+          : Promise.resolve(null)
+        : Promise.resolve(undefined),
+    ])
+    if (
+      this.options.resolveOrchestratorServer &&
+      context.orchestrationConfig !== JSON.stringify(server ?? null)
+    ) {
+      return true
     }
-    if (this.options.resolveChatBridgeServer) {
-      const bridge = input.cwd
-        ? await this.options.resolveChatBridgeServer(input.cwd, input.threadId)
-        : null
-      if (context.chatBridgeConfig !== JSON.stringify(bridge ?? null)) {
-        return true
-      }
+    if (
+      this.options.resolveChatBridgeServer &&
+      context.chatBridgeConfig !== JSON.stringify(bridge ?? null)
+    ) {
+      return true
     }
     return false
   }

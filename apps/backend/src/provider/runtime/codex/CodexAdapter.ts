@@ -76,6 +76,7 @@ export interface CodexAdapterOptions {
   readonly modelCacheDir?: string
   readonly resolveOrchestratorServer?: import("../../../services/orchestrator/mcp").OrchestratorServerResolver
   readonly resolveChatBridgeServer?: import("../../../services/chat-bridge/contracts").ChatBridgeServerResolver
+  readonly chatBridgeStandby?: import("../../../services/chat-bridge/contracts").ChatBridgeStandbyBridge
   readonly resolveCodeSearchServer?: import("../../../services/code-search/contracts").CodeSearchServerResolver
   readonly providerInstanceId: string
   readonly continuationKey: string
@@ -100,6 +101,7 @@ interface SessionContext {
   readonly orchestrationConfig: string
   readonly chatBridgeConfig: string
   readonly chatBridgeEnabled: boolean
+  readonly chatBridgeStandbySlotId?: string | null
   readonly runtime: CodexSessionRuntime
   readonly listener: (e: CodexNativeEvent) => void
   session: ProviderSession
@@ -107,6 +109,29 @@ interface SessionContext {
   closePromise: Promise<void> | null
   closeFailure: unknown
   unexpectedExit: boolean
+}
+
+interface WarmCodexClient {
+  readonly client: CodexRpcClient
+  readonly agentVersion: string | null
+  readonly envSignature: string
+  readonly createdAt: number
+  readonly idleTimer: ReturnType<typeof setTimeout>
+}
+
+interface StandbyCodexSession {
+  readonly runtime: CodexSessionRuntime
+  readonly cwd: string
+  readonly normalizedCwd: string
+  readonly envSignature: string
+  readonly codeSearchConfig: string
+  readonly chatBridgeEnabled: boolean
+  readonly chatBridgeSlotId: string | null
+  readonly chatBridgeConfig: string
+  readonly providerThreadId: string
+  readonly createdAt: number
+  readonly idleTimer: ReturnType<typeof setTimeout>
+  readonly onExit: (e: CodexNativeEvent) => void
 }
 
 interface StartupCleanupContext {
@@ -177,6 +202,7 @@ const REASONING_EFFORT_LABELS: Record<string, string> = {
   xhigh: "Extra High",
   max: "Max",
   ultra: "Ultra",
+  persistent: "Persistent",
 }
 
 function isCollaborationModeObject(
@@ -188,8 +214,9 @@ function isCollaborationModeObject(
 /** Reserved selector value; never sent to the Codex app-server. */
 export const CODEX_CLI_DEFAULT_MODEL_ID = "__codex_cli_default__"
 
-const PROVIDER_METADATA_CACHE_TTL_MS = 30_000
+const PROVIDER_METADATA_CACHE_TTL_MS = 5 * 60_000
 const PROVIDER_MODELS_CACHE_TTL_MS = 15 * 60_000
+const PREWARM_IDLE_TTL_MS = 5 * 60_000
 const MAX_CODEX_MODEL_PAGES = 100
 // The app directory includes thousands of unlinked entries. The first call
 // waits for both the directory and the account's accessible apps to load.
@@ -233,6 +260,7 @@ export type CodexEffort =
   | "xhigh"
   | "max"
   | "ultra"
+  | "persistent"
 
 export function normalizeCodexEffort(
   effort: string | null | undefined
@@ -264,6 +292,8 @@ export function normalizeCodexEffort(
     case "ultra":
     case "ultrathink":
       return "ultra"
+    case "persistent":
+      return "persistent"
     default:
       return undefined
   }
@@ -387,8 +417,20 @@ export class CodexAdapter implements ProviderAdapterShape {
   readonly provider = "codex" as const
   readonly displayName = "Codex"
   readonly capabilities = CAPABILITIES
+  readonly supportsLiveRuntimeModeChange = true
+  readonly refreshesCatalogOnStatusProbe = true
 
   private readonly sessions = new Map<string, SessionContext>()
+  private warmClient: WarmCodexClient | null = null
+  private warmClientInFlight: Promise<WarmCodexClient | null> | null = null
+  private standbySession: StandbyCodexSession | null = null
+  private standbyInFlight: {
+    readonly normalizedCwd: string
+    readonly controller: AbortController
+    readonly promise: Promise<void>
+  } | null = null
+  private replenishTimer: ReturnType<typeof setTimeout> | null = null
+  private prewarmStopped = false
   private readonly startupCleanupQuarantines = new Map<
     string,
     Set<StartupCleanupContext>
@@ -455,6 +497,73 @@ export class CodexAdapter implements ProviderAdapterShape {
     return probe
   }
 
+  private async probeStatusOnInitializedClient(
+    trackedClient: CodexRpcClient,
+    version: string | null,
+    probeCwd: string
+  ): Promise<CodexProviderStatusProbe> {
+    const accountAtStart = this.modelAccountIdentity()
+    const [accountResult, modelsResult, skillsResult] =
+      await Promise.allSettled([
+        trackedClient.call("account/read", { refreshToken: false }, 8_000),
+        this.fetchModelsOnClient(trackedClient),
+        this.fetchSkillsOnClient(trackedClient, probeCwd),
+      ])
+    if (accountResult.status === "rejected") {
+      throw accountResult.reason
+    }
+    const accountStatus = codexAccountProbeStatus(accountResult.value)
+    // An outdated CLI stays usable but is named, instead of failing
+    // later mid-turn with an opaque method error.
+    const versionAdvisory = codexVersionAdvisory(version)
+    const message = [versionAdvisory, accountStatus.message]
+      .filter((part): part is string => Boolean(part))
+      .join(" ")
+    const status: CodexProviderStatusProbe = {
+      configured: accountStatus.status !== "error",
+      installed: true,
+      version,
+      status:
+        versionAdvisory && accountStatus.status === "ready"
+          ? "warning"
+          : accountStatus.status,
+      auth: accountStatus.auth,
+      ...(message ? { message } : {}),
+    }
+    if (status.configured) {
+      if (
+        modelsResult.status === "fulfilled" &&
+        this.modelAccountIdentity() === accountAtStart
+      ) {
+        const liveModels = modelsResult.value
+        this.lastKnownAccount = accountAtStart
+        this.lastKnownModels = liveModels
+        this.modelSnapshot.write(
+          "codex",
+          this.options.providerInstanceId,
+          accountAtStart,
+          liveModels
+        )
+        this.modelsCache = {
+          checkedAt: Date.now(),
+          models: mergeCustomModels(
+            liveModels,
+            this.options.customModels ?? []
+          ),
+        }
+      }
+      if (skillsResult.status === "fulfilled") {
+        this.skillsCache.set(probeCwd, {
+          checkedAt: Date.now(),
+          skills: skillsResult.value,
+        })
+      }
+    }
+    // Stamp checkedAt after the full probe finishes so cache TTL starts
+    // from completion rather than mid-probe.
+    return this.cacheStatus(status)
+  }
+
   private async probeStatusUncached(
     input: { readonly cwd?: string | null; readonly refresh?: boolean } = {}
   ): Promise<CodexProviderStatusProbe> {
@@ -470,6 +579,25 @@ export class CodexAdapter implements ProviderAdapterShape {
     }
 
     const probeCwd = normalizeCwd(input.cwd)
+    if (!input.refresh) {
+      if (!this.getReusableLiveRpcClient() && this.warmClientInFlight) {
+        await this.warmClientInFlight.catch(() => null)
+      }
+      const reusable = this.getReusableLiveRpcClient()
+      if (reusable) {
+        try {
+          return await this.probeStatusOnInitializedClient(
+            reusable.client,
+            reusable.agentVersion,
+            probeCwd
+          )
+        } catch {
+          // Fall through to a dedicated probe process if the live standby
+          // client was claimed or closed mid-query.
+        }
+      }
+    }
+
     const client = new CodexRpcClient({
       binaryPath: this.options.binaryPath,
       cwd: probeCwd,
@@ -488,68 +616,11 @@ export class CodexAdapter implements ProviderAdapterShape {
           })
           trackedClient.notify("initialized", {})
           const version = parseCodexInitializeVersion(initialize)
-          const accountResponse = await trackedClient.call(
-            "account/read",
-            { refreshToken: false },
-            8_000
-          )
-          const accountStatus = codexAccountProbeStatus(accountResponse)
-          // An outdated CLI stays usable but is named, instead of failing
-          // later mid-turn with an opaque method error.
-          const versionAdvisory = codexVersionAdvisory(version)
-          const message = [versionAdvisory, accountStatus.message]
-            .filter((part): part is string => Boolean(part))
-            .join(" ")
-          const status: CodexProviderStatusProbe = {
-            configured: accountStatus.status !== "error",
-            installed: true,
+          return await this.probeStatusOnInitializedClient(
+            trackedClient,
             version,
-            status:
-              versionAdvisory && accountStatus.status === "ready"
-                ? "warning"
-                : accountStatus.status,
-            auth: accountStatus.auth,
-            ...(message ? { message } : {}),
-          }
-          const cachedStatus = this.cacheStatus(status)
-          // Reuse this already-initialized app-server process to populate
-          // models and skills in the same RPC session instead of spawning two
-          // extra `codex app-server` processes right afterwards.
-          if (status.configured) {
-            const accountAtStart = this.modelAccountIdentity()
-            const [modelsResult, skillsResult] = await Promise.allSettled([
-              this.fetchModelsOnClient(trackedClient),
-              this.fetchSkillsOnClient(trackedClient, probeCwd),
-            ])
-            if (
-              modelsResult.status === "fulfilled" &&
-              this.modelAccountIdentity() === accountAtStart
-            ) {
-              const liveModels = modelsResult.value
-              this.lastKnownAccount = accountAtStart
-              this.lastKnownModels = liveModels
-              this.modelSnapshot.write(
-                "codex",
-                this.options.providerInstanceId,
-                accountAtStart,
-                liveModels
-              )
-              this.modelsCache = {
-                checkedAt: Date.now(),
-                models: mergeCustomModels(
-                  liveModels,
-                  this.options.customModels ?? []
-                ),
-              }
-            }
-            if (skillsResult.status === "fulfilled") {
-              this.skillsCache.set(probeCwd, {
-                checkedAt: Date.now(),
-                skills: skillsResult.value,
-              })
-            }
-          }
-          return cachedStatus
+            probeCwd
+          )
         } catch (error) {
           const installed = !isCommandMissingError(error)
           if (
@@ -630,7 +701,17 @@ export class CodexAdapter implements ProviderAdapterShape {
       return this.modelsCache.models
     }
     try {
-      const liveModels = await this.fetchModels()
+      let liveModels: ReadonlyArray<ProviderModel>
+      const reusable = this.getReusableLiveRpcClient()
+      if (reusable) {
+        try {
+          liveModels = await this.fetchModelsOnClient(reusable.client)
+        } catch {
+          liveModels = await this.fetchModels()
+        }
+      } else {
+        liveModels = await this.fetchModels()
+      }
       if (this.modelAccountIdentity() !== accountAtStart)
         return this.modelsForCurrentAccount()
       // Refresh invalidates the TTL cache, not the last successful catalog.
@@ -655,13 +736,38 @@ export class CodexAdapter implements ProviderAdapterShape {
     return this.modelsCache.models
   }
 
-  invalidateMetadata(input: { readonly cwd?: string | null } = {}): void {
-    this.modelsCache = null
+  invalidateMetadata(
+    input: {
+      readonly cwd?: string | null
+      readonly metadataKind?: string
+    } = {}
+  ): void {
+    // `skills/changed` notifications fire routinely during `thread/start`.
+    // Preserving `modelsCache` prevents silently stripping `serviceTier` (Fast
+    // Mode) and reasoning effort capabilities from Astra and GPT-6.x turns.
+    if (input.metadataKind !== "skills") {
+      this.modelsCache = null
+    }
     if (input.cwd === undefined) {
       this.skillsCache.clear()
       return
     }
     this.skillsCache.delete(normalizeCwd(input.cwd))
+  }
+
+  invalidateSkillsMetadata(input: { readonly cwd?: string | null } = {}): void {
+    this.invalidateMetadata({ ...input, metadataKind: "skills" })
+  }
+
+  private resolveKnownModels(): ReadonlyArray<ProviderModel> {
+    if (this.modelsCache?.models.length) return this.modelsCache.models
+    if (this.lastKnownModels?.length) {
+      return mergeCustomModels(
+        this.lastKnownModels,
+        this.options.customModels ?? []
+      )
+    }
+    return this.modelsForCurrentAccount()
   }
 
   private modelAccountIdentity(): string | null {
@@ -700,7 +806,17 @@ export class CodexAdapter implements ProviderAdapterShape {
     const inFlight = this.skillsInFlight.get(cwd)
     if (inFlight && !input.force) return inFlight
     const probe = (async () => {
-      const skills = await this.fetchSkills(cwd)
+      let skills: ReadonlyArray<ProviderSkill>
+      const reusable = this.getReusableLiveRpcClient()
+      if (reusable) {
+        try {
+          skills = await this.fetchSkillsOnClient(reusable.client, cwd)
+        } catch {
+          skills = await this.fetchSkills(cwd)
+        }
+      } else {
+        skills = await this.fetchSkills(cwd)
+      }
       this.skillsCache.set(cwd, { checkedAt: Date.now(), skills })
       return skills
     })().finally(() => {
@@ -864,69 +980,6 @@ export class CodexAdapter implements ProviderAdapterShape {
 
     signal.throwIfAborted()
     const stream = new CodexEventStream(key)
-    const runtime = new CodexSessionRuntime(
-      {
-        binaryPath: this.options.binaryPath,
-        cwd: input.cwd ?? undefined,
-        env: this.makeEnvironment(),
-      },
-      stream
-    )
-    const listener = (e: CodexNativeEvent) => {
-      const root = runtime.getProviderThreadId()
-      const sender = notificationThreadId(e.params)
-      if (
-        (!sender || !root || sender === root) &&
-        e.method !== "item/commandExecution/terminalInteraction"
-      ) {
-        this.writeNativeEvent(key, e, runtime)
-      }
-      const currentContext = this.sessions.get(key)
-      if (
-        e.kind === "notification" &&
-        !signal.aborted &&
-        (!currentContext || currentContext.runtime === runtime)
-      ) {
-        observeCodexRuntimeConnectors(this, e.method, e.params)
-      }
-      const dispatchTurnId = currentContext?.activeDispatchTurnId ?? null
-      const events = stream
-        .translate(e, root)
-        .map((event) => withDispatchTurnId(event, dispatchTurnId))
-      for (const ev of events) {
-        try {
-          this.bus.emit("event", ev)
-        } catch (error) {
-          // A subscriber's failure is its own to record (the hub settles the
-          // turn as failed). Skipping the bookkeeping below would leave
-          // `activeDispatchTurnId` set and the runtime's exit untracked.
-          logger.error(
-            { err: error, thread: key, eventType: ev.type },
-            "codex runtime event listener failed"
-          )
-        }
-      }
-      if (
-        events.some(
-          (event) =>
-            event.type === "turn.completed" || event.type === "turn.aborted"
-        ) &&
-        currentContext
-      ) {
-        currentContext.activeDispatchTurnId = null
-      }
-      if (
-        e.kind === "child-exit" ||
-        e.kind === "spawn-error" ||
-        e.kind === "child-error"
-      ) {
-        const current = this.sessions.get(key)
-        if (current?.runtime === runtime) {
-          current.unexpectedExit = true
-          this.trackUnexpectedRuntimeClose(key, current)
-        }
-      }
-    }
     const stored =
       providerThreadIdFromResumeCursor(input.resumeCursor) ??
       this.options.getStoredProviderThreadId(key)
@@ -946,23 +999,103 @@ export class CodexAdapter implements ProviderAdapterShape {
               "fastMode"
             )
           ))
+    const knownModels = this.resolveKnownModels()
     const modelCapabilities = requestedServiceTier
-      ? this.modelsCache?.models.find(
-          (candidate) => candidate.slug === selectedModelId
-        )?.capabilities
+      ? knownModels.find((candidate) => candidate.slug === selectedModelId)
+          ?.capabilities
       : undefined
     const serviceTier = serviceTierForModel(
       requestedServiceTier,
       modelCapabilities
     )
-    let orchestratorServer:
-      | import("../../../services/orchestrator/mcp").OrchestratorServer
-      | null
-      | undefined
     let providerThreadId: string | null = null
-    let orchestrationConfig: string
     let chatBridgeConfig: string
     let chatBridgeEnabled = false
+    let chatBridgeStandbySlotId: string | null = null
+
+    const [orchestratorServer, codeSearchServer] = await Promise.all([
+      input.cwd
+        ? (this.options.resolveOrchestratorServer?.(
+            input.cwd,
+            input.threadId
+          ) ?? Promise.resolve(null))
+        : Promise.resolve(null),
+      input.cwd
+        ? (this.options.resolveCodeSearchServer?.(input.cwd) ??
+          Promise.resolve(null))
+        : Promise.resolve(null),
+    ])
+    const orchestrationConfig = JSON.stringify(orchestratorServer ?? null)
+    const codeSearchConfig = JSON.stringify(codeSearchServer ?? null)
+    signal.throwIfAborted()
+
+    // Fast path: claim a pre-warmed standby Codex runtime whose process,
+    // `initialize`, `thread/start`, MCP prewarm and `SessionStart` hooks
+    // already ran in the background for this workspace.
+    if (!stored && !orchestratorServer && input.cwd) {
+      const claimed = await this.tryClaimStandbySession({
+        threadId: key,
+        cwd: input.cwd,
+        codeSearchConfig,
+        stream,
+        signal,
+      })
+      if (claimed) {
+        const runtime = claimed.runtime
+        const listener = this.buildSessionListener(key, runtime, stream, signal)
+        runtime.on("event", listener)
+        providerThreadId = claimed.providerThreadId
+        chatBridgeConfig = claimed.chatBridgeConfig
+        chatBridgeEnabled = claimed.chatBridgeEnabled
+        chatBridgeStandbySlotId = claimed.chatBridgeSlotId
+        this.options.persistProviderThreadId(key, providerThreadId)
+        const now = Date.now()
+        const session: ProviderSession = {
+          threadId: key,
+          providerInstanceId: this.options.providerInstanceId,
+          providerThreadId,
+          resumeCursor: providerThreadId
+            ? { threadId: providerThreadId }
+            : null,
+          continuationKey: this.options.continuationKey,
+          status: "ready",
+          cwd: input.cwd ?? null,
+          activeTurnId: null,
+          runtimeMode: input.runtimeMode ?? null,
+          createdAt: now,
+          updatedAt: now,
+        }
+        this.sessions.set(key, {
+          orchestrationConfig,
+          chatBridgeConfig,
+          chatBridgeEnabled,
+          chatBridgeStandbySlotId,
+          runtime,
+          listener,
+          session,
+          activeDispatchTurnId: null,
+          closePromise: null,
+          closeFailure: null,
+          unexpectedExit: false,
+        })
+        this.scheduleStandbyReplenish(input.cwd)
+        return session
+      }
+    }
+
+    const warmRpc = this.takeWarmClient()
+    const runtime = new CodexSessionRuntime(
+      {
+        binaryPath: this.options.binaryPath,
+        cwd: input.cwd ?? undefined,
+        env: this.makeEnvironment(),
+      },
+      stream,
+      warmRpc
+        ? { client: warmRpc.client, agentVersion: warmRpc.agentVersion }
+        : null
+    )
+    const listener = this.buildSessionListener(key, runtime, stream, signal)
     const cleanupContext: StartupCleanupContext = {
       runtime,
       listener,
@@ -971,26 +1104,14 @@ export class CodexAdapter implements ProviderAdapterShape {
     startup.cleanup = cleanupContext
     runtime.on("event", listener)
     try {
-      const [resolvedOrchestrator, resolvedChatBridge, codeSearchServer] =
-        await Promise.all([
-          input.cwd
-            ? (this.options.resolveOrchestratorServer?.(
-                input.cwd,
-                input.threadId
-              ) ?? Promise.resolve(null))
-            : Promise.resolve(null),
-          this.options.resolveChatBridgeServer
-            ? input.cwd
-              ? this.options.resolveChatBridgeServer(input.cwd, input.threadId)
-              : Promise.resolve(null)
-            : Promise.resolve(undefined),
-          input.cwd
-            ? (this.options.resolveCodeSearchServer?.(input.cwd) ??
-              Promise.resolve(null))
-            : Promise.resolve(null),
-        ])
-      orchestratorServer = resolvedOrchestrator
-      orchestrationConfig = JSON.stringify(orchestratorServer ?? null)
+      const resolvedChatBridge = this.options.resolveChatBridgeServer
+        ? input.cwd
+          ? await this.options.resolveChatBridgeServer(
+              input.cwd,
+              input.threadId
+            )
+          : null
+        : undefined
       const chatBridgeServer = resolvedChatBridge
       chatBridgeConfig = JSON.stringify(chatBridgeServer ?? null)
       chatBridgeEnabled = Boolean(chatBridgeServer)
@@ -1049,6 +1170,7 @@ export class CodexAdapter implements ProviderAdapterShape {
       orchestrationConfig,
       chatBridgeConfig,
       chatBridgeEnabled,
+      chatBridgeStandbySlotId: null,
       runtime,
       listener,
       session,
@@ -1057,6 +1179,9 @@ export class CodexAdapter implements ProviderAdapterShape {
       closeFailure: null,
       unexpectedExit: false,
     })
+    if (input.cwd && this.options.chatBridgeStandby && !this.prewarmStopped) {
+      this.scheduleStandbyReplenish(input.cwd)
+    }
     return session
   }
 
@@ -1127,7 +1252,7 @@ export class CodexAdapter implements ProviderAdapterShape {
     )
     const requestedEffort =
       normalizeCodexEffort(reasoningEffort) ?? reasoningEffort?.trim()
-    const knownModels = this.modelsCache?.models ?? []
+    const knownModels = this.resolveKnownModels()
     const modelCapabilities = knownModels.find(
       (model) => model.slug === selectedModelId
     )?.capabilities
@@ -1309,11 +1434,17 @@ export class CodexAdapter implements ProviderAdapterShape {
   }
 
   async stopAll(): Promise<void> {
+    this.prewarmStopped = true
+    if (this.replenishTimer) {
+      clearTimeout(this.replenishTimer)
+      this.replenishTimer = null
+    }
     const all = new Set(this.sessions.keys())
     if (this.startup) all.add(this.startup.threadId)
-    const results = await Promise.allSettled(
-      Array.from(all, (key) => this.stopSession(toThreadId(key)))
-    )
+    const results = await Promise.allSettled([
+      ...Array.from(all, (key) => this.stopSession(toThreadId(key))),
+      this.disposePrewarmResources(),
+    ])
     const failures = results.flatMap((result) =>
       result.status === "rejected" ? [result.reason] : []
     )
@@ -1324,6 +1455,488 @@ export class CodexAdapter implements ProviderAdapterShape {
     }
     if (failures.length > 0) {
       throw new AggregateError(failures, "Failed to stop all Codex sessions")
+    }
+  }
+
+  /**
+   * Eagerly pre-warm a native `codex app-server` process (and, when a
+   * workspace `cwd` is known, a standby `thread/start` with MCP prewarm and
+   * hooks) in the background so new sessions and new chats start instantly.
+   */
+  prewarm(input: { readonly cwd?: string | null } = {}): void {
+    if (
+      this.prewarmStopped ||
+      !this.isConfigured() ||
+      this.probeCleanupQuarantines.size > 0 ||
+      this.startupCleanupQuarantines.size > 0
+    ) {
+      return
+    }
+    void this.runPrewarm(input.cwd ?? null).catch(() => {
+      // Pre-warming is strictly best-effort and must never surface errors.
+    })
+  }
+
+  private scheduleStandbyReplenish(cwd: string): void {
+    if (this.prewarmStopped || !cwd) return
+    if (this.replenishTimer) clearTimeout(this.replenishTimer)
+    this.replenishTimer = setTimeout(() => {
+      this.replenishTimer = null
+      this.prewarm({ cwd })
+    }, 0)
+    this.replenishTimer.unref?.()
+  }
+
+  private getReusableLiveRpcClient(): {
+    readonly client: CodexRpcClient
+    readonly agentVersion: string | null
+  } | null {
+    if (this.standbySession && this.standbySession.runtime.isAlive()) {
+      const client = this.standbySession.runtime.getRpcClient()
+      if (client) {
+        return {
+          client,
+          agentVersion: this.standbySession.runtime.getAgentVersion(),
+        }
+      }
+    }
+    if (this.warmClient && this.warmClient.client.isAlive()) {
+      return {
+        client: this.warmClient.client,
+        agentVersion: this.warmClient.agentVersion,
+      }
+    }
+    return null
+  }
+
+  private currentEnvSignature(): string {
+    const layout = this.resolveHomeLayout()
+    return JSON.stringify([
+      this.options.binaryPath,
+      layout.runtimeHome ?? null,
+      layout.authHome ?? null,
+      this.options.environment ?? null,
+    ])
+  }
+
+  private async runPrewarm(cwd: string | null): Promise<void> {
+    const trimmedCwd = cwd?.trim() || null
+    const envSignature = this.currentEnvSignature()
+
+    if (!trimmedCwd) {
+      await this.ensureWarmClient(envSignature, null)
+      return
+    }
+
+    const normalizedCwd = normalizeCwd(trimmedCwd)
+    if (
+      this.standbySession &&
+      this.standbySession.runtime.isAlive() &&
+      this.standbySession.normalizedCwd === normalizedCwd &&
+      this.standbySession.envSignature === envSignature
+    ) {
+      return
+    }
+    if (this.standbyInFlight?.normalizedCwd === normalizedCwd) {
+      return
+    }
+
+    // Cancel any stale standby boot for a different workspace.
+    if (this.standbyInFlight) {
+      this.standbyInFlight.controller.abort()
+      await this.standbyInFlight.promise.catch(() => undefined)
+    }
+    if (this.standbySession) {
+      await this.discardStandbySession(this.standbySession)
+    }
+    if (this.prewarmStopped) return
+
+    const controller = new AbortController()
+    const promise = (async () => {
+      const warm = await this.ensureWarmClient(envSignature, trimmedCwd)
+      if (!warm || controller.signal.aborted || this.prewarmStopped) return
+      // Claim warm client exclusively; if another caller already claimed it,
+      // abort standby promotion instead of sharing the RPC client.
+      if (this.warmClient !== warm) {
+        return
+      }
+      clearTimeout(warm.idleTimer)
+      this.warmClient = null
+      if (!warm.client.isAlive()) {
+        return
+      }
+      const [codeSearchServer, standbyBridge] = await Promise.all([
+        this.options.resolveCodeSearchServer?.(trimmedCwd) ??
+          Promise.resolve(null),
+        this.options.chatBridgeStandby?.resolveStandby(trimmedCwd) ??
+          Promise.resolve(null),
+      ])
+      if (controller.signal.aborted || this.prewarmStopped) {
+        if (standbyBridge) {
+          this.options.chatBridgeStandby?.releaseStandby(standbyBridge.slotId)
+        }
+        await warm.client.close({ idle: true }).catch(() => undefined)
+        return
+      }
+      const chatBridgeServer = standbyBridge ? standbyBridge.server : undefined
+      const runtime = new CodexSessionRuntime(
+        {
+          binaryPath: this.options.binaryPath,
+          cwd: trimmedCwd,
+          env: this.makeEnvironment(),
+        },
+        undefined,
+        { client: warm.client, agentVersion: warm.agentVersion }
+      )
+      try {
+        const policies = codexNativePoliciesForSession({
+          permissionLevel: "ask-on-edit",
+          chatMode: "agent",
+        })
+        await runtime.start({
+          codeSearchServer,
+          orchestratorServer: null,
+          ...(this.options.resolveChatBridgeServer
+            ? { chatBridgeServer: chatBridgeServer ?? null }
+            : {}),
+          cwd: trimmedCwd,
+          storedProviderThreadId: null,
+          approvalPolicy: policies.approvalPolicy,
+          sandbox: policies.threadSandbox,
+          clientInfo: this.options.clientInfo,
+        })
+      } catch {
+        if (standbyBridge) {
+          this.options.chatBridgeStandby?.releaseStandby(standbyBridge.slotId)
+        }
+        await runtime.close().catch(() => undefined)
+        return
+      }
+      const providerThreadId = runtime.getProviderThreadId()
+      if (
+        !providerThreadId ||
+        controller.signal.aborted ||
+        this.prewarmStopped
+      ) {
+        if (standbyBridge) {
+          this.options.chatBridgeStandby?.releaseStandby(standbyBridge.slotId)
+        }
+        await runtime.close().catch(() => undefined)
+        return
+      }
+      const standbyRef: { current: StandbyCodexSession | null } = {
+        current: null,
+      }
+      const onExit = (e: CodexNativeEvent) => {
+        if (
+          e.kind === "child-exit" ||
+          e.kind === "spawn-error" ||
+          e.kind === "child-error"
+        ) {
+          if (
+            standbyRef.current &&
+            this.standbySession === standbyRef.current
+          ) {
+            void this.discardStandbySession(standbyRef.current)
+          }
+        }
+      }
+      runtime.on("event", onExit)
+      const idleTimer = setTimeout(() => {
+        if (standbyRef.current && this.standbySession === standbyRef.current) {
+          void this.discardStandbySession(standbyRef.current)
+        }
+      }, PREWARM_IDLE_TTL_MS)
+      idleTimer.unref?.()
+      const standby: StandbyCodexSession = {
+        runtime,
+        cwd: trimmedCwd,
+        normalizedCwd,
+        envSignature,
+        codeSearchConfig: JSON.stringify(codeSearchServer ?? null),
+        chatBridgeEnabled: Boolean(chatBridgeServer),
+        chatBridgeSlotId: standbyBridge?.slotId ?? null,
+        chatBridgeConfig: JSON.stringify(chatBridgeServer ?? null),
+        providerThreadId,
+        createdAt: Date.now(),
+        idleTimer,
+        onExit,
+      }
+      standbyRef.current = standby
+      this.standbySession = standby
+      // Opportunistically warm metadata caches AFTER `thread/start` has already
+      // launched MCP server initialization in the background, never delaying it.
+      // Route through `probeStatus` so concurrent `GET /providers/instances`
+      // callers coalesce onto this single in-flight probe on the standby RPC.
+      if (
+        !this.statusCache ||
+        !this.modelsCache ||
+        !this.skillsCache.has(normalizedCwd)
+      ) {
+        void this.probeStatus({ cwd: normalizedCwd }).catch(() => undefined)
+      }
+    })().finally(() => {
+      if (this.standbyInFlight?.promise === promise) {
+        this.standbyInFlight = null
+      }
+    })
+    this.standbyInFlight = { normalizedCwd, controller, promise }
+    await promise
+  }
+
+  private async ensureWarmClient(
+    envSignature: string,
+    cwd: string | null
+  ): Promise<WarmCodexClient | null> {
+    if (
+      this.warmClient &&
+      this.warmClient.client.isAlive() &&
+      this.warmClient.envSignature === envSignature
+    ) {
+      return this.warmClient
+    }
+    if (this.warmClientInFlight) return this.warmClientInFlight
+    const promise = (async (): Promise<WarmCodexClient | null> => {
+      if (this.prewarmStopped) return null
+      if (!(await isBinaryRunnableAsync(this.options.binaryPath))) return null
+      const client = new CodexRpcClient({
+        binaryPath: this.options.binaryPath,
+        cwd: cwd ?? undefined,
+        env: this.makeEnvironment(),
+        callTimeoutMs: 15_000,
+      })
+      try {
+        await client.spawnChild()
+        const initialize = await client.call("initialize", {
+          clientInfo: this.options.clientInfo,
+          capabilities: { experimentalApi: true },
+        })
+        client.notify("initialized", {})
+        const agentVersion = parseCodexInitializeVersion(initialize)
+
+        if (this.prewarmStopped || !client.isAlive()) {
+          await client.close({ idle: true }).catch(() => undefined)
+          return null
+        }
+        const idleTimer = setTimeout(() => {
+          if (this.warmClient?.client === client) {
+            const stale = this.warmClient
+            this.warmClient = null
+            void stale.client.close({ idle: true }).catch(() => undefined)
+          }
+        }, PREWARM_IDLE_TTL_MS)
+        idleTimer.unref?.()
+        const warm: WarmCodexClient = {
+          client,
+          agentVersion,
+          envSignature,
+          createdAt: Date.now(),
+          idleTimer,
+        }
+        this.warmClient = warm
+        return warm
+      } catch {
+        await client.close({ idle: true }).catch(() => undefined)
+        return null
+      }
+    })().finally(() => {
+      if (this.warmClientInFlight === promise) {
+        this.warmClientInFlight = null
+      }
+    })
+    this.warmClientInFlight = promise
+    return promise
+  }
+
+  private takeWarmClient(): WarmCodexClient | null {
+    const warm = this.warmClient
+    if (!warm) return null
+    this.warmClient = null
+    clearTimeout(warm.idleTimer)
+    if (
+      !warm.client.isAlive() ||
+      warm.envSignature !== this.currentEnvSignature()
+    ) {
+      void warm.client.close({ idle: true }).catch(() => undefined)
+      return null
+    }
+    return warm
+  }
+
+  private async tryClaimStandbySession(input: {
+    readonly threadId: string
+    readonly cwd: string
+    readonly codeSearchConfig: string
+    readonly stream: CodexEventStream
+    readonly signal: AbortSignal
+  }): Promise<{
+    readonly runtime: CodexSessionRuntime
+    readonly providerThreadId: string
+    readonly chatBridgeConfig: string
+    readonly chatBridgeEnabled: boolean
+    readonly chatBridgeSlotId: string | null
+  } | null> {
+    const normalizedCwd = normalizeCwd(input.cwd)
+    if (
+      !this.standbySession &&
+      this.standbyInFlight?.normalizedCwd === normalizedCwd
+    ) {
+      await Promise.race([
+        this.standbyInFlight.promise,
+        new Promise<void>((resolve) => {
+          if (input.signal.aborted) {
+            resolve()
+            return
+          }
+          input.signal.addEventListener("abort", () => resolve(), {
+            once: true,
+          })
+        }),
+      ])
+      input.signal.throwIfAborted()
+    }
+    const standby = this.standbySession
+    if (!standby) return null
+    if (
+      !standby.runtime.isAlive() ||
+      standby.normalizedCwd !== normalizedCwd ||
+      standby.envSignature !== this.currentEnvSignature() ||
+      standby.codeSearchConfig !== input.codeSearchConfig
+    ) {
+      return null
+    }
+    // Detach from standby slot immediately so no second caller can race it.
+    this.standbySession = null
+    clearTimeout(standby.idleTimer)
+    standby.runtime.off("event", standby.onExit)
+
+    if (standby.chatBridgeSlotId) {
+      const boundServer = this.options.chatBridgeStandby?.bindStandby(
+        standby.chatBridgeSlotId,
+        input.cwd,
+        input.threadId
+      )
+      if (!boundServer) {
+        this.options.chatBridgeStandby?.releaseStandby(standby.chatBridgeSlotId)
+        await standby.runtime.close().catch(() => undefined)
+        return null
+      }
+    } else if (this.options.resolveChatBridgeServer) {
+      // If chat bridge is now enabled for this thread but standby had none,
+      // fall back to fresh start so the thread gets its bridge MCP tools.
+      const checkBridge = await this.options.resolveChatBridgeServer(
+        input.cwd,
+        input.threadId
+      )
+      if (checkBridge) {
+        await standby.runtime.close().catch(() => undefined)
+        return null
+      }
+    }
+
+    standby.runtime.rebindLineage(input.stream)
+    return {
+      runtime: standby.runtime,
+      providerThreadId: standby.providerThreadId,
+      chatBridgeConfig: standby.chatBridgeConfig,
+      chatBridgeEnabled: standby.chatBridgeEnabled,
+      chatBridgeSlotId: standby.chatBridgeSlotId,
+    }
+  }
+
+  private async discardStandbySession(
+    standby: StandbyCodexSession
+  ): Promise<void> {
+    if (this.standbySession === standby) {
+      this.standbySession = null
+    }
+    clearTimeout(standby.idleTimer)
+    standby.runtime.off("event", standby.onExit)
+    if (standby.chatBridgeSlotId) {
+      this.options.chatBridgeStandby?.releaseStandby(standby.chatBridgeSlotId)
+    }
+    await standby.runtime.close().catch(() => undefined)
+  }
+
+  private async disposePrewarmResources(): Promise<void> {
+    if (this.standbyInFlight) {
+      this.standbyInFlight.controller.abort()
+      await this.standbyInFlight.promise.catch(() => undefined)
+    }
+    const warmInFlight = this.warmClientInFlight
+    if (warmInFlight) {
+      await warmInFlight.catch(() => undefined)
+    }
+    const standby = this.standbySession
+    this.standbySession = null
+    if (standby) {
+      await this.discardStandbySession(standby)
+    }
+    const warm = this.warmClient
+    this.warmClient = null
+    if (warm) {
+      clearTimeout(warm.idleTimer)
+      await warm.client.close({ idle: true }).catch(() => undefined)
+    }
+  }
+
+  private buildSessionListener(
+    key: string,
+    runtime: CodexSessionRuntime,
+    stream: CodexEventStream,
+    signal: AbortSignal
+  ): (e: CodexNativeEvent) => void {
+    return (e: CodexNativeEvent) => {
+      const root = runtime.getProviderThreadId()
+      const sender = notificationThreadId(e.params)
+      if (
+        (!sender || !root || sender === root) &&
+        e.method !== "item/commandExecution/terminalInteraction"
+      ) {
+        this.writeNativeEvent(key, e, runtime)
+      }
+      const currentContext = this.sessions.get(key)
+      if (
+        e.kind === "notification" &&
+        !signal.aborted &&
+        (!currentContext || currentContext.runtime === runtime)
+      ) {
+        observeCodexRuntimeConnectors(this, e.method, e.params)
+      }
+      const dispatchTurnId = currentContext?.activeDispatchTurnId ?? null
+      const events = stream
+        .translate(e, root)
+        .map((event) => withDispatchTurnId(event, dispatchTurnId))
+      for (const ev of events) {
+        try {
+          this.bus.emit("event", ev)
+        } catch (error) {
+          logger.error(
+            { err: error, thread: key, eventType: ev.type },
+            "codex runtime event listener failed"
+          )
+        }
+      }
+      if (
+        events.some(
+          (event) =>
+            event.type === "turn.completed" || event.type === "turn.aborted"
+        ) &&
+        currentContext
+      ) {
+        currentContext.activeDispatchTurnId = null
+      }
+      if (
+        e.kind === "child-exit" ||
+        e.kind === "spawn-error" ||
+        e.kind === "child-error"
+      ) {
+        const current = this.sessions.get(key)
+        if (current?.runtime === runtime) {
+          current.unexpectedExit = true
+          this.trackUnexpectedRuntimeClose(key, current)
+        }
+      }
     }
   }
 
@@ -1349,6 +1962,11 @@ export class CodexAdapter implements ProviderAdapterShape {
     try {
       await closePromise
       context.closeFailure = null
+      if (context.chatBridgeStandbySlotId) {
+        this.options.chatBridgeStandby?.releaseStandby(
+          context.chatBridgeStandbySlotId
+        )
+      }
       if (this.sessions.get(key) === context) {
         this.sessions.delete(key)
       }

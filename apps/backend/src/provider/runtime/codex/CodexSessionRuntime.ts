@@ -171,15 +171,31 @@ export class CodexSessionRuntime extends EventEmitter {
     PendingServerRequest
   >()
 
+  private lineage?: Pick<CodexEventStream, "ownsChild" | "takeMcpApproval">
+  private readonly prewarmedRpc: {
+    readonly client: CodexRpcClient
+    readonly agentVersion: string | null
+  } | null
+
   constructor(
     private readonly spawnOptions: SpawnOptions,
-    private readonly lineage?: Pick<
-      CodexEventStream,
-      "ownsChild" | "takeMcpApproval"
-    >
+    lineage?: Pick<CodexEventStream, "ownsChild" | "takeMcpApproval">,
+    prewarmedRpc?: {
+      readonly client: CodexRpcClient
+      readonly agentVersion: string | null
+    } | null
   ) {
     super()
-    this.rpc = new CodexRpcClient(spawnOptions)
+    this.lineage = lineage
+    this.prewarmedRpc = prewarmedRpc ?? null
+    this.rpc = prewarmedRpc?.client ?? new CodexRpcClient(spawnOptions)
+  }
+
+  /** Rebind event lineage when a pre-warmed standby runtime is claimed by a chat. */
+  rebindLineage(
+    lineage: Pick<CodexEventStream, "ownsChild" | "takeMcpApproval">
+  ): void {
+    this.lineage = lineage
   }
 
   getProviderThreadId(): string | null {
@@ -198,23 +214,33 @@ export class CodexSessionRuntime extends EventEmitter {
   getAgentVersion(): string | null {
     return this.agentVersion
   }
+  /** Live RPC client for shared read-only metadata queries on standby sessions. */
+  getRpcClient(): CodexRpcClient | null {
+    return this.rpc.isAlive() ? this.rpc : null
+  }
 
   async start(options: CodexSessionStartOptions): Promise<void> {
     this.startOptions = options
     this.wireRpcListeners()
-    await this.rpc.spawnChild()
-    this.spawned = true
-    const initialize = await this.rpc.call("initialize", {
-      clientInfo: options.clientInfo,
-      capabilities: { experimentalApi: true },
-    })
-    this.agentVersion = parseCodexInitializeVersion(initialize)
-    const advisory = codexVersionAdvisory(this.agentVersion)
-    if (advisory) {
-      logger.warn({ version: this.agentVersion }, advisory)
+    if (this.prewarmedRpc && this.rpc.isAlive()) {
+      this.spawned = true
+      this.agentVersion = this.prewarmedRpc.agentVersion
+      this.initialized = true
+    } else {
+      await this.rpc.spawnChild()
+      this.spawned = true
+      const initialize = await this.rpc.call("initialize", {
+        clientInfo: options.clientInfo,
+        capabilities: { experimentalApi: true },
+      })
+      this.agentVersion = parseCodexInitializeVersion(initialize)
+      const advisory = codexVersionAdvisory(this.agentVersion)
+      if (advisory) {
+        logger.warn({ version: this.agentVersion }, advisory)
+      }
+      this.rpc.notify("initialized", {})
+      this.initialized = true
     }
-    this.rpc.notify("initialized", {})
-    this.initialized = true
 
     if (options.storedProviderThreadId) {
       try {

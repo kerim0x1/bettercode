@@ -3,6 +3,11 @@ import fs from "node:fs"
 import path from "node:path"
 import type { ProviderModel } from "./contracts"
 
+const accountFingerprintCache = new Map<
+  string,
+  { readonly mtimeMs: number; readonly size: number; readonly hash: string }
+>()
+
 /** A credential fingerprint is used only as a cache namespace. Credential
  * bytes and account labels are never written beside model metadata. */
 export function cliAccountIdentity(
@@ -22,10 +27,29 @@ export function cliAccountIdentity(
     return email.trim().toLowerCase()
   }
   for (const name of files) {
+    const filePath = path.join(home, name)
     try {
-      const contents = fs.readFileSync(path.join(home, name))
-      if (contents.length > 0)
-        return createHash("sha256").update(contents).digest("hex")
+      const stat = fs.statSync(filePath)
+      if (!stat.isFile() || stat.size === 0) continue
+      const cached = accountFingerprintCache.get(filePath)
+      if (
+        cached &&
+        cached.mtimeMs === stat.mtimeMs &&
+        cached.size === stat.size
+      ) {
+        return cached.hash
+      }
+      const contents = fs.readFileSync(filePath)
+      if (contents.length > 0) {
+        const hash = createHash("sha256").update(contents).digest("hex")
+        if (accountFingerprintCache.size >= 32) accountFingerprintCache.clear()
+        accountFingerprintCache.set(filePath, {
+          mtimeMs: stat.mtimeMs,
+          size: stat.size,
+          hash,
+        })
+        return hash
+      }
     } catch {
       // The CLI may keep credentials in the OS keychain instead.
     }

@@ -37,7 +37,15 @@ import {
   registerAutomationWebhookRoute,
 } from "./routes/automations"
 import { DESKTOP_CONFIG_LIMITS } from "@betterc0de/schema/http-contracts"
-import { AUTOMATION_WEBHOOK_PATH_PREFIX } from "@betterc0de/schema"
+import {
+  CHAT_MESSAGE_MAX_CHARS,
+  exceedsRemoteAttachmentLimit,
+} from "@betterc0de/schema/chat-attachment"
+import {
+  AUTOMATION_WEBHOOK_PATH_PREFIX,
+  CHAT_ATTACHMENT_REQUEST_MAX_BYTES,
+  isChatAttachmentRequest,
+} from "@betterc0de/schema"
 import { sanitizeError } from "./errors"
 import { createRateLimiter, rateLimitMiddleware } from "./middleware/rateLimit"
 import {
@@ -74,6 +82,13 @@ function shouldLogHttpRequest(status: number, durationMs: number): boolean {
 }
 
 const PAIRING_BODY_LIMIT_BYTES = 16 * 1024
+
+function isAttachmentPost(c: Context): boolean {
+  return (
+    c.req.path.startsWith("/api/v1/") &&
+    isChatAttachmentRequest(c.req.method, c.req.path.slice("/api/v1".length))
+  )
+}
 
 /**
  * Per-identity key for authenticated endpoints that call out to third
@@ -201,35 +216,9 @@ export function buildApp(
   /* ── Public health endpoint (before auth) ─────────────────────────── */
   registerHealthRoute(app, { state, wsClientCount: opts?.wsClientCount })
 
-  const bodyTooLarge = (c: Context) =>
-    c.json({ error: "request body too large", code: "request_too_large" }, 413)
-  const pairingAdmission = createPairingAdmissionMiddleware(config)
-  app.use("/api/v1/remote/pair", pairingAdmission)
-  app.use("/api/v1/remote/mobile/pair", pairingAdmission)
-  app.use(
-    "/api/v1/remote/pair",
-    bodyLimit({ maxSize: PAIRING_BODY_LIMIT_BYTES, onError: bodyTooLarge })
-  )
-  app.use(
-    "/api/v1/remote/mobile/pair",
-    bodyLimit({ maxSize: PAIRING_BODY_LIMIT_BYTES, onError: bodyTooLarge })
-  )
-  // The desktop configuration routes take whole documents (the MCP store
-  // alone may hold 4 MB); every other API request keeps the general limit.
-  const apiBodyLimit = bodyLimit({
-    maxSize: API_BODY_LIMIT_BYTES,
-    onError: bodyTooLarge,
-  })
-  const desktopConfigBodyLimit = bodyLimit({
-    maxSize: DESKTOP_CONFIG_LIMITS.maxRequestBytes,
-    onError: bodyTooLarge,
-  })
-  app.use("/api/*", (c, next) =>
-    c.req.path.startsWith("/api/v1/config/")
-      ? desktopConfigBodyLimit(c, next)
-      : apiBodyLimit(c, next)
-  )
-
+  // Run CORS before bodyLimit so oversized requests (413) still carry CORS
+  // headers instead of failing as opaque `Failed to fetch` in the renderer,
+  // and advertise `Access-Control-Max-Age` to eliminate 5s OPTIONS preflights.
   app.use("*", async (c, next) => {
     const origin = c.req.header("Origin")
     const localProcessRequest = hasLocalProcessBearer(
@@ -260,9 +249,48 @@ export function buildApp(
         "Access-Control-Allow-Headers",
         "Authorization, Content-Type, X-BetterC0de-Client, X-BetterC0de-Client-Instance"
       )
+      c.header("Access-Control-Max-Age", "86400")
     }
     if (c.req.method === "OPTIONS") return c.body(null, 204)
     return next()
+  })
+
+  const bodyTooLarge = (c: Context) =>
+    c.json({ error: "request body too large", code: "request_too_large" }, 413)
+  const pairingAdmission = createPairingAdmissionMiddleware(config)
+  app.use("/api/v1/remote/pair", pairingAdmission)
+  app.use("/api/v1/remote/mobile/pair", pairingAdmission)
+  app.use(
+    "/api/v1/remote/pair",
+    bodyLimit({ maxSize: PAIRING_BODY_LIMIT_BYTES, onError: bodyTooLarge })
+  )
+  app.use(
+    "/api/v1/remote/mobile/pair",
+    bodyLimit({ maxSize: PAIRING_BODY_LIMIT_BYTES, onError: bodyTooLarge })
+  )
+  // Body limits run before JSON parsing and session resolution. Only the
+  // desktop process bearer qualifies for the larger inline attachment budget.
+  const apiBodyLimit = bodyLimit({
+    maxSize: API_BODY_LIMIT_BYTES,
+    onError: bodyTooLarge,
+  })
+  const desktopConfigBodyLimit = bodyLimit({
+    maxSize: DESKTOP_CONFIG_LIMITS.maxRequestBytes,
+    onError: bodyTooLarge,
+  })
+  const attachmentBodyLimit = bodyLimit({
+    maxSize: CHAT_ATTACHMENT_REQUEST_MAX_BYTES,
+    onError: bodyTooLarge,
+  })
+  app.use("/api/*", (c, next) => {
+    if (c.req.path.startsWith("/api/v1/config/"))
+      return desktopConfigBodyLimit(c, next)
+    if (
+      isAttachmentPost(c) &&
+      hasLocalProcessBearer(c.req.header("Authorization"), config.authToken)
+    )
+      return attachmentBodyLimit(c, next)
+    return apiBodyLimit(c, next)
   })
 
   // Validate origins before refusing work during shutdown, so trusted renderers
@@ -387,6 +415,18 @@ export function buildApp(
         403
       )
     }
+    // Keep the paired client's per-file budget. Hono caches the text for
+    // the handler. Only a body larger than one file needs an extra parse.
+    if (
+      identity.kind === "remote" &&
+      isAttachmentPost(c) &&
+      (await c.req.text()).length > CHAT_MESSAGE_MAX_CHARS &&
+      exceedsRemoteAttachmentLimit(await c.req.json().catch(() => null))
+    )
+      return c.json(
+        { error: "Remote attachments may not exceed 1 MiB each." },
+        400
+      )
     return next()
   })
 

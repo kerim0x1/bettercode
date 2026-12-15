@@ -1,16 +1,11 @@
 import { useEffect, useRef, useState } from "react"
+import { orchestratorProviderSchema } from "@betterc0de/schema"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { MoleculesIcon } from "@hugeicons/core-free-icons"
 import { Switch } from "@/components/ui/switch"
 import { useSettingsStore } from "@/lib/settings-store"
 import { BrandMarks } from "./brand-mark"
 import { SettingsRow, SettingsSection } from "./atoms"
-
-/**
- * The CLIs an orchestrating chat can hand tasks to. The row icon is
- * Orchestration's own hub mark (Hugeicons MoleculesIcon), as in the composer.
- */
-const WORKER_BRANDS = ["claude", "codex", "grok-cli"] as const
 
 export function SettingsOrchestratorSection() {
   const enabled = useSettingsStore((state) => state.orchestratorEnabled)
@@ -42,18 +37,18 @@ export function SettingsOrchestratorSection() {
   return (
     <SettingsSection
       title="Orchestration"
-      description="Let the model in your chat delegate work to other providers."
+      description="Let the model in your chat delegate work to subagents."
     >
       <SettingsRow
         label="Experimental orchestration"
         icon={<HugeiconsIcon icon={MoleculesIcon} strokeWidth={2} />}
         description={
           <>
-            Claude Code, Codex, Grok CLI and Antigravity can lead a chat. Open
-            Orchestration in the composer to choose which other providers can
-            run subagents.
+            Claude Code, Codex, Grok CLI and Antigravity can lead a chat or run
+            subagents. Open Orchestration in the composer to choose models. Look
+            under Antigravity for Gemini.
             <span className="mt-1.5 flex">
-              <BrandMarks ids={WORKER_BRANDS} />
+              <BrandMarks ids={orchestratorProviderSchema.options} />
             </span>
           </>
         }

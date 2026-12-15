@@ -82,6 +82,12 @@ function useStreamingToolLayout(
   return { sections, remaining }
 }
 
+function waitingLabel(preparing: boolean, phase: number, affectUI: boolean) {
+  if (preparing) return "Preparing turn..."
+  if (phase >= 2) return "Still working..."
+  return affectUI ? "Working..." : "Thinking..."
+}
+
 /**
  * The assistant "bubble" shown while a streaming turn is in progress.
  *
@@ -98,6 +104,7 @@ function useStreamingToolLayout(
 function StreamingMessageInner({
   modelId,
   providerKind: turnProviderKind,
+  preparing = false,
   streamingWork = NO_WORK,
   streamingText,
   streamingPlanText,
@@ -124,6 +131,7 @@ function StreamingMessageInner({
 }: {
   modelId?: string | null
   providerKind?: string
+  preparing?: boolean
   streamingWork?: ToolCallGroupWorkEntry[]
   streamingText: string
   streamingPlanText: string
@@ -207,6 +215,7 @@ function StreamingMessageInner({
             work={streamingWork}
             streaming
             waiting={!hasVisibleBody}
+            preparing={preparing && !hasVisibleBody}
             reasoning={isReasoning}
             answering={Boolean(streamingText || streamingPlanText)}
             startedAt={reasoningStartedAt}
@@ -355,13 +364,7 @@ function StreamingMessageInner({
         ) : (
           <AgentActivity
             state="breathing"
-            label={
-              shimmerPhase >= 2
-                ? "Still working..."
-                : affectUI
-                  ? "Working..."
-                  : "Thinking..."
-            }
+            label={waitingLabel(preparing, shimmerPhase, affectUI)}
             startedAt={turnStartedAt}
             className="turn-waiting"
           />

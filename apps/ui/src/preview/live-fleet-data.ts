@@ -209,6 +209,7 @@ function createDirectorySelectors() {
       (s) => s.streamingByThread,
       (stream) => ({
         waiting: stream.pendingQuestions.length > 0,
+        orchestrationPrompt: stream.orchestrationPrompt,
         running: stream.isStreaming && !stream.pendingQuestions.length,
         model: stream.isStreaming ? stream.streamingModelId : null,
       })
@@ -299,6 +300,7 @@ export function useLiveChatBranches(providers: UiProvider[]) {
         !!(parentThreadId && thread && workerPrefix.test(thread.title))
       const orchestrator =
         !!session ||
+        !!streams.get(id)?.orchestrationPrompt ||
         !!config?.orchestration?.enabled ||
         !!thread?.settings?.orchestration?.enabled
       const role = worker

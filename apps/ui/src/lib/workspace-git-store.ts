@@ -40,6 +40,7 @@ export interface WorkspaceGitSnapshot {
 }
 
 const POLL_INTERVAL_MS = 6_000
+const MAX_ERROR_BACKOFF_MS = 60_000
 const STALE_ON_FOCUS_MS = 1_500
 const PREFETCH_FRESH_MS = 4_000
 const BRANCHES_STALE_MS = 10_000
@@ -88,6 +89,8 @@ interface WorkspaceGitEntry {
   pollTimer: ReturnType<typeof setInterval> | null
   debounceTimer: ReturnType<typeof setTimeout> | null
   lastTouchedAt: number
+  consecutiveErrors: number
+  nextPollAllowedAt: number
 }
 
 const entries = new Map<string, WorkspaceGitEntry>()
@@ -279,6 +282,8 @@ function getOrCreateEntry(cwd: string): WorkspaceGitEntry | null {
     pollTimer: null,
     debounceTimer: null,
     lastTouchedAt: Date.now(),
+    consecutiveErrors: 0,
+    nextPollAllowedAt: 0,
   }
   entries.set(key, entry)
   pruneIdleEntries()
@@ -304,6 +309,7 @@ function startPolling(entry: WorkspaceGitEntry): void {
       stopEntryTimers(entry)
       return
     }
+    if (Date.now() < entry.nextPollAllowedAt) return
     void refreshEntry(entry, {
       force: false,
       includeDiffStats: entry.diffStatsConsumers > 0,
@@ -477,6 +483,8 @@ function refreshEntry(
       const clean = nextStatus.modified.length === 0
       if (clean) discardPendingDiff(entry)
 
+      entry.consecutiveErrors = 0
+      entry.nextPollAllowedAt = 0
       updateSnapshot(entry, {
         isRepo: nextIsRepo,
         status: nextStatus,
@@ -495,6 +503,12 @@ function refreshEntry(
       }
     } catch (error) {
       if (requestId !== entry.revision) return
+      entry.consecutiveErrors += 1
+      const backoffMs = Math.min(
+        MAX_ERROR_BACKOFF_MS,
+        POLL_INTERVAL_MS * 2 ** Math.min(entry.consecutiveErrors, 4)
+      )
+      entry.nextPollAllowedAt = Date.now() + backoffMs
       updateSnapshot(entry, {
         loading: false,
         error: error instanceof Error ? error.message : String(error),

@@ -9,6 +9,7 @@ import {
 } from "@/lib/provider-handoff"
 import { ProviderHandoffStatus } from "@/components/chat/provider-handoff-status"
 import { OrchestratorTeamStatus } from "@/components/chat/orchestrator-team-status"
+import { useLiveTeams } from "@/preview/live-orchestration"
 import { ImportedThreadNote } from "@/components/chat/imported-thread-note"
 import { AutomaticResumeNote } from "@/components/chat/automatic-resume-note"
 import { runtimeFailurePresentation } from "@/lib/execution-diagnostics"
@@ -23,6 +24,7 @@ import {
   type ActivityTool,
 } from "@betterc0de/schema/activity-tools"
 import {
+  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -376,6 +378,24 @@ export function ChatTranscript({
       ),
     [timeline, windowStart]
   )
+  // Keep the team beside the request that launched it in long-running chats.
+  // Subscribe only to its anchor, never to per-worker status changes.
+  const teamMessageId = useLiveTeams((state) =>
+    isVisible && activeThreadId
+      ? state.teams.get(activeThreadId)?.session?.promptMessageId
+      : undefined
+  )
+  const teamPanel = isVisible && activeThreadId && (
+    <OrchestratorTeamStatus threadId={activeThreadId} />
+  )
+  const teamInWindow =
+    teamMessageId &&
+    windowedTimeline.visible.some(
+      (entry) =>
+        entry.kind === "message" &&
+        !entry.msg.automatic &&
+        entry.msg.id === teamMessageId
+    )
   const firstMountedMessageId =
     windowedTimeline.visible.find((entry) => entry.kind === "message")?.id ??
     null
@@ -559,9 +579,7 @@ export function ChatTranscript({
           isEmptyThread && "min-h-full w-full flex-1"
         )}
       >
-        {isVisible && activeThreadId && (
-          <OrchestratorTeamStatus threadId={activeThreadId} />
-        )}
+        {!teamInWindow && teamPanel}
         {isEmptyThread ? (
           <EmptyStateHero variant={appMode} threadId={activeThreadId} />
         ) : isHydratingExistingThread && timeline.length === 0 ? null : (
@@ -594,57 +612,60 @@ export function ChatTranscript({
                   <AutomaticResumeNote message={entry.msg} />
                 </div>
               ) : entry.kind === "message" ? (
-                <div
-                  key={entry.id}
-                  data-betterc0de-chat-message="true"
-                  data-chat-message-role={entry.msg.role}
-                  data-chat-message-index={entry.idx}
-                  data-transcript-entry-id={entry.id}
-                  data-chat-find-entry={entry.id}
-                >
-                  <ErrorBoundary label={`Message ${entry.msg.id}`}>
-                    <ChatMessageItem
-                      msg={entry.msg}
-                      idx={entry.idx}
-                      messages={messages}
-                      isLastMessage={entry.idx === messages.length - 1}
-                      imported={
-                        importedAt !== null && entry.msg.createdAt <= importedAt
-                      }
-                      turnDuration={
-                        entry.msg.role === "assistant"
-                          ? turnDurationMs(messages, entry.idx)
-                          : null
-                      }
-                      activeThreadId={activeThreadId}
-                      providerSkills={selectedProvider?.skills}
-                      providerInstanceId={
-                        activeThreadSession?.providerInstanceId ??
-                        selectedProvider?.providerInstanceId ??
-                        null
-                      }
-                      workspaceRoot={activeProjectPath}
-                      activityTools={entry.tools}
-                      activityWork={entry.work}
-                      hidePlanCard={entry.hidePlanCard}
-                      compact={editorCompact}
-                      showTimestamp={showMessageTimestamps}
-                      showThinking={showThinkingBlocks}
-                      showReasoningSummaries={showReasoningSummaries}
-                      showToolDetails={showToolDetails}
-                      shellToolPartsExpanded={shellToolPartsExpanded}
-                      editToolPartsExpanded={editToolPartsExpanded}
-                      showGenericToolOutput={showGenericToolOutput}
-                      concealCodeBlocks={concealCodeBlocks}
-                      onRetry={(content) =>
-                        handleSubmit({ text: content, files: [] })
-                      }
-                      onResend={handleSubmit}
-                      onOpenConfirm={setConfirmAction}
-                      onOpenPlanModal={setPlanModalContent}
-                    />
-                  </ErrorBoundary>
-                </div>
+                <Fragment key={entry.id}>
+                  <div
+                    data-betterc0de-chat-message="true"
+                    data-chat-message-role={entry.msg.role}
+                    data-chat-message-index={entry.idx}
+                    data-transcript-entry-id={entry.id}
+                    data-chat-find-entry={entry.id}
+                  >
+                    <ErrorBoundary label={`Message ${entry.msg.id}`}>
+                      <ChatMessageItem
+                        msg={entry.msg}
+                        idx={entry.idx}
+                        messages={messages}
+                        isLastMessage={entry.idx === messages.length - 1}
+                        imported={
+                          importedAt !== null &&
+                          entry.msg.createdAt <= importedAt
+                        }
+                        turnDuration={
+                          entry.msg.role === "assistant"
+                            ? turnDurationMs(messages, entry.idx)
+                            : null
+                        }
+                        activeThreadId={activeThreadId}
+                        providerSkills={selectedProvider?.skills}
+                        providerInstanceId={
+                          activeThreadSession?.providerInstanceId ??
+                          selectedProvider?.providerInstanceId ??
+                          null
+                        }
+                        workspaceRoot={activeProjectPath}
+                        activityTools={entry.tools}
+                        activityWork={entry.work}
+                        hidePlanCard={entry.hidePlanCard}
+                        compact={editorCompact}
+                        showTimestamp={showMessageTimestamps}
+                        showThinking={showThinkingBlocks}
+                        showReasoningSummaries={showReasoningSummaries}
+                        showToolDetails={showToolDetails}
+                        shellToolPartsExpanded={shellToolPartsExpanded}
+                        editToolPartsExpanded={editToolPartsExpanded}
+                        showGenericToolOutput={showGenericToolOutput}
+                        concealCodeBlocks={concealCodeBlocks}
+                        onRetry={(content) =>
+                          handleSubmit({ text: content, files: [] })
+                        }
+                        onResend={handleSubmit}
+                        onOpenConfirm={setConfirmAction}
+                        onOpenPlanModal={setPlanModalContent}
+                      />
+                    </ErrorBoundary>
+                  </div>
+                  {teamInWindow && entry.msg.id === teamMessageId && teamPanel}
+                </Fragment>
               ) : entry.kind === "context-handoff" ? (
                 <ProviderHandoffStatus
                   key={entry.id}
@@ -704,6 +725,7 @@ export function ChatTranscript({
                   key={activeThreadId}
                   modelId={streamingModelId}
                   providerKind={streamingProviderKind}
+                  preparing={!activeTurnId && !streamingProviderKind}
                   streamingText={streamingText}
                   streamingPlanText={streamingPlanText}
                   streamingTools={liveTools}

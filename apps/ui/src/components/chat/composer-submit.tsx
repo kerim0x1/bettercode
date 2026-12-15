@@ -6,6 +6,7 @@ import {
   type PromptInputSubmitProps,
 } from "@/components/ai-elements/prompt-input"
 import {
+  canSteerPayload,
   steerModeForProvider,
   steerTargetFor,
   whileWorkingDeliveryCopy,
@@ -34,7 +35,7 @@ export function ComposerSubmit({
   const hasDraft = draft.length > 0 || attachments.files.length > 0
   const goalCommand = /^\/goal(?:\s|$)/i.test(draft)
   // Commands run now or wait for the turn; they never go into it.
-  const command = draft.startsWith("/")
+  const command = running && !canSteerPayload({ text: draft })
   const copy = whileWorkingDeliveryCopy(
     command ? "queue" : whileWorkingEnter,
     steerModeForProvider(steerTargetFor(provider).providerKind)

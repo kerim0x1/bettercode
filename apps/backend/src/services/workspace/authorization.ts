@@ -140,6 +140,30 @@ export async function resolveApprovedWorkspaceRoot(
   )
     return requested
 
+  // Fast path: workspaces explicitly opened in this backend session are already
+  // canonicalized and never unregistered. Checking them before rebuilding the
+  // full SQLite root registry avoids re-statting every registered project/worktree
+  // whenever a new thread bumps `backend_read_revisions`.
+  const sessionOpened = openedRoots.get(state)
+  if (sessionOpened && sessionOpened.size > 0) {
+    for (let ancestor = requested; ; ancestor = path.dirname(ancestor)) {
+      const ancestorKey = canonicalWorkspaceKey(ancestor)
+      for (const opened of sessionOpened) {
+        if (canonicalWorkspaceKey(opened) === ancestorKey) {
+          if (ancestorKey === resolvedRequestedKey) return requested
+          const canonicalOpened = await fs.realpath(opened).catch(() => null)
+          if (
+            canonicalOpened &&
+            canonicalWorkspaceKey(canonicalOpened) === ancestorKey
+          ) {
+            return requested
+          }
+        }
+      }
+      if (path.dirname(ancestor) === ancestor) break
+    }
+  }
+
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const revision = registryRevision(state)
     let registry = rootRegistries.get(state)

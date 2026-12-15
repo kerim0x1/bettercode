@@ -168,6 +168,7 @@ async function bindAndPublish(
       logger.info({ host: config.host, port: actual }, "Node backend ready")
       reconcileTailscaleServeForPort(settingsCtx, actual)
       setImmediate(() => {
+        state.providerHub.prewarmWorkspace(null)
         void threadRetention.runNow().catch((error) => {
           logger.error({ err: error }, "initial thread retention pass failed")
         })

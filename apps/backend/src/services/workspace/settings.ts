@@ -45,9 +45,30 @@ export async function listProjectConfigSettings(
   return settings
 }
 
-export async function isProjectSnapshotEnabled(cwd: string): Promise<boolean> {
+/**
+ * Project config settings without TUI config files (`tui.json`), used on the
+ * hot `/chat/send` auto-compaction preflight where only `compaction.*` keys
+ * apply. Avoids ~15+ uncached TUI filesystem probes per turn.
+ */
+export async function listProjectCoreConfigSettings(
+  cwd: string
+): Promise<ProjectConfigSettingTemplate[]> {
   const root = path.resolve(cwd)
-  let enabled = true
+  const settings: ProjectConfigSettingTemplate[] = []
+  for (const { config, sourcePath } of await readBetterC0deProjectConfigs(
+    root
+  )) {
+    settings.push(...projectConfigSettingsFromConfig(config, sourcePath))
+  }
+  return settings
+}
+
+/** Undefined uses automatic sizing. An explicit setting always wins. */
+export async function projectSnapshotSetting(
+  cwd: string
+): Promise<boolean | undefined> {
+  const root = path.resolve(cwd)
+  let enabled: boolean | undefined
   for (const { config } of await readBetterC0deProjectConfigs(root)) {
     const value = readConfigValue(config, "snapshot")
     if (typeof value === "boolean") enabled = value

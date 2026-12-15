@@ -92,9 +92,9 @@ export interface ProjectModelDefaults {
   smallModel?: string
 }
 
-export async function listProjectProviders(
+export async function listProjectProviderPolicy(
   cwd: string
-): Promise<ProjectProvidersSummary> {
+): Promise<Omit<ProjectProvidersSummary, "authAccounts">> {
   const root = path.resolve(cwd)
   const providersById = new Map<string, ProjectProviderTemplate>()
   const enabledProviders = new Set<string>()
@@ -140,7 +140,19 @@ export async function listProjectProviders(
     providers: Array.from(providersById.values()).sort((a, b) =>
       a.id.localeCompare(b.id, undefined, { sensitivity: "base" })
     ),
-    authAccounts: await readBetterC0deProviderAuthAccounts(),
+  }
+}
+
+export async function listProjectProviders(
+  cwd: string
+): Promise<ProjectProvidersSummary> {
+  const [policy, authAccounts] = await Promise.all([
+    listProjectProviderPolicy(cwd),
+    readBetterC0deProviderAuthAccounts(),
+  ])
+  return {
+    ...policy,
+    authAccounts,
   }
 }
 

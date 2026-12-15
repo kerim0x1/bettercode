@@ -354,6 +354,16 @@ export const chatSendSchema = z
           .parse(
             pick<unknown>(raw, "sourceProposedPlan", "source_proposed_plan")
           ) ?? null,
+      // Only a direct desktop send may request prompt orchestration. Keep
+      // optional hints out of the retry fingerprint of existing clients.
+      ...(z
+        .boolean()
+        .optional()
+        .parse(
+          pick<unknown>(raw, "orchestrationPrompt", "orchestration_prompt")
+        )
+        ? { orchestration_prompt: true as const }
+        : {}),
       orchestration: chatOrchestrationSchema
         .optional()
         .parse(raw.orchestration),

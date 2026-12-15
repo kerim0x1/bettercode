@@ -14,6 +14,12 @@ export * from "./thread-autonomy"
 export * from "./thread-resume"
 export * from "./reset-label"
 export * from "./chat"
+export {
+  CHAT_ATTACHMENT_MAX_URL_CHARS,
+  CHAT_ATTACHMENT_REQUEST_MAX_BYTES,
+  CHAT_REMOTE_REQUEST_MAX_BYTES,
+  isChatAttachmentRequest,
+} from "./chat-attachment"
 export * from "./browser-element"
 export * from "./design"
 export * from "./shell"
@@ -34,6 +40,7 @@ export * from "./model-capabilities"
 export * from "./provider-handoff"
 export * from "./chat-find"
 export * from "./orchestrator"
+export * from "./orchestration-prompt"
 export * from "./remote-protocol"
 export * from "./realtime-events"
 export * from "./automation-schedule"

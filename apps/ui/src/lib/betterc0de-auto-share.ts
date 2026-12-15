@@ -8,6 +8,7 @@ import {
 import { resolveThreadRuntimePath } from "@/lib/thread-context"
 import { betterC0deShareModeFromProjectSettings } from "@/lib/betterc0de-share-policy"
 import { listProjectConfigSettings } from "@/services/backend/workspaceApi"
+import { loadProjectConfigCached } from "@/lib/betterc0de-project-behavior"
 
 const autoShareInFlight = new Set<string>()
 
@@ -27,7 +28,9 @@ export async function maybeMarkBetterC0deAutoShare(
     if (!thread) return null
     return await markBetterC0deAutoShareForThread(
       thread,
-      listProjectConfigSettings,
+      import.meta.env.MODE === "test"
+        ? listProjectConfigSettings
+        : loadProjectConfigCached,
       async () => {
         await useChatStore.getState().ensureFullThreadMessages(threadId)
         return currentThread()

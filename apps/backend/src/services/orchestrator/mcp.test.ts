@@ -11,6 +11,7 @@ import {
 } from "@betterc0de/schema"
 import { OrchestratorService } from "./service"
 import { OrchestratorMcpHarness } from "./mcp"
+import { selectOrchestrationModels } from "./model-catalog"
 
 const cleanups: Array<() => Promise<unknown>> = []
 afterEach(async () => {
@@ -99,6 +100,77 @@ async function fixture() {
 }
 
 describe("coordinator-scoped MCP harness", () => {
+  it("dispatches the project's Gemini model on the selected Antigravity account with worker-only tools", async () => {
+    const f = await fixture()
+    const members = selectOrchestrationModels(
+      [
+        {
+          driver: "antigravity",
+          instanceId: "google-work",
+          displayName: "Antigravity",
+          enabled: true,
+          configured: true,
+          availability: "available",
+          models: [
+            { slug: "claude-opus-5-5", name: "Claude Opus 5.5" },
+            { slug: "gemini-4-neon", name: "Gemini 4 Neon" },
+          ],
+        },
+      ],
+      {
+        enabledProviders: [],
+        disabledProviders: [],
+        providers: [{ id: "antigravity", whitelist: ["gemini-4-neon"] }],
+      },
+      ["antigravity"]
+    )
+    f.settings.orchestrator_team.members = members
+    await f.service.prepareForTurn({
+      ...f.message,
+      orchestration: { enabled: true, providers: ["antigravity"] },
+    })
+    expect(
+      (await f.client.callTool({ name: "available_models", arguments: {} }))
+        .structuredContent
+    ).toMatchObject({
+      models: [{ modelKey: members[0]!.id, modelId: "gemini-4-neon" }],
+    })
+    const job = orchestratorJobSchema.parse(
+      (
+        await f.client.callTool({
+          name: "spawn_agent",
+          arguments: {
+            modelKey: members[0]!.id,
+            requestId: "gemini-review",
+            name: "Reviewer",
+            role: "Code review",
+            task: "Review the diff",
+          },
+        })
+      ).structuredContent
+    )
+    expect(f.dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        thread_id: job.threadId,
+        provider_kind: "antigravity",
+        provider_instance_id: "google-work",
+        model_id: "gemini-4-neon",
+      })
+    )
+    const server = await f.harness.resolveServer(f.cwd, job.threadId)
+    if (!server) throw new Error("Missing Gemini worker tools")
+    const client = new Client({ name: "gemini-worker", version: "1.0" })
+    cleanups.push(() => client.close())
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(server.url), {
+        requestInit: { headers: server.headers },
+      })
+    )
+    expect(
+      (await client.listTools()).tools.map((tool) => tool.name).sort()
+    ).toEqual(["context_inbox", "read_context", "share_context"])
+  })
+
   it("exposes delegation tools to an Antigravity chat and dispatches the selected Codex worker", async () => {
     const f = await fixture()
     const body = chatSendSchema.parse({

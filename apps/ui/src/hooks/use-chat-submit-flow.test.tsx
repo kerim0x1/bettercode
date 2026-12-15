@@ -17,22 +17,38 @@ import {
 import { selectComposerModel } from "@/lib/composer-preferences"
 import type { UiProvider } from "@/lib/provider-types"
 import { HttpError } from "@/lib/errors/types"
+import { toast } from "@/lib/toast"
+import { loadMessages } from "@/services/backend/coreApi"
+import { loadThreadActivities } from "@/services/backend/chatApi"
 import { useBrowserContextStore } from "@/lib/browser-context-store"
 import { useWorkspaceTrustPromptStore } from "@/lib/workspace-trust-prompts"
 import { readBrowserElementAttachment } from "@betterc0de/schema"
 
+const confirm = vi.hoisted(() => vi.fn())
+const updateSettings = vi.hoisted(() => vi.fn(async (value) => value))
+const isRemoteRuntime = vi.hoisted(() => vi.fn(() => false))
+vi.mock("@/services/backend/runtime", async (original) => ({
+  ...(await original<typeof import("@/services/backend/runtime")>()),
+  isRemoteRuntime,
+}))
 vi.mock("@/components/dialogs/confirm-provider", () => ({
-  useConfirm: () => vi.fn(),
+  useConfirm: () => confirm,
 }))
 vi.mock("@/lib/chat/send-message", () => ({
   sendChatMessage: vi.fn().mockResolvedValue(undefined),
   sendGoalControl: vi.fn().mockResolvedValue(undefined),
 }))
+vi.mock("@/lib/toast", () => ({
+  toast: { error: vi.fn(), info: vi.fn(), warning: vi.fn() },
+}))
 vi.mock("@/services/backend/coreApi", () => ({
+  updateSettings,
+  loadMessages: vi.fn().mockResolvedValue([]),
   saveThreadMessage: vi.fn().mockResolvedValue(undefined),
   upsertThreadMeta: vi.fn().mockResolvedValue(undefined),
 }))
 vi.mock("@/services/backend/chatApi", () => ({
+  loadThreadActivities: vi.fn().mockResolvedValue([]),
   saveThreadModelSwitchActivity: vi.fn().mockResolvedValue(undefined),
 }))
 vi.mock("@/lib/resolve-provider-target", () => ({
@@ -128,7 +144,11 @@ describe("chat submission ownership", () => {
     vi.clearAllMocks()
     useMessageQueueStore.setState({ messages: [] })
     useBrowserContextStore.setState({ byThread: {} })
-    useSettingsStore.setState({ autoSaveConversations: false })
+    isRemoteRuntime.mockReturnValue(false)
+    useSettingsStore.setState({
+      autoSaveConversations: false,
+      orchestratorEnabled: false,
+    })
     usePreferencesStore.setState({
       selectedProviderId: "codex",
       selectedModel: "gpt-6-astra",
@@ -163,6 +183,138 @@ describe("chat submission ownership", () => {
     useCanvasAgentBridge.setState(null, true)
     vi.clearAllTimers()
     vi.useRealTimers()
+  })
+
+  it("enables a first prompt team before creating the chat and keeps the visible text intact", async () => {
+    useChatStore.setState({ activeThreadId: null })
+    confirm.mockResolvedValueOnce(true)
+    vi.mocked(buildBetterC0deDefaultAgentContext).mockResolvedValueOnce(
+      "Project notes"
+    )
+    const text = "spawn mal 20 agents"
+    await handler()({ text, files: [] })
+    expect(confirm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        description: expect.stringContaining(
+          "gpt-6-astra will coordinate 20 agents"
+        ),
+      })
+    )
+    expect(updateSettings).toHaveBeenCalledExactlyOnceWith({
+      orchestrator_enabled: true,
+    })
+    const request = vi.mocked(sendChatMessage).mock.calls[0]!
+    expect(request[1]).toBe(`Project notes\n\n${text}`)
+    expect(request[14]).toMatchObject({
+      content: text,
+      orchestrationPrompt: true,
+    })
+    const state = useChatStore.getState()
+    expect(state.streamingByThread[request[0]]?.orchestrationPrompt).toBe(true)
+    expect(state.settingsByThread[request[0]]?.orchestration).toEqual({
+      enabled: false,
+    })
+    expect(
+      state.threads.find((thread) => thread.id === request[0])?.messages[0]
+    ).not.toHaveProperty("orchestrationPrompt")
+  })
+
+  it("keeps a declined or failed activation out of the transcript and preserves a new draft", async () => {
+    useChatStore.setState({ activeThreadId: null })
+    const request = { text: "spawn mal 20 agents", files: [] }
+    confirm.mockResolvedValueOnce(false)
+    expect(await handler()(request)).toBe(false)
+    expect(updateSettings).not.toHaveBeenCalled()
+    confirm.mockResolvedValueOnce(true)
+    updateSettings.mockRejectedValueOnce(new Error("Cannot save"))
+    expect(await handler()(request)).toBe(false)
+    expect(useSettingsStore.getState().orchestratorEnabled).toBe(false)
+    expect(useChatStore.getState().activeThreadId).toBeNull()
+    expect(sendChatMessage).not.toHaveBeenCalled()
+  })
+
+  it("preserves the manual pool on a queued prompt and leaves the next turn ordinary", async () => {
+    useSettingsStore.setState({ orchestratorEnabled: true })
+    const selection = { enabled: true as const, providers: ["claude" as const] }
+    useChatStore.getState().setThreadSetting("a", "orchestration", selection)
+    useChatStore.getState().appendStreamDelta("a", "Working")
+    const submit = handler()
+    const text = "spawn 5 agents"
+    expect(await submit({ text, files: [], delivery: "steer" })).toBe(true)
+    const entry = useMessageQueueStore.getState().messages[0]!
+    useChatStore.getState().clearStreaming("a")
+    await submit({
+      ...entry.payload,
+      queuedSubmission: {
+        id: entry.id,
+        createdAt: entry.createdAt,
+        browserElements: [],
+      },
+    })
+    const request = vi.mocked(sendChatMessage).mock.calls[0]!
+    expect(request[14]).toMatchObject({
+      content: text,
+      orchestrationPrompt: true,
+    })
+    expect(request[21]).toEqual(selection)
+    useMessageQueueStore.getState().finish(entry.id)
+    useChatStore.getState().clearStreaming("a")
+    vi.mocked(buildBetterC0deDefaultAgentContext).mockResolvedValueOnce(text)
+    await submit({ text: "Explain the result", files: [] })
+    expect(vi.mocked(sendChatMessage).mock.calls[1]![14]).not.toHaveProperty(
+      "orchestrationPrompt"
+    )
+    expect(confirm).not.toHaveBeenCalled()
+    expect(updateSettings).not.toHaveBeenCalled()
+  })
+
+  it("keeps oversized requests and unsupported coordinators out of the provider", async () => {
+    expect(await handler()({ text: "spawn 65 agents", files: [] })).toBe(false)
+    expect(
+      await handler([{ ...codex, providerKind: "openai" }])({
+        text: "spawn 20 agents",
+        files: [],
+      })
+    ).toBe(false)
+    expect(confirm).not.toHaveBeenCalled()
+    expect(sendChatMessage).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    "remote",
+    "worker",
+    "plan",
+    "autonomous",
+    "relay",
+    "hidden",
+  ] as const)("does not opt %s content into orchestration", async (source) => {
+    if (source === "remote") isRemoteRuntime.mockReturnValue(true)
+    if (source === "worker")
+      useChatStore.getState().setThreadSetting("a", "orchestrationWorker", true)
+    if (source === "plan") usePreferencesStore.setState({ chatMode: "plan" })
+    await handler()({
+      text:
+        source === "relay"
+          ? "**[From chat: Review]**\nspawn 20 agents"
+          : "spawn 20 agents",
+      files: [],
+      ...(source === "hidden"
+        ? { visibleText: "Implement the proposed plan." }
+        : {}),
+      ...(source === "autonomous"
+        ? {
+            autonomy: {
+              tasks: [{ id: "x", text: "Check" }],
+              maxIterations: 5,
+              timeBudgetMin: 0,
+            },
+          }
+        : {}),
+    })
+    expect(confirm).not.toHaveBeenCalled()
+    expect(vi.mocked(sendChatMessage).mock.calls[0]![14]).not.toHaveProperty(
+      "orchestrationPrompt"
+    )
   })
 
   it("opts into the board only for /canvas in its active design chat and keeps the original transcript", async () => {
@@ -478,7 +630,10 @@ describe("chat submission ownership", () => {
     ).toEqual(["#buy", "#later"])
   })
 
-  it("reports failed queued delivery to the runner instead of dropping the pending message", async () => {
+  it.each([
+    new Error("Connection lost"),
+    new HttpError("Request too large", 413, "/chat/send"),
+  ])("keeps a failed queued delivery for retry on $message", async (error) => {
     const entry = useMessageQueueStore
       .getState()
       .enqueue("a", { text: "Pending", files: [], browserElements: [] })
@@ -491,10 +646,9 @@ describe("chat submission ownership", () => {
         browserElements: [],
       },
     }
-    vi.mocked(sendChatMessage).mockRejectedValueOnce(
-      new Error("Connection lost")
-    )
-    await expect(handler()(payload)).rejects.toThrow("Connection lost")
+    vi.mocked(sendChatMessage).mockRejectedValueOnce(error)
+    await expect(handler()(payload)).rejects.toThrow(error.message)
+    expect(useChatStore.getState().streamingByThread.a).toBeUndefined()
     expect(useMessageQueueStore.getState().messages[0].id).toBe(entry.id)
     await handler()(payload)
     expect(
@@ -552,6 +706,80 @@ describe("chat submission ownership", () => {
       content: "Follow-up",
       createdAt: entry.createdAt,
     })
+  })
+
+  it("reloads an already completed dispatch instead of awaiting another stream", async () => {
+    vi.mocked(sendChatMessage).mockResolvedValueOnce({
+      status: "completed",
+      turnId: "done",
+      replayed: true,
+    })
+    vi.mocked(loadMessages).mockResolvedValueOnce([
+      {
+        id: "answer",
+        role: "assistant",
+        content: "Already answered",
+        createdAt: new Date().toISOString(),
+      },
+    ])
+    await handler()({ text: "Hello", files: [], threadId: "a" })
+    expect(useChatStore.getState().streamingByThread.a).toBeUndefined()
+    expect(loadThreadActivities).toHaveBeenCalledWith("a")
+    expect(useChatStore.getState().threads[0].messages).toContainEqual(
+      expect.objectContaining({ content: "Already answered" })
+    )
+  })
+
+  it("leaves a new turn intact when a completed receipt arrives late", async () => {
+    vi.mocked(sendChatMessage).mockImplementationOnce(async () => {
+      useChatStore.getState().setActiveTurnId("a", "new")
+      return { status: "completed", turnId: "old", replayed: true } as const
+    })
+    await handler()({ text: "Hello", files: [], threadId: "a" })
+    expect(useChatStore.getState().streamingByThread.a.activeTurnId).toBe("new")
+    expect(loadMessages).not.toHaveBeenCalled()
+  })
+
+  it("releases a blank placeholder after a busy conflict so a retry can send", async () => {
+    vi.mocked(sendChatMessage).mockRejectedValueOnce(
+      new HttpError("busy", 409, "/chat/send", { code: "turn_active" })
+    )
+    expect(await handler()({ text: "Hello", files: [], threadId: "a" })).toBe(
+      false
+    )
+    expect(useChatStore.getState().streamingByThread.a).toBeUndefined()
+    expect(toast.info).toHaveBeenCalledOnce()
+    await handler()({ text: "Retry", files: [], threadId: "a" })
+    expect(sendChatMessage).toHaveBeenCalledTimes(2)
+  })
+
+  it("shows the specific attachment limit when the transport detects it", async () => {
+    const message = "Remote attachments can be up to 1 MiB each after encoding."
+    vi.mocked(sendChatMessage).mockRejectedValueOnce(
+      new HttpError(message, 413, "/chat/send", { code: "request_too_large" })
+    )
+    expect(await handler()({ text: "Hello", files: [], threadId: "a" })).toBe(
+      false
+    )
+    expect(toast.error).toHaveBeenCalledWith(message)
+  })
+
+  it("retains the draft and explains how to retry an oversized request", async () => {
+    vi.mocked(sendChatMessage).mockRejectedValueOnce(
+      new HttpError("Request too large", 413, "/chat/send")
+    )
+    expect(await handler()({ text: "Hello", files: [], threadId: "a" })).toBe(
+      false
+    )
+    expect(useChatStore.getState().streamingByThread.a).toBeUndefined()
+    expect(toast.error).toHaveBeenCalledWith(
+      expect.stringContaining("fewer attachments")
+    )
+    expect(
+      useChatStore
+        .getState()
+        .threads[0].messages.some((message) => message.role === "assistant")
+    ).toBe(false)
   })
 
   it("does not erase an active stream or generate error bubbles on a busy conflict", async () => {

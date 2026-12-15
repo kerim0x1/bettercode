@@ -12,6 +12,7 @@ import {
   processOutputLimitError,
 } from "../BoundedProcessOutput"
 import { terminateProviderChildProcessTree } from "../ChildProcessTermination"
+import { windowsPowerShellPath } from "../../../services/process-termination"
 
 const ABOUT_TIMEOUT_MS = 8_000
 const CURSOR_NOT_INSTALLED_MESSAGE =
@@ -57,10 +58,11 @@ interface CursorAboutJsonPayload {
  * SIGTERM only hit the cmd wrapper). That combination was a process
  * storm on app start.
  */
-const STATUS_CACHE_TTL_MS = 60_000
+const STATUS_CACHE_TTL_MS = 5 * 60_000
+const TRANSIENT_ERROR_CACHE_TTL_MS = 60_000
 const statusCache = new Map<
   string,
-  { ts: number; result: CursorProviderStatusProbe }
+  { ts: number; ttlMs: number; result: CursorProviderStatusProbe }
 >()
 const statusInFlight = new Map<string, Promise<CursorProviderStatusProbe>>()
 const STATUS_CACHE_MAX_ENTRIES = 32
@@ -105,7 +107,7 @@ export function probeCursorProviderStatus(input: {
     !input.refresh &&
     !failedStatusCommand &&
     cached &&
-    Date.now() - cached.ts < STATUS_CACHE_TTL_MS
+    Date.now() - cached.ts < cached.ttlMs
   ) {
     return Promise.resolve(cached.result)
   }
@@ -123,12 +125,18 @@ export function probeCursorProviderStatus(input: {
         result.status === "error" &&
         result.installed &&
         result.auth.status !== "unauthenticated"
-      if (isTransientError) {
+      if (isTransientError && failedStatusCommand) {
         statusCache.delete(key)
         return result
       }
       statusCache.delete(key)
-      statusCache.set(key, { ts: Date.now(), result })
+      statusCache.set(key, {
+        ts: Date.now(),
+        ttlMs: isTransientError
+          ? TRANSIENT_ERROR_CACHE_TTL_MS
+          : STATUS_CACHE_TTL_MS,
+        result,
+      })
       while (statusCache.size > STATUS_CACHE_MAX_ENTRIES) {
         statusCache.delete(statusCache.keys().next().value!)
       }
@@ -327,10 +335,23 @@ async function runCommand(
   if (activeStatusCommand)
     throw new Error("Another Cursor status command is already running.")
   return new Promise((resolve, reject) => {
-    const viaCmd = requiresWindowsCmdWrapper(command)
+    const isPs1 = process.platform === "win32" && /\.ps1$/i.test(command)
+    const viaCmd = !isPs1 && requiresWindowsCmdWrapper(command)
     const child = spawn(
-      viaCmd ? resolveComSpec() : command,
-      viaCmd ? buildWindowsCmdArgs(command, args) : [...args],
+      isPs1 ? windowsPowerShellPath() : viaCmd ? resolveComSpec() : command,
+      isPs1
+        ? [
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            command,
+            ...args,
+          ]
+        : viaCmd
+          ? buildWindowsCmdArgs(command, args)
+          : [...args],
       {
         env: options.env,
         shell: false,

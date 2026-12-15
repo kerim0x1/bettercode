@@ -385,6 +385,7 @@ export function wireProviders(
     resolveCodeSearchServer: codeSearch.resolveServer,
     resolveOrchestratorServer: orchestratorHarness.resolveServer,
     resolveChatBridgeServer: chatBridgeHarness.resolveServer,
+    chatBridgeStandby: chatBridgeHarness.standbyBridge,
     resolveImageGenerationModel: () => settings.get().image_generation_model,
     imageGeneration: root.imageGenerations,
     getStoredProviderThreadId: ({

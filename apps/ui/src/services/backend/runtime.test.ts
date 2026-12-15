@@ -29,6 +29,33 @@ beforeEach(() => {
   })
 })
 
+describe("chat request size", () => {
+  it("sends two 800 KiB images intact to the local backend", async () => {
+    window.__BETTERC0DE__ = { port: 3773, mode: "local_sidecar" }
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ ok: true }))
+    vi.stubGlobal("fetch", fetchMock)
+    const url =
+      "data:image/png;base64," + "A".repeat(4 * Math.ceil((800 * 1024) / 3))
+    const body = { message: "Review", attachments: [{ url }, { url }] }
+    await invoke("/chat/send", { method: "POST", body })
+    expect(fetchMock.mock.calls[0]?.[1].body).toBe(JSON.stringify(body))
+  })
+
+  it("counts multibyte history and JSON overhead before fetch", async () => {
+    window.__BETTERC0DE__ = { port: 3773, mode: "local_sidecar" }
+    const fetchMock = vi.fn()
+    vi.stubGlobal("fetch", fetchMock)
+    const body = { history: ["漢".repeat(6 * 1024 * 1024)] }
+    await expect(
+      invoke("/chat/send", { method: "POST", body })
+    ).rejects.toMatchObject({
+      status: 413,
+      code: "request_too_large",
+    })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
+
 describe("chat summary pagination", () => {
   const thread = (n: number) => ({
     id: "thread-" + n,

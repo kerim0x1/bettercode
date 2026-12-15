@@ -20,6 +20,8 @@ import path from "node:path"
 const DEFAULT_GIT_TIMEOUT_MS = 120_000
 
 const GIT_OUTPUT_MAX_BYTES = 32 * 1024 * 1024
+const GIT_STDERR_MAX_BYTES = 128 * 1024
+const GIT_ERROR_DETAIL_MAX_CHARS = 8 * 1024
 
 const GIT_PROCESS_TERMINATION_TIMEOUT_MS = 5_000
 
@@ -808,8 +810,8 @@ export class GitProcessService {
               ? `Git process tree termination could not be confirmed: ${terminationResult.detail}`
               : null
           const detail = [
-            stderrText.trim(),
-            stdoutText.trim(),
+            stderrText.trim().slice(0, GIT_ERROR_DETAIL_MAX_CHARS),
+            stdoutText.trim().slice(0, GIT_ERROR_DETAIL_MAX_CHARS),
             commandReason,
             survivorReason,
           ]
@@ -860,13 +862,24 @@ export class GitProcessService {
           stream: "stdout" | "stderr"
         ) => {
           if (record.stopReason) return
-          if (stream === "stdout") stdoutBytes += chunk.byteLength
-          else stderrBytes += chunk.byteLength
-          if (stdoutBytes + stderrBytes > GIT_OUTPUT_MAX_BYTES) {
-            stop("output")
+          if (stream === "stdout") {
+            stdoutBytes += chunk.byteLength
+            if (stdoutBytes > GIT_OUTPUT_MAX_BYTES) {
+              stop("output")
+              return
+            }
+            target.push(chunk)
             return
           }
-          target.push(chunk)
+          // Bound stderr independently so non-fatal warning storms (e.g.
+          // unreadable paths / CRLF warnings) do not abort git status or build
+          // 32 MiB error strings on the event loop.
+          if (stderrBytes >= GIT_STDERR_MAX_BYTES) return
+          const remaining = GIT_STDERR_MAX_BYTES - stderrBytes
+          const slice =
+            chunk.byteLength <= remaining ? chunk : chunk.subarray(0, remaining)
+          stderrBytes += slice.byteLength
+          target.push(slice)
         }
 
         const onStdoutData = (chunk: Buffer) => append(stdout, chunk, "stdout")

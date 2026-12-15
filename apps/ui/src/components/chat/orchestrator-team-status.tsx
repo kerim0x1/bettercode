@@ -13,6 +13,7 @@ import { builtinProviders } from "@/lib/builtin-providers"
 import { formatDuration } from "@/lib/format-duration"
 import { getModelInfo } from "@/lib/get-model-info"
 import { isLiveJob, workerRows } from "@/lib/worker-chats"
+import { cn } from "@/lib/utils"
 import { publishTeam } from "@/preview/live-orchestration"
 import { LiveElapsedTime } from "./live-elapsed-time"
 import { OrchestratorContext } from "./orchestrator-context"
@@ -63,7 +64,9 @@ export function OrchestratorTeamStatus({ threadId }: { threadId: string }) {
     snapshot?.jobs.some((job) => job.threadId === threadId) === true
   const rootId = isWorker ? snapshot.threadId : threadId
   const wantsOrchestration = useChatStore(
-    (state) => state.settingsByThread[rootId]?.orchestration?.enabled === true
+    (state) =>
+      state.settingsByThread[rootId]?.orchestration?.enabled === true ||
+      state.streamingByThread[rootId]?.orchestrationPrompt === true
   )
   const isKnownOrchestrationWorker = useChatStore(
     (state) => state.settingsByThread[threadId]?.orchestrationWorker === true
@@ -143,9 +146,7 @@ export function OrchestratorTeamStatus({ threadId }: { threadId: string }) {
         if (
           pollWhileStreaming ||
           next?.status === "ready" ||
-          next?.jobs.some((job) =>
-            ["running", "waiting", "cancelling"].includes(job.status)
-          )
+          next?.jobs.some(isLiveJob)
         )
           scheduleRefresh(
             pollWhileStreaming || next?.jobs.some(isLiveJob) ? 950 : 2500
@@ -180,6 +181,9 @@ export function OrchestratorTeamStatus({ threadId }: { threadId: string }) {
       isKnownOrchestrationWorker ||
       pollWhileStreaming ||
       reload > 0
+    // A turn can finish before the first status request resolves. Drop any
+    // earlier miss now so that the final read still discovers the team.
+    if (wantsOrchestration) negativeStatusCheckedAt.delete(threadId)
     const lastNegative = negativeStatusCheckedAt.get(threadId)
     const recentlyVerifiedEmpty =
       !eager &&
@@ -220,11 +224,12 @@ export function OrchestratorTeamStatus({ threadId }: { threadId: string }) {
       const next = await stopOrchestrator(session.threadId)
       if (mounted.current) {
         setSnapshot(next)
-        useChatStore
-          .getState()
-          .setThreadSetting(session.threadId, "orchestration", {
-            enabled: false,
-          })
+        if (session.promptTaskCount === undefined)
+          useChatStore
+            .getState()
+            .setThreadSetting(session.threadId, "orchestration", {
+              enabled: false,
+            })
         setError(null)
       }
     } catch {
@@ -283,6 +288,16 @@ function OrchestratorTeamPanel({
   )
   const { primary, earlier } = workerRows(session, threadId)
   const live = primary.filter(isLiveJob).length
+  const promptTeam = session.promptTaskCount !== undefined
+  const progress = promptTeam
+    ? (["running", "queued", "waiting", "cancelling"] as const)
+        .map((status) => {
+          const count = primary.filter((job) => job.status === status).length
+          return count ? `${count} ${status}` : null
+        })
+        .filter(Boolean)
+        .join(" · ")
+    : `${live} active`
   const mainProvider =
     main?.provider ??
     builtinProviders.find(
@@ -313,7 +328,7 @@ function OrchestratorTeamPanel({
       model?.provider ??
       builtinProviders.find((p) => p.providerKind === member?.providerKind)
     const name = job.name || member?.name || "Sub Agent"
-    const modelLabel = model?.label ?? member?.name
+    const modelLabel = promptTeam ? null : (model?.label ?? member?.name)
     const count = session.jobs.filter(
       (other) => other.threadId === job.threadId
     ).length
@@ -329,18 +344,33 @@ function OrchestratorTeamPanel({
         type="button"
         aria-current={here ? "page" : undefined}
         onClick={() => openOrchestratorChat(session, providers, job.threadId)}
-        className="group flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left transition-colors hover:bg-muted/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-current:bg-muted/60 motion-reduce:transition-none"
+        className={cn(
+          "group flex w-full items-center gap-2 rounded-lg px-3 text-left transition-colors hover:bg-muted/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-current:bg-muted/60 motion-reduce:transition-none",
+          promptTeam ? "py-1.5" : "py-2"
+        )}
         title={job.error ?? job.task}
       >
-        <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-border/50 bg-muted/50">
+        <span
+          className={cn(
+            "grid shrink-0 place-items-center",
+            promptTeam
+              ? "size-5"
+              : "size-8 rounded-lg border border-border/50 bg-muted/50"
+          )}
+        >
           {provider ? (
             <ProviderIcon provider={provider} className="size-4" />
           ) : (
             <UsersIcon className="size-4" />
           )}
         </span>
-        <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-2 text-xs">
+        <span
+          className={cn(
+            "min-w-0 flex-1",
+            promptTeam && !job.error && "flex items-baseline gap-2"
+          )}
+        >
+          <span className="flex min-w-0 items-center gap-2 text-xs">
             <span className="truncate font-semibold">{name}</span>
             {modelLabel && name.toLowerCase() !== modelLabel.toLowerCase() && (
               <span className="truncate text-muted-foreground">
@@ -353,17 +383,26 @@ function OrchestratorTeamPanel({
               </span>
             )}
           </span>
-          <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+          <span
+            className={cn(
+              "truncate text-muted-foreground",
+              promptTeam && !job.error
+                ? "hidden text-[11px] @[26rem]:block"
+                : "mt-0.5 block text-xs"
+            )}
+          >
             {detail}
           </span>
         </span>
-        <span className="hidden text-[11px] text-muted-foreground tabular-nums @[26rem]:block">
-          {job.finishedAt ? (
-            formatDuration(Math.max(0, Date.parse(job.finishedAt) - started))
-          ) : (
-            <LiveElapsedTime startedAt={started} />
-          )}
-        </span>
+        {job.status !== "queued" && (
+          <span className="hidden text-[11px] text-muted-foreground tabular-nums @[26rem]:block">
+            {job.finishedAt ? (
+              formatDuration(Math.max(0, Date.parse(job.finishedAt) - started))
+            ) : (
+              <LiveElapsedTime startedAt={started} />
+            )}
+          </span>
+        )}
         <span
           className={`flex shrink-0 items-center gap-1 rounded-md bg-current/5 px-1.5 py-1 text-[11px] font-medium ${blocked ? "text-warning" : "text-muted-foreground"}`}
         >
@@ -399,11 +438,18 @@ function OrchestratorTeamPanel({
           <UsersIcon className="size-4 text-muted-foreground" />
           Sub Agents
           <span className="rounded-md bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums">
-            {primary.length}
+            {promptTeam
+              ? `${session.currentTaskCount} of ${session.promptTaskCount} assigned`
+              : primary.length}
           </span>
         </span>
         {live > 0 && (
-          <span className="text-xs text-muted-foreground">{live} active</span>
+          <span
+            role="status"
+            className="text-xs text-muted-foreground tabular-nums"
+          >
+            {progress}
+          </span>
         )}
         <div className="ml-auto flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
           {threadId !== rootId ? (

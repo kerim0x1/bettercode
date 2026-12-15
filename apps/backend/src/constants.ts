@@ -10,16 +10,16 @@
 
 // ── LM Studio ───────────────────────────────────────────────────────────────
 
-/** Default base URL for the local LM Studio inference server. */
-export const LM_STUDIO_BASE_URL = "http://localhost:1234/v1"
+/** Default base URL for the local LM Studio inference server (IPv4 loopback avoids Windows IPv6 ::1 stalls). */
+export const LM_STUDIO_BASE_URL = "http://127.0.0.1:1234/v1"
 
 /** All commonly-used LM Studio base URLs. The server defaults to 1234 but
- *  some installs use 1111; users may bind 127.0.0.1 instead of localhost.
- *  Probe these in order — first one to answer wins. */
+ *  some installs use 1111; prefer IPv4 127.0.0.1 over localhost to avoid
+ *  Windows IPv6 resolution delays when LM Studio is not running. */
 export const LM_STUDIO_BASE_CANDIDATES = [
   "http://127.0.0.1:1234/v1",
-  "http://localhost:1234/v1",
   "http://127.0.0.1:1111/v1",
+  "http://localhost:1234/v1",
   "http://localhost:1111/v1",
 ] as const
 

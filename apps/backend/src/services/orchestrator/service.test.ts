@@ -129,6 +129,250 @@ const claudeWorker = {
   modelId: "fable-test",
 } as const
 
+describe("prompt orchestration", () => {
+  async function promptFixture() {
+    const f = await fixture()
+    f.settings.orchestrator_team.members.push(
+      claudeWorker,
+      {
+        ...claudeWorker,
+        id: "sonnet",
+        name: "Claude Sonnet 5.5",
+        modelId: "claude-sonnet-5-5",
+      },
+      {
+        ...claudeWorker,
+        id: "sol",
+        name: "GPT-6.1-Sol",
+        modelId: "gpt-6.1-sol",
+        providerKind: "codex",
+        providerInstanceId: "codex-work",
+      },
+      {
+        ...claudeWorker,
+        id: "neon",
+        name: "Gemini 4 Neon",
+        modelId: "gemini-4-neon",
+        providerKind: "antigravity",
+        providerInstanceId: "personal",
+      }
+    )
+    const threadId = "direct-chat"
+    const body = (text = "spawn mal 20 agents") =>
+      chatSendSchema.parse({
+        ...f.message(),
+        threadId,
+        message: text,
+        userMessageContent: text,
+        userMessageId: crypto.randomUUID(),
+        orchestration: { enabled: false },
+        orchestrationPrompt: true,
+      })
+    const started = (dispatchTurnId: string) =>
+      f.service.onEvent(
+        providerRuntimeEventSchema.parse({
+          type: "turn.started",
+          threadId,
+          eventId: crypto.randomUUID(),
+          at: Date.now(),
+          payload: { dispatchTurnId },
+        })
+      )
+    const start = (id = "coordinator") => {
+      f.service.bindPromptTurn(threadId, id)
+      started(id)
+    }
+    const status = () =>
+      orchestratorSessionSchema.parse(f.service.status(threadId))
+    return { ...f, body, started, start, status, threadId }
+  }
+
+  it("admits 20 unique worker chats once, drains in fours, and reuses their exact seats", async () => {
+    const f = await promptFixture()
+    const first = f.body()
+    const prepared = await f.service.prepareForTurn(first)
+    expect(prepared.message).toContain("already delegated")
+    expect(prepared.user_message_content).toBe(first.message)
+    expect(f.status()).toMatchObject({
+      promptTaskCount: 20,
+      currentTaskCount: 0,
+      jobs: [],
+    })
+    f.service.bindPromptTurn(f.threadId, "coordinator")
+    f.started("unrelated")
+    expect(f.dispatch).not.toHaveBeenCalled()
+    expect(f.status().jobs).toHaveLength(0)
+    f.started("coordinator")
+    f.started("coordinator")
+    await flush()
+    const jobs = f.status().jobs
+    expect(jobs).toHaveLength(20)
+    const threads = jobs.map((job) => job.threadId)
+    expect(new Set(threads).size).toBe(20)
+    expect(jobs.filter((job) => job.status === "queued")).toHaveLength(16)
+    expect(f.dispatch).toHaveBeenCalledTimes(4)
+    expect(f.dispatch.mock.calls[0][0]).toMatchObject({
+      provider_instance_id: "claude",
+      model_id: "fable-test",
+      permission_level: "ask-on-edit",
+      message: expect.stringContaining("Worker 1 of 20"),
+    })
+    expect(f.dispatch.mock.calls[0][0].orchestration_prompt).toBeUndefined()
+    await expect(
+      f.service.prepareForTurn({ ...first, thread_id: threads[0] })
+    ).rejects.toThrow("Workers cannot")
+    expect(() =>
+      f.service.spawn(f.threadId, "claude", "duplicate", "extra")
+    ).toThrow("already scheduled")
+    for (const id of threads) {
+      f.complete(id)
+      await flush()
+    }
+    expect(f.dispatch).toHaveBeenCalledTimes(20)
+    f.complete(f.threadId)
+    expect(f.service.canUseTools(f.threadId, f.root)).toBe(false)
+    await f.service.prepareForTurn(f.body())
+    f.start("second")
+    expect(f.status().jobs.map((job) => job.threadId)).toEqual(threads)
+    expect(f.status().jobs[0].id).not.toEqual(jobs[0].id)
+  })
+
+  it("resolves the 42-agent mixed request before starting any paid sessions", async () => {
+    const f = await promptFixture()
+    const text =
+      "Spawn 42 agents: 30 GPT-6.1 Sol, 5 Claude Sonnet 5.5, 5 Gemini 4 und 2 Grok. Grüßt mich!"
+    await f.service.prepareForTurn(f.body(text))
+    f.start()
+    const counts = new Map<string, number>()
+    for (const job of f.status().jobs)
+      counts.set(job.memberId, (counts.get(job.memberId) ?? 0) + 1)
+    expect(Object.fromEntries(counts)).toEqual({
+      sol: 30,
+      sonnet: 5,
+      neon: 5,
+      grok: 2,
+    })
+    const afterRestart = new OrchestratorService(f.deps)
+    services.push(afterRestart)
+    expect(
+      afterRestart
+        .status(f.threadId)
+        ?.jobs.every((job) => job.status === "interrupted")
+    ).toBe(true)
+    expect(afterRestart.canUseTools(f.threadId, f.root)).toBe(false)
+    await f.service.stop(f.threadId)
+    await flush()
+    expect(f.status().jobs.every((job) => job.status === "cancelled")).toBe(
+      true
+    )
+  })
+
+  it("respects manual model grants and does not carry an automatic grant into normal chat", async () => {
+    const f = await promptFixture()
+    const manual = {
+      enabled: true as const,
+      providers: ["codex" as const],
+      models: [
+        {
+          providerKind: "codex" as const,
+          providerInstanceId: "codex-work",
+          modelId: "gpt-6-astra",
+        },
+      ],
+    }
+    await expect(
+      f.service.prepareForTurn({
+        ...f.body("spawn 2 GPT-6.1 Sol agents"),
+        orchestration: manual,
+      })
+    ).rejects.toThrow("No eligible")
+    await f.service.prepareForTurn({
+      ...f.body("start 2 agents"),
+      orchestration: manual,
+    })
+    f.start()
+    await flush()
+    expect(f.status().jobs.map((job) => job.memberId)).toEqual([
+      "codex",
+      "codex",
+    ])
+    for (const job of f.status().jobs) f.complete(job.threadId)
+    f.complete(f.threadId)
+    await flush()
+    const next = { ...f.message(), thread_id: f.threadId }
+    expect(await f.service.prepareForTurn(next)).toEqual(next)
+    expect(f.service.canUseTools(f.threadId, f.root)).toBe(false)
+  })
+
+  it("uses the provider's actual thinking option and rejects unsupported effort", async () => {
+    const f = await promptFixture()
+    f.deps.modelCatalog = async () => [
+      {
+        ...claudeWorker,
+        capabilities: {
+          optionDescriptors: [
+            {
+              type: "select",
+              id: "effort",
+              label: "Thinking",
+              options: [{ id: "xhigh", label: "Extra High" }],
+            },
+          ],
+        },
+      },
+    ]
+    await expect(
+      f.service.prepareForTurn(f.body("spawn 2 agents on Max"))
+    ).rejects.toThrow("unavailable")
+    await f.service.prepareForTurn(f.body("spawn 2 agents auf Extra High"))
+    f.start()
+    await flush()
+    expect(f.dispatch.mock.calls[0][0]).toMatchObject({
+      reasoning_effort: "xhigh",
+      model_selection: { options: [{ id: "effort", value: "xhigh" }] },
+    })
+  })
+
+  it("never starts jobs after rejection, stop, or an app-wide opt-out", async () => {
+    const f = await promptFixture()
+    await f.service.prepareForTurn(f.body())
+    f.service.bindPromptTurn(f.threadId, "refused")
+    f.service.rejectPromptTurn(f.threadId, "refused")
+    f.started("refused")
+    await f.service.prepareForTurn(f.body())
+    f.service.bindPromptTurn(f.threadId, "stopped")
+    await f.service.stop(f.threadId)
+    f.started("stopped")
+    f.settings.orchestrator_enabled = false
+    await expect(f.service.prepareForTurn(f.body())).rejects.toThrow("disabled")
+    await flush()
+    expect(f.dispatch).not.toHaveBeenCalled()
+  })
+
+  it("rejects untrusted, oversized, unavailable and non-user requests without a partial batch", async () => {
+    const f = await promptFixture()
+    await expect(
+      f.service.prepareForTurn(f.body("spawn 65 agents"))
+    ).rejects.toThrow("64")
+    await expect(
+      f.service.prepareForTurn(f.body("spawn 4 GPT-9.9 agents"))
+    ).rejects.toThrow("No eligible")
+    await expect(
+      f.service.prepareForTurn({
+        ...f.body(),
+        user_message_content: "What would spawn 20 agents do?",
+      })
+    ).rejects.toThrow("Specify")
+    await expect(
+      f.service.prepareForTurn({ ...f.body(), chat_mode: "plan" })
+    ).rejects.toThrow("direct Agent")
+    f.deps.allowed = () => false
+    await expect(f.service.prepareForTurn(f.body())).rejects.toThrow("trusted")
+    expect(f.service.status(f.threadId)).toBeNull()
+    expect(f.dispatch).not.toHaveBeenCalled()
+  })
+})
+
 describe("experimental orchestrator", () => {
   it("restores a Gemini-led chat with all three worker providers after reload", async () => {
     const f = await fixture()
@@ -169,6 +413,7 @@ describe("experimental orchestrator", () => {
     { kind: "claude", optionId: "effort" },
     { kind: "codex", optionId: "reasoningEffort" },
     { kind: "grok_cli", optionId: "reasoningEffort" },
+    { kind: "antigravity", optionId: "reasoning" },
   ] as const)(
     "forwards the selected $kind thinking level, persists it, and resets to provider defaults for Auto",
     async ({ kind, optionId }) => {

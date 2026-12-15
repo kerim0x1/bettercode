@@ -4,6 +4,11 @@ import os from "node:os"
 import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import {
+  captureCheckpoint,
+  diffCheckpoints,
+  invalidateWorktreeSnapshotCache,
+} from "./checkpoints"
+import {
   headSha,
   invalidateStatusCache,
   isRepo,
@@ -27,6 +32,7 @@ describe("git fast paths", () => {
   const tempDirs: string[] = []
 
   afterEach(async () => {
+    invalidateWorktreeSnapshotCache()
     await invalidateStatusCache()
     invalidateGitHubRemoteCache()
     while (tempDirs.length > 0) {
@@ -162,5 +168,90 @@ describe("git fast paths", () => {
       name: "origin",
       slug: "octocat/updated-repo",
     })
+  })
+
+  it("reuses verified clean worktree checkpoints and immediately detects edits, additions, deletions, and .gitignore changes", async () => {
+    const repo = createCommittedRepo()
+    const nestedDir = path.join(repo, "src", "nested")
+    fs.mkdirSync(nestedDir, { recursive: true })
+    fs.writeFileSync(path.join(nestedDir, "file-a.ts"), "export const a = 1\n")
+    fs.writeFileSync(path.join(repo, "café.txt"), "utf8-name\n")
+    runGit(repo, ["add", "."])
+    runGit(repo, ["commit", "-m", "Add nested and non-ASCII files"])
+
+    // Backdate files, dirs, and .git/index past the 2s racy window so the
+    // verified clean-worktree reuse path activates deterministically.
+    const oldTime = new Date(Date.now() - 10_000)
+    for (const rel of [
+      "README.md",
+      "src/nested/file-a.ts",
+      "café.txt",
+      "src/nested",
+      "src",
+      ".git/index",
+      ".git/info/exclude",
+      ".",
+    ]) {
+      const target = path.join(repo, rel)
+      if (fs.existsSync(target)) fs.utimesSync(target, oldTime, oldTime)
+    }
+
+    const ref0 = "refs/betterc0de/checkpoints/fast-reuse/0"
+    const ref1 = "refs/betterc0de/checkpoints/fast-reuse/1"
+    const ref2 = "refs/betterc0de/checkpoints/fast-reuse/2"
+    const ref3 = "refs/betterc0de/checkpoints/fast-reuse/3"
+    const ref4 = "refs/betterc0de/checkpoints/fast-reuse/4"
+
+    await captureCheckpoint({ cwd: repo, checkpointRef: ref0 })
+    const headTree = runGit(repo, ["rev-parse", "HEAD^{tree}"]).trim()
+    const ref0Tree = runGit(repo, ["rev-parse", `${ref0}^{tree}`]).trim()
+    expect(ref0Tree).toBe(headTree)
+
+    // Repeat capture with untouched worktree hits verified clean-worktree fast path.
+    await captureCheckpoint({ cwd: repo, checkpointRef: ref1 })
+    const ref1Tree = runGit(repo, ["rev-parse", `${ref1}^{tree}`]).trim()
+    expect(ref1Tree).toBe(headTree)
+    expect(
+      (
+        await diffCheckpoints({
+          cwd: repo,
+          fromCheckpointRef: ref0,
+          toCheckpointRef: ref1,
+        })
+      ).diff
+    ).toBe("")
+
+    // Same-size edit on a tracked file must invalidate and capture immediately.
+    fs.writeFileSync(path.join(nestedDir, "file-a.ts"), "export const a = 2\n")
+    await captureCheckpoint({ cwd: repo, checkpointRef: ref2 })
+    const diffEdit = await diffCheckpoints({
+      cwd: repo,
+      fromCheckpointRef: ref1,
+      toCheckpointRef: ref2,
+    })
+    expect(diffEdit.diff).toContain("-export const a = 1")
+    expect(diffEdit.diff).toContain("+export const a = 2")
+
+    // New untracked file must be detected immediately.
+    fs.writeFileSync(path.join(nestedDir, "added.txt"), "brand-new\n")
+    await captureCheckpoint({ cwd: repo, checkpointRef: ref3 })
+    const diffAdd = await diffCheckpoints({
+      cwd: repo,
+      fromCheckpointRef: ref2,
+      toCheckpointRef: ref3,
+    })
+    expect(diffAdd.diff).toContain("added.txt")
+    expect(diffAdd.diff).toContain("+brand-new")
+
+    // .gitignore update hiding an untracked file must be detected immediately.
+    fs.writeFileSync(path.join(repo, ".gitignore"), "src/nested/added.txt\n")
+    await captureCheckpoint({ cwd: repo, checkpointRef: ref4 })
+    const diffIgnore = await diffCheckpoints({
+      cwd: repo,
+      fromCheckpointRef: ref3,
+      toCheckpointRef: ref4,
+    })
+    expect(diffIgnore.diff).toContain(".gitignore")
+    expect(diffIgnore.diff).toContain("-brand-new")
   })
 })

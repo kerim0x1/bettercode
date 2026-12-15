@@ -135,6 +135,36 @@ async function select(text: string) {
 }
 
 describe.each([true, false])("Add menu (minimal=%s)", (minimalChat) => {
+  it("previews a short agent request and keeps it editable on the new chat dashboard after cancellation", async () => {
+    submit.mockResolvedValueOnce(false)
+    await render({ minimalChat })
+    const editor = host.querySelector<HTMLTextAreaElement>(
+      ".start-prompt textarea"
+    )!
+    const text = "spawn mal 20 agents"
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value"
+      )!.set!.call(editor, text)
+      editor.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+    expect(host.textContent).toContain("GPT-6 will coordinate 20 agents")
+    await act(async () => {
+      editor.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          bubbles: true,
+          cancelable: true,
+        })
+      )
+    })
+    expect(submit).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ text })
+    )
+    expect(editor.value).toBe(text)
+  })
+
   it("returns to Ask when exiting Plan using the visible mode chip", async () => {
     await render({ minimalChat, chatMode: "ask" })
     await open()

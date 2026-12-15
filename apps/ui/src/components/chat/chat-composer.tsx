@@ -13,6 +13,7 @@
  */
 
 import { cn } from "@/lib/utils"
+import { UsersIcon } from "lucide-react"
 import {
   useCallback,
   useEffect,
@@ -56,6 +57,12 @@ import { handleError } from "@/lib/errors/handle"
 import { useChatStore } from "@/lib/chat-store"
 import { useSettingsStore } from "@/lib/settings-store"
 import {
+  agentRequestIssue,
+  agentRequestSummary,
+  requestedAgentCount,
+} from "@/lib/chat/orchestration-prompt"
+import { workerPrefix } from "@/lib/worker-chats"
+import {
   alternateDelivery,
   type WhileWorkingDelivery,
 } from "@/lib/chat/steer-delivery"
@@ -95,6 +102,43 @@ function SampleDraftSync({ tab }: { tab: string }) {
     else sampleDrafts.delete(tab)
   }, [tab, value])
   return null
+}
+
+/** Subscribe here so typing never re-renders the composer controls. */
+function AgentRequestHint({
+  threadId,
+  currentProvider,
+  currentModelName,
+}: Pick<
+  ComposerFooterProps,
+  "threadId" | "currentProvider" | "currentModelName"
+>) {
+  const { textInput } = usePromptInputController()
+  const count = requestedAgentCount(textInput.value)
+  const worker = useChatStore((state) => {
+    if (!count || !threadId) return false
+    const thread = state.threads.find((entry) => entry.id === threadId)
+    return (
+      state.settingsByThread[threadId]?.orchestrationWorker ||
+      !!(thread?.parentThreadId && workerPrefix.test(thread.title))
+    )
+  })
+  if (!count || worker) return null
+  const issue = agentRequestIssue(
+    count,
+    currentProvider?.providerKind ?? currentProvider?.id
+  )
+  return (
+    <div
+      role="status"
+      className="flex w-full min-w-0 items-center gap-1.5 px-4 pt-2 pb-1 text-xs leading-4 text-muted-foreground"
+    >
+      <UsersIcon aria-hidden="true" className="size-3.5 shrink-0" />
+      <span className="min-w-0 wrap-anywhere">
+        {issue ?? agentRequestSummary(count, currentModelName)}
+      </span>
+    </div>
+  )
 }
 
 const CARET_NAVIGATION_KEYS = new Set([
@@ -162,6 +206,7 @@ export function ChatComposer(props: ChatComposerProps) {
   const submitWithCompare = useCompareSubmit({
     threadId,
     providers,
+    chatMode,
     selectedProviderId,
     selectedModel,
     thinkingMode,
@@ -391,12 +436,10 @@ export function ChatComposer(props: ChatComposerProps) {
           {/* The footer is its own container so the chips can react to the
             column they live in (design side panel vs. wide agent chat). */}
           <ComposerCompareBar {...footerProps} />
-          <ComposerOrchestrationBadge
-            threadId={threadId}
-            currentProvider={currentProvider}
-            providers={providers}
-            isStreaming={isStreaming}
-          />
+          {!sampleTab && chatMode === "agent" && !planFollowUpActive && (
+            <AgentRequestHint {...footerProps} />
+          )}
+          <ComposerOrchestrationBadge {...footerProps} />
           <PromptInputFooter
             className={cn(
               "@container",

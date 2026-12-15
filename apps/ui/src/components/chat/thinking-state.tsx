@@ -18,6 +18,7 @@ export type ThinkingStep = {
 
 type ThinkingStateProps = {
   active: boolean
+  preparing?: boolean
   startedAt?: number | null
   durationMs?: number | null
   summary?: string | null
@@ -85,6 +86,7 @@ const VISIBLE_STEPS = 5
 // steps, guesses a source, or decides whether the provider has finished.
 export const ThinkingState = memo(function ThinkingState({
   active,
+  preparing,
   startedAt,
   durationMs,
   summary,
@@ -105,7 +107,9 @@ export const ThinkingState = memo(function ThinkingState({
   const pending = active && !search && !steps.length
   const sourceCount = sources.filter((s) => s.href).length
   const title = active
-    ? "Thinking"
+    ? preparing && pending
+      ? "Preparing turn"
+      : "Thinking"
     : failed
       ? "Failed"
       : stopped

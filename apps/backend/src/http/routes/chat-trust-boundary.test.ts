@@ -454,6 +454,34 @@ describe("chat send workspace and permission trust boundary", () => {
     }
   })
 
+  it("prevents a paired sender from requesting a prompt batch without a manual selection", async () => {
+    const registered = await temporaryDirectory("prompt-team")
+    const startTurn = vi.fn()
+    const app = chatApp({
+      projects: [registered],
+      threadProjectPath: registered,
+      startTurn,
+    })
+    const response = await app.request("/chat/send", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer remote-secret",
+      },
+      body: JSON.stringify({
+        threadId: "thread-1",
+        providerKind: "claude",
+        modelId: "claude-opus",
+        message: "spawn 20 agents",
+        orchestrationPrompt: true,
+        orchestration: { enabled: false },
+      }),
+    })
+    expect(response.status).toBe(403)
+    expect(await response.text()).toContain("desktop host")
+    expect(startTurn).not.toHaveBeenCalled()
+  })
+
   it("revokes a coordinator's temporary grant if the provider refuses startup", async () => {
     const registered = await temporaryDirectory("refused")
     const endFullAccess = vi.fn()

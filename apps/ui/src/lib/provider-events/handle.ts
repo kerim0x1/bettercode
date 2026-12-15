@@ -27,6 +27,7 @@ import type { SetPlanModalContent } from "@/lib/plan-modal"
 import { dispatchProviderMetadataChanged } from "@/lib/provider-metadata-events"
 import { normalizeProviderGoal } from "@/lib/thread-goal"
 import { resolveThreadRuntimePath } from "@/lib/thread-context"
+import { toast } from "@/lib/toast"
 import { applyAutonomyMetadata } from "@/lib/chat/autonomy-sync"
 import { activityFromProviderEvent } from "./activities"
 import {
@@ -716,6 +717,13 @@ export function handleProviderEvent(
     case "turn_error": {
       const errorMsg = (payload.error as string) || "Connection error"
       const stream = useChatStore.getState().streamingByThread[threadId]
+      // The hub may have already sent a runtime.error without a native
+      // turn id before the dispatch abort. That error closed the stream.
+      if (
+        !stream?.isStreaming &&
+        (payload.status === "dispatch_failed" || payload.status === "timed_out")
+      )
+        break
       const turnId = payloadTurnId(payload) ?? stream?.activeTurnId
       if (
         stream &&
@@ -761,8 +769,17 @@ export function handleProviderEvent(
       break
     }
 
-    case "turn_warning":
+    case "turn_warning": {
+      const message = readString(payload, "message", "error")
+      if (
+        payload.code === "checkpoint_too_large" &&
+        message &&
+        store.streamingByThread[threadId]?.isStreaming
+      ) {
+        toast.warning(message, { id: `checkpoint-too-large:${threadId}` })
+      }
       break
+    }
 
     case "turn_interrupted":
     case "turn.aborted":

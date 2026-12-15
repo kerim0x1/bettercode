@@ -46,6 +46,16 @@ vi.mock("@/lib/plugin-store", () => ({
           enabled: true,
           config: {},
           manifest: {
+            id: "codex",
+            name: "Codex plugin",
+            type: "provider",
+            models: [],
+          },
+        },
+        {
+          enabled: true,
+          config: {},
+          manifest: {
             id: "my-plugin",
             name: "My plugin",
             type: "provider",
@@ -64,6 +74,7 @@ vi.mock("@/lib/checkpoint-store", () => ({
 }))
 
 import { useChatStore } from "@/lib/chat-store"
+import { useSettingsStore } from "@/lib/settings-store"
 import { sendChatMessage } from "./send-message"
 
 const send = () =>
@@ -110,6 +121,49 @@ beforeEach(() => {
 })
 
 describe("a provider plugin's turn", () => {
+  it("sends a confirmed team to the backend with the original prompt and manual pool", async () => {
+    useSettingsStore.setState({ orchestratorEnabled: true })
+    const orchestration = {
+      enabled: true as const,
+      providers: ["claude" as const],
+    }
+    useChatStore
+      .getState()
+      .setThreadSetting("chat", "orchestration", orchestration)
+    const content = "spawn mal 20 agents"
+    await sendChatMessage(
+      "chat",
+      `Context\n\n${content}`,
+      "gpt-6",
+      "codex",
+      null,
+      "agent",
+      "/work",
+      null,
+      "ask-on-edit",
+      null,
+      null,
+      "codex",
+      null,
+      null,
+      {
+        id: "prompt",
+        content,
+        createdAt: "2026-10-07T10:00:00.000Z",
+        orchestrationPrompt: true,
+      }
+    )
+    expect(mocks.pluginSend).not.toHaveBeenCalled()
+    expect(mocks.postChatPersistUser).not.toHaveBeenCalled()
+    expect(mocks.postChatSend).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        orchestrationPrompt: true,
+        orchestration,
+        userMessageContent: content,
+      })
+    )
+  })
+
   it("is not sent again when the plugin takes it", async () => {
     mocks.postChatPersistUser.mockResolvedValue({
       persisted: true,
@@ -152,6 +206,9 @@ describe("a provider plugin's turn", () => {
     expect(mocks.postChatSend).toHaveBeenCalledTimes(1)
     expect(mocks.postChatSend.mock.calls[0]![0]).not.toHaveProperty(
       "preparedTurnToken"
+    )
+    expect(mocks.postChatSend.mock.calls[0]![0]).not.toHaveProperty(
+      "orchestrationPrompt"
     )
   })
 })

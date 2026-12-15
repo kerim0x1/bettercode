@@ -7,6 +7,7 @@ import {
   resolveComSpec,
 } from "../../../security/windowsCommandLine"
 import { trackChildProcessTree } from "../../../services/child-process-registry"
+import { windowsPowerShellPath } from "../../../services/process-termination"
 import { logger } from "../../../observability/logger"
 import {
   listWindowsChildProcesses,
@@ -215,7 +216,7 @@ function spawnCommandAndArgs(
   if (directExe) return { command, args, windowsVerbatimArguments: false }
   if (/\.ps1$/i.test(command)) {
     return {
-      command: "powershell.exe",
+      command: windowsPowerShellPath(),
       args: [
         "-NoProfile",
         "-NonInteractive",
@@ -343,9 +344,42 @@ export async function terminateAcpChildProcess(
     try {
       await (deps.runTaskkill ?? runProviderWindowsTaskkill)(pid)
     } catch (error) {
-      taskkillFailure = error
+      // Match ChildProcessTermination: retry once on partial-traversal exit 255
+      // while we still own the live root.
+      const failure = error as { code?: string; exitCode?: number } | null
+      if (
+        failure?.code === "PROVIDER_TASKKILL_FAILED" &&
+        failure.exitCode === 255 &&
+        !rootExited()
+      ) {
+        try {
+          await (deps.runTaskkill ?? runProviderWindowsTaskkill)(pid)
+        } catch (retryError) {
+          taskkillFailure = retryError
+        }
+      } else {
+        taskkillFailure = error
+      }
+    }
+    if (taskkillFailure !== null) {
+      // Exit code 128 ("process not found") while our root already exited on
+      // its own means the process vanished right before taskkill ran; avoid
+      // spawning PowerShell CIM or falsely quarantining an already-exited child.
+      const failure = taskkillFailure as {
+        code?: string
+        exitCode?: number
+      } | null
+      if (
+        failure?.code === "PROVIDER_TASKKILL_FAILED" &&
+        failure.exitCode === 128 &&
+        rootExited() &&
+        !record?.killAttempted
+      ) {
+        windowsKillRecords.delete(child)
+        return
+      }
       logger.warn(
-        { err: error, pid },
+        { err: taskkillFailure, pid },
         "acp taskkill failed; the agent process tree may survive"
       )
     }

@@ -283,8 +283,25 @@ export function normalizeProviderEvent(
       return normalizeCanonicalItemEvent("item.updated", payload)
     case "item_completed":
       return normalizeCanonicalItemEvent("item.completed", payload)
-    case "turn.aborted":
-      return { type, payload: flattenCanonicalPayload(payload) }
+    case "turn.aborted": {
+      const flat = flattenCanonicalPayload(payload)
+      const status = flat.status ?? flat.state
+      if (status !== "dispatch_failed" && status !== "timed_out")
+        return { type, payload: flat }
+      return {
+        type: "turn_error",
+        payload: {
+          ...flat,
+          status,
+          error:
+            typeof flat.reason === "string" && flat.reason.trim()
+              ? flat.reason
+              : status === "timed_out"
+                ? "The provider timed out. Try again."
+                : "The provider couldn't start this turn. Try again.",
+        },
+      }
+    }
     case "plan_completed":
       return {
         type: "turn.proposed.completed",

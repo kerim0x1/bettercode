@@ -85,6 +85,8 @@ export interface DispatchUserMessage {
   id: string
   content: string
   createdAt: string
+  /** Set by direct composer submission only. Never inferred from history. */
+  orchestrationPrompt?: true
 }
 
 type ChatSendContextCheckpoint = NonNullable<
@@ -203,6 +205,11 @@ export const sendChatMessage = async (
     content: visibleUserContent,
     createdAt: new Date().toISOString(),
   }
+  const orchestrationPrompt =
+    dispatchUserMessage.orchestrationPrompt &&
+    chatMode === "agent" &&
+    !sourceProposedPlan &&
+    !autonomy
   const openAiTarget = normalizeOpenAiTarget(providerKind, openaiTransport)
   const [chatStoreMod, settingsStoreMod] = await Promise.all([
     import("@/lib/chat-store"),
@@ -342,9 +349,10 @@ export const sendChatMessage = async (
   }
 
   const desktopBridge = getElectronApi()
-  const plugin = desktopBridge?.pluginSend
-    ? await findProviderPlugin(providerKind, modelId)
-    : undefined
+  const plugin =
+    !orchestrationPrompt && desktopBridge?.pluginSend
+      ? await findProviderPlugin(providerKind, modelId)
+      : undefined
   // Set when a plugin's turn was prepared but the plugin failed: the
   // backend already ran this message's hooks, and the fallback send below
   // hands this back so they do not run twice.
@@ -477,9 +485,18 @@ export const sendChatMessage = async (
     return started.turn
   }
 
-  const result = await postChatSend(
-    preparedTurnToken ? { ...sendBody, preparedTurnToken } : sendBody
+  if (
+    orchestrationPrompt &&
+    !settingsStoreMod.useSettingsStore.getState().orchestratorEnabled
   )
+    throw new Error(
+      "Orchestration was turned off before this message could be sent."
+    )
+  const result = await postChatSend({
+    ...sendBody,
+    ...(preparedTurnToken ? { preparedTurnToken } : {}),
+    ...(orchestrationPrompt ? { orchestrationPrompt: true } : {}),
+  })
   projectContextCheckpoint(chatStoreMod, threadId, result.automaticCompaction)
   projectContextCheckpoint(chatStoreMod, threadId, result.providerHandoff)
   return result
@@ -583,6 +600,11 @@ export const interruptTurn = async (
   const desktopBridge = getElectronApi()
   if (desktopBridge?.pluginSend) {
     try {
+      const { useChatStore } = await import("@/lib/chat-store")
+      if (
+        useChatStore.getState().streamingByThread[threadId]?.orchestrationPrompt
+      )
+        return postChatInterrupt({ threadId, providerKind, providerInstanceId })
       const { usePluginStore } = await import("@/lib/plugin-store")
       const plugin = usePluginStore
         .getState()

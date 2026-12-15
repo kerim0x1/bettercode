@@ -71,10 +71,43 @@ function pathDirectories(): string[] {
   return (process.env.PATH ?? "").split(isWindows() ? ";" : ":").filter(Boolean)
 }
 
+const CURSOR_BINARY_CACHE_TTL_MS = 5 * 60_000
+const CURSOR_BINARY_NEGATIVE_TTL_MS = 30_000
+const cursorBinaryCache = new Map<
+  string,
+  { readonly expiresAt: number; readonly resolved: ResolvedCursorBinary | null }
+>()
+
+function cursorBinaryCacheKey(explicit: string | undefined): string {
+  return `${explicit ?? ""}\0${os.homedir()}\0${process.env.LOCALAPPDATA ?? ""}\0${process.env.PATH ?? ""}`
+}
+
+function cacheCursorBinary(
+  key: string,
+  resolved: ResolvedCursorBinary | null
+): ResolvedCursorBinary | null {
+  if (resolved === null && process.env.VITEST === "true") return null
+  if (cursorBinaryCache.size >= 32) cursorBinaryCache.clear()
+  cursorBinaryCache.set(key, {
+    expiresAt:
+      Date.now() +
+      (resolved ? CURSOR_BINARY_CACHE_TTL_MS : CURSOR_BINARY_NEGATIVE_TTL_MS),
+    resolved,
+  })
+  return resolved
+}
+
 export function resolveCursorBinary(
   configuredPath?: string | null
 ): ResolvedCursorBinary | null {
   const explicit = configuredPath?.trim()
+  const key = cursorBinaryCacheKey(explicit)
+  const cached = cursorBinaryCache.get(key)
+  if (cached && Date.now() < cached.expiresAt) {
+    if (!cached.resolved) return null
+    if (isRegularFile(cached.resolved.binaryPath)) return cached.resolved
+    cursorBinaryCache.delete(key)
+  }
   if (
     explicit &&
     explicit !== AMBIGUOUS_BINARY_NAME &&
@@ -83,16 +116,22 @@ export function resolveCursorBinary(
     // A relative path would be resolved again from the workspace cwd at spawn
     // time. Accept only an absolute file, the same rule the Grok resolver uses.
     if (path.isAbsolute(explicit) && isRegularFile(explicit)) {
-      return { binaryPath: path.resolve(explicit), source: "config" }
+      return cacheCursorBinary(key, {
+        binaryPath: path.resolve(explicit),
+        source: "config",
+      })
     }
-    return null
+    return cacheCursorBinary(key, null)
   }
 
   for (const directory of cursorHomeDirectories()) {
     for (const name of executableNames(CURSOR_BINARY_NAME)) {
       const candidate = path.join(directory, name)
       if (isRegularFile(candidate)) {
-        return { binaryPath: path.resolve(candidate), source: "cursor-home" }
+        return cacheCursorBinary(key, {
+          binaryPath: path.resolve(candidate),
+          source: "cursor-home",
+        })
       }
     }
   }
@@ -101,12 +140,15 @@ export function resolveCursorBinary(
     for (const name of executableNames(CURSOR_BINARY_NAME)) {
       const candidate = path.join(directory, name)
       if (isRegularFile(candidate)) {
-        return { binaryPath: path.resolve(candidate), source: "path" }
+        return cacheCursorBinary(key, {
+          binaryPath: path.resolve(candidate),
+          source: "path",
+        })
       }
     }
   }
 
-  return verifiedAmbiguousShim()
+  return cacheCursorBinary(key, verifiedAmbiguousShim())
 }
 
 async function firstExistingCandidateAsync(
@@ -129,15 +171,27 @@ export async function resolveCursorBinaryAsync(
   configuredPath?: string | null
 ): Promise<ResolvedCursorBinary | null> {
   const explicit = configuredPath?.trim()
+  const key = cursorBinaryCacheKey(explicit)
+  const cached = cursorBinaryCache.get(key)
+  if (cached && Date.now() < cached.expiresAt) {
+    if (!cached.resolved) return null
+    if (await isRegularFileAsync(cached.resolved.binaryPath)) {
+      return cached.resolved
+    }
+    cursorBinaryCache.delete(key)
+  }
   if (
     explicit &&
     explicit !== AMBIGUOUS_BINARY_NAME &&
     explicit !== CURSOR_BINARY_NAME
   ) {
     if (path.isAbsolute(explicit) && (await isRegularFileAsync(explicit))) {
-      return { binaryPath: path.resolve(explicit), source: "config" }
+      return cacheCursorBinary(key, {
+        binaryPath: path.resolve(explicit),
+        source: "config",
+      })
     }
-    return null
+    return cacheCursorBinary(key, null)
   }
 
   const vendorNames = executableNames(CURSOR_BINARY_NAME)
@@ -146,7 +200,10 @@ export async function resolveCursorBinaryAsync(
     vendorNames
   )
   if (homeMatch) {
-    return { binaryPath: path.resolve(homeMatch), source: "cursor-home" }
+    return cacheCursorBinary(key, {
+      binaryPath: path.resolve(homeMatch),
+      source: "cursor-home",
+    })
   }
 
   const pathMatch = await firstExistingCandidateAsync(
@@ -154,10 +211,13 @@ export async function resolveCursorBinaryAsync(
     vendorNames
   )
   if (pathMatch) {
-    return { binaryPath: path.resolve(pathMatch), source: "path" }
+    return cacheCursorBinary(key, {
+      binaryPath: path.resolve(pathMatch),
+      source: "path",
+    })
   }
 
-  return verifiedAmbiguousShimAsync()
+  return cacheCursorBinary(key, await verifiedAmbiguousShimAsync())
 }
 
 /**

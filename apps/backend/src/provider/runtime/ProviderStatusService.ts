@@ -12,6 +12,7 @@ import {
 } from "./ProviderCatalogs"
 import { promiseWithDeadline } from "./ProviderHubErrors"
 import type {
+  ProviderAdapterRuntimeHints,
   ProviderRuntimeInstance,
   ProviderRuntimeInstanceSnapshot,
   ProviderRuntimeInstanceStatusProbe,
@@ -333,8 +334,9 @@ export class ProviderStatusService {
     ) {
       return null
     }
+    let statusProbeRefreshedCatalog = false
     if (instance.statusProbe) {
-      await readInstanceStatusProbe(
+      const probeResult = await readInstanceStatusProbe(
         instance,
         { cwd: input.cwd, refresh: true },
         Math.max(
@@ -342,24 +344,95 @@ export class ProviderStatusService {
           ProviderMetadataCache.PROBE_TIMEOUT_MS
         )
       )
+      statusProbeRefreshedCatalog =
+        Boolean(probeResult?.configured) &&
+        (instance.adapter as ProviderAdapterRuntimeHints)
+          .refreshesCatalogOnStatusProbe === true
     }
+    if (statusProbeRefreshedCatalog) {
+      const normalizedCwd =
+        input.cwd === undefined
+          ? undefined
+          : normalizeProviderMetadataCwd(input.cwd)
+      this.metadataCache.invalidate(instanceId, normalizedCwd)
+    }
+    const forceCatalog = !statusProbeRefreshedCatalog
     const metadata = await this.metadataCache.read(instance, input.cwd, {
-      force: true,
+      force: forceCatalog,
     })
-    await readAdapterModels(instance.adapter, { force: true })
+    await readAdapterModels(instance.adapter, { force: forceCatalog })
     return toSnapshotMetadata(metadata)
   }
 
-  invalidateInstanceMetadata(instanceId: string, cwd?: string | null): void {
+  invalidateInstanceMetadata(
+    instanceId: string,
+    cwd?: string | null,
+    metadataKind?: string
+  ): void {
     const normalizedCwd =
       cwd === undefined ? undefined : normalizeProviderMetadataCwd(cwd)
     const instance = this.host.getInstance(instanceId)
     if (instance && !this.host.isQuarantined(instance.adapter)) {
-      instance.adapter.invalidateMetadata?.(
+      const arg =
         normalizedCwd === undefined ? undefined : { cwd: normalizedCwd }
-      )
+      const hinted = instance.adapter as ProviderAdapterRuntimeHints
+      if (
+        metadataKind === "skills" &&
+        typeof hinted.invalidateSkillsMetadata === "function"
+      ) {
+        hinted.invalidateSkillsMetadata(arg)
+      } else {
+        instance.adapter.invalidateMetadata?.(arg)
+      }
     }
     this.metadataCache.invalidate(instanceId, normalizedCwd)
+  }
+
+  handleRuntimeMetadataEvent(
+    fallbackInstanceId: string,
+    event: ProviderRuntimeEvent
+  ): void {
+    if (!isProviderMetadataChangedEvent(event)) return
+    this.invalidateInstanceMetadata(
+      event.providerInstanceId ?? fallbackInstanceId,
+      readProviderMetadataChangedCwd(event),
+      readProviderMetadataChangedKind(event)
+    )
+  }
+
+  /**
+   * Non-blocking background warmup for enabled CLI adapters (e.g., standby
+   * `codex app-server` + `thread/start` + MCP prewarm, or Claude SDK import).
+   * Skipped during automated tests or when `BETTERC0DE_DISABLE_PREWARM=1`.
+   */
+  prewarmWorkspace(cwd?: string | null): void {
+    if (
+      process.env.BETTERC0DE_DISABLE_PREWARM === "1" ||
+      process.env.VITEST === "true" ||
+      process.env.NODE_ENV === "test"
+    ) {
+      return
+    }
+    const seen = new Set<ProviderAdapterShape>()
+    for (const instance of this.host.instances()) {
+      if (
+        !instance.enabled ||
+        instance.unavailableReason ||
+        this.host.isQuarantined(instance.adapter) ||
+        seen.has(instance.adapter)
+      ) {
+        continue
+      }
+      seen.add(instance.adapter)
+      const hinted = instance.adapter as ProviderAdapterRuntimeHints
+      if (typeof hinted.prewarm !== "function") continue
+      try {
+        if (!instance.adapter.isConfigured()) continue
+        hinted.prewarm({ cwd: cwd ?? null })
+      } catch {
+        // Prewarm is strictly best-effort and must never affect callers.
+      }
+    }
   }
 }
 
@@ -420,6 +493,19 @@ export function readProviderMetadataChangedCwd(
     return undefined
   const cwd = (payload as Record<string, unknown>).cwd
   return typeof cwd === "string" || cwd === null ? cwd : undefined
+}
+
+export function readProviderMetadataChangedKind(
+  event: ProviderRuntimeEvent
+): string | undefined {
+  if (!("payload" in event)) return undefined
+  const payload = event.payload
+  if (!payload || typeof payload !== "object" || Array.isArray(payload))
+    return undefined
+  const kind = (payload as Record<string, unknown>).metadataKind
+  return typeof kind === "string" && kind.trim().length > 0
+    ? kind.trim()
+    : undefined
 }
 
 function redactEnvironment(

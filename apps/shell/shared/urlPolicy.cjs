@@ -10,8 +10,21 @@ function isLoopbackHost(hostname) {
   )
 }
 
+let cachedRootInput = null
+let cachedRootResolved = null
+
+function resolveRootCached(rootPath) {
+  if (rootPath === cachedRootInput && cachedRootResolved !== null) {
+    return cachedRootResolved
+  }
+  const resolved = path.resolve(rootPath)
+  cachedRootInput = rootPath
+  cachedRootResolved = resolved
+  return resolved
+}
+
 function isPathInside(rootPath, candidatePath) {
-  const relative = path.relative(path.resolve(rootPath), path.resolve(candidatePath))
+  const relative = path.relative(resolveRootCached(rootPath), path.resolve(candidatePath))
   return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative))
 }
 

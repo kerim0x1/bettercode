@@ -16,7 +16,7 @@ import {
   resolveAutoCompactionConfig,
   type AutoCompactionDecision,
 } from "../auto-compaction"
-import { listProjectConfigSettings } from "../workspace"
+import { listProjectCoreConfigSettings } from "../workspace"
 
 interface ContextWindowUsageSnapshot {
   readonly usedTokens?: number
@@ -171,11 +171,12 @@ export async function resolveAutoCompactionDecisionForThread(
     context.boundaryCreatedAt === null || context.completedTurns > 0
 
   let configAvailable = true
-  let projectSettings: Awaited<ReturnType<typeof listProjectConfigSettings>> =
-    []
+  let projectSettings: Awaited<
+    ReturnType<typeof listProjectCoreConfigSettings>
+  > = []
   if (input.cwd) {
     try {
-      projectSettings = await listProjectConfigSettings(input.cwd)
+      projectSettings = await listProjectCoreConfigSettings(input.cwd)
     } catch {
       // Invalid or temporarily unavailable project config must never cause a
       // summary under guessed policy.

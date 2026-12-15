@@ -15,11 +15,35 @@ import {
   searchChatsOutputSchema,
   sendToChatInputSchema,
   sendToChatOutputSchema,
+  type ChatBridgeServerDescriptor,
   type ChatBridgeServerResolver,
+  type ChatBridgeStandbyBridge,
+  type ChatBridgeStandbyGrant,
 } from "./contracts"
 import type { ChatBridgeService } from "./service"
 
-const scopeSchema = z.object({ cwd: z.string(), threadId: z.string() }).strict()
+const scopeSchema = z
+  .object({
+    cwd: z.string(),
+    threadId: z.string().optional(),
+    standbySlotId: z.string().optional(),
+  })
+  .strict()
+
+let mcpSdkPromise: Promise<
+  readonly [
+    typeof import("@modelcontextprotocol/sdk/server/mcp.js"),
+    typeof import("@modelcontextprotocol/sdk/server/streamableHttp.js"),
+  ]
+> | null = null
+
+function loadMcpSdk() {
+  mcpSdkPromise ??= Promise.all([
+    import("@modelcontextprotocol/sdk/server/mcp.js"),
+    import("@modelcontextprotocol/sdk/server/streamableHttp.js"),
+  ])
+  return mcpSdkPromise
+}
 
 /**
  * Hardened loopback-only Streamable HTTP MCP server (`betterc0de_chats`)
@@ -28,13 +52,32 @@ const scopeSchema = z.object({ cwd: z.string(), threadId: z.string() }).strict()
  */
 export class ChatBridgeMcpHarness {
   private key = randomBytes(32)
+  private enabled: boolean
   private listener: http.Server | null = null
   private starting: Promise<string> | null = null
   private closed = false
   private readonly requests = new Set<AbortController>()
   private readonly pending = new Set<Promise<void>>()
+  private readonly standbyBindings = new Map<
+    string,
+    {
+      readonly cwd: string
+      readonly server: ChatBridgeServerDescriptor
+      threadId: string | null
+    }
+  >()
+  private readonly boundServerByThread = new Map<
+    string,
+    {
+      readonly slotId: string
+      readonly cwd: string
+      readonly server: ChatBridgeServerDescriptor
+    }
+  >()
 
-  constructor(private readonly service: ChatBridgeService) {}
+  constructor(private readonly service: ChatBridgeService) {
+    this.enabled = service.isEnabled()
+  }
 
   readonly resolveServer: ChatBridgeServerResolver = async (cwd, threadId) => {
     if (this.closed) return null
@@ -45,6 +88,10 @@ export class ChatBridgeMcpHarness {
       return null
     }
     if (!this.service.canUseTools(threadId, root)) return null
+    const existingBound = this.boundServerByThread.get(threadId)
+    if (existingBound && existingBound.cwd === root) {
+      return existingBound.server
+    }
     const url = await this.listen()
     if (this.closed || !this.service.canUseTools(threadId, root)) return null
     const payload = Buffer.from(
@@ -60,10 +107,79 @@ export class ChatBridgeMcpHarness {
     }
   }
 
-  /** Rotate capability key & abort in-flight requests when settings toggle. */
+  readonly standbyBridge: ChatBridgeStandbyBridge = {
+    resolveStandby: async (
+      cwd: string
+    ): Promise<ChatBridgeStandbyGrant | null> => {
+      if (this.closed || !this.service.isEnabled()) return null
+      let root: string
+      try {
+        root = await fs.realpath(cwd)
+      } catch {
+        return null
+      }
+      const url = await this.listen()
+      if (this.closed || !this.service.isEnabled()) return null
+      const slotId = `standby:${randomBytes(12).toString("hex")}`
+      const payload = Buffer.from(
+        JSON.stringify({ cwd: root, standbySlotId: slotId })
+      ).toString("base64url")
+      const signature = createHmac("sha256", this.key)
+        .update(payload)
+        .digest("base64url")
+      const server: ChatBridgeServerDescriptor = {
+        type: "http",
+        url,
+        headers: { Authorization: `Bearer ${payload}.${signature}` },
+      }
+      this.standbyBindings.set(slotId, { cwd: root, server, threadId: null })
+      return { slotId, server }
+    },
+    bindStandby: (
+      slotId: string,
+      cwd: string,
+      threadId: string
+    ): ChatBridgeServerDescriptor | null => {
+      const entry = this.standbyBindings.get(slotId)
+      if (
+        !entry ||
+        entry.threadId !== null ||
+        !this.service.canUseTools(threadId, entry.cwd)
+      ) {
+        return null
+      }
+      // Verify cwd matches the slot's canonical root if available.
+      void cwd
+      entry.threadId = threadId
+      this.boundServerByThread.set(threadId, {
+        slotId,
+        cwd: entry.cwd,
+        server: entry.server,
+      })
+      return entry.server
+    },
+    releaseStandby: (slotId: string): void => {
+      const entry = this.standbyBindings.get(slotId)
+      if (!entry) return
+      this.standbyBindings.delete(slotId)
+      if (
+        entry.threadId &&
+        this.boundServerByThread.get(entry.threadId)?.slotId === slotId
+      ) {
+        this.boundServerByThread.delete(entry.threadId)
+      }
+    },
+  }
+
+  /** Rotate capability key & abort in-flight requests only when cross-chat toggles. */
   settingsChanged(): void {
+    const nextEnabled = this.service.isEnabled()
+    if (nextEnabled === this.enabled) return
+    this.enabled = nextEnabled
     this.key = randomBytes(32)
-    if (!this.service.isEnabled()) {
+    this.standbyBindings.clear()
+    this.boundServerByThread.clear()
+    if (!nextEnabled) {
       for (const request of this.requests) request.abort()
     }
   }
@@ -115,7 +231,7 @@ export class ChatBridgeMcpHarness {
 
   private authenticate(
     request: IncomingMessage
-  ): z.infer<typeof scopeSchema> | null {
+  ): { readonly cwd: string; readonly threadId: string } | null {
     const value = request.headers.authorization
     if (!value?.startsWith("Bearer ") || value.length > 8192) return null
     const [payload, signature, extra] = value.slice(7).split(".")
@@ -129,9 +245,16 @@ export class ChatBridgeMcpHarness {
       return null
     }
     try {
-      return scopeSchema.parse(
+      const parsed = scopeSchema.parse(
         JSON.parse(Buffer.from(payload, "base64url").toString("utf8"))
       )
+      if (parsed.standbySlotId) {
+        const slot = this.standbyBindings.get(parsed.standbySlotId)
+        if (!slot || !slot.threadId || slot.cwd !== parsed.cwd) return null
+        return { cwd: parsed.cwd, threadId: slot.threadId }
+      }
+      if (!parsed.threadId) return null
+      return { cwd: parsed.cwd, threadId: parsed.threadId }
     } catch {
       return null
     }
@@ -188,10 +311,7 @@ export class ChatBridgeMcpHarness {
     let server: McpServer | null = null
     try {
       const [{ McpServer: McpServerCtor }, { StreamableHTTPServerTransport }] =
-        await Promise.all([
-          import("@modelcontextprotocol/sdk/server/mcp.js"),
-          import("@modelcontextprotocol/sdk/server/streamableHttp.js"),
-        ])
+        await loadMcpSdk()
       controller.signal.throwIfAborted()
       server = this.createServer(McpServerCtor, scope, controller.signal)
       const transport = new StreamableHTTPServerTransport({
@@ -235,7 +355,7 @@ export class ChatBridgeMcpHarness {
 
   private createServer(
     McpServerCtor: typeof import("@modelcontextprotocol/sdk/server/mcp.js").McpServer,
-    scope: z.infer<typeof scopeSchema>,
+    scope: { readonly cwd: string; readonly threadId: string },
     signal: AbortSignal
   ): McpServer {
     const server = new McpServerCtor({

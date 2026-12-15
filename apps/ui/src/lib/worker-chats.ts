@@ -10,6 +10,13 @@ export function isLiveJob(job: OrchestratorJob) {
 export function workerChats(session: OrchestratorSession) {
   const latest = new Map<string, OrchestratorJob>()
   for (const job of session.jobs) latest.set(job.threadId, job)
+  // Keep the numbered batch in dispatch order within each state. A long
+  // queue must never push a working agent or an approval out of view.
+  if (session.promptTaskCount) {
+    const rank = (job: OrchestratorJob) =>
+      !isLiveJob(job) ? 2 : job.status === "queued" ? 1 : 0
+    return [...latest.values()].sort((a, b) => rank(a) - rank(b))
+  }
   return [...latest.values()].sort(
     (a, b) =>
       Number(isLiveJob(b)) - Number(isLiveJob(a)) ||

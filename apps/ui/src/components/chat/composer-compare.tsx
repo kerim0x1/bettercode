@@ -28,6 +28,7 @@ import {
 } from "@/components/ui/tooltip"
 import { useChatStore, useThreadById } from "@/lib/chat-store"
 import type { ChatSubmitPayload } from "@/lib/chat/types"
+import { requestedAgentCount } from "@/lib/chat/orchestration-prompt"
 import {
   COMPARE_MAX_MODELS,
   compareEntries,
@@ -763,6 +764,7 @@ export function ComposerCompareBar(props: CompareProps) {
 export function useCompareSubmit({
   threadId,
   providers,
+  chatMode,
   selectedProviderId,
   selectedModel,
   thinkingMode,
@@ -771,6 +773,7 @@ export function useCompareSubmit({
 }: {
   threadId: string | null
   providers: ReadonlyArray<UiProvider>
+  chatMode: string
   selectedProviderId: string
   selectedModel: string
   thinkingMode: string | null
@@ -792,6 +795,10 @@ export function useCompareSubmit({
       extras
     )
     if (entries.length < 2) return handleSubmit(payload)
+    if (chatMode === "agent" && requestedAgentCount(payload.text)) {
+      toast.info("Choose one model to coordinate agents before sending.")
+      return Promise.resolve(false)
+    }
     const models = describeCompareModels(entries, providers)
     return import("@/lib/compare-send").then(({ dispatchCompare }) =>
       dispatchCompare({

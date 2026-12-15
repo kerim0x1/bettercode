@@ -34,45 +34,101 @@ const XAI_PACKAGE_PATH =
   /(?:^|[\\/])node_modules[\\/]@xai-official[\\/]grok(?:[\\/]|$)/i
 const NUL_BYTE = String.fromCharCode(0)
 
+const GROK_BINARY_CACHE_TTL_MS = 5 * 60_000
+const GROK_BINARY_NEGATIVE_TTL_MS = 30_000
+const grokBinaryCache = new Map<
+  string,
+  { readonly expiresAt: number; readonly resolved: ResolvedGrokBinary | null }
+>()
+
+function grokBinaryCacheKey(explicit: string | undefined): string {
+  return `${explicit ?? ""}\0${os.homedir()}\0${process.env.PATH ?? ""}`
+}
+
+function cacheGrokBinary(
+  key: string,
+  resolved: ResolvedGrokBinary | null
+): ResolvedGrokBinary | null {
+  if (resolved === null && process.env.VITEST === "true") return null
+  if (grokBinaryCache.size >= 32) grokBinaryCache.clear()
+  grokBinaryCache.set(key, {
+    expiresAt:
+      Date.now() +
+      (resolved ? GROK_BINARY_CACHE_TTL_MS : GROK_BINARY_NEGATIVE_TTL_MS),
+    resolved,
+  })
+  return resolved
+}
+
 export function resolveGrokBinary(
   configuredPath?: string | null
 ): ResolvedGrokBinary | null {
   const explicit = configuredPath?.trim()
+  const key = grokBinaryCacheKey(explicit)
+  const cached = grokBinaryCache.get(key)
+  if (cached && Date.now() < cached.expiresAt) {
+    if (!cached.resolved) return null
+    if (isRegularFile(cached.resolved.binaryPath)) return cached.resolved
+    grokBinaryCache.delete(key)
+  }
   if (explicit && explicit !== "grok") {
     // Explicit user configuration: honor it when it points at a real file.
     if (path.isAbsolute(explicit) && isRegularFile(explicit)) {
-      return { binaryPath: path.normalize(explicit), source: "config" }
+      return cacheGrokBinary(key, {
+        binaryPath: path.normalize(explicit),
+        source: "config",
+      })
     }
-    return null
+    return cacheGrokBinary(key, null)
   }
 
   const home = xaiHomeBinary()
-  if (home) return { binaryPath: home, source: "xai-home" }
+  if (home) {
+    return cacheGrokBinary(key, { binaryPath: home, source: "xai-home" })
+  }
 
   const shim = verifiedPathShim()
-  if (shim) return { binaryPath: shim, source: "path-shim" }
+  if (shim) {
+    return cacheGrokBinary(key, { binaryPath: shim, source: "path-shim" })
+  }
 
-  return null
+  return cacheGrokBinary(key, null)
 }
 
 export async function resolveGrokBinaryAsync(
   configuredPath?: string | null
 ): Promise<ResolvedGrokBinary | null> {
   const explicit = configuredPath?.trim()
+  const key = grokBinaryCacheKey(explicit)
+  const cached = grokBinaryCache.get(key)
+  if (cached && Date.now() < cached.expiresAt) {
+    if (!cached.resolved) return null
+    if (await isRegularFileAsync(cached.resolved.binaryPath)) {
+      return cached.resolved
+    }
+    grokBinaryCache.delete(key)
+  }
   if (explicit && explicit !== "grok") {
     if (path.isAbsolute(explicit) && (await isRegularFileAsync(explicit))) {
-      return { binaryPath: path.normalize(explicit), source: "config" }
+      return cacheGrokBinary(key, {
+        binaryPath: path.normalize(explicit),
+        source: "config",
+      })
     }
-    return null
+    return cacheGrokBinary(key, null)
   }
 
   const home = await xaiHomeBinaryAsync()
-  if (home) return { binaryPath: home, source: "xai-home" }
+  if (home) {
+    return cacheGrokBinary(key, { binaryPath: home, source: "xai-home" })
+  }
 
   const shim = await verifiedPathShimAsync()
-  if (shim) return { binaryPath: shim, source: "path-shim" }
+  if (shim) {
+    return cacheGrokBinary(key, { binaryPath: shim, source: "path-shim" })
+  }
 
-  return null
+  return cacheGrokBinary(key, null)
 }
 
 function xaiHomeBinary(): string | null {

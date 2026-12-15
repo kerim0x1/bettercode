@@ -33,9 +33,34 @@ import {
  * workspace instead of one per mounted hook.
  */
 
-const PROVIDER_POLL_INTERVAL_MS = 30_000
+const PROVIDER_POLL_INTERVAL_MS = 5 * 60_000
 const API_MODELS_POLL_INTERVAL_MS = 15 * 60_000
 const PROJECT_PROVIDERS_STALE_MS = 30_000
+const METADATA_EVENT_COALESCE_MS = 250
+
+function stripVolatileCheckedAt(
+  snapshots: ReadonlyArray<ProviderInstanceSnapshot>
+): ReadonlyArray<unknown> {
+  return snapshots.map((item) => {
+    const { checkedAt: _checkedAt, versionAdvisory, metadata, ...rest } = item
+    return {
+      ...rest,
+      ...(versionAdvisory
+        ? { versionAdvisory: { ...versionAdvisory, checkedAt: null } }
+        : {}),
+      ...(metadata ? { metadata: { ...metadata, checkedAt: null } } : {}),
+    }
+  })
+}
+
+function providerInstancesEqual(
+  left: ProviderInstanceSnapshot[],
+  right: ProviderInstanceSnapshot[]
+): boolean {
+  if (left === right) return true
+  if (left.length !== right.length) return false
+  return jsonEqual(stripVolatileCheckedAt(left), stripVolatileCheckedAt(right))
+}
 
 export type ProviderStatusMap = Map<string, ProviderStatus>
 
@@ -74,7 +99,7 @@ export const providerInstancesStore = createSharedResourceFamily<
   create: (key) => ({
     intervalMs: PROVIDER_POLL_INTERVAL_MS,
     load: (signal) => loadProviderInstanceCatalog(key || null, signal),
-    isEqual: jsonEqual,
+    isEqual: providerInstancesEqual,
   }),
 })
 
@@ -159,9 +184,18 @@ export async function handleProviderMetadataChanged(
 // One listener pair for the whole app, instead of one per mounted hook.
 if (typeof window !== "undefined") {
   window.addEventListener(SETTINGS_UPDATED_EVENT, handleProviderSettingsUpdated)
+  const pendingMetadataTimers = new Map<string, ReturnType<typeof setTimeout>>()
   window.addEventListener(PROVIDER_METADATA_CHANGED_EVENT, (event) => {
-    void handleProviderMetadataChanged(
-      (event as CustomEvent<ProviderMetadataChangedDetail>).detail
+    const detail = (event as CustomEvent<ProviderMetadataChangedDetail>).detail
+    const key = `${detail?.providerInstanceId ?? ""}\0${detail?.providerKind ?? ""}`
+    const existing = pendingMetadataTimers.get(key)
+    if (existing !== undefined) clearTimeout(existing)
+    pendingMetadataTimers.set(
+      key,
+      setTimeout(() => {
+        pendingMetadataTimers.delete(key)
+        void handleProviderMetadataChanged(detail)
+      }, METADATA_EVENT_COALESCE_MS)
     )
   })
 }

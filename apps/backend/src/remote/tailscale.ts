@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process"
 import fs from "node:fs"
+import { sanitizedChildEnvironment } from "../security/childEnvironment"
 import https from "node:https"
 import { isIP } from "node:net"
 import { stripVTControlCharacters } from "node:util"
@@ -212,7 +213,7 @@ export function createTailscaleCommandRunner(
           timeout: timeoutMs,
           windowsHide: true,
           maxBuffer: 4 * 1024 * 1024,
-          env: options.env ?? process.env,
+          env: sanitizedChildEnvironment(options.env),
         },
         (error, stdout, stderr) => {
           if (error) {

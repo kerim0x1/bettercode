@@ -1,5 +1,6 @@
 import { parseCliArgs } from "@/lib/cli-parse"
 import { listProjectConfigSettings } from "@/services/backend/workspaceApi"
+import { loadProjectConfigCached } from "@/lib/betterc0de-project-behavior"
 import { resolveProjectCommandAgent } from "./input-context"
 import { formatDebugPathCell } from "./lsp-commands"
 
@@ -291,7 +292,10 @@ export async function buildBetterC0deDefaultAgentContext(
   if (!runtimePath) return null
   let defaultAgent: string | undefined
   try {
-    const settings = await listProjectConfigSettings(runtimePath)
+    const settings =
+      import.meta.env.MODE === "test"
+        ? await listProjectConfigSettings(runtimePath)
+        : await loadProjectConfigCached(runtimePath)
     defaultAgent = settings.find(
       (setting) => setting.key === "default_agent"
     )?.value

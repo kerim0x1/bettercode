@@ -12,6 +12,8 @@ import {
   HTTP_REQUESTS_TOTAL,
 } from "../observability/metrics"
 import {
+  CHAT_ATTACHMENT_REQUEST_MAX_BYTES,
+  CHAT_REMOTE_REQUEST_MAX_BYTES,
   checkpointRefForThreadTurn,
   type ApiKeyPoolView,
   type ApiKeyProvider,
@@ -650,6 +652,153 @@ describe("buildApp HTTP metrics", () => {
       error: "request body too large",
       code: "request_too_large",
     })
+  })
+
+  it("delivers and persists both large inline desktop images and returns them in a full read", async () => {
+    const attachments = [1, 2].map((index) => ({
+      type: "file",
+      filename: `${index}.png`,
+      mediaType: "image/png",
+      url:
+        "data:image/png;base64," +
+        Buffer.alloc(768 * 1024, index).toString("base64"),
+    }))
+    const persistUserMessageForTurn = vi.fn()
+    const startTurn = vi.fn(() => ({
+      turnId: "image-turn",
+      completion: Promise.resolve(),
+    }))
+    const app = buildApp(makeConfig(), {
+      ...makeState(),
+      threads: {
+        persistUserMessageForTurn,
+        getMessageView: () => ({
+          id: "m-1",
+          role: "user",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          content: "Compare",
+          attachments:
+            persistUserMessageForTurn.mock.calls[0]?.[0].message.extra
+              .attachments,
+        }),
+      },
+      providerHub: { has: () => true, startTurn },
+      providerSessionBindings: { getLatestForThreadProvider: () => null },
+    } as unknown as AppState)
+    const headers = {
+      Authorization: "Bearer secret",
+      "Content-Type": "application/json",
+    }
+    const response = await app.request("/api/v1/chat/send", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        threadId: "images",
+        userMessageId: "m-1",
+        message: "Compare",
+        modelId: "model",
+        providerKind: "codex",
+        attachments,
+      }),
+    })
+    expect(response.status, await response.clone().text()).toBe(200)
+    expect(startTurn).toHaveBeenCalledWith(
+      "codex",
+      expect.objectContaining({ attachments }),
+      expect.any(Object)
+    )
+    expect(
+      persistUserMessageForTurn.mock.calls[0]?.[0].message.extra.attachments
+    ).toEqual(attachments)
+    const full = await app.request("/api/v1/threads/images/messages/m-1", {
+      headers,
+    })
+    expect(full.status).toBe(200)
+    expect(await full.json()).toMatchObject({ attachments })
+  })
+
+  it("reserves the attachment budget for desktop writes that can carry inline files", async () => {
+    const state = makeState()
+    const app = buildApp(makeConfig(), {
+      ...state,
+      remoteAccess: {
+        ...state.remoteAccess,
+        enabled: () => true,
+        authenticate: () => ({ id: "phone", accessLevel: "full" }),
+      },
+    } as unknown as AppState)
+    const request = (path: string, token: string, length: number) =>
+      app.request(`/api/v1/${path}`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: "x".repeat(length),
+      })
+    // Invalid JSON reaches the parser only below the body limit.
+    for (const path of [
+      "chat/send",
+      "chat/persist-user",
+      "chat/steer",
+      "chat/autonomy/start",
+      "chat/goal",
+      "threads",
+      "threads/thread-1/messages",
+    ]) {
+      const response = await request(
+        path,
+        "secret",
+        CHAT_REMOTE_REQUEST_MAX_BYTES + 1
+      )
+      expect(response.status, path).toBe(400)
+      expect(await response.json()).toEqual({ error: "invalid json" })
+    }
+    for (const path of [
+      "chat/title",
+      "threads/thread-1/title",
+      "conversation-imports",
+    ]) {
+      const response = await request(
+        path,
+        "secret",
+        CHAT_REMOTE_REQUEST_MAX_BYTES + 1
+      )
+      expect(response.status, path).toBe(413)
+    }
+    const remote = await request(
+      "chat/send",
+      "other",
+      CHAT_REMOTE_REQUEST_MAX_BYTES + 1
+    )
+    expect(remote.status).toBe(413)
+    const url = "data:image/png;base64," + "A".repeat(1024 * 1024)
+    for (const [path, body] of [
+      ["chat/send", { attachments: [{ url }] }],
+      ["chat/steer", { attachments: [{ url }] }],
+      ["chat/send", { attachment_metadata: [{ url }] }],
+      ["threads", { messages: [{ attachments: [{ url }] }] }],
+    ] as const) {
+      const response = await app.request(`/api/v1/${path}`, {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer other",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+      })
+      expect(response.status, path).toBe(400)
+      expect(await response.json()).toMatchObject({
+        error: expect.stringContaining("1 MiB"),
+      })
+    }
+    const oversized = await request(
+      "chat/send",
+      "secret",
+      CHAT_ATTACHMENT_REQUEST_MAX_BYTES + 1
+    )
+    expect(oversized.status).toBe(413)
+    expect(await oversized.json()).toMatchObject({ code: "request_too_large" })
   })
 
   it("supports packaged Electron and explicitly configured remote origins", async () => {
