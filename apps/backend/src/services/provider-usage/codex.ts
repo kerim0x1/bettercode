@@ -652,7 +652,9 @@ export async function collectCodexUsage(options: {
     files: rollouts,
     scan: scanRolloutAppend,
   })
-  const usageByFile = new Map(split.values.map((usage) => [usage.file, usage]))
+  const usageByFile = new Map(
+    split.values.map((usage) => [usage.file, usage] as const)
+  )
 
   const priceBook = new PriceBook(options.dataDir)
   const daily = new Map<string, DayBucket>()
