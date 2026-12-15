@@ -817,7 +817,9 @@ describe("durable chat dispatch HTTP lifecycle", () => {
   })
 
   it("binds a desktop batch to the durable send and never starts extra workers on HTTP replay", async () => {
-    const root = fs.realpathSync(tempDirs[0])
+    // The service resolves with fs.promises.realpath, which expands Windows
+    // 8.3 names (C:\Users\RUNNER~1\...). The JS realpathSync keeps them.
+    const root = fs.realpathSync.native(tempDirs[0])
     const dispatch = vi.fn(async () => {})
     const orchestrator = new OrchestratorService({
       settings: () => ({ orchestrator_enabled: true, orchestrator_team: null }),
