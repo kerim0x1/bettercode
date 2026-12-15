@@ -170,6 +170,8 @@ export function scanAppendOnlyWithCache<T>(options: {
   scope: string
   /** Bump when `scan` changes what it returns; the scope starts over. */
   revision?: number
+  /** Files scanned at the same time; 4 unless set. */
+  concurrency?: number
   files: readonly string[]
   scan: (
     file: string,

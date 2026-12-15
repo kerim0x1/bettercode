@@ -3,7 +3,13 @@ import os from "node:os"
 import path from "node:path"
 import zlib from "node:zlib"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { findRollout, rateLimitsOf, scanRolloutUsage } from "./codex"
+import {
+  findRollout,
+  rateLimitsOf,
+  rolloutPriceTallies,
+  scanRolloutAppend,
+  scanRolloutUsage,
+} from "./codex"
 
 const canZstd = typeof zlib.zstdCompressSync === "function"
 const FUTURE = Math.floor(Date.parse("2099-01-01T00:00:00Z") / 1000)
@@ -140,6 +146,154 @@ describe("Codex rollouts", () => {
       archived
     )
     expect(await findRollout(home, recorded("rollout-gone.jsonl"))).toBeNull()
+  })
+})
+
+/** A `token_count` with the running total and the request's own prompt. */
+function requestCount(
+  input: number,
+  cached: number,
+  output: number,
+  prompt: number
+): string {
+  return JSON.stringify({
+    type: "event_msg",
+    payload: {
+      type: "token_count",
+      info: {
+        total_token_usage: {
+          input_tokens: input,
+          cached_input_tokens: cached,
+          output_tokens: output,
+          total_tokens: input + output,
+        },
+        last_token_usage: { input_tokens: prompt },
+      },
+    },
+  })
+}
+
+function threadSettings(tier: string | null, model = "gpt-6.3-astra") {
+  return JSON.stringify({
+    type: "event_msg",
+    payload: {
+      type: "thread_settings_applied",
+      thread_settings: { model, service_tier: tier },
+    },
+  })
+}
+
+function turnContext(model: string) {
+  return JSON.stringify({ type: "turn_context", payload: { model } })
+}
+
+describe("Codex rollout pricing", () => {
+  let home = ""
+
+  beforeEach(() => {
+    home = fs.mkdtempSync(path.join(os.tmpdir(), "usage-codex-price-"))
+  })
+
+  afterEach(() => {
+    fs.rmSync(home, { recursive: true, force: true })
+  })
+
+  const lines = [
+    // Before the rollout names a model or tier: its first ones apply.
+    requestCount(100, 0, 10, 100),
+    threadSettings("priority"),
+    requestCount(400, 200, 30, 300),
+    // One request past 272K tokens.
+    requestCount(300_400, 200, 40, 300_000),
+    threadSettings(null),
+    turnContext("gpt-5.6-sol"),
+    requestCount(300_500, 200, 45, 100),
+  ]
+
+  it("splits usage by each request's model, service tier and prompt size", async () => {
+    const file = path.join(home, "rollout.jsonl")
+    fs.writeFileSync(file, `${lines.join("\n")}\n`)
+    const usage = await scanRolloutUsage(file)
+    expect(usage).toMatchObject({
+      input: 300_300,
+      cacheRead: 200,
+      output: 45,
+      total: 300_545,
+    })
+    const tallies = rolloutPriceTallies(usage!, "gpt-6-sol")
+    expect(Object.fromEntries(tallies.byKey)).toEqual({
+      "gpt-6.3-astra|fast": {
+        input: 200,
+        output: 30,
+        cacheRead: 200,
+        cacheWrite5m: 0,
+        cacheWrite1h: 0,
+      },
+      "gpt-6.3-astra|fast|long": {
+        input: 300_000,
+        output: 10,
+        cacheRead: 0,
+        cacheWrite5m: 0,
+        cacheWrite1h: 0,
+      },
+      "gpt-5.6-sol": {
+        input: 100,
+        output: 5,
+        cacheRead: 0,
+        cacheWrite5m: 0,
+        cacheWrite1h: 0,
+      },
+    })
+    expect(Object.fromEntries(tallies.tokensByModel)).toEqual({
+      "gpt-6.3-astra": 300_440,
+      "gpt-5.6-sol": 105,
+    })
+    expect(tallies.byTier).toEqual({
+      standard: 105,
+      fast: 300_440,
+      ultrafast: 0,
+      flex: 0,
+      unrecorded: 0,
+    })
+    expect(tallies.longContext).toBe(300_010)
+  })
+
+  it("prices a rollout that names no tier at Standard, as unrecorded", async () => {
+    const file = path.join(home, "rollout-old.jsonl")
+    fs.writeFileSync(file, `${rollout}\n`)
+    const tallies = rolloutPriceTallies(
+      (await scanRolloutUsage(file))!,
+      "gpt-6-sol"
+    )
+    expect(Object.fromEntries(tallies.byKey)).toEqual({
+      "gpt-6-sol": {
+        input: 300,
+        output: 50,
+        cacheRead: 700,
+        cacheWrite5m: 0,
+        cacheWrite1h: 0,
+      },
+    })
+    expect(tallies.byTier.unrecorded).toBe(1050)
+  })
+
+  it("reads a growing rollout on from where the last scan stopped", async () => {
+    const file = path.join(home, "rollout-live.jsonl")
+    fs.writeFileSync(file, `${lines.slice(0, 3).join("\n")}\n`)
+    const first = await scanRolloutAppend(file, null)
+    // A line still being written is left for the next scan.
+    fs.appendFileSync(file, lines[3]!.slice(0, 20))
+    const partial = await scanRolloutAppend(file, structuredClone(first!))
+    expect(partial!.offset).toBe(first!.offset)
+    fs.appendFileSync(
+      file,
+      `${lines[3]!.slice(20)}\n${lines.slice(4).join("\n")}\n`
+    )
+    const resumed = await scanRolloutAppend(file, structuredClone(partial!))
+    const whole = await scanRolloutUsage(file)
+    expect(resumed!.offset).toBe(fs.statSync(file).size)
+    expect(resumed!.value.parts).toEqual(whole!.parts)
+    expect(resumed!.value.total).toBe(whole!.total)
   })
 })
 

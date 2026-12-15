@@ -128,6 +128,47 @@ describe("scanClaudeTranscript", () => {
     expect(scan!.value.messages).toBe(4)
     expect(scan!.value.days[day]?.[3]).toBe(18)
   })
+
+  it("keys each reply by what its rate depends on", async () => {
+    const row = (id: string, model: string, usage: Record<string, unknown>) =>
+      JSON.stringify({
+        type: "assistant",
+        sessionId: "session-1",
+        requestId: `req-${id}`,
+        timestamp: STAMP,
+        message: {
+          id,
+          model,
+          content: [],
+          usage: {
+            input_tokens: 10,
+            output_tokens: 5,
+            cache_read_input_tokens: 0,
+            cache_creation_input_tokens: 0,
+            ...usage,
+          },
+        },
+      })
+    fs.writeFileSync(
+      file,
+      [
+        row("msg-1", MODEL, { speed: "fast", inference_geo: "global" }),
+        row("msg-2", MODEL, { speed: "standard", inference_geo: "us" }),
+        row("msg-3", MODEL, { speed: "standard" }),
+        // Haiku 5.5 bills by prompt size, cache reads included.
+        row("msg-4", "claude-haiku-5-5", { cache_read_input_tokens: 99_990 }),
+        row("msg-5", "claude-haiku-5-5", { cache_read_input_tokens: 99_991 }),
+      ].join("\n") + "\n"
+    )
+    const scan = await scanClaudeTranscript(file, null)
+    expect(Object.keys(scan!.value.dayModels[day] ?? {}).sort()).toEqual([
+      "claude-haiku-5-5|long",
+      "claude-haiku-5-5|short",
+      MODEL,
+      `${MODEL}|fast`,
+      `${MODEL}|us`,
+    ])
+  })
 })
 
 describe("Claude history coverage", () => {
