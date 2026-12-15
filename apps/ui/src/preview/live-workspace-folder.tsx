@@ -8,11 +8,7 @@ import type { UiProvider } from "@/lib/provider-types"
 import { useWorkspaceGit } from "@/lib/workspace-git-store"
 import { CompactContext, WorkspaceDetails } from "./compact-info"
 import { chatFolderPath } from "./live-chat-folders"
-import {
-  openFleetThread,
-  useLiveChatBranches,
-  type LiveChat,
-} from "./live-fleet-data"
+import { openFleetThread, type LiveChat } from "./live-fleet-data"
 import { FleetTime } from "./live-fleet-row"
 import { closeLivePage } from "./live-navigation"
 
@@ -62,38 +58,38 @@ function FolderChat({
 }
 
 // Use the same activity, visibility and provider data as the Agents page.
-// The active chat and its delegated tasks already have lanes immediately above.
+// The active chat and its delegates already have their own sections below.
 export function WorkspaceFolder({
   cwd,
   thread,
   session,
   providers,
+  chats,
+  initiallyOpen,
   showFiles,
 }: {
   cwd: string
   thread: ChatThread
   session: OrchestratorSession | null
   providers: UiProvider[]
+  chats: ReadonlyMap<string, LiveChat>
+  initiallyOpen: boolean
   showFiles: () => void
 }) {
   const [limit, setLimit] = useState(3)
-  const [open, setOpen] = useState(true)
+  const [open, setOpen] = useState(initiallyOpen)
   const id = useId()
-  const branches = useLiveChatBranches(providers)
   const folderKey = checkoutKey(cwd)
   const related = useMemo(() => {
     const visible = new Set([thread.id])
     if (session?.threadId === thread.id) {
       for (const job of session.jobs) visible.add(job.threadId)
     } else if (session) visible.add(session.threadId)
-    return branches
-      .flatMap((lead) => [lead, ...lead.children])
-      .filter(
-        (chat) =>
-          !visible.has(chat.id) &&
-          checkoutKey(chatFolderPath(chat)) === folderKey
-      )
-  }, [branches, folderKey, session, thread.id])
+    return [...chats.values()].filter(
+      (chat) =>
+        !visible.has(chat.id) && checkoutKey(chatFolderPath(chat)) === folderKey
+    )
+  }, [chats, folderKey, session, thread.id])
   // Subscribe only to the focused checkout, shared with the Changes panel.
   const git = useWorkspaceGit(cwd)
   const name = git.isRepo && !git.error ? git.status?.branch?.trim() : undefined

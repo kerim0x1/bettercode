@@ -18,7 +18,7 @@ export const statusLabels = {
 } as const
 export type CompactStatus = keyof typeof statusLabels
 
-const jobSignals = {
+export const jobSignals = {
   queued: ["idle", "Queued"],
   running: ["working", "Running"],
   waiting: ["approval", "Needs you"],

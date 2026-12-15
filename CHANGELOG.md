@@ -180,6 +180,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 ### Changed
 
 - **Editor** gives the Repo Map more room and puts workspace tools in a labeled row. Diff shows branch tracking and recent commits for a clean working tree, and file paths, line counts and staging actions when changes are present.
+- **Agent overview** puts the working folder and Sub Agents above the run chart. Open a worker chat from its row or expand its earlier tasks. Provider logos, status and duration help distinguish agents at a glance.
 - **Editor opens on Repo Map** when no file is open. Search paths, switch to a file list, filter changes or open a diff with Shift+Enter. A compact activity bar, file tabs and breadcrumbs keep navigation close to the code. Git groups remote actions together, and empty diffs link to the relevant changes or Git view.
 - The chat composer shows larger, uncropped image previews with filename, format, original size and pixel dimensions. Open an image before sending to inspect it at a larger size. Other attachments also show their original file size.
 - Settings and chat model menus now show CLI providers only. Existing chats, saved credentials and favorites are preserved.

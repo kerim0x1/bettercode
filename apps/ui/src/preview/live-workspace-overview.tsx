@@ -12,7 +12,6 @@ import {
   RotateCw,
   ShieldCheck,
   TriangleAlert,
-  Workflow,
   Wrench,
 } from "lucide-react"
 import type {
@@ -22,6 +21,7 @@ import type {
 } from "@betterc0de/schema"
 import { compareActivities } from "@betterc0de/schema/activity-tools"
 import { WorkspaceSources } from "@/components/layout/workspace-overview-card"
+import { ProviderIcon } from "@/components/provider-icon"
 import { Button } from "@/components/ui/button"
 import { useProviders } from "@/hooks/use-providers"
 import { useVisibilityInterval } from "@/hooks/use-visibility-interval"
@@ -41,13 +41,16 @@ import {
   readContextUsage,
 } from "@/lib/context-usage"
 import { formatDuration } from "@/lib/format-duration"
-import { getModelInfo } from "@/lib/get-model-info"
 import { adoptOrchestratorChat } from "@/lib/orchestrator"
-import { workerChats, workerPrefix } from "@/lib/worker-chats"
+import { isLiveJob, workerPrefix } from "@/lib/worker-chats"
+import { usePendingDeletesStore } from "@/lib/pending-thread-deletes"
+import type { UiProvider } from "@/lib/provider-types"
 import type { WorkspaceTab } from "@/lib/preferences-store"
 import { useSettingsStore } from "@/lib/settings-store"
 import { toast } from "@/lib/toast"
 import { compactStatus, lastTurnSignal, statusLabels } from "./compact-status"
+import { compactModel } from "./compact-info"
+import { useLiveChatBranches } from "./live-fleet-data"
 import { closeLivePage, openLivePage } from "./live-navigation"
 import { useLiveOrchestration } from "./live-orchestration"
 import {
@@ -56,7 +59,7 @@ import {
 } from "./live-workspace-changes"
 import { WorkspaceFolder } from "./live-workspace-folder"
 import { workspaceTurn } from "./live-workspace-run"
-import { DotMark } from "./marks"
+import { workspaceWorkers, WorkspaceWorkers } from "./live-workspace-workers"
 
 const ToolCallGroup = lazy(() =>
   import("@/components/chat/tool-call-group").then((module) => ({
@@ -78,15 +81,6 @@ const activityIcons = {
   approval: ShieldCheck,
   error: TriangleAlert,
   thinking: Brain,
-}
-
-const teamPermissionLabels: Record<
-  NonNullable<OrchestratorSession["permissionLevel"]>,
-  string
-> = {
-  "read-only": "Read only",
-  "ask-on-edit": "Ask before editing",
-  bypass: "Full access",
 }
 
 function ActivityItem({ event }: { event: ThreadActivity }) {
@@ -203,6 +197,7 @@ function ActivityLog({
 
 interface Lane {
   id: string
+  icon: UiProvider
   title: string
   detail: string
   time: number | null
@@ -287,12 +282,11 @@ function AgentChart({
               onClick={() => onSelect(row.id)}
             >
               <span className="run-role">
-                <span>
-                  <DotMark tone={[2, 0, 1][i % 3]} />
+                <span aria-hidden="true">
+                  <ProviderIcon provider={row.icon} className="size-3.5" />
                 </span>
                 <span>
                   <span className="block truncate">{row.title}</span>
-                  <small>{row.detail}</small>
                 </span>
               </span>
               <span className="run-track" aria-hidden="true">
@@ -303,7 +297,7 @@ function AgentChart({
                       width: (100 * amount) / max + "%",
                     }}
                   >
-                    <i>{amount >= max * 0.4 && <span>{label}</span>}</i>
+                    <i />
                   </span>
                 )}
               </span>
@@ -344,6 +338,7 @@ function AgentSummary({
   showFiles,
   cwd,
   expanded,
+  showAgents,
 }: {
   thread: ChatThread
   turn: ReturnType<typeof workspaceTurn>
@@ -355,32 +350,53 @@ function AgentSummary({
   showFiles: () => void
   cwd: string | null
   expanded: boolean
+  showAgents: () => void
 }) {
   const providers = useProviders(thread.worktreePath || thread.projectPath)
-  const jobs = session?.threadId === thread.id ? workerChats(session) : []
+  const branches = useLiveChatBranches(providers)
+  const chats = useMemo(
+    () =>
+      new Map(
+        branches
+          .flatMap((lead) => [lead, ...lead.children])
+          .map((chat) => [chat.id, chat])
+      ),
+    [branches]
+  )
+  const archived = useSettingsStore((state) => state.archivedThreadIds)
+  const pending = usePendingDeletesStore((state) => state.hidden)
+  const team = useMemo(() => {
+    if (session?.threadId !== thread.id) return null
+    return {
+      ...session,
+      jobs: session.jobs.filter(
+        (job) => !archived.includes(job.threadId) && !pending[job.threadId]
+      ),
+    }
+  }, [session, thread.id, archived, pending])
+  const [showEarlier, setShowEarlier] = useState(false)
   const [now, setNow] = useState(() => Date.now())
   useVisibilityInterval(() => setNow(Date.now()), 1000, {
     enabled:
       !!turn.startedAt ||
-      jobs.some((job) => job.status === "running" || job.status === "waiting"),
+      !!team?.jobs.some(
+        (job) => isLiveJob(job) || chats.get(job.threadId)?.signal === "working"
+      ),
     runOnVisible: true,
   })
-  const workerTokens = useChatStore(
-    useShallow((state) =>
-      jobs.map(
-        (job) =>
-          (
-            readContextUsage(
-              latestContextActivity(state.activitiesByThread[job.threadId])
-                ?.payload
-            ) ??
-            readContextUsage(
-              state.threads.find((t) => t.id === job.threadId)?.usage
-            )
-          )?.usedTokens
-      )
-    )
+  const workers = workspaceWorkers(team, chats, now)
+  const agentCount = 1 + workers.primary.length + workers.earlier.length
+  const jobs = showEarlier
+    ? [...workers.primary, ...workers.earlier]
+    : workers.primary
+  const current = chats.get(thread.id)
+  const lead = compactModel(
+    model,
+    thread.session?.providerKind ?? team?.team?.main.providerKind
   )
+  const title = model ? lead.name : current?.model || "Current chat"
+  const icon =
+    model && lead.icon.logo ? lead.icon : (current?.icon ?? lead.icon)
   const open = (id: string) => {
     if (thread.id === id || !session) return openActivity()
     const workerId = id !== session.threadId ? id : undefined
@@ -402,45 +418,70 @@ function AgentSummary({
   const rows: Lane[] = [
     {
       id: thread.id,
-      title: model || "Current chat",
+      title,
+      icon,
       detail: "Latest turn",
       time: elapsed,
       start: turn.startedAt ?? turn.recordedStart,
       tokens: context,
     },
   ]
-  jobs.forEach((job, i) => {
-    const member = session?.team.members.find(
-      (agent) => agent.id === job.memberId
-    )
-    const end = job.finishedAt
-      ? Date.parse(job.finishedAt)
-      : ["running", "waiting", "cancelling"].includes(job.status)
-        ? now
-        : NaN
-    const start = Date.parse(job.createdAt)
-    const duration = end - start
+  for (const worker of jobs) {
     rows.push({
-      id: job.threadId,
-      title: job.name || member?.name || "Sub Agent",
-      detail: [job.status, job.task || member?.modelId]
-        .filter(Boolean)
-        .join(" · "),
-      time: Number.isFinite(duration) && duration >= 0 ? duration : null,
-      start: Number.isFinite(start) ? start : null,
-      tokens: workerTokens[i],
+      ...worker,
+      detail: [worker.status, worker.detail].filter(Boolean).join(" · "),
     })
-  })
+  }
   return (
     <>
-      <section className="sample-agents">
+      {cwd && (
+        <WorkspaceFolder
+          key={thread.id + ":" + cwd}
+          cwd={cwd}
+          thread={thread}
+          providers={providers}
+          session={session}
+          chats={chats}
+          initiallyOpen={!expanded && jobs.length === 0}
+          showFiles={showFiles}
+        />
+      )}
+      {session && session.threadId !== thread.id && (
+        <Button
+          className="mt-2"
+          variant="ghost"
+          size="sm"
+          onClick={() => open(session.threadId)}
+        >
+          Open main chat <ArrowUpRight />
+        </Button>
+      )}
+      {team && (expanded || !!jobs.length) && (
+        <WorkspaceWorkers
+          groups={workers}
+          permission={team.permissionLevel}
+          expanded={showEarlier}
+          setExpanded={setShowEarlier}
+          open={open}
+        />
+      )}
+      <div className="desk-heading">
+        <h3>Agent overview</h3>
+        <Button size="xs" variant="ghost" onClick={showAgents}>
+          {expanded ? "All agents" : "Agents"} <ArrowUpRight />
+        </Button>
+      </div>
+      <section
+        className="sample-agents workspace-run"
+        aria-label="Agent overview"
+      >
         <div className="run-top">
-          <span className="run-symbol">
-            <Workflow />
+          <span className="run-symbol" aria-hidden="true">
+            <ProviderIcon provider={icon} className="size-4" />
           </span>
           <div>
             <strong title={thread.title}>{thread.title || "New chat"}</strong>
-            <small>{model || thread.projectName}</small>
+            <small>{title}</small>
           </div>
           <span className="run-state" data-done={status === "Done"}>
             {status === "Done" && <Check />}
@@ -463,7 +504,12 @@ function AgentSummary({
                 <Layers />
                 Agents
               </span>
-              <strong>{turn.hasTurn || jobs.length ? rows.length : "—"}</strong>
+              <strong>
+                {turn.hasTurn || jobs.length ? agentCount : "—"}
+                {workers.earlier.length > 0 && (
+                  <small>{workers.earlier.length} earlier</small>
+                )}
+              </strong>
             </div>
             <div>
               <span>
@@ -475,7 +521,7 @@ function AgentSummary({
             <div>
               <span>
                 <Clock3 />
-                Last turn
+                {turn.startedAt ? "Current turn" : "Last turn"}
               </span>
               <strong>{elapsed == null ? "—" : formatDuration(elapsed)}</strong>
             </div>
@@ -492,64 +538,6 @@ function AgentSummary({
           )}
         </div>
       </section>
-      {session && session.threadId !== thread.id && (
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => open(session.threadId)}
-        >
-          Open main chat <ArrowUpRight />
-        </Button>
-      )}
-      {cwd && (
-        <WorkspaceFolder
-          key={thread.id + ":" + cwd}
-          cwd={cwd}
-          thread={thread}
-          providers={providers}
-          session={session}
-          showFiles={showFiles}
-        />
-      )}
-      {expanded && session && (
-        <section className="workspace-delegates">
-          {jobs.length > 0 && (
-            <div className="desk-heading">
-              <h3>
-                Sub Agents <small>{jobs.length}</small>
-              </h3>
-            </div>
-          )}
-          {session.permissionLevel && (
-            <p>
-              Team permissions · {teamPermissionLabels[session.permissionLevel]}
-            </p>
-          )}
-          {jobs.length === 0 && session.threadId === thread.id && (
-            <p>No tasks delegated yet.</p>
-          )}
-          {jobs.map((job) => (
-            <Button
-              key={job.id}
-              variant="ghost"
-              size="sm"
-              title={job.task}
-              onClick={() => open(job.threadId)}
-            >
-              <span className="min-w-0 flex-1">
-                <strong className="block truncate">
-                  {job.name || job.task}
-                </strong>
-                {job.name && job.task && (
-                  <small className="block truncate">{job.task}</small>
-                )}
-              </span>
-              <span className="text-xs capitalize">{job.status}</span>
-              <ArrowUpRight />
-            </Button>
-          ))}
-        </section>
-      )}
     </>
   )
 }
@@ -643,19 +631,8 @@ export default function LiveWorkspaceOverview({
       )}
       {tab !== "activity" && (!historyError || turn.hasTurn) && (
         <>
-          <div className="desk-heading">
-            <h3>Agent overview</h3>
-            <Button
-              size="xs"
-              variant="ghost"
-              onClick={() =>
-                compact ? setWorkspaceTab("agents") : openLivePage("agents")
-              }
-            >
-              {compact ? "Agents" : "All agents"} <ArrowUpRight />
-            </Button>
-          </div>
           <AgentSummary
+            key={thread.id}
             thread={thread}
             turn={turn}
             status={
@@ -663,7 +640,10 @@ export default function LiveWorkspaceOverview({
                 ? "Needs input"
                 : statusLabels[signal]
             }
-            model={getModelInfo(model)?.name ?? model}
+            model={model}
+            showAgents={() =>
+              compact ? setWorkspaceTab("agents") : openLivePage("agents")
+            }
             session={team.session}
             context={context?.usedTokens}
             openActivity={openActivity}
