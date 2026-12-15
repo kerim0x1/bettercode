@@ -140,12 +140,14 @@ function useStagedStats(cwd: string, needed: boolean, updatedAt: number) {
   return needed ? stats : undefined
 }
 
-export default function LiveWorkspaceRepoMap({
+type LiveMapProps = WorkspaceFileActions & { threadId: string | null }
+
+export function useWorkspaceRepoMap({
   projectPath,
   threadId,
   openFile,
   review,
-}: WorkspaceFileActions & { threadId: string | null }) {
+}: LiveMapProps) {
   const { inventory, loading, error, refresh } = useMapInventory(projectPath)
   const git = useWorkspaceChanges(projectPath)
   const stagedStats = useStagedStats(
@@ -221,23 +223,31 @@ export default function LiveWorkspaceRepoMap({
       )}
     </>
   )
+  const panel =
+    inventory && model
+      ? {
+          title: inventory.rootName,
+          branch: git.status?.branch || undefined,
+          files: model.files,
+          agents: model.agents,
+          changedFiles: model.changed,
+          onOpenFile: (path: string) =>
+            model.missing.has(path) ? openDiff(path) : openFile(path),
+          onReviewFile: git.status ? openDiff : undefined,
+          refresh: reload,
+          refreshing: loading,
+          notice,
+        }
+      : undefined
+  return { inventory, panel, loading, notice }
+}
+
+export default function LiveWorkspaceRepoMap(props: LiveMapProps) {
+  const { panel, loading, notice } = useWorkspaceRepoMap(props)
   return (
     <div className="inspect-panel h-full">
-      {inventory && model ? (
-        <RepoMapPanel
-          title={inventory.rootName}
-          branch={git.status?.branch || undefined}
-          files={model.files}
-          agents={model.agents}
-          changedFiles={model.changed}
-          onOpenFile={(path) =>
-            model.missing.has(path) ? openDiff(path) : openFile(path)
-          }
-          onReviewFile={git.status ? openDiff : undefined}
-          refresh={reload}
-          refreshing={loading}
-          notice={notice}
-        />
+      {panel ? (
+        <RepoMapPanel {...panel} />
       ) : loading ? (
         <p
           role="status"

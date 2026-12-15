@@ -9,7 +9,6 @@ import {
   FileSearchIcon,
   PencilLineIcon,
   RefreshCwIcon,
-  SearchCodeIcon,
   TargetIcon,
   XIcon,
 } from "lucide-react"
@@ -174,101 +173,96 @@ export function EditorReferencesView({
     },
     [projectPath, request]
   )
-
+  if (!request) {
+    return (
+      <ReferenceEmptyState title="Find references">
+        <p className="mt-1 max-w-56 text-xs leading-5 text-muted-foreground">
+          Select a symbol in the editor and press{" "}
+          <kbd className="rounded border border-sidebar-border bg-sidebar-accent px-1 py-0.5 text-[11px]">
+            Shift+F12
+          </kbd>
+          .
+        </p>
+      </ReferenceEmptyState>
+    )
+  }
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div className="shrink-0 border-b border-sidebar-border/60 p-2">
-        {request ? (
-          <div className="rounded-md border border-sidebar-border/55 bg-sidebar-accent/16 px-2 py-1.5">
-            <div className="flex items-center gap-2">
-              <TargetIcon className="size-3.5 shrink-0 text-muted-foreground" />
-              <div className="min-w-0 flex-1">
-                <p className="truncate font-mono text-xs font-semibold text-sidebar-foreground">
-                  {request.symbol}
-                </p>
-                <p className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground/70">
-                  {relativeEditorPath(projectPath, request.originFilePath)}:
-                  {request.originLine}
-                </p>
-              </div>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="size-6 shrink-0"
-                onClick={() => setRefreshToken((value) => value + 1)}
-                aria-label="Refresh references"
-                title="Refresh references"
-                disabled={loading}
-              >
-                <RefreshCwIcon className="size-3.5" />
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="size-6 shrink-0"
-                onClick={() => void openOrigin("goto")}
-                aria-label="Go to reference origin"
-                title="Go to origin"
-              >
-                <TargetIcon className="size-3.5" />
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="size-6 shrink-0"
-                onClick={() => void openOrigin("rename")}
-                aria-label="Rename reference symbol"
-                title="Rename symbol"
-              >
-                <PencilLineIcon className="size-3.5" />
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="size-6 shrink-0"
-                onClick={clearReferenceRequest}
-                aria-label="Clear references"
-                title="Clear references"
-              >
-                <XIcon className="size-3.5" />
-              </Button>
-            </div>
-            <div className="mt-2 flex items-center justify-between gap-2 px-0.5">
-              <p className="font-mono text-[10px] text-muted-foreground">
-                {loading
-                  ? "searching..."
-                  : `${matchCount.toLocaleString()} references`}
-              </p>
-              {results.length > 0 && (
-                <p className="font-mono text-[10px] text-muted-foreground/70">
-                  {results.length} files
-                </p>
-              )}
-            </div>
-          </div>
-        ) : (
-          <div className="rounded-md border border-sidebar-border/55 bg-sidebar-accent/16 px-2 py-2">
-            <div className="flex items-center gap-2">
-              <SearchCodeIcon className="size-4 shrink-0 text-muted-foreground" />
-              <p className="text-xs font-medium text-sidebar-foreground">
-                No symbol selected
-              </p>
-            </div>
-            <p className="mt-1.5 text-[10px] leading-relaxed text-muted-foreground">
-              Use Shift+F12 or the editor context menu on a symbol.
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <div className="shrink-0 border-b border-sidebar-border/60 px-3 py-2">
+        <div className="flex items-center gap-1">
+          <div className="min-w-0 flex-1">
+            <p className="truncate font-mono text-xs font-semibold text-sidebar-foreground">
+              {request.symbol}
+            </p>
+            <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+              {relativeEditorPath(projectPath, request.originFilePath)}:
+              {request.originLine}
             </p>
           </div>
-        )}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-6 shrink-0"
+            onClick={() => setRefreshToken((value) => value + 1)}
+            aria-label="Refresh references"
+            title="Refresh references"
+            disabled={loading}
+          >
+            <RefreshCwIcon className="size-3.5" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-6 shrink-0"
+            onClick={() => void openOrigin("goto")}
+            aria-label="Go to reference origin"
+            title="Go to origin"
+          >
+            <TargetIcon className="size-3.5" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-6 shrink-0"
+            onClick={() => void openOrigin("rename")}
+            aria-label="Rename reference symbol"
+            title="Rename symbol"
+          >
+            <PencilLineIcon className="size-3.5" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-6 shrink-0"
+            onClick={clearReferenceRequest}
+            aria-label="Clear references"
+            title="Clear references"
+          >
+            <XIcon className="size-3.5" />
+          </Button>
+        </div>
+        <div
+          className="mt-2 flex items-center justify-between gap-2"
+          role="status"
+        >
+          <p className="text-[11px] text-muted-foreground">
+            {loading
+              ? "Searching…"
+              : `${matchCount.toLocaleString()} ${matchCount === 1 ? "reference" : "references"}`}
+          </p>
+          {results.length > 0 && (
+            <p className="text-[11px] text-muted-foreground">
+              {results.length} {results.length === 1 ? "file" : "files"}
+            </p>
+          )}
+        </div>
       </div>
-
       <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
-        {!request ? (
-          <ReferenceEmptyState title="Find references from the editor" />
-        ) : !isReferenceSearchableSymbol(request.symbol) ? (
+        {!isReferenceSearchableSymbol(request.symbol) ? (
           <ReferenceEmptyState title="Selected text is not a symbol" />
         ) : error ? (
           <div className="mx-1 mt-2 rounded-md border border-destructive/25 bg-destructive/10 px-2.5 py-2 text-xs leading-relaxed text-destructive">
@@ -300,11 +294,11 @@ export function EditorReferencesView({
                     <span className="block truncate text-xs font-semibold text-sidebar-foreground">
                       {result.name}
                     </span>
-                    <span className="mt-0.5 block truncate font-mono text-[10px] text-muted-foreground/70">
+                    <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
                       {result.path}
                     </span>
                   </span>
-                  <span className="rounded bg-sidebar-accent/35 px-1.5 py-0.5 font-mono text-[9px] text-muted-foreground">
+                  <span className="rounded bg-sidebar-accent/35 px-1.5 py-0.5 text-[11px] text-muted-foreground tabular-nums">
                     {result.matches.length}
                   </span>
                 </div>
@@ -314,9 +308,11 @@ export function EditorReferencesView({
                       key={`${result.path}:${match.line}:${match.column}`}
                       type="button"
                       onClick={() => void openMatch(result, match)}
-                      className="group grid w-full grid-cols-[54px_minmax(0,1fr)] gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-sidebar-accent/55 focus-visible:bg-sidebar-accent focus-visible:outline-none"
+                      title={match.preview}
+                      aria-label={`${result.name}, line ${match.line}, column ${match.column}`}
+                      className="group grid w-full grid-cols-[minmax(2rem,max-content)_minmax(0,1fr)] gap-2 rounded-md px-2 py-1 text-left transition-colors hover:bg-sidebar-accent/55 focus-visible:bg-sidebar-accent focus-visible:outline-none"
                     >
-                      <span className="font-mono text-[10px] text-muted-foreground/60">
+                      <span className="text-[11px] text-muted-foreground">
                         {match.line}:{match.column}
                       </span>
                       <EditorMatchPreview
@@ -350,9 +346,9 @@ function ReferenceEmptyState({
   children?: ReactNode
 }) {
   return (
-    <div className="flex h-full flex-col items-center justify-center px-4 text-center">
-      <FileSearchIcon className="size-5 text-muted-foreground/55" />
-      <p className="mt-2 text-xs text-muted-foreground">{title}</p>
+    <div className="flex flex-col items-center px-4 pt-9 text-center">
+      <FileSearchIcon className="size-6 text-muted-foreground" />
+      <p className="mt-3 text-[13px] font-medium">{title}</p>
       {children}
     </div>
   )

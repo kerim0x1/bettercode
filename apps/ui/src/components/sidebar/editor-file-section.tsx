@@ -48,9 +48,9 @@ export function EditorFileSection({
     <section
       aria-labelledby={headingId}
       data-editor-file-section={sectionId}
-      className="shrink-0 border-t border-border/40"
+      className="shrink-0 border-t border-sidebar-border/60 first:border-t-0"
     >
-      <div className="flex min-h-10 items-center px-1">
+      <div className="flex min-h-8 items-center px-1">
         <h3 className="min-w-0 flex-1">
           <button
             type="button"
@@ -59,7 +59,7 @@ export function EditorFileSection({
             aria-expanded={open}
             aria-controls={contentId}
             onClick={() => setOpen((value) => !value)}
-            className="flex h-10 w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 text-left text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground focus-visible:outline focus-visible:outline-ring"
+            className="flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 text-left text-xs font-medium text-sidebar-foreground transition-colors hover:bg-muted/40 hover:text-foreground focus-visible:outline focus-visible:outline-ring pointer-coarse:h-10"
           >
             <ChevronRightIcon
               aria-hidden="true"
@@ -68,9 +68,12 @@ export function EditorFileSection({
                 open && "rotate-90"
               )}
             />
-            <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+            <Icon
+              aria-hidden="true"
+              className="size-3.5 shrink-0 text-muted-foreground"
+            />
             <span className="truncate">{title}</span>
-            <span className="ml-0.5 min-w-4 rounded bg-muted/45 px-1 text-center text-[10px] tabular-nums">
+            <span className="ml-0.5 min-w-4 rounded bg-sidebar-accent px-1 text-center text-[10px] text-muted-foreground tabular-nums">
               {count}
             </span>
             {modifiedCount > 0 && (

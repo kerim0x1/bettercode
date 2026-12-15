@@ -84,6 +84,7 @@ describe("live file reviews", () => {
     act(async () => {
       const target = host.querySelector<HTMLElement>(selector)
       expect(target, selector).not.toBeNull()
+      target!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }))
       target!.click()
     })
   const checked = () =>
@@ -146,6 +147,30 @@ describe("live file reviews", () => {
       await render(null)
       useChatStore.setState(saved, true)
     }
+  })
+
+  it("navigates change sets independently from diff layout and Git actions", async () => {
+    await render(<DiffPanel open cwd={cwd} onClose={vi.fn()} />)
+    const tabs = host.querySelectorAll<HTMLButtonElement>(
+      '.diff-tabs [role="tab"]'
+    )
+    expect(
+      Array.from(tabs, (tab) => tab.querySelector(".panel-count")?.textContent)
+    ).toEqual(["2", "1"])
+    await click('[aria-label="Split view"]')
+    await act(async () => tabs[1].focus())
+    expect(tabs[1].getAttribute("aria-selected")).toBe("true")
+    expect(
+      host.querySelector('[role="tabpanel"]')?.getAttribute("aria-labelledby")
+    ).toBe(tabs[1].id)
+    expect(
+      host
+        .querySelector('[aria-label="Split view"]')
+        ?.getAttribute("aria-pressed")
+    ).toBe("true")
+    expect(host.querySelectorAll(".patch-card")).toHaveLength(1)
+    expect(git.stage).not.toHaveBeenCalled()
+    expect(git.unstage).not.toHaveBeenCalled()
   })
 
   it("tracks review separately from staging and invalidates only a changed patch", async () => {

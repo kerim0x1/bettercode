@@ -251,6 +251,64 @@ describe("RepoMap", () => {
     expect(file(page[0].path)).toBeDefined()
   })
 
+  it("keeps the editor search and review target across map and list layouts", async () => {
+    const docs: RepoFile[] = [
+      { path: "src/app/page.tsx", lines: 20 },
+      { path: "src/app/user/page.tsx", lines: 12, status: "staged" },
+      { path: "package.json", lines: 35 },
+    ]
+    await act(async () =>
+      root.render(
+        <RepoMapPanel
+          editorViewport={{ current: host }}
+          title="atlas"
+          files={docs}
+          agents={[]}
+          onOpenFile={open}
+          onReviewFile={review}
+          changedFiles={1}
+        />
+      )
+    )
+    const layout = () =>
+      host.querySelector("[data-repo-layout]")?.getAttribute("data-repo-layout")
+    const click = async (label: string) =>
+      act(async () =>
+        host
+          .querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!
+          .click()
+      )
+    expect(layout()).toBe("map")
+    expect(host.querySelector(".repo-map-summary")).toBeNull()
+    expect(file("src/app/user/page.tsx").textContent).toContain("user/")
+    expect(
+      file("package.json").querySelector(".repo-map-subdirectory")
+    ).toBeNull()
+    const input = host.querySelector("input")!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value"
+      )!.set!.call(input, "page.tsx")
+      input.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+    host.scrollTop = 420
+    await click("File list")
+    expect(host.scrollTop).toBe(0)
+    expect(layout()).toBe("list")
+    expect(host.querySelectorAll("[data-repo-file]")).toHaveLength(2)
+    await click("Changed files only")
+    await click("Repo Map")
+    expect(layout()).toBe("map")
+    expect(input.value).toBe("page.tsx")
+    expect(host.querySelectorAll("[data-repo-file]")).toHaveLength(1)
+    input.focus()
+    await key("Enter", true)
+    expect(review).toHaveBeenCalledWith("src/app/user/page.tsx")
+    await key("Enter")
+    expect(open).toHaveBeenCalledWith("src/app/user/page.tsx")
+  })
+
   it("toggles only the matching agent's files and clears the highlight with Escape", async () => {
     await render()
     const chip = host.querySelector<HTMLButtonElement>('[data-repo-agent="b"]')!

@@ -41,6 +41,8 @@ type RepoMapProps = {
   totalFiles?: number
   changedFiles?: number
   className?: string
+  presentation?: "map" | "list"
+  hideSummary?: boolean
 }
 
 const statuses = {
@@ -103,6 +105,7 @@ function FileName({ path }: { path: string }) {
 
 function FileTile({
   file,
+  group,
   agents,
   selected,
   current,
@@ -111,11 +114,15 @@ function FileTile({
   onReviewFile,
 }: Pick<RepoMapProps, "onOpenFile" | "onReviewFile"> & {
   file: RepoFile
+  group: string
   agents: (RepoAgent & { tone: number })[]
   selected?: string
   current: boolean
   onFocus: () => void
 }) {
+  const path = repoPath(file.path)
+  const subdirectory =
+    group === "/" ? "" : path.slice(group.length + 1, path.lastIndexOf("/"))
   const people = agents.filter((agent) => involvement(agent, file))
   const live = people.filter((agent) => involvement(agent, file) !== "Edited")
   const writers = live.filter((agent) => agent.action !== "read")
@@ -174,6 +181,11 @@ function FileTile({
           >
             <FileGlyph name={file.path} size={15} />
             <FileName path={file.path} />
+            {subdirectory && (
+              <span className="repo-map-subdirectory" dir="rtl">
+                <bdi>{subdirectory}/</bdi>
+              </span>
+            )}
             <span className="repo-map-meta">{fileDelta(file)}</span>
             {live.length > 0 && (
               <span className="repo-map-live" aria-hidden="true">
@@ -254,6 +266,8 @@ export function RepoMap({
   totalFiles,
   changedFiles,
   className,
+  presentation = "map",
+  hideSummary,
 }: RepoMapProps) {
   const ref = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(420)
@@ -311,6 +325,7 @@ export function RepoMap({
     <div
       ref={ref}
       data-repo-map=""
+      data-repo-layout={presentation}
       className={cn("repo-map", className)}
       onKeyDown={(event) => {
         if (event.key === "Escape" && selected) {
@@ -319,22 +334,24 @@ export function RepoMap({
         }
       }}
     >
-      <div className="repo-map-summary">
-        <span className="repo-map-project">
-          <ProjectFolderIcon path={title} open />
-          <strong title={title}>{title}</strong>
-          {branch && (
-            <span title={branch}>
-              <GitBranch size={12} />
-              <span>{branch}</span>
-            </span>
-          )}
-        </span>
-        <span>
-          <strong>{changed.toLocaleString()}</strong> of{" "}
-          {total.toLocaleString()} {total === 1 ? "file" : "files"} changed
-        </span>
-      </div>
+      {!hideSummary && (
+        <div className="repo-map-summary">
+          <span className="repo-map-project">
+            <ProjectFolderIcon path={title} open />
+            <strong title={title}>{title}</strong>
+            {branch && (
+              <span title={branch}>
+                <GitBranch size={12} />
+                <span>{branch}</span>
+              </span>
+            )}
+          </span>
+          <span>
+            <strong>{changed.toLocaleString()}</strong> of{" "}
+            {total.toLocaleString()} {total === 1 ? "file" : "files"} changed
+          </span>
+        </div>
+      )}
       {owners.length > 0 && (
         <div
           className="repo-map-agents"
@@ -380,14 +397,16 @@ export function RepoMap({
             className="repo-map-board"
             role="group"
             aria-label="Repository files. Use the arrow keys to navigate and Enter to open."
-            style={{ height: layout.height }}
+            style={
+              presentation === "map" ? { height: layout.height } : undefined
+            }
             onKeyDown={move}
           >
             {layout.folders.map((folder) => (
               <div
                 className="repo-map-folder"
                 key={folder.path}
-                style={folder.box}
+                style={presentation === "map" ? folder.box : undefined}
               >
                 <span className="repo-map-folder-label" title={folder.path}>
                   <FileGlyph name={folder.path} expanded size={14} />
@@ -396,9 +415,14 @@ export function RepoMap({
                   </span>
                 </span>
                 {folder.tiles.map(({ box, value: file }) => (
-                  <div className="repo-map-tile" key={file.path} style={box}>
+                  <div
+                    className="repo-map-tile"
+                    key={file.path}
+                    style={presentation === "map" ? box : undefined}
+                  >
                     <FileTile
                       file={file}
+                      group={folder.path}
                       agents={owners}
                       selected={selected}
                       current={file === current}

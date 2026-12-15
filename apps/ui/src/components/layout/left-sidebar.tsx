@@ -543,48 +543,39 @@ function LeftSidebarImpl({
           without an active project: no file tree, no chat list). Before
           this wrapper, skipping both blocks caused SidebarQuickActions +
           SidebarFooter to collapse together at the top. */}
-        {workspaceSidebar && (
-          <Suspense fallback={null}>
-            <EditorWorkspaceNavigation
-              projectPath={editorProjectPath}
-              projectName={activeThread?.projectName}
-              view={editorSidebarView}
-              onViewChange={(view) => {
-                if (view === "diff") setDiffViewOpen(true)
-                else setEditorSidebarView(view)
-              }}
-              onOpenFolder={() => {
-                setSystemBrowserIntent("editor-open-folder")
-                setSystemBrowserOpen(true)
-              }}
-            />
-          </Suspense>
-        )}
-        <div
-          data-empty-explorer={
-            (affectUI && workspaceSidebar && !editorProjectPath) || undefined
-          }
-          className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
-        >
+        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
           {/* Files, search, Git and Diff follow the active workspace in both workbenches. */}
           {workspaceSidebar && (
             <Suspense fallback={null}>
-              {editorProjectPath ? (
-                <EditorModeSidebarContent
-                  projectPath={editorProjectPath}
-                  projectName={activeThread?.projectName}
-                  view={editorSidebarView}
-                  providers={providers}
-                />
-              ) : (
-                <EditorModeSidebarEmptyState
-                  onOpenFolder={() => {
-                    setSystemBrowserIntent("editor-open-folder")
-                    setSystemBrowserOpen(true)
-                  }}
-                  onSearchProjects={() => setChatSearch(" ")}
-                />
-              )}
+              <EditorWorkspaceNavigation
+                activityBar={appMode === "editor"}
+                projectPath={editorProjectPath}
+                projectName={activeThread?.projectName}
+                view={editorSidebarView}
+                onViewChange={(view) => {
+                  if (view === "diff") setDiffViewOpen(true)
+                  else setEditorSidebarView(view)
+                }}
+                onOpenFolder={() => {
+                  setSystemBrowserIntent("editor-open-folder")
+                  setSystemBrowserOpen(true)
+                }}
+              >
+                {editorProjectPath ? (
+                  <EditorModeSidebarContent
+                    projectPath={editorProjectPath}
+                    view={editorSidebarView}
+                  />
+                ) : (
+                  <EditorModeSidebarEmptyState
+                    onOpenFolder={() => {
+                      setSystemBrowserIntent("editor-open-folder")
+                      setSystemBrowserOpen(true)
+                    }}
+                    onSearchProjects={() => setChatSearch(" ")}
+                  />
+                )}
+              </EditorWorkspaceNavigation>
             </Suspense>
           )}
 

@@ -4,6 +4,7 @@ import { affectUI } from "@/lib/ui-preview"
 import { LiveReview, useReviewState } from "@/preview/live-review"
 import { FileGlyph } from "@/preview/patch-ui"
 import { DiffFileHunks, hunkKey } from "./diff-file-hunks"
+import { ChangedFilesFilter, DiffSidebarEmpty } from "./diff-panel-sidebar"
 import { copyText } from "@/lib/clipboard"
 import {
   useState,
@@ -14,17 +15,21 @@ import {
   type CSSProperties,
 } from "react"
 import { cn } from "@/lib/utils"
-import { HugeiconsIcon } from "@hugeicons/react"
-import { LayoutAlignLeftIcon } from "@hugeicons/core-free-icons"
+import { PanelTabs } from "@/components/ui/panel-tabs"
+import { Tabs, TabsContent } from "@/components/ui/tabs"
 import {
   Maximize2Icon,
   WrapTextIcon,
   RefreshCwIcon,
   PlusIcon,
   MinusIcon,
-  SplitIcon,
-  AlignJustifyIcon,
+  Columns2Icon,
+  Rows2Icon,
+  PanelLeftIcon,
+  FilePenLineIcon,
+  FileCheck2Icon,
   FileDiffIcon,
+  GitBranchIcon,
   SearchIcon,
   CopyIcon,
   ClipboardCopyIcon,
@@ -178,6 +183,18 @@ function ToolbarButton({
   )
 }
 
+/** A fixed editor comparison has no change-set tabs to label its content. */
+function DiffBody({
+  source,
+  ...props
+}: React.ComponentProps<"div"> & { source?: "staged" | "unstaged" }) {
+  return source ? (
+    <TabsContent value={source} tabIndex={-1} {...props} />
+  ) : (
+    <div {...props} />
+  )
+}
+
 export function DiffPanel({
   open,
   onClose,
@@ -192,7 +209,13 @@ export function DiffPanel({
   selectedDiff,
 }: DiffPanelProps) {
   const listOnly = Boolean(onSelectDiff)
-  const { status } = useWorkspaceGit(cwd, { enabled: open && !!onOpenGit })
+  const {
+    status,
+    isRepo,
+    refresh: refreshStatus,
+  } = useWorkspaceGit(cwd, {
+    enabled: open && !!onOpenGit,
+  })
   const untracked = status?.untracked.length ?? 0
   const [expanded, setExpanded] = useState(false)
   const diffWordWrap = useSettingsStore((state) => state.diffWordWrap)
@@ -200,7 +223,7 @@ export function DiffPanel({
   const updateSettings = useSettingsStore((state) => state.update)
   const [files, setFiles] = useState<DiffFile[]>([])
   const [stagedFiles, setStagedFiles] = useState<DiffFile[]>([])
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(listOnly && open && !!cwd)
   /** Server capped the diff payload; the view is showing a prefix. */
   const [unstagedTruncated, setUnstagedTruncated] = useState(false)
   const [stagedTruncated, setStagedTruncated] = useState(false)
@@ -582,17 +605,16 @@ export function DiffPanel({
         )
       }}
     >
-      <HugeiconsIcon
-        icon={LayoutAlignLeftIcon}
-        strokeWidth={2}
-        className="size-4"
-      />
+      <PanelLeftIcon className="size-3.5" aria-hidden="true" />
     </button>
   )
 
   if (!open) return null
 
-  const panel = (
+  const source = showStaged ? "staged" : "unstaged"
+  const noRepo = listOnly && isRepo === false && !!onOpenGit
+  const hasChanges = displayFiles.length > 0
+  const reviewPanel = (
     <section
       className={cn(
         "diff-panel",
@@ -602,29 +624,31 @@ export function DiffPanel({
       aria-label="File changes"
       aria-busy={loading}
     >
-      <div className="diff-toolbar">
+      <div className="diff-toolbar diff-review-toolbar">
         {fileTarget ? (
           <div className="diff-comparison-label">
             <FileDiffIcon className="size-3.5" aria-hidden="true" />
             <span>{showStaged ? "HEAD → Index" : "Index → Working tree"}</span>
           </div>
         ) : (
-          <div className="diff-tabs" role="group" aria-label="Change set">
-            <button
-              type="button"
-              aria-pressed={!showStaged}
-              onClick={() => setShowStaged(false)}
-            >
-              Unstaged <span>{files.length}</span>
-            </button>
-            <button
-              type="button"
-              aria-pressed={showStaged}
-              onClick={() => setShowStaged(true)}
-            >
-              Staged <span>{stagedFiles.length}</span>
-            </button>
-          </div>
+          <PanelTabs
+            className="diff-tabs"
+            label="Change set"
+            items={[
+              {
+                value: "unstaged",
+                label: "Unstaged",
+                icon: FilePenLineIcon,
+                count: files.length,
+              },
+              {
+                value: "staged",
+                label: "Staged",
+                icon: FileCheck2Icon,
+                count: stagedFiles.length,
+              },
+            ]}
+          />
         )}
         {!affectUI && !listOnly && !fileTarget && (
           <div
@@ -653,7 +677,7 @@ export function DiffPanel({
                   active={effectiveViewMode === "unified"}
                   onClick={() => setViewMode("unified")}
                 >
-                  <AlignJustifyIcon className="size-3.5" />
+                  <Rows2Icon className="size-3.5" />
                   <span>Unified</span>
                 </ToolbarButton>
                 <ToolbarButton
@@ -665,7 +689,7 @@ export function DiffPanel({
                       void updateSettings({ diff_style: "auto" })
                   }}
                 >
-                  <SplitIcon className="size-3.5" />
+                  <Columns2Icon className="size-3.5" />
                   <span>Split</span>
                 </ToolbarButton>
               </div>
@@ -689,26 +713,34 @@ export function DiffPanel({
               </ToolbarButton>
             </>
           )}
-          <ToolbarButton
-            title="Refresh changes"
-            disabled={loading}
-            onClick={() => {
-              void refresh()
-            }}
-          >
-            <RefreshCwIcon className="size-3.5" />
-          </ToolbarButton>
-          {reviewMode === "expandable" && !expanded && (
+          <div className="diff-review-actions">
             <ToolbarButton
-              title="Expand review"
-              onClick={() => setExpanded(true)}
+              title="Refresh changes"
+              disabled={loading}
+              onClick={() => {
+                void refresh()
+                if (listOnly && onOpenGit) void refreshStatus()
+              }}
             >
-              <Maximize2Icon className="size-3.5" />
+              <RefreshCwIcon
+                className={cn(
+                  "size-3.5",
+                  listOnly && loading && "motion-safe:animate-spin"
+                )}
+              />
             </ToolbarButton>
-          )}
+            {reviewMode === "expandable" && !expanded && (
+              <ToolbarButton
+                title="Expand review"
+                onClick={() => setExpanded(true)}
+              >
+                <Maximize2Icon className="size-3.5" />
+              </ToolbarButton>
+            )}
+          </div>
         </div>
       </div>
-      {loadError && (
+      {loadError && !noRepo && (
         <Alert variant="destructive" className="m-3 w-auto">
           <AlertTitle>Could not load changes</AlertTitle>
           <AlertDescription>{loadError}</AlertDescription>
@@ -720,7 +752,8 @@ export function DiffPanel({
           actions are disabled.
         </p>
       )}
-      <div
+      <DiffBody
+        source={fileTarget ? undefined : source}
         ref={fileListResize.bodyRef}
         className="diff-panel-body"
         data-resizing={fileListResize.isResizing}
@@ -732,18 +765,38 @@ export function DiffPanel({
       >
         {fileListVisible && (
           <aside className="diff-file-list" aria-label="Changed files">
-            <div className="diff-file-list-header">
-              {!affectUI && !listOnly && fileListToggle}
-              <div className="diff-filter">
-                <SearchIcon className="size-3.5" aria-hidden="true" />
-                <input
-                  aria-label="Filter changed files"
-                  value={filter}
-                  onChange={(event) => setFilter(event.target.value)}
-                  placeholder="Find a file..."
+            {listOnly && status?.branch && (
+              <div className="diff-sidebar-branch">
+                <GitBranchIcon
+                  className="size-3.5 shrink-0"
+                  aria-hidden="true"
                 />
+                <strong className="truncate" title={status.branch}>
+                  {status.branch}
+                </strong>
+                <span className="ml-auto shrink-0">
+                  {showStaged ? "HEAD → Index" : "Index → Working tree"}
+                </span>
               </div>
-            </div>
+            )}
+            {(!listOnly || hasChanges || loading) && (
+              <div className="diff-file-list-header">
+                {!affectUI && !listOnly && fileListToggle}
+                {listOnly ? (
+                  <ChangedFilesFilter value={filter} onChange={setFilter} />
+                ) : (
+                  <div className="diff-filter">
+                    <SearchIcon className="size-3.5" aria-hidden="true" />
+                    <input
+                      aria-label="Filter changed files"
+                      value={filter}
+                      onChange={(event) => setFilter(event.target.value)}
+                      placeholder="Find a file..."
+                    />
+                  </div>
+                )}
+              </div>
+            )}
             <ul>
               {filteredFiles.map((file) => {
                 const selected = listOnly
@@ -845,25 +898,62 @@ export function DiffPanel({
                   </li>
                 )
               })}
-              {!filteredFiles.length && (
-                <li className="diff-no-matches" role="status">
-                  {loading
-                    ? "Loading changes…"
-                    : loadError
-                      ? "Changes are unavailable."
-                      : filter.trim()
-                        ? "No files match your search."
-                        : showStaged
-                          ? "Nothing staged yet."
-                          : "No unstaged changes."}
+              {noRepo ? (
+                <li className="diff-sidebar-empty">
+                  <h3>No Git repository</h3>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    type="button"
+                    onClick={onOpenGit}
+                  >
+                    <GitBranchIcon className="size-3.5" />
+                    Open Git
+                  </Button>
                 </li>
+              ) : listOnly &&
+                !hasChanges &&
+                !loading &&
+                !loadError &&
+                !diffTruncated ? (
+                <DiffSidebarEmpty
+                  staged={showStaged}
+                  otherCount={showStaged ? files.length : stagedFiles.length}
+                  untracked={untracked}
+                  onSwitch={() => setShowStaged(!showStaged)}
+                  onOpenGit={onOpenGit}
+                />
+              ) : (
+                !filteredFiles.length && (
+                  <li className="diff-no-matches" role="status">
+                    {loading
+                      ? "Loading changes…"
+                      : loadError
+                        ? "Changes are unavailable."
+                        : filter.trim()
+                          ? "No files match your search."
+                          : showStaged
+                            ? "Nothing staged yet."
+                            : "No unstaged changes."}
+                  </li>
+                )
               )}
             </ul>
-            <div className="diff-file-count">
-              {filter.trim() ? `${filteredFiles.length} of ` : ""}
-              {displayFiles.length} file{displayFiles.length !== 1 && "s"}{" "}
-              changed
-            </div>
+            {(!listOnly || hasChanges) && (
+              <div className="diff-file-count">
+                <span>
+                  {filter.trim() ? `${filteredFiles.length} of ` : ""}
+                  {displayFiles.length} file{displayFiles.length !== 1 && "s"}{" "}
+                  changed
+                </span>
+                {listOnly && (
+                  <>
+                    <StatPill kind="add" value={totalAdd} />
+                    <StatPill kind="del" value={totalDel} />
+                  </>
+                )}
+              </div>
+            )}
           </aside>
         )}
         {fileListVisible && !listOnly && (
@@ -1049,8 +1139,21 @@ export function DiffPanel({
             </div>
           </div>
         )}
-      </div>
+      </DiffBody>
     </section>
+  )
+
+  const panel = fileTarget ? (
+    reviewPanel
+  ) : (
+    <Tabs
+      asChild
+      className="gap-0"
+      value={source}
+      onValueChange={(value) => setShowStaged(value === "staged")}
+    >
+      {reviewPanel}
+    </Tabs>
   )
 
   if (!expanded && reviewMode !== "dialog") return panel

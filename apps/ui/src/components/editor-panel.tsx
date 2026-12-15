@@ -1,9 +1,11 @@
 import "@/preview/live-changes.css"
+import "./editor/editor-chrome.css"
 import { FileGlyph } from "@/preview/patch-ui"
 import { runEditorSave } from "@/lib/editor-save"
 import { copyText } from "@/lib/clipboard"
 import {
   lazy,
+  memo,
   Suspense,
   useCallback,
   useEffect,
@@ -76,6 +78,8 @@ const DiffPanel = lazy(() =>
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
+  CheckIcon,
+  ChevronDownIcon,
   ChevronRightIcon,
   CircleAlertIcon,
   CopyIcon,
@@ -83,14 +87,26 @@ import {
   FileCheckIcon,
   FolderOpenIcon,
   XIcon,
+  type LucideIcon,
   GlobeIcon,
   PinIcon,
   PinOffIcon,
+  PanelsTopLeftIcon,
+  SaveIcon,
+  SlidersHorizontalIcon,
+  WrapTextIcon,
   SquareXIcon,
   SplitSquareHorizontalIcon,
   TriangleAlertIcon,
 } from "lucide-react"
-import { getFileIconUrl } from "@/lib/file-icons"
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { Button } from "@/components/ui/button"
 import { CodebaseOverview } from "@/components/editor/codebase-overview"
 import {
@@ -197,22 +213,31 @@ export function EditorPanel({
   // until the active tab's path changes.
   const path404Ref = useRef<string | null>(null)
 
-  // Browser preview as full-height view mode
-  const [viewMode, setViewMode] = useState<"editor" | "preview">("editor")
+  const [viewMode, setViewMode] = useState<"editor" | "preview" | "overview">(
+    "editor"
+  )
+  const showOverview =
+    Boolean(projectPath) &&
+    viewMode !== "preview" &&
+    (viewMode === "overview" || !activeTab)
+  const showFile = viewMode !== "preview" && !showOverview
+  const openPreview = useCallback(() => setViewMode("preview"), [])
   const [previewOpen, setPreviewOpen] = useState(false)
   const [previewUrl, setPreviewUrl] = useState("")
   useEffect(() => {
-    const showFile = () => setViewMode("editor")
-    window.addEventListener(EDITOR_FILE_ACTIVATE_EVENT, showFile)
+    // The store dispatches even on re-opening the already selected document.
+    const activateFile = () => setViewMode("editor")
+    window.addEventListener(EDITOR_FILE_ACTIVATE_EVENT, activateFile)
     return () =>
-      window.removeEventListener(EDITOR_FILE_ACTIVATE_EVENT, showFile)
+      window.removeEventListener(EDITOR_FILE_ACTIVATE_EVENT, activateFile)
   }, [])
   useEffect(() => {
     if (viewMode === "preview") setPreviewOpen(true)
   }, [viewMode])
   const previousFileTab = useRef(activeTabId)
   useEffect(() => {
-    if (activeTabId !== previousFileTab.current) setViewMode("editor")
+    if (activeTabId !== previousFileTab.current)
+      setViewMode((mode) => (mode === "overview" ? mode : "editor"))
     previousFileTab.current = activeTabId
   }, [activeTabId])
   const [tabMenu, setTabMenu] = useState<
@@ -247,7 +272,6 @@ export function EditorPanel({
   const contextClosableTabsCount = tabs.filter((tab) => !tab.isPinned).length
 
   useEffect(() => {
-    const openPreview = () => setViewMode("preview")
     const togglePreview = () =>
       setViewMode((current) => (current === "preview" ? "editor" : "preview"))
     window.addEventListener("betterc0de:editor-open-preview", openPreview)
@@ -256,7 +280,7 @@ export function EditorPanel({
       window.removeEventListener("betterc0de:editor-open-preview", openPreview)
       window.removeEventListener(EDITOR_PREVIEW_TOGGLE_EVENT, togglePreview)
     }
-  }, [])
+  }, [openPreview])
 
   const openTabToSide = useCallback(
     (tabId: string | null | undefined = activeTabId) => {
@@ -608,55 +632,54 @@ export function EditorPanel({
   }, [])
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-background">
-      {/* Tab Bar — rounded chip tabs (active = soft bg-muted pill), same
-          visual language as the pane/panel/composer tab strips. The previous
-          VS Code "connected tab" used bg-background + a bg-primary top
-          stripe; with this theme's near-black background and near-white
-          primary that rendered as a dark hole outlined in glaring white. */}
-      <div className="relative flex h-11 shrink-0 items-center border-b border-border/40 bg-background">
-        <div className="flex h-full shrink-0 items-center gap-0.5 border-r border-border/45 px-1">
-          <TooltipProvider>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  disabled={navigationBackCount === 0}
-                  onClick={() => void goBack()}
-                  aria-label="Go back"
-                >
-                  <ArrowLeftIcon className="size-3.5" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>Go Back</TooltipContent>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  disabled={navigationForwardCount === 0}
-                  onClick={() => void goForward()}
-                  aria-label="Go forward"
-                >
-                  <ArrowRightIcon className="size-3.5" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>Go Forward</TooltipContent>
-            </Tooltip>
-          </TooltipProvider>
-        </div>
-        <div
-          className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto px-1.5 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-          role="tablist"
-          aria-label="Open files and browser"
+    <div className="editor-documents flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+      <div className="editor-strip">
+        {(navigationBackCount > 0 ||
+          navigationForwardCount > 0 ||
+          !!activeTab) && (
+          <div className="editor-navigation flex shrink-0 items-center gap-0.5 border-r border-border px-1">
+            <TooltipProvider>
+              <EditorAction
+                icon={ArrowLeftIcon}
+                label="Go back"
+                disabled={!navigationBackCount}
+                onClick={() => void goBack()}
+              />
+              <EditorAction
+                icon={ArrowRightIcon}
+                label="Go forward"
+                disabled={!navigationForwardCount}
+                onClick={() => void goForward()}
+              />
+            </TooltipProvider>
+          </div>
+        )}
+        <EditorTabList
+          label="Open files and browser"
+          selectedId={showFile ? activeTabId : viewMode}
+          home={
+            projectPath && (
+              <button
+                type="button"
+                className="editor-document-tab editor-home-tab"
+                role="tab"
+                aria-label="Repo Map"
+                title="Repo Map"
+                aria-selected={showOverview}
+                tabIndex={showOverview ? 0 : -1}
+                onClick={() => setViewMode("overview")}
+              >
+                <PanelsTopLeftIcon className="size-3.5" aria-hidden />
+                <span>Repo Map</span>
+              </button>
+            )
+          }
         >
           {tabs.map((tab) => (
             <TabItem
               key={tab.id}
               tab={tab}
-              isActive={viewMode === "editor" && tab.id === activeTabId}
+              isActive={showFile && tab.id === activeTabId}
               onClick={() => {
                 setActiveTab(tab.id)
                 setViewMode("editor")
@@ -677,17 +700,13 @@ export function EditorPanel({
               tabIndex={viewMode === "preview" ? 0 : -1}
               onClick={() => setViewMode("preview")}
               onKeyDown={(event) => {
+                if (event.target !== event.currentTarget) return
                 if (event.key === "Enter" || event.key === " ") {
                   event.preventDefault()
                   setViewMode("preview")
                 }
               }}
-              className={cn(
-                "group flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-[11px]",
-                viewMode === "preview"
-                  ? "bg-muted text-foreground"
-                  : "text-muted-foreground hover:bg-muted/40"
-              )}
+              className="editor-document-tab"
             >
               <GlobeIcon className="size-3.5 shrink-0" />
               <span className="max-w-48 truncate">
@@ -696,58 +715,56 @@ export function EditorPanel({
               <button
                 type="button"
                 aria-label="Close browser tab"
+                tabIndex={viewMode === "preview" ? 0 : -1}
                 className="ml-1 grid size-5 place-items-center rounded hover:bg-background/60"
                 onClick={(event) => {
                   event.stopPropagation()
                   setPreviewOpen(false)
-                  setViewMode("editor")
+                  if (viewMode === "preview") setViewMode("editor")
                 }}
               >
                 <XIcon className="size-3" />
               </button>
             </div>
           )}
-        </div>
-        <div className="flex shrink-0 items-center gap-0.5 px-1">
+        </EditorTabList>
+        <div className="editor-tools flex shrink-0 items-center gap-0.5 px-1">
+          {tabs.length > 0 && (
+            <OpenDocumentsMenu
+              tabs={tabs}
+              projectPath={projectPath}
+              currentId={showFile ? activeTabId : null}
+              onSelect={setActiveTab}
+            />
+          )}
           <TooltipProvider>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant={splitTab ? "secondary" : "ghost"}
-                  size="icon-xs"
-                  disabled={!activeTabId}
-                  onClick={() =>
-                    splitTab ? closeSplitEditor() : openTabToSide(activeTabId)
-                  }
-                  aria-label={
-                    splitTab ? "Close split editor" : "Split editor right"
-                  }
-                >
-                  <SplitSquareHorizontalIcon className="size-3.5" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>
-                {splitTab ? "Close Split Editor" : "Split Editor Right"}
-              </TooltipContent>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  onClick={() => setViewMode("preview")}
-                  aria-label="Open browser preview"
-                >
-                  <GlobeIcon className="size-3.5" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>Open Browser Preview</TooltipContent>
-            </Tooltip>
+            {showFile && activeTab?.isDirty && (
+              <EditorAction
+                icon={SaveIcon}
+                label="Save file"
+                onClick={handleSave}
+              />
+            )}
+            {activeTab && (
+              <EditorAction
+                icon={SplitSquareHorizontalIcon}
+                label={splitTab ? "Close split editor" : "Split editor right"}
+                pressed={!!splitTab}
+                onClick={() =>
+                  splitTab ? closeSplitEditor() : openTabToSide(activeTabId)
+                }
+              />
+            )}
+            <EditorAction
+              icon={GlobeIcon}
+              label="Open browser preview"
+              onClick={openPreview}
+            />
           </TooltipProvider>
         </div>
       </div>
 
-      {viewMode === "editor" && activeTab && (
+      {showFile && activeTab && (
         <EditorBreadcrumbs
           projectPath={projectPath}
           activeTab={activeTab}
@@ -777,8 +794,16 @@ export function EditorPanel({
         </div>
       )}
 
-      {/* Editor Area */}
-      <div className={cn("min-h-0 flex-1", viewMode === "preview" && "hidden")}>
+      {projectPath && (
+        <EditorHome
+          key={projectPath}
+          projectPath={projectPath}
+          visible={showOverview}
+          onOpenBrowser={openPreview}
+        />
+      )}
+      {/* Keep Monaco and the split group mounted behind the map and preview. */}
+      <div className={cn("min-h-0 min-w-0 flex-1", !showFile && "hidden")}>
         {activeTab ? (
           splitTab ? (
             <div
@@ -861,16 +886,6 @@ export function EditorPanel({
               onInlineEditModelChange={onInlineEditModelChange}
             />
           )
-        ) : projectPath ? (
-          <CodebaseOverview
-            projectPath={projectPath}
-            onOpenBrowser={() => setViewMode("preview")}
-            onOpenFile={(relativePath) =>
-              useEditorStore
-                .getState()
-                .openFile(resolveWorkspaceFilePath(projectPath, relativePath))
-            }
-          />
         ) : (
           <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
             Select a file to edit
@@ -879,7 +894,7 @@ export function EditorPanel({
       </div>
 
       {/* Status Bar */}
-      {viewMode === "editor" && activeTab && (
+      {showFile && activeTab && (
         <EditorStatusBar
           activeTab={activeTab}
           projectPath={projectPath}
@@ -1096,6 +1111,184 @@ function EditorPaneContent({
   )
 }
 
+// Avoid a workspace scan for restored documents until the map is opened.
+// Retain the search, filters and scroll position for this project's lifetime.
+const EditorHome = memo(function EditorHome({
+  visible,
+  projectPath,
+  onOpenBrowser,
+}: {
+  visible: boolean
+  projectPath: string
+  onOpenBrowser: () => void
+}) {
+  const [visited, setVisited] = useState(visible)
+  useEffect(() => {
+    if (visible) setVisited(true)
+  }, [visible])
+  if (!visible && !visited) return null
+  return (
+    <div hidden={!visible} className="min-h-0 min-w-0 flex-1">
+      <CodebaseOverview
+        projectPath={projectPath}
+        onOpenBrowser={onOpenBrowser}
+        onOpenFile={(relativePath) =>
+          useEditorStore
+            .getState()
+            .openFile(resolveWorkspaceFilePath(projectPath, relativePath))
+        }
+        onReviewFile={(target) => useEditorStore.getState().openDiff(target)}
+      />
+    </div>
+  )
+})
+
+function EditorAction({
+  icon: Icon,
+  label,
+  onClick,
+  disabled,
+  pressed,
+}: {
+  icon: LucideIcon
+  label: string
+  onClick: () => void
+  disabled?: boolean
+  pressed?: boolean
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          variant={pressed ? "secondary" : "ghost"}
+          size="icon-xs"
+          disabled={disabled}
+          aria-pressed={pressed}
+          onClick={onClick}
+          aria-label={label}
+        >
+          <Icon className="size-3.5" />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+function OpenDocumentsMenu({
+  tabs,
+  currentId,
+  projectPath,
+  onSelect,
+}: {
+  tabs: readonly EditorTab[]
+  currentId: string | null
+  projectPath?: string | null
+  onSelect: (id: string) => void
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-label="Show open editors"
+          title="Show open editors"
+        >
+          <ChevronDownIcon className="size-3.5" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-72">
+        <DropdownMenuLabel>Open editors · {tabs.length}</DropdownMenuLabel>
+        {tabs.map((tab) => (
+          <DropdownMenuItem
+            key={tab.id}
+            textValue={tab.fileName}
+            title={tab.filePath}
+            onSelect={() => onSelect(tab.id)}
+          >
+            <FileGlyph name={tab.filePath} size={16} />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate">
+                {tab.fileName}
+                {tab.diff && ` · ${editorDiffLabel(tab.diff)}`}
+              </span>
+              <span className="block truncate text-[11px] font-normal text-muted-foreground">
+                {relativeEditorPath(projectPath, tab.filePath)}
+              </span>
+            </span>
+            {tab.isPinned && <PinIcon aria-label="Pinned" />}
+            {tab.isDirty && (
+              <span className="editor-unsaved" aria-label="Unsaved changes" />
+            )}
+            {tab.id === currentId && <CheckIcon aria-label="Active editor" />}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+function EditorTabList({
+  label,
+  selectedId,
+  home,
+  children,
+}: {
+  label: string
+  selectedId: string | null
+  home?: React.ReactNode
+  children: React.ReactNode
+}) {
+  const scroller = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const strip = scroller.current
+    if (!strip) return
+    const revealSelection = () => {
+      const current = strip.querySelector<HTMLElement>('[aria-selected="true"]')
+      current?.scrollIntoView({ block: "nearest", inline: "nearest" })
+    }
+    revealSelection()
+    const observer = new ResizeObserver(revealSelection)
+    observer.observe(strip)
+    return () => observer.disconnect()
+  }, [selectedId])
+
+  const switchTab = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return
+    const items = Array.from(
+      event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')
+    )
+    const current = items.indexOf(event.target as HTMLElement)
+    if (current === -1) return
+    event.preventDefault()
+    const step = event.key === "ArrowLeft" ? -1 : 1
+    const next =
+      event.key === "Home"
+        ? 0
+        : event.key === "End"
+          ? items.length - 1
+          : (current + step + items.length) % items.length
+    items[next]?.focus()
+    items[next]?.click()
+  }
+
+  return (
+    <div
+      role="tablist"
+      aria-label={label}
+      onKeyDown={switchTab}
+      className="flex min-w-0 flex-1"
+    >
+      {home}
+      <div ref={scroller} className="editor-tab-scroll">
+        {children}
+      </div>
+    </div>
+  )
+}
+
 function SplitEditorGroupHeader({
   tabs,
   selectedTabId,
@@ -1110,12 +1303,8 @@ function SplitEditorGroupHeader({
   onClose: () => void
 }) {
   return (
-    <div className="flex h-9 shrink-0 items-center border-b border-border bg-sidebar">
-      <div
-        className="flex min-w-0 flex-1 items-stretch overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        role="tablist"
-        aria-label="Split editor files"
-      >
+    <div className="editor-strip editor-split-strip">
+      <EditorTabList label="Split editor files" selectedId={selectedTabId}>
         {tabs.map((tab) => {
           const isSelected = tab.id === selectedTabId
           return (
@@ -1130,22 +1319,10 @@ function SplitEditorGroupHeader({
                   ? `${tab.filePath} (${editorDiffLabel(tab.diff)})`
                   : tab.filePath
               }
-              className={cn(
-                "flex h-full max-w-[180px] min-w-[92px] shrink-0 items-center gap-1.5 border-r border-border/35 px-2 text-[11px] transition-colors",
-                isSelected
-                  ? "bg-muted/60 text-foreground"
-                  : "text-muted-foreground hover:bg-muted/30 hover:text-foreground"
-              )}
+              tabIndex={isSelected ? 0 : -1}
+              className="editor-document-tab"
             >
-              {affectUI ? (
-                <FileGlyph name={tab.filePath} />
-              ) : (
-                <img
-                  src={getFileIconUrl(tab.fileName)}
-                  alt=""
-                  className="size-3.5 shrink-0"
-                />
-              )}
+              <FileGlyph name={tab.filePath} size={15} />
               <span
                 className={cn(
                   "min-w-0 flex-1 truncate text-left",
@@ -1160,17 +1337,14 @@ function SplitEditorGroupHeader({
                 </span>
               )}
               {tab.isDirty && (
-                <span
-                  className="size-1.5 shrink-0 rounded-full bg-amber-400"
-                  aria-label="Unsaved changes"
-                />
+                <span className="editor-unsaved" aria-label="Unsaved changes" />
               )}
             </button>
           )
         })}
-      </div>
+      </EditorTabList>
       <span
-        className="hidden max-w-[180px] shrink-0 truncate px-2 text-[10px] text-muted-foreground lg:block"
+        className="editor-split-path max-w-[30%] self-center truncate px-2 text-[11px] text-muted-foreground"
         title={
           tabs.find((tab) => tab.id === selectedTabId)?.filePath ?? undefined
         }
@@ -1184,7 +1358,7 @@ function SplitEditorGroupHeader({
         variant="ghost"
         size="icon-xs"
         onClick={onClose}
-        className="mx-1 shrink-0"
+        className="mx-1 shrink-0 self-center"
         aria-label="Close split editor"
       >
         <XIcon className="size-3" />
@@ -1240,6 +1414,13 @@ function EditorBreadcrumbs({
     projectPath,
     activeTab.filePath
   )
+  const pathRef = useRef<HTMLDivElement>(null)
+  const symbolId = outlinePath.at(-1)?.id
+  useEffect(() => {
+    const path = pathRef.current
+    if (path) path.scrollLeft = path.scrollWidth
+  }, [activeTab.filePath, symbolId])
+
   if (!shouldShowEditorBreadcrumbs(segments.length, outlinePath.length)) {
     return null
   }
@@ -1269,17 +1450,18 @@ function EditorBreadcrumbs({
 
   return (
     <div
-      className="flex h-7 shrink-0 items-center gap-1 overflow-hidden border-b border-border/45 bg-background px-2 text-[10.5px] text-muted-foreground"
+      className="editor-breadcrumbs flex h-8 shrink-0 items-center gap-1 border-b border-border bg-background px-2.5 text-[11.5px] text-muted-foreground"
+      role="navigation"
+      ref={pathRef}
+      aria-label="Editor breadcrumbs"
       title={activeTab.filePath}
     >
       {folders.map((segment, index) => (
         <div
           key={`${segment.relativePath}-${index}`}
-          className="flex min-w-0 items-center gap-1"
+          className="flex shrink-0 items-center gap-0.5"
         >
-          {affectUI && (
-            <FileGlyph name={segment.absolutePath} folder expanded size={14} />
-          )}
+          <FileGlyph name={segment.absolutePath} folder expanded size={14} />
           {segment.revealable ? (
             <button
               type="button"
@@ -1295,15 +1477,7 @@ function EditorBreadcrumbs({
           <ChevronRightIcon className="size-3 shrink-0 text-muted-foreground/45" />
         </div>
       ))}
-      {affectUI ? (
-        <FileGlyph name={activeTab.filePath} size={15} />
-      ) : (
-        <img
-          src={getFileIconUrl(fileSegment?.label ?? activeTab.fileName)}
-          alt=""
-          className="size-3.5 shrink-0"
-        />
-      )}
+      <FileGlyph name={activeTab.filePath} size={15} />
       {fileSegment?.revealable ? (
         <button
           type="button"
@@ -1319,10 +1493,7 @@ function EditorBreadcrumbs({
         </span>
       )}
       {activeTab.isDirty && (
-        <span
-          className="size-1.5 shrink-0 rounded-full bg-amber-400"
-          aria-label="Unsaved changes"
-        />
+        <span className="editor-unsaved" aria-label="Unsaved changes" />
       )}
       {outlinePath.length > 0 && (
         <>
@@ -1333,7 +1504,7 @@ function EditorBreadcrumbs({
                 <button
                   type="button"
                   onClick={() => jumpToOutlineItem(item)}
-                  className="min-w-0 truncate rounded px-1 py-0.5 text-[10.5px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:outline-none"
+                  className="min-w-0 truncate rounded px-1 py-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:outline-none"
                   title={`${item.kind} ${item.name} (${item.line}:${item.column})`}
                 >
                   {item.name}
@@ -1359,22 +1530,12 @@ function EditorStatusBar({
   projectPath?: string | null
   onDismissAiDiff: () => void
 }) {
-  const stats = getEditorStats(activeTab.content)
+  const stats = useMemo(
+    () => getEditorStats(activeTab.content),
+    [activeTab.content]
+  )
   const relativePath = relativeEditorPath(projectPath, activeTab.filePath)
   const editorWordWrap = usePreferencesStore((state) => state.editorWordWrap)
-  const editorMinimap = usePreferencesStore((state) => state.editorMinimap)
-  const editorStickyScroll = usePreferencesStore(
-    (state) => state.editorStickyScroll
-  )
-  const editorRenderWhitespace = usePreferencesStore(
-    (state) => state.editorRenderWhitespace
-  )
-  const editorInlayHints = usePreferencesStore(
-    (state) => state.editorInlayHints
-  )
-  const editorLineNumbers = usePreferencesStore(
-    (state) => state.editorLineNumbers
-  )
   const setPreference = usePreferencesStore((state) => state.set)
   const diagnosticsByFile = useEditorDiagnosticsStore(
     (state) => state.diagnosticsByFile
@@ -1400,7 +1561,7 @@ function EditorStatusBar({
     return (
       <div
         data-diff-status={activeTab.diff ? true : undefined}
-        className="flex h-6 shrink-0 items-center gap-2.5 border-t border-border/40 bg-muted/20 px-2 text-[9.5px] text-muted-foreground"
+        className="editor-status"
       >
         <button
           type="button"
@@ -1422,11 +1583,11 @@ function EditorStatusBar({
   }
 
   return (
-    <div className="flex h-6 shrink-0 items-center gap-2.5 border-t border-border/40 bg-muted/20 px-2 text-[9.5px] text-muted-foreground">
+    <div className="editor-status">
       <button
         type="button"
         onClick={revealActiveFileInExplorer}
-        className="min-w-0 truncate rounded px-1 py-px text-left font-mono transition-colors hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:outline-none"
+        className="editor-status-path min-w-0 truncate rounded px-1 py-px text-left transition-colors hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:outline-none"
         title={`Reveal ${activeTab.filePath} in Explorer`}
         aria-label={`Reveal ${relativePath} in Explorer`}
       >
@@ -1438,15 +1599,18 @@ function EditorStatusBar({
           type="button"
           onClick={onDismissAiDiff}
           data-ai-diff-dismiss
-          className="flex shrink-0 items-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-medium text-emerald-600 transition-colors hover:bg-emerald-500/20 dark:text-emerald-400"
+          className="editor-ai-modified flex shrink-0 items-center gap-1 rounded px-1 py-0.5 font-medium transition-colors hover:bg-muted"
           title="Dismiss AI diff highlighting"
         >
-          <span className="size-1.5 rounded-full bg-emerald-500" />
           AI modified
+          <XIcon className="size-3" aria-hidden />
         </button>
       )}
       {activeTab.isDirty && (
-        <span className="shrink-0 font-medium text-amber-400">Modified</span>
+        <span className="editor-status-modified flex shrink-0 items-center gap-1.5">
+          <span className="editor-unsaved" />
+          Modified
+        </span>
       )}
       {diagnosticTotal > 0 && (
         <span
@@ -1454,13 +1618,13 @@ function EditorStatusBar({
           aria-label={`Diagnostics: ${diagnosticCounts.error} errors, ${diagnosticCounts.warning} warnings`}
         >
           {diagnosticCounts.error > 0 && (
-            <span className="flex items-center gap-0.5 text-red-500 dark:text-red-400">
+            <span className="flex items-center gap-0.5 text-destructive">
               <CircleAlertIcon className="size-3" aria-hidden />
               {diagnosticCounts.error}
             </span>
           )}
           {diagnosticCounts.warning > 0 && (
-            <span className="flex items-center gap-0.5 text-amber-500 dark:text-amber-400">
+            <span className="flex items-center gap-0.5 text-warning">
               <TriangleAlertIcon className="size-3" aria-hidden />
               {diagnosticCounts.warning}
             </span>
@@ -1473,78 +1637,90 @@ function EditorStatusBar({
           )}
         </span>
       )}
-      <span className="shrink-0">{activeTab.language}</span>
-      <button
-        type="button"
-        onClick={() => setPreference("editorWordWrap", !editorWordWrap)}
-        className="shrink-0 rounded px-1.5 py-0.5 transition-colors hover:bg-muted"
-        title="Toggle word wrap"
-      >
-        Wrap {editorWordWrap ? "On" : "Off"}
-      </button>
-      <button
-        type="button"
-        onClick={() => setPreference("editorMinimap", !editorMinimap)}
-        className="shrink-0 rounded px-1.5 py-0.5 transition-colors hover:bg-muted"
-        title="Toggle minimap"
-      >
-        Map {editorMinimap ? "On" : "Off"}
-      </button>
-      <button
-        type="button"
-        onClick={() => setPreference("editorStickyScroll", !editorStickyScroll)}
-        className="hidden shrink-0 rounded px-1.5 py-0.5 transition-colors hover:bg-muted md:inline-flex"
-        title="Toggle sticky scroll"
-      >
-        Sticky {editorStickyScroll ? "On" : "Off"}
-      </button>
-      <button
-        type="button"
-        onClick={() =>
-          setPreference("editorRenderWhitespace", !editorRenderWhitespace)
-        }
-        className="hidden shrink-0 rounded px-1.5 py-0.5 transition-colors hover:bg-muted lg:inline-flex"
-        title="Toggle render whitespace"
-      >
-        Spaces {editorRenderWhitespace ? "On" : "Off"}
-      </button>
-      <button
-        type="button"
-        onClick={() => setPreference("editorInlayHints", !editorInlayHints)}
-        className="hidden shrink-0 rounded px-1.5 py-0.5 transition-colors hover:bg-muted lg:inline-flex"
-        title="Toggle inlay hints"
-      >
-        Hints {editorInlayHints ? "On" : "Off"}
-      </button>
-      <button
-        type="button"
-        onClick={() => setPreference("editorLineNumbers", !editorLineNumbers)}
-        className="hidden shrink-0 rounded px-1.5 py-0.5 transition-colors hover:bg-muted xl:inline-flex"
-        title="Toggle line numbers"
-      >
-        Lines {editorLineNumbers ? "On" : "Off"}
-      </button>
       <span className="shrink-0">
         Ln {activeTab.cursorLine}, Col {activeTab.cursorColumn}
       </span>
       {activeTab.selectionCharCount > 0 && (
-        <span className="hidden shrink-0 sm:inline">
+        <span className="editor-selection shrink-0">
           {formatSelectionStats(
             activeTab.selectionLineCount,
             activeTab.selectionCharCount
           )}
         </span>
       )}
-      <span className="hidden shrink-0 sm:inline">{stats.lines} lines</span>
-      <span className="hidden shrink-0 md:inline">{stats.size}</span>
-      <span className="shrink-0">UTF-8</span>
+      <span className="editor-file-stats shrink-0">
+        {stats.lines} {stats.lines === 1 ? "line" : "lines"} · {stats.size}
+      </span>
+      <span className="editor-encoding shrink-0">UTF-8</span>
+      <span className="editor-language flex shrink-0 items-center gap-1.5">
+        <FileGlyph name={activeTab.filePath} size={14} />
+        {activeTab.language}
+      </span>
+      <button
+        type="button"
+        onClick={() => setPreference("editorWordWrap", !editorWordWrap)}
+        className="editor-wrap grid size-6 shrink-0 place-items-center rounded hover:bg-muted aria-pressed:bg-muted aria-pressed:text-foreground"
+        aria-label="Toggle word wrap"
+        aria-pressed={editorWordWrap}
+        title={editorWordWrap ? "Disable word wrap" : "Enable word wrap"}
+      >
+        <WrapTextIcon className="size-3.5" />
+      </button>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label="Editor display options"
+            title="Editor display options"
+          >
+            <SlidersHorizontalIcon className="size-3.5" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" side="top" className="w-48">
+          <DropdownMenuLabel>Editor display</DropdownMenuLabel>
+          {displayOptions.map(([setting, label]) => (
+            <DisplayOption key={setting} setting={setting} label={label} />
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
+  )
+}
+
+const displayOptions = [
+  ["editorWordWrap", "Word wrap"],
+  ["editorMinimap", "Minimap"],
+  ["editorStickyScroll", "Sticky scroll"],
+  ["editorRenderWhitespace", "Render whitespace"],
+  ["editorInlayHints", "Inlay hints"],
+  ["editorLineNumbers", "Line numbers"],
+] as const
+
+function DisplayOption({
+  setting,
+  label,
+}: {
+  setting: (typeof displayOptions)[number][0]
+  label: string
+}) {
+  const checked = usePreferencesStore((state) => state[setting])
+  return (
+    <DropdownMenuCheckboxItem
+      checked={checked}
+      onCheckedChange={(value) =>
+        usePreferencesStore.getState().set(setting, value)
+      }
+      onSelect={(event) => event.preventDefault()}
+    >
+      {label}
+    </DropdownMenuCheckboxItem>
   )
 }
 
 function formatSelectionStats(lineCount: number, charCount: number): string {
   const lines = lineCount > 1 ? `${lineCount} lines, ` : ""
-  return `Sel ${lines}${charCount} chars`
+  return `Sel ${lines}${charCount} ${charCount === 1 ? "char" : "chars"}`
 }
 
 function getEditorStats(content: string): { lines: number; size: string } {
@@ -1583,13 +1759,11 @@ function TabItem({
   onTogglePin: (e: React.MouseEvent<HTMLButtonElement>) => void
   onClose: (e: React.MouseEvent) => void
 }) {
-  const [closeHovered, setCloseHovered] = useState(false)
-
   return (
     <div
       role="tab"
       aria-selected={isActive}
-      tabIndex={0}
+      tabIndex={isActive ? 0 : -1}
       onClick={onClick}
       onDoubleClick={() => {
         if (tab.diff) useEditorStore.getState().openDiff(tab.diff)
@@ -1600,6 +1774,7 @@ function TabItem({
       }}
       onContextMenu={onContextMenu}
       onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return
         if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
           onContextMenu(e)
           return
@@ -1621,18 +1796,13 @@ function TabItem({
           ? `${tab.filePath} (${editorDiffLabel(tab.diff)})`
           : tab.filePath
       }
-      className={cn(
-        "group relative flex h-7 max-w-60 min-w-32 shrink-0 cursor-pointer items-center gap-1.5 rounded-md pr-1 pl-2 text-[11px] transition-colors outline-none select-none 2xl:max-w-72 2xl:min-w-40",
-        "focus-visible:ring-1 focus-visible:ring-ring/25 focus-visible:ring-inset",
-        isActive
-          ? "bg-muted/70 text-foreground"
-          : "text-muted-foreground hover:bg-muted/40 hover:text-foreground"
-      )}
+      className="editor-document-tab"
     >
       {tab.isPinned && (
         <button
           type="button"
           onClick={onTogglePin}
+          tabIndex={isActive ? 0 : -1}
           aria-label="Unpin editor"
           aria-pressed={true}
           title="Unpin editor"
@@ -1641,23 +1811,9 @@ function TabItem({
           <PinIcon className="size-2.5" aria-hidden />
         </button>
       )}
-      {affectUI ? (
-        <FileGlyph name={tab.filePath} />
-      ) : (
-        <img
-          src={getFileIconUrl(tab.fileName)}
-          alt=""
-          className={cn(
-            "size-3.5 shrink-0",
-            isActive ? "opacity-100" : "opacity-80"
-          )}
-        />
-      )}
+      <FileGlyph name={tab.filePath} size={16} />
       <span
-        className={cn(
-          "min-w-0 flex-1 truncate",
-          tab.isPreview && "text-muted-foreground italic"
-        )}
+        className={cn("min-w-0 flex-1 truncate", tab.isPreview && "italic")}
       >
         {tab.fileName}
       </span>
@@ -1674,23 +1830,13 @@ function TabItem({
           e.stopPropagation()
           onClose(e)
         }}
-        onMouseEnter={() => setCloseHovered(true)}
-        onMouseLeave={() => setCloseHovered(false)}
+        tabIndex={isActive ? 0 : -1}
         aria-label={tab.isDirty ? "Close (unsaved changes)" : "Close"}
-        className={cn(
-          "flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground/80 hover:bg-muted-foreground/20 hover:text-foreground",
-          // Always visible on the active tab, and whenever the file is
-          // dirty (so the unsaved-dot is persistent); otherwise hover to reveal.
-          isActive || tab.isDirty
-            ? "opacity-100"
-            : "opacity-0 group-hover:opacity-100"
-        )}
+        className="editor-tab-close"
+        data-dirty={tab.isDirty || undefined}
       >
-        {tab.isDirty && !closeHovered ? (
-          <span className="size-1.5 rounded-full bg-current" aria-hidden />
-        ) : (
-          <XIcon className="size-3" aria-hidden />
-        )}
+        {tab.isDirty && <span className="editor-unsaved" aria-hidden />}
+        <XIcon className="size-3.5" aria-hidden />
       </button>
     </div>
   )

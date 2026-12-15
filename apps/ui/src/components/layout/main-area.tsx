@@ -431,15 +431,12 @@ function EditorWorkspaceEmptyCanvas({
             <FolderOpenIcon className="size-4" strokeWidth={1.75} />
           </div>
         )}
-        <div className="font-mono text-[9px] tracking-[0.18em] text-muted-foreground/65 uppercase">
-          Editor Mode
-        </div>
         <h2 className="mt-2 text-lg font-semibold tracking-normal text-sidebar-foreground">
-          Open Workspace
+          Explore your workspace
         </h2>
         <p className="mt-2 max-w-[360px] text-xs leading-5 text-muted-foreground">
-          Choose a project folder to show files, source control, terminal and
-          editor tools.
+          Open a folder to see its Repo Map, search files and review changes in
+          Git.
         </p>
         <div className="mt-5">
           <Button

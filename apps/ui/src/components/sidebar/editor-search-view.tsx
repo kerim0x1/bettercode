@@ -16,12 +16,12 @@ import {
   ListFilterIcon,
   RegexIcon,
   ReplaceIcon,
-  SearchIcon,
   WholeWordIcon,
   XIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { InputGroup, InputGroupInput } from "@/components/ui/input-group"
 import { EditorMatchPreview } from "./editor-match-preview"
 import { SearchTruncationNotice } from "@/components/search-truncation-notice"
 import {
@@ -250,22 +250,19 @@ export function EditorSearchSidebarView({
       aria-label="Workspace search"
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden text-sidebar-foreground"
     >
-      <div className="max-h-[65%] shrink-0 overflow-y-auto px-3 pb-2 [scrollbar-color:var(--sidebar-border)_transparent] [scrollbar-width:thin]">
-        <div className="relative">
-          <SearchIcon
-            aria-hidden
-            className="pointer-events-none absolute top-3 left-3 size-4 text-muted-foreground"
-          />
-          <Input
+      <div className="max-h-[65%] shrink-0 overflow-y-auto p-2 [scrollbar-color:var(--sidebar-border)_transparent] [scrollbar-width:thin]">
+        <InputGroup className="h-[34px] rounded-md border-sidebar-border bg-background/50 px-0.5 focus-within:border-ring">
+          <InputGroupInput
             ref={inputRef}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Find in files…"
             aria-label="Search workspace code"
+            spellCheck={false}
             aria-describedby={
               trimmedQuery.length < 2 ? controlsId + "-hint" : undefined
             }
-            className="h-10 rounded-lg border border-sidebar-border/60 bg-background/50 pr-10 pl-9 text-[13px] md:text-[13px]"
+            className="h-8 px-1.5 text-[13px] md:text-[13px]"
           />
           {query && (
             <Button
@@ -278,52 +275,48 @@ export function EditorSearchSidebarView({
                 setReplaceStatus(null)
                 inputRef.current?.focus()
               }}
-              className="absolute top-0 right-0 size-10 rounded-lg text-muted-foreground transition-colors"
+              className="size-6 rounded text-muted-foreground"
             >
               <XIcon className="size-3.5" />
             </Button>
           )}
-        </div>
+          <div
+            role="group"
+            aria-label="Search matching options"
+            className="flex shrink-0 gap-0.5"
+          >
+            <SearchOption
+              title="Match case"
+              pressed={caseSensitive}
+              onClick={() => setCaseSensitive((value) => !value)}
+            >
+              <CaseSensitiveIcon className="size-4" />
+            </SearchOption>
+            <SearchOption
+              title="Match whole word"
+              pressed={wholeWord}
+              onClick={() => setWholeWord((value) => !value)}
+            >
+              <WholeWordIcon className="size-4" />
+            </SearchOption>
+            <SearchOption
+              title="Use regular expression"
+              pressed={regexSearch}
+              onClick={() => setRegexSearch((value) => !value)}
+            >
+              <RegexIcon className="size-4" />
+            </SearchOption>
+          </div>
+        </InputGroup>
 
-        <div
-          role="group"
-          aria-label="Search matching options"
-          className="mt-2 flex min-w-0 gap-1"
-        >
-          <SearchOption
-            label="Case"
-            title="Match case"
-            pressed={caseSensitive}
-            onClick={() => setCaseSensitive((value) => !value)}
-          >
-            <CaseSensitiveIcon className="size-4" />
-          </SearchOption>
-          <SearchOption
-            label="Word"
-            title="Match whole word"
-            pressed={wholeWord}
-            onClick={() => setWholeWord((value) => !value)}
-          >
-            <WholeWordIcon className="size-4" />
-          </SearchOption>
-          <SearchOption
-            label="Regex"
-            title="Use regular expression"
-            pressed={regexSearch}
-            onClick={() => setRegexSearch((value) => !value)}
-          >
-            <RegexIcon className="size-4" />
-          </SearchOption>
-        </div>
-
-        <div className="mt-1 flex items-center gap-1">
+        <div className="mt-1 flex flex-wrap items-center gap-1">
           <Button
             type="button"
             variant="ghost"
             aria-expanded={filtersOpen}
             aria-controls={controlsId + "-filters"}
             onClick={() => setFiltersOpen((value) => !value)}
-            className="h-10 min-w-0 flex-1 justify-start gap-2 rounded-lg px-2.5 text-xs text-muted-foreground transition-colors"
+            className="h-7 min-w-fit flex-1 justify-start gap-1.5 rounded-md px-1.5 text-xs text-muted-foreground transition-colors aria-expanded:bg-sidebar-accent aria-expanded:text-sidebar-foreground"
           >
             <ListFilterIcon className="size-3.5" />
             Filters
@@ -337,7 +330,7 @@ export function EditorSearchSidebarView({
             )}
             <ChevronDownIcon
               className={cn(
-                "ml-auto size-3 transition-transform",
+                "ml-auto size-3 transition-transform motion-reduce:transition-none",
                 filtersOpen && "rotate-180"
               )}
             />
@@ -348,13 +341,13 @@ export function EditorSearchSidebarView({
             aria-expanded={replaceOpen}
             aria-controls={controlsId + "-replace"}
             onClick={() => setReplaceOpen((value) => !value)}
-            className="h-10 min-w-0 flex-1 justify-start gap-2 rounded-lg px-2.5 text-xs text-muted-foreground transition-colors"
+            className="h-7 min-w-fit flex-1 justify-start gap-1.5 rounded-md px-1.5 text-xs text-muted-foreground transition-colors aria-expanded:bg-sidebar-accent aria-expanded:text-sidebar-foreground"
           >
             <ReplaceIcon className="size-3.5" />
             Replace
             <ChevronDownIcon
               className={cn(
-                "ml-auto size-3 transition-transform",
+                "ml-auto size-3 transition-transform motion-reduce:transition-none",
                 replaceOpen && "rotate-180"
               )}
             />
@@ -362,7 +355,7 @@ export function EditorSearchSidebarView({
         </div>
 
         <div id={controlsId + "-filters"} hidden={!filtersOpen}>
-          <div className="mt-1 space-y-3 rounded-lg bg-muted/20 p-3">
+          <div className="mt-1 space-y-2 rounded-md bg-muted/20 p-2">
             <SearchField
               label="Include files"
               value={includePattern}
@@ -387,7 +380,7 @@ export function EditorSearchSidebarView({
                     setIncludePattern("")
                     setExcludePattern("")
                   }}
-                  className="h-10 rounded-lg px-2 text-[11px] transition-colors"
+                  className="h-7 rounded-md px-2 text-[11px] transition-colors"
                   aria-label="Reset file filters"
                 >
                   Reset
@@ -398,7 +391,7 @@ export function EditorSearchSidebarView({
         </div>
 
         <div id={controlsId + "-replace"} hidden={!replaceOpen}>
-          <div className="mt-2 space-y-2 rounded-lg bg-muted/20 p-3">
+          <div className="mt-1 space-y-2 rounded-md bg-muted/20 p-2">
             <SearchField
               label="Replace with"
               value={replaceValue}
@@ -416,7 +409,7 @@ export function EditorSearchSidebarView({
                 variant="ghost"
                 aria-pressed={preserveCase}
                 onClick={() => setPreserveCase((value) => !value)}
-                className="h-10 gap-1.5 rounded-lg px-1.5 text-[11px] text-muted-foreground transition-colors"
+                className="h-7 gap-1.5 rounded-md px-1.5 text-[11px] text-muted-foreground transition-colors"
               >
                 <span
                   aria-hidden
@@ -441,7 +434,7 @@ export function EditorSearchSidebarView({
                     ? "Replace only the listed matches"
                     : "Replace all matches"
                 }
-                className="h-10 gap-1.5 rounded-lg px-3 text-[11px] transition-colors"
+                className="h-7 gap-1.5 rounded-md px-3 text-[11px] transition-colors"
               >
                 <ReplaceIcon className="size-3.5" />
                 {replacing
@@ -471,7 +464,7 @@ export function EditorSearchSidebarView({
       {trimmedQuery.length >= 2 && (
         <div
           role="status"
-          className="flex min-h-10 shrink-0 items-center border-y border-sidebar-border/50 px-4 text-xs text-muted-foreground"
+          className="flex min-h-8 shrink-0 items-center border-y border-sidebar-border/50 px-3 text-xs text-muted-foreground"
         >
           {searchError ? (
             "Search could not finish"
@@ -511,7 +504,7 @@ export function EditorSearchSidebarView({
             >
               {trimmedQuery.length === 1
                 ? "Enter one more character to search."
-                : "Search across your files. Enter at least 2 characters to get started."}
+                : "Enter at least 2 characters to search your files."}
             </p>
           </SearchEmptyState>
         ) : loading && results.length === 0 ? (
@@ -551,7 +544,7 @@ export function EditorSearchSidebarView({
                 >
                   <summary
                     title={result.path}
-                    className="flex min-h-12 cursor-pointer list-none items-center gap-2 rounded-lg px-2 py-2 transition-colors hover:bg-sidebar-accent/50 focus-visible:bg-sidebar-accent focus-visible:outline-none [&::-webkit-details-marker]:hidden"
+                    className="flex min-h-8 cursor-pointer list-none items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-sidebar-accent/50 focus-visible:bg-sidebar-accent focus-visible:outline-none [&::-webkit-details-marker]:hidden"
                   >
                     <ChevronRightIcon className="size-3 shrink-0 text-muted-foreground group-open/result:rotate-90" />
                     <img
@@ -559,12 +552,12 @@ export function EditorSearchSidebarView({
                       alt=""
                       className="size-4 shrink-0"
                     />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[13px] font-medium">
+                    <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
+                      <span className="truncate text-[12.5px] font-medium">
                         {result.name}
                       </span>
                       {directory && (
-                        <span className="block truncate text-[11px] leading-4 text-muted-foreground">
+                        <span className="min-w-0 shrink-[3] truncate text-[11px] leading-4 text-muted-foreground">
                           {directory}
                         </span>
                       )}
@@ -589,7 +582,7 @@ export function EditorSearchSidebarView({
                           match.column
                         }
                         title={match.preview}
-                        className="group grid min-h-10 w-full grid-cols-[42px_minmax(0,1fr)] items-start gap-2 rounded-md px-2 py-2 text-left transition-colors hover:bg-sidebar-accent/50 focus-visible:bg-sidebar-accent focus-visible:outline-none"
+                        className="group grid min-h-7 w-full grid-cols-[minmax(2rem,max-content)_minmax(0,1fr)] items-start gap-2 rounded px-1 py-1 text-left transition-colors hover:bg-sidebar-accent/50 focus-visible:bg-sidebar-accent focus-visible:outline-none"
                       >
                         <span className="pt-px text-right font-mono text-[10px] leading-5 text-muted-foreground tabular-nums">
                           {match.line}:{match.column}
@@ -611,7 +604,7 @@ export function EditorSearchSidebarView({
                         disabled={!canReplace}
                         onClick={() => void replaceResultSet([result])}
                         aria-label={"Replace matches in " + result.name}
-                        className="h-10 gap-1.5 rounded-lg px-2 text-[11px] text-muted-foreground transition-colors"
+                        className="h-7 gap-1.5 rounded-md px-2 text-[11px] text-muted-foreground transition-colors"
                       >
                         <ReplaceIcon className="size-3.5" />
                         Replace in file
@@ -635,13 +628,11 @@ export function EditorSearchSidebarView({
 }
 
 function SearchOption({
-  label,
   title,
   pressed,
   onClick,
   children,
 }: {
-  label: string
   title: string
   pressed: boolean
   onClick: () => void
@@ -652,17 +643,16 @@ function SearchOption({
       type="button"
       variant="ghost"
       onClick={onClick}
+      size="icon"
       aria-label={title}
       aria-pressed={pressed}
       title={title}
       className={cn(
-        "h-10 min-w-0 flex-1 gap-2 rounded-lg px-2 text-[11px] text-muted-foreground transition-colors",
-        pressed &&
-          "border-sidebar-border bg-sidebar-accent text-sidebar-foreground"
+        "size-6 rounded text-muted-foreground transition-colors",
+        pressed && "border-ring/35 bg-sidebar-accent text-sidebar-foreground"
       )}
     >
       {children}
-      {label}
     </Button>
   )
 }
@@ -687,7 +677,7 @@ function SearchField({
         value={value}
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
-        className="h-10 rounded-lg border-sidebar-border/50 bg-background/50 px-2.5 text-xs md:text-xs"
+        className="h-8 rounded-md border-sidebar-border bg-background/50 px-2.5 text-xs md:text-xs"
       />
     </label>
   )
@@ -704,7 +694,7 @@ function SearchEmptyState({
     <div className="flex flex-col items-center px-5 pt-9 pb-6 text-center">
       <FolderSearchIcon
         aria-hidden
-        className="mb-3 size-6 text-muted-foreground/60"
+        className="mb-3 size-6 text-muted-foreground"
         strokeWidth={1.5}
       />
       <p className="text-[13px] font-medium">{title}</p>

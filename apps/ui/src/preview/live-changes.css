@@ -17,12 +17,12 @@
   :is(.diff-panel, .live-git) {
     font-family: inherit;
     background: var(--demo-face);
-    .diff-toolbar {
+    .diff-toolbar:where(:not(.diff-review-toolbar)) {
       padding: 0.62rem 0.76rem;
       gap: 0.38rem;
       border-color: var(--sample-edge);
     }
-    :is(.diff-tabs, .diff-layout-control, [aria-label="Git view"]) {
+    .diff-toolbar:where(:not(.diff-review-toolbar)) .diff-layout-control {
       gap: 0.16rem;
       border-radius: 0.65rem;
       padding: 0.18rem;
@@ -57,12 +57,7 @@
         background: var(--demo-raised);
       }
     }
-    .diff-view-controls {
-      width: auto;
-      flex-wrap: wrap;
-    }
-    .diff-filter,
-    .git-new-branch input {
+    .diff-filter {
       background: var(--demo-well);
       border: 1px solid var(--sample-edge);
       border-radius: 0.64rem;
@@ -321,31 +316,6 @@
   &.git-panel-agent {
     overflow-y: auto;
   }
-  .git-repository-summary {
-    container: git-summary / inline-size;
-    margin: var(--git-gutter) var(--git-gutter) 0;
-    padding: 0.64rem 0.73rem;
-    background: var(--demo-tile);
-    border: 1px solid var(--sample-edge);
-    border-radius: 0.74rem;
-    font-size: 0.76rem;
-    > svg {
-      color: var(--sample-amber);
-    }
-    > span:nth-child(2) {
-      min-width: min(32%, 8rem);
-    }
-    > span:nth-child(3) {
-      margin-left: auto;
-      white-space: nowrap;
-    }
-    @container git-summary (width < 18rem) {
-      > span:nth-child(3):has(.git-working-lines) {
-        flex-direction: column;
-        align-items: flex-end;
-      }
-    }
-  }
   .git-commit-card {
     border: 1px solid var(--sample-edge);
     border-radius: 0.84rem;
@@ -466,52 +436,6 @@
     font-family: inherit;
     font-size: 0.73rem;
     font-weight: 510;
-  }
-  .git-log-entry,
-  .git-branch-row {
-    min-height: 2.5rem;
-    padding: 0.68rem 0.54rem;
-    border-radius: 0.62rem;
-    border: 0;
-    font-size: 0.78rem;
-    > svg:first-child {
-      color: var(--sample-amber);
-      width: 0.92rem;
-      height: 0.92rem;
-    }
-    &:hover {
-      background: var(--demo-tile);
-    }
-  }
-  .git-log-entry {
-    position: relative;
-    p {
-      font-size: 0.79rem;
-    }
-    p + div {
-      color: var(--muted-foreground);
-      font-size: 0.71rem;
-    }
-    &:not(:last-child)::before {
-      content: "";
-      position: absolute;
-      width: 1px;
-      background: var(--ui-line);
-      left: 1rem;
-      top: 1.86rem;
-      bottom: -0.58rem;
-    }
-  }
-  .git-new-branch {
-    padding: 0.66rem 0;
-    border: 0;
-    input {
-      min-width: 0;
-      padding-inline: 0.72rem;
-    }
-  }
-  .git-branch-row:has(svg:last-child) {
-    background: var(--demo-tile);
   }
 }
 

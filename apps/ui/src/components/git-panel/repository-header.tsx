@@ -1,10 +1,15 @@
 import type { GitStatus } from "@betterc0de/schema"
-import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
-import { ChevronDownIcon, GitBranchIcon, RefreshCwIcon } from "lucide-react"
-import type { GitPanelTab } from "./git-panel-utils"
-
-const GIT_PANEL_TABS = ["changes", "log", "branches"] as const
+import { PanelTabs } from "@/components/ui/panel-tabs"
+import {
+  ChevronDownIcon,
+  CircleCheckIcon,
+  FileDiffIcon,
+  GitBranchIcon,
+  HistoryIcon,
+  RefreshCwIcon,
+} from "lucide-react"
+import { GitCopyButton } from "./git-copy-button"
 
 interface GitTotals {
   status: GitStatus
@@ -39,35 +44,68 @@ function WorkingTreeLines({
 
 /** Branch name, clean/changed state and the +/− totals of the working tree. */
 export function RepositorySummary({
-  isAgent,
+  branch,
+  onManageBranches,
   status,
   totalChanges,
   totalAdditions,
   totalDeletions,
   truncated,
-  onRefresh,
-}: GitTotals & {
-  isAgent: boolean
-  onRefresh: () => void
-}) {
+}: GitTotals & { branch: string; onManageBranches?: () => void }) {
+  const upstream = branch === status.branch ? status.upstream : null
   return (
-    <div
-      className={cn(
-        "git-repository-summary flex items-center gap-2 px-3 py-1.5 text-[10.5px] text-muted-foreground",
-        !isAgent && "border-t border-border/60"
-      )}
-    >
-      <GitBranchIcon className="size-3 shrink-0" strokeWidth={1.75} />
-      <span className="truncate font-medium text-foreground">
-        {status.branch || "No branch"}
+    <div className="git-repository-summary">
+      <span className="git-branch-mark" aria-hidden="true">
+        <GitBranchIcon className="size-4" />
       </span>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-1">
+          {onManageBranches ? (
+            <button
+              type="button"
+              onClick={onManageBranches}
+              className="git-switch-branch"
+              title={branch || "Manage branches"}
+              aria-label={
+                branch
+                  ? `Manage branches, current branch ${branch}`
+                  : "Manage branches"
+              }
+            >
+              <strong className="truncate">{branch || "No branch"}</strong>
+              <ChevronDownIcon className="size-3 shrink-0" aria-hidden="true" />
+            </button>
+          ) : (
+            <strong className="truncate" title={branch || undefined}>
+              {branch || "No branch"}
+            </strong>
+          )}
+          {branch && (
+            <GitCopyButton
+              key={branch}
+              value={branch}
+              label="Copy branch name"
+            />
+          )}
+        </div>
+        <div
+          className="git-branch-caption truncate"
+          title={upstream ?? undefined}
+        >
+          {upstream
+            ? `Tracking ${upstream}`
+            : branch
+              ? "Current branch"
+              : "Working tree"}
+        </div>
+      </div>
       {status.is_clean ? (
-        <span className="flex items-center gap-1.5">
-          <span className="size-1.5 rounded-full bg-success" aria-hidden />
-          clean
+        <span className="git-clean">
+          <CircleCheckIcon className="size-3.5" aria-hidden="true" />
+          Clean
         </span>
       ) : (
-        <span className="flex flex-wrap items-center justify-end gap-x-2 gap-y-0.5 tabular-nums">
+        <span className="git-working-count">
           <span>
             {totalChanges} change{totalChanges !== 1 ? "s" : ""}
           </span>
@@ -79,78 +117,45 @@ export function RepositorySummary({
           />
         </span>
       )}
-      {!isAgent && (
-        <button
-          type="button"
-          onClick={() => onRefresh()}
-          className="ml-auto inline-flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground/60 transition-colors hover:bg-accent hover:text-accent-foreground"
-          title="Refresh"
-          aria-label="Refresh git status"
-        >
-          <RefreshCwIcon className="size-3" />
-        </button>
-      )}
     </div>
   )
 }
 
-/** Changes / Log / Branches switcher (with a refresh button in agent mode). */
+/** Keep the refresh action outside the tab list's arrow-key navigation. */
 export function GitViewTabs({
-  isAgent,
-  activeTab,
   totalChanges,
-  onTabChange,
   onRefresh,
 }: {
-  isAgent: boolean
-  activeTab: GitPanelTab
   totalChanges: number
-  onTabChange: (tab: GitPanelTab) => void
-  onRefresh: () => void
+  onRefresh?: () => void
 }) {
   return (
-    <div className={isAgent ? "diff-toolbar" : undefined}>
-      <div
-        className={
-          isAgent
-            ? "diff-tabs"
-            : "mx-3 mb-2 flex rounded-lg bg-muted/30 p-0.5 text-[11px]"
-        }
-        role="group"
-        aria-label="Git view"
-      >
-        {GIT_PANEL_TABS.map((tab) => (
-          <button
-            key={tab}
-            type="button"
-            aria-pressed={activeTab === tab}
-            onClick={() => onTabChange(tab)}
-            className={
-              isAgent
-                ? "capitalize"
-                : cn(
-                    "flex-1 rounded-md px-2 py-1 font-medium capitalize transition-colors",
-                    activeTab === tab
-                      ? "bg-muted text-foreground shadow-sm ring-1 ring-border/50 ring-inset"
-                      : "text-muted-foreground hover:bg-muted/40 hover:text-foreground"
-                  )
-            }
-          >
-            {tab}
-            {isAgent && tab === "changes" && <span>{totalChanges}</span>}
-          </button>
-        ))}
-      </div>
-      {isAgent && (
-        <button
+    <div className="git-view-toolbar">
+      <PanelTabs
+        label="Git view"
+        items={[
+          {
+            value: "changes",
+            label: "Changes",
+            icon: FileDiffIcon,
+            count: totalChanges,
+          },
+          { value: "log", label: "Log", icon: HistoryIcon },
+          { value: "branches", label: "Branches", icon: GitBranchIcon },
+        ]}
+      />
+      {onRefresh && (
+        <Button
           type="button"
-          className="diff-toolbar-button ml-auto"
+          size="icon-sm"
+          variant="ghost"
+          className="ml-auto text-muted-foreground"
           aria-label="Refresh git status"
           title="Refresh git status"
           onClick={() => onRefresh()}
         >
           <RefreshCwIcon className="size-3.5" />
-        </button>
+        </Button>
       )}
     </div>
   )

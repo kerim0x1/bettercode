@@ -177,10 +177,13 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 
 ### Changed
 
+- **Editor opens on Repo Map** when no file is open. Search paths, switch to a file list, filter changes or open a diff with Shift+Enter. A compact activity bar, file tabs and breadcrumbs keep navigation close to the code. Git groups remote actions together, and empty diffs link to the relevant changes or Git view.
 - The chat composer shows larger, uncropped image previews with filename, format, original size and pixel dimensions. Open an image before sending to inspect it at a larger size. Other attachments also show their original file size.
 - Settings and chat model menus now show CLI providers only. Existing chats, saved credentials and favorites are preserved.
 - Usage → Limits now shows each upcoming reset on its own timeline row with a countdown and local date and time. Simultaneous resets stay readable in narrow panes.
 - Claude’s Fast mode button explains separate billing on hover and keyboard focus. Confirm before enabling Fast mode or switching to a Claude model. The dialog compares the current and new models, identifies each provider and flags separate billing when Fast is on. Switching Fast off takes effect immediately and overrides the Claude CLI default.
+- The Git panel shows the current branch once, keeps changes and history accessible with the arrow keys, and lets you filter long branch lists. Copy the branch name or a full commit hash directly from the panel.
+- The diff viewer matches the Git panel’s tabs. Use the arrow keys to switch between unstaged and staged files. The toolbar groups the layout controls and adapts to narrow panes.
 - The compact model picker has a lightning button for Fast mode with details on hover or keyboard focus. Models with three speed choices keep their speed selector.
 - Typing `/` or `$` opens suggestions next to the input without moving the conversation. Commands have distinct icons and retain keyboard navigation.
 - Context handoffs show the providers, models and a readable conversation when a summary is unavailable. Expand individual tool calls or inspect the original record.

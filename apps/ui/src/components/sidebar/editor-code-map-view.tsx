@@ -1,4 +1,6 @@
 import { copyText } from "@/lib/clipboard"
+import { formatByteSize } from "@betterc0de/schema/output-bounds"
+import { ProjectFolderIcon } from "@/components/file-tree/project-tree-header"
 import {
   useCallback,
   useEffect,
@@ -83,7 +85,7 @@ export function EditorCodeMapView({ projectPath }: EditorCodeMapViewProps) {
     setLoading(true)
     setError(null)
 
-    getWorkspaceMap(projectPath)
+    getWorkspaceMap(projectPath, 20000)
       .then((next) => {
         if (!cancelled) setOverview(next)
       })
@@ -232,11 +234,7 @@ export function EditorCodeMapView({ projectPath }: EditorCodeMapViewProps) {
     >
       <div className="code-map-header">
         <div className="code-map-project">
-          <img
-            src={getFolderIconUrl(true, projectPath)}
-            alt=""
-            className="size-6 shrink-0"
-          />
+          <ProjectFolderIcon path={projectPath} open />
           <div className="min-w-0 flex-1">
             <p className="code-map-project-name" title={projectPath}>
               {overview?.rootName ||
@@ -245,9 +243,6 @@ export function EditorCodeMapView({ projectPath }: EditorCodeMapViewProps) {
                   .split(/[\\/]/)
                   .pop()}
             </p>
-            <p className="code-map-caption">
-              {loading ? "Updating workspace map..." : "Workspace overview"}
-            </p>
           </div>
           <Button
             type="button"
@@ -255,8 +250,7 @@ export function EditorCodeMapView({ projectPath }: EditorCodeMapViewProps) {
             size="icon"
             className={cn(
               "code-map-tool",
-              copyState === "copied" &&
-                "text-emerald-600 dark:text-emerald-400",
+              copyState === "copied" && "text-success",
               copyState === "error" && "text-destructive"
             )}
             onClick={() => void copyWorkspaceBrief()}
@@ -286,7 +280,9 @@ export function EditorCodeMapView({ projectPath }: EditorCodeMapViewProps) {
             aria-label="Refresh code map"
             title="Refresh code map"
           >
-            <RefreshCwIcon className="size-3.5" />
+            <RefreshCwIcon
+              className={cn("size-3.5", loading && "motion-safe:animate-spin")}
+            />
           </Button>
         </div>
         <span className="sr-only" role="status">
@@ -311,7 +307,7 @@ export function EditorCodeMapView({ projectPath }: EditorCodeMapViewProps) {
             <CodeMapMetric
               icon={GaugeIcon}
               label="Size"
-              value={formatBytes(overview.totalBytes)}
+              value={formatByteSize(overview.totalBytes)}
             />
           </div>
         )}
@@ -529,7 +525,7 @@ export function EditorCodeMapView({ projectPath }: EditorCodeMapViewProps) {
                     defaultOpen={false}
                   >
                     {overview.largestFiles.map((file) =>
-                      renderFile(file, formatBytes(file.sizeBytes))
+                      renderFile(file, formatByteSize(file.sizeBytes))
                     )}
                   </CodeMapSection>
                 )}
@@ -979,10 +975,4 @@ function resolveProjectFilePath(
   const base = projectPath.replace(/[\\/]+$/, "")
   const relative = relativePath.replace(/^[\\/]+/, "")
   return `${base}${separator}${relative}`
-}
-
-function formatBytes(value: number): string {
-  if (value < 1024) return `${value} B`
-  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`
-  return `${(value / (1024 * 1024)).toFixed(1)} MB`
 }

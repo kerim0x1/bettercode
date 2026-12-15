@@ -1,0 +1,73 @@
+.panel-tabs[role="tablist"] {
+  height: 2.75rem;
+  padding: 0;
+  gap: 0.38rem;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  justify-content: flex-start;
+}
+.panel-tabs[role="tablist"] [role="tab"] {
+  flex: none;
+  height: 2rem;
+  padding: 0 0.56rem;
+  gap: 0.4rem;
+  color: var(--ui-label, var(--muted-foreground));
+  font-size: 0.78rem;
+  font-weight: 505;
+  transition-property: color, background-color;
+  &:hover {
+    color: var(--foreground);
+    background-color: var(--demo-tile, var(--muted));
+  }
+  &[aria-selected="true"] {
+    color: var(--foreground);
+    > svg {
+      color: var(--sample-amber, var(--primary));
+    }
+    &::after {
+      opacity: 1;
+    }
+  }
+  &::after {
+    inset-inline: 0.34rem;
+    bottom: -6px;
+    background: var(--sample-amber, var(--primary));
+    border-radius: 2px 2px 0 0;
+  }
+  &:focus-visible {
+    outline: 1.5px solid var(--ui-focus, var(--ring));
+    outline-offset: -2px;
+    box-shadow: none;
+  }
+}
+.panel-count {
+  min-width: 1.12rem;
+  padding-inline: 0.3rem;
+  border-radius: 0.34rem;
+  background: var(--demo-raised, var(--muted));
+  text-align: center;
+  font-size: 0.68rem;
+  line-height: 1.1rem;
+  font-variant-numeric: tabular-nums;
+}
+@container (width < 23rem) {
+  .panel-tabs[role="tablist"] {
+    gap: 0.12rem;
+  }
+  .panel-tabs[role="tablist"] [role="tab"] {
+    padding-inline: 0.36rem;
+    gap: 0.25rem;
+  }
+}
+@container (width < 20.25rem) {
+  .panel-tabs [role="tab"] > svg {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .panel-tabs[role="tablist"] [role="tab"],
+  .panel-tabs[role="tablist"] [role="tab"]::after {
+    transition: none;
+  }
+}

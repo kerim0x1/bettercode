@@ -10,6 +10,8 @@ export function ChangesSection({
   modified,
   untracked,
   stagedTotal,
+  quickStage,
+  canStage = true,
   totalChanges,
   visibleCount,
   diffStats,
@@ -37,6 +39,8 @@ export function ChangesSection({
   untracked: string[]
   /** All staged files, filtered or not. */
   stagedTotal: number
+  quickStage?: boolean
+  canStage?: boolean
   totalChanges: number
   visibleCount: number
   diffStats: Record<string, FileDiffStats>
@@ -64,13 +68,15 @@ export function ChangesSection({
           as bare text they looked like stray labels. */}
       {totalChanges > 0 && (
         <div className="git-bulk-actions flex items-center gap-0.5 px-2 py-1">
-          <button
-            type="button"
-            onClick={onStageAll}
-            className="git-bulk-button rounded-md border border-border px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
-          >
-            Stage All
-          </button>
+          {canStage && (
+            <button
+              type="button"
+              onClick={onStageAll}
+              className="git-bulk-button rounded-md border border-border px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+            >
+              Stage All
+            </button>
+          )}
           {stagedTotal > 0 && (
             <button
               type="button"
@@ -99,6 +105,7 @@ export function ChangesSection({
           files={staged}
           editorMode={editorMode}
           statusChar="S"
+          quickStage={quickStage}
           diffStats={diffStats}
           onFileClick={(file) => onOpenFile(file, "staged")}
           onUnstage={onUnstageFile}
@@ -114,6 +121,7 @@ export function ChangesSection({
           files={modified}
           editorMode={editorMode}
           statusChar="M"
+          quickStage={quickStage}
           diffStats={diffStats}
           onFileClick={onOpenFile}
           onDiscard={onDiscard}
@@ -130,6 +138,7 @@ export function ChangesSection({
           files={untracked}
           editorMode={editorMode}
           statusChar="U"
+          quickStage={quickStage}
           diffStats={diffStats}
           onFileClick={(file) => onOpenFile(file, null)}
           onStage={onStageFile}

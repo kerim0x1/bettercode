@@ -40,6 +40,7 @@ export function FileSection({
   onDiscard,
   onStage,
   onUnstage,
+  quickStage,
   editorMode = false,
 }: {
   title: string
@@ -53,6 +54,7 @@ export function FileSection({
   onDiscard?: (path: string) => void
   onStage?: (path: string) => void
   onUnstage?: (path: string) => void
+  quickStage?: boolean
   editorMode?: boolean
 }) {
   const statusMeta = GIT_STATUS_META[statusChar]
@@ -138,6 +140,21 @@ export function FileSection({
                 >
                   {statusChar}
                 </span>
+                {quickStage && (onStage || onUnstage) && (
+                  <button
+                    type="button"
+                    className="git-quick-stage"
+                    title={onStage ? "Stage file" : "Unstage file"}
+                    aria-label={`${onStage ? "Stage" : "Unstage"} ${file}`}
+                    onClick={() => (onStage ?? onUnstage)?.(file)}
+                  >
+                    {onStage ? (
+                      <PlusIcon className="size-3.5" />
+                    ) : (
+                      <MinusIcon className="size-3.5" />
+                    )}
+                  </button>
+                )}
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <button

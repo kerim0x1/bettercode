@@ -1,0 +1,208 @@
+.editor-workspace-shell {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  border-top: 1px solid var(--sidebar-border);
+  color: var(--sidebar-foreground);
+}
+
+.editor-view-nav {
+  display: flex;
+  flex: none;
+  gap: 0.125rem;
+  align-items: center;
+  background: color-mix(in srgb, var(--sidebar) 70%, var(--background));
+  border-bottom: 1px solid var(--sidebar-border);
+  padding: 0.25rem;
+  scrollbar-width: thin;
+  overflow: auto;
+
+  > button {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: 1;
+    height: 2rem;
+    gap: 0.375rem;
+    min-width: 1.75rem;
+    border-radius: 0.4375rem;
+    color: var(--muted-foreground);
+    cursor: pointer;
+
+    > svg {
+      width: 1.0625rem;
+      height: 1.0625rem;
+    }
+
+    > span {
+      display: none;
+      font-size: 0.75rem;
+      font-weight: 500;
+    }
+
+    &:hover,
+    &[data-state="open"] {
+      color: var(--sidebar-foreground);
+      background: color-mix(in srgb, var(--sidebar-foreground) 6%, transparent);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--ring);
+      outline-offset: -2px;
+    }
+
+    &[aria-current] {
+      color: var(--sidebar-foreground);
+      background: var(--sidebar-accent);
+    }
+
+    &[aria-current]::after {
+      position: absolute;
+      inset: auto 24% -0.25rem;
+      height: 2px;
+      content: "";
+      border-radius: 2px;
+      background: var(--ui-focus, var(--ring));
+    }
+  }
+}
+
+@container editor-sidebar (width >= 16.25rem) {
+  .editor-workspace-shell[data-rail] {
+    flex-direction: row;
+
+    .editor-view-nav {
+      width: 2.6875rem;
+      flex-direction: column;
+      padding: 0.3125rem 0;
+      gap: 0.25rem;
+      border-bottom: 0;
+      border-right: 1px solid var(--sidebar-border);
+
+      > button {
+        flex: none;
+        width: 2.125rem;
+        height: 2.125rem;
+
+        > svg {
+          width: 1.125rem;
+          height: 1.125rem;
+        }
+
+        &[aria-current]::after {
+          inset: 18% auto 18% -0.25rem;
+          height: auto;
+          width: 2px;
+        }
+      }
+    }
+  }
+}
+
+@container editor-sidebar (width >= 29rem) {
+  .editor-workspace-shell:not([data-rail]) .editor-view-nav button {
+    flex: 1 0 auto;
+    > span {
+      display: block;
+    }
+  }
+}
+
+.editor-explorer {
+  [data-project-file-tree] .project-tree-header {
+    margin-bottom: 0.125rem;
+    padding: 0.125rem 0.3125rem;
+    gap: 0.125rem;
+    border-radius: 0;
+    border: 0;
+    background: var(--sidebar);
+    box-shadow: inset 0 -1px var(--sidebar-border);
+    &[data-file-tree-drop-target] {
+      background: var(--sidebar-accent);
+      outline: 1px solid var(--ring);
+      outline-offset: -1px;
+    }
+  }
+  .project-tree-toggle {
+    padding-inline: 0.25rem;
+    gap: 0.35rem;
+    font-weight: 560;
+    font-size: 0.78rem;
+  }
+  [data-betterc0de-file-tree-path] {
+    margin-inline: 0.25rem;
+    border-radius: 0.375rem;
+    min-height: 1.625rem;
+    > img {
+      width: 1rem;
+      height: 1rem;
+    }
+    /* Hidden action buttons should not reserve half the row's label width. */
+    &:not(:hover, :focus-within) > div:last-child:has(> button) {
+      position: absolute;
+      right: 0.25rem;
+      pointer-events: none;
+    }
+    &:hover {
+      background: color-mix(in srgb, var(--sidebar-foreground) 6%, transparent);
+    }
+    &[data-betterc0de-file-tree-selected] {
+      background: var(--sidebar-accent);
+      box-shadow: inset 2px 0 var(--ui-focus, var(--ring));
+    }
+    &:focus-within {
+      outline: 1px solid var(--ring);
+      outline-offset: -1px;
+    }
+  }
+}
+
+.editor-workspace-shell .code-map {
+  .code-map-project {
+    gap: 0.38rem;
+    padding-block: 0.2rem 0.48rem;
+  }
+  .code-map-project-name {
+    font-weight: 560;
+    font-size: 0.79rem;
+  }
+  .code-map-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(max-content, 1.3fr);
+  }
+  .code-map-metric {
+    padding-inline: 0.5rem;
+    &:first-child {
+      padding-left: 0;
+    }
+    &:last-child {
+      padding-right: 0;
+    }
+  }
+  .code-map-metric-value {
+    font-size: clamp(0.78rem, 5cqi, 1rem);
+  }
+  .code-map-metric-label {
+    font-size: 0.69rem;
+  }
+  .code-map-tabs > button[aria-selected="true"]::after {
+    background: var(--ui-focus, var(--ring));
+  }
+  @container code-map (width < 235px) {
+    .code-map-metric {
+      padding-inline: 0.24rem;
+    }
+    .code-map-metric-label svg {
+      display: none;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .editor-view-nav > button {
+    transition:
+      color 120ms ease,
+      background-color 120ms ease;
+  }
+}

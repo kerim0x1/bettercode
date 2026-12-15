@@ -190,6 +190,16 @@
         max-width: 100%;
       }
     }
+    .repo-map-subdirectory {
+      grid-column: 2;
+      color: var(--muted-foreground);
+      font-size: 0.675rem;
+      min-width: 0;
+      text-overflow: ellipsis;
+      text-align: left;
+      white-space: nowrap;
+      overflow: hidden;
+    }
     .repo-map-meta {
       grid-column: 2;
       font-size: 0.7rem;
@@ -309,6 +319,13 @@
   }
 }
 @container repo-file (height < 72px) {
+  .repo-map-tile [data-repo-file]:has(.repo-map-subdirectory) {
+    padding-block: 0.2rem;
+    row-gap: 0;
+  }
+  .repo-map-tile [data-live] .repo-map-subdirectory {
+    display: none;
+  }
   .repo-map-tile [data-live] .repo-map-live {
     height: 1.03rem;
     min-width: 1.03rem;
@@ -321,6 +338,60 @@
 @container repo-file (height < 93px) {
   .repo-map-tile:has([data-repo-review]) [data-repo-file] .repo-map-meta {
     max-width: calc(100% - 1.55rem);
+  }
+}
+
+/* List view shares the same file targets, agent focus and keyboard order. */
+.repo-map[data-repo-layout="list"] {
+  .repo-map-board {
+    background: none;
+    box-shadow: none;
+  }
+  .repo-map-folder {
+    position: relative;
+    background: none;
+    border: none;
+    margin-bottom: 0.45rem;
+  }
+  .repo-map-folder-label {
+    height: 28px;
+  }
+  .repo-map-tile {
+    position: relative;
+    margin: 0;
+    height: 35px;
+    padding: 1px 0;
+  }
+  .repo-map-tile [data-repo-file] {
+    display: flex;
+    align-items: center;
+    padding-inline: 0.5rem 2.4rem;
+    gap: 0.5rem;
+    font-size: 0.785rem;
+    &:not([data-tone], [data-changed], :hover, :focus-visible) {
+      background: transparent;
+      border-color: transparent;
+    }
+    &:hover {
+      background: var(--accent);
+    }
+    strong {
+      font-weight: 510;
+      flex-shrink: 0;
+      max-width: 58%;
+    }
+    .repo-map-live {
+      position: static;
+      flex-shrink: 0;
+    }
+    .repo-map-meta {
+      margin-left: auto;
+      max-width: 45%;
+      flex-shrink: 0;
+    }
+    .patch-glyph {
+      flex-shrink: 0;
+    }
   }
 }
 

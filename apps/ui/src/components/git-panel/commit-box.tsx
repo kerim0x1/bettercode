@@ -7,6 +7,7 @@ import { ArchiveIcon, CheckIcon, Loader2Icon, SparklesIcon } from "lucide-react"
  * generation progress line and the commit error.
  */
 export function CommitBox({
+  compact = false,
   stagedCount,
   totalChanges,
   commitMsg,
@@ -20,6 +21,7 @@ export function CommitBox({
   onGenerateCommitMessage,
   onStash,
 }: {
+  compact?: boolean
   stagedCount: number
   totalChanges: number
   commitMsg: string
@@ -34,16 +36,31 @@ export function CommitBox({
   onGenerateCommitMessage: () => void
   onStash: () => void
 }) {
+  const canCommit =
+    !!commitMsg.trim() &&
+    !isCommitting &&
+    !isGeneratingCommit &&
+    totalChanges > 0
+  const action =
+    !compact || !totalChanges
+      ? "Commit"
+      : stagedCount
+        ? "Commit staged"
+        : "Commit all"
   return (
     <>
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-1 text-[10px] text-muted-foreground">
-        <span className="text-[11px] font-medium text-foreground">Commit</span>
-        <span className="tabular-nums">
-          {stagedCount > 0
-            ? `${stagedCount} staged`
-            : `${totalChanges} changed`}
-        </span>
-      </div>
+      {!compact && (
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-1 text-[10px] text-muted-foreground">
+          <span className="text-[11px] font-medium text-foreground">
+            Commit
+          </span>
+          <span className="tabular-nums">
+            {stagedCount > 0
+              ? `${stagedCount} staged`
+              : `${totalChanges} changed`}
+          </span>
+        </div>
+      )}
       {/* Composer card: textarea + action bar share one surface so the
           whole thing reads as a single form field (chat-composer pattern)
           instead of a box with a loose row of buttons underneath. No
@@ -64,10 +81,24 @@ export function CommitBox({
             if (commitError) onCommitErrorChange(null)
           }}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) onCommit()
+            if (
+              e.key === "Enter" &&
+              (e.ctrlKey || e.metaKey) &&
+              !e.nativeEvent.isComposing
+            ) {
+              e.preventDefault()
+              if (canCommit) onCommit()
+            }
           }}
-          placeholder={"Summary of the changes\n\n- What changed and why"}
-          rows={Math.min(12, Math.max(4, commitMsg.split("\n").length + 1))}
+          placeholder={
+            compact
+              ? "Commit message"
+              : "Summary of the changes\n\n- What changed and why"
+          }
+          rows={Math.min(
+            12,
+            Math.max(compact ? 2 : 4, commitMsg.split("\n").length + 1)
+          )}
           className="max-h-80 min-h-24 w-full resize-y bg-transparent px-3 py-2.5 text-xs leading-relaxed outline-none placeholder:text-muted-foreground/60"
         />
         <div
@@ -78,23 +109,25 @@ export function CommitBox({
         >
           <Button
             variant="outline"
-            size="xs"
+            size={compact ? "icon-xs" : "xs"}
             className="gap-1.5"
             disabled={isGeneratingCommit || isCommitting || totalChanges === 0}
             onClick={onGenerateCommitMessage}
             title="Generate a commit message from the reviewed changes"
+            aria-label={compact ? "Generate commit message" : undefined}
           >
             {isGeneratingCommit ? (
               <Loader2Icon className="size-3.5 animate-spin" />
             ) : (
               <SparklesIcon className="size-3.5" />
             )}
-            {isGeneratingCommit ? "Generating…" : "Generate"}
+            {!compact && (isGeneratingCommit ? "Generating…" : "Generate")}
           </Button>
           <Button
             variant="outline"
             size="icon-xs"
-            className="ml-auto"
+            className={compact ? undefined : "ml-auto"}
+            disabled={compact && (totalChanges === 0 || isCommitting)}
             onClick={onStash}
             title="Stash uncommitted changes"
             aria-label="Stash uncommitted changes"
@@ -103,22 +136,17 @@ export function CommitBox({
           </Button>
           <Button
             size="xs"
-            className="gap-1.5 px-3"
-            disabled={
-              !commitMsg.trim() ||
-              isCommitting ||
-              isGeneratingCommit ||
-              totalChanges === 0
-            }
+            className={cn("gap-1.5 px-3", compact && "ml-auto")}
+            disabled={!canCommit}
             onClick={onCommit}
-            title="Commit (Ctrl+Enter)"
+            title={`${action} (Ctrl+Enter)`}
           >
             {isCommitting ? (
               <Loader2Icon className="size-3.5 animate-spin" />
             ) : (
               <CheckIcon className="size-3.5" />
             )}
-            Commit
+            {action}
           </Button>
         </div>
       </div>

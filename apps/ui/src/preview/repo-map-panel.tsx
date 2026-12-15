@@ -5,11 +5,14 @@ import {
   useState,
   type ComponentProps,
   type ReactNode,
+  type RefObject,
 } from "react"
 import {
   ChevronLeft,
   ChevronRight,
   FileDiff,
+  LayoutDashboard,
+  List,
   RefreshCw,
   Search,
   X,
@@ -20,7 +23,12 @@ import { repoPath } from "./repo-map-layout"
 
 const PAGE_SIZE = 24
 
-type PanelProps = ComponentProps<typeof RepoMap> & {
+type PanelProps = Omit<
+  ComponentProps<typeof RepoMap>,
+  "presentation" | "hideSummary"
+> & {
+  /** Editor scrolls the whole workspace. The Agent panel scrolls only its tiles. */
+  editorViewport?: RefObject<HTMLElement | null>
   refresh?: () => void
   refreshing?: boolean
   notice?: ReactNode
@@ -32,11 +40,14 @@ export function RepoMapPanel({
   refresh,
   refreshing,
   notice,
+  editorViewport,
   ...map
 }: PanelProps) {
+  const editor = Boolean(editorViewport)
   const [query, setQuery] = useState("")
   const [changed, setChanged] = useState(false)
   const [page, setPage] = useState(0)
+  const [presentation, setPresentation] = useState<"map" | "list">("map")
   const viewport = useRef<HTMLDivElement>(null)
   const term = repoPath(query.trim()).toLowerCase()
   const matching = useMemo(() => {
@@ -64,8 +75,9 @@ export function RepoMapPanel({
   )
   // Only reset on navigation. Live agent or Git updates preserve the viewport.
   useLayoutEffect(() => {
-    if (viewport.current) viewport.current.scrollTop = 0
-  }, [term, changed, current])
+    const scroll = editorViewport?.current ?? viewport.current
+    if (scroll) scroll.scrollTop = 0
+  }, [term, changed, current, presentation, editorViewport])
   const first = visible[0]
   const review =
     first?.status && first.status !== "untracked" ? map.onReviewFile : undefined
@@ -82,7 +94,7 @@ export function RepoMapPanel({
             type="text"
             aria-label="Find a file on the map"
             aria-keyshortcuts={review ? "Enter Shift+Enter" : "Enter"}
-            placeholder="Find a file…"
+            placeholder={editor ? "Search files or paths…" : "Find a file…"}
             value={query}
             onChange={(event) => search(event.currentTarget.value)}
             onKeyDown={(event) => {
@@ -124,7 +136,33 @@ export function RepoMapPanel({
         >
           <FileDiff />
           <span>Changed</span>
+          {editor && <small>{map.changedFiles?.toLocaleString()}</small>}
         </Button>
+        {editor && (
+          <div
+            className="workspace-map-views"
+            role="group"
+            aria-label="File layout"
+          >
+            {(["map", "list"] as const).map((view) => {
+              const label = view === "map" ? "Repo Map" : "File list"
+              return (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  key={view}
+                  aria-label={label}
+                  title={label}
+                  aria-pressed={presentation === view}
+                  onClick={() => setPresentation(view)}
+                >
+                  {view === "map" ? <LayoutDashboard /> : <List />}
+                </Button>
+              )
+            })}
+          </div>
+        )}
         {refresh && (
           <Button
             type="button"
@@ -149,6 +187,8 @@ export function RepoMapPanel({
         >
           <RepoMap
             {...map}
+            presentation={presentation}
+            hideSummary={editor}
             files={visible}
             totalFiles={map.totalFiles ?? files.length}
           />
@@ -166,7 +206,10 @@ export function RepoMapPanel({
         </p>
       )}
       {(pages > 1 || term || changed) && visible.length > 0 && (
-        <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+        <div
+          className="flex items-center justify-between gap-2 text-xs text-muted-foreground"
+          data-map-pages=""
+        >
           <span role="status">
             {start + 1}–{start + visible.length} of{" "}
             {matching.length.toLocaleString()} {term ? "matching " : ""}

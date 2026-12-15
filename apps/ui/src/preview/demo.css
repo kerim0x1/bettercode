@@ -437,30 +437,6 @@
     margin: 0.96rem 0.1rem;
     color: var(--muted-foreground);
   }
-  [data-empty-explorer] > div:first-child > div:last-child {
-    padding: 0.25rem 0.75rem;
-    overflow: auto;
-    > div:first-child {
-      display: none;
-    }
-    button {
-      height: 2rem;
-      font-size: 0.805rem;
-      font-weight: 450;
-      color: var(--ui-label);
-      > span:last-child {
-        font-family: inherit;
-        font-size: 0.68rem;
-        background: none;
-      }
-      &:first-child > span:last-child {
-        display: none;
-      }
-    }
-    p {
-      font-size: 0.74rem;
-    }
-  }
   nav[aria-label="Editor views"] {
     background: var(--ui-inset);
     border-color: var(--sample-edge);

@@ -31,6 +31,75 @@ export interface UseGitActionsInput {
   applyFetchedStatus: (status: GitStatus) => void
 }
 
+function useBranchActions(
+  {
+    cwd,
+    refresh,
+    refreshBranches,
+    syncActiveThreadBranch,
+    setCurrentBranch,
+  }: UseGitActionsInput,
+  confirm: (action: GitConfirmAction) => void
+) {
+  const [newBranchName, setNewBranchName] = useState("")
+  const [branchError, setBranchError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const generation = useRef({ id: 0 })
+
+  useEffect(() => {
+    setNewBranchName("")
+    setBranchError(null)
+    setBusy(false)
+    const request = generation.current
+    return () => {
+      request.id++
+    }
+  }, [cwd])
+
+  async function checkout(branch: string, create: boolean) {
+    if (!branch || busy) return
+    const request = ++generation.current.id
+    setBusy(true)
+    setBranchError(null)
+    try {
+      await gitCheckoutBranch(cwd, branch, create)
+      if (generation.current.id !== request) return
+      if (create) setNewBranchName("")
+      setCurrentBranch(branch)
+      syncActiveThreadBranch(branch)
+      void refresh()
+      void refreshBranches()
+    } catch (err) {
+      if (generation.current.id !== request) return
+      const message = create
+        ? "Could not create branch"
+        : "Could not switch branch"
+      log.warn(message, branch, err)
+      setBranchError(err instanceof Error ? err.message : message)
+    } finally {
+      if (generation.current.id === request) setBusy(false)
+    }
+  }
+
+  return {
+    newBranchName,
+    busy,
+    branchError,
+    onNewBranchNameChange(name: string) {
+      setBranchError(null)
+      setNewBranchName(name)
+    },
+    onCreateBranch: () => checkout(newBranchName.trim(), true),
+    onCheckout(branch: string) {
+      confirm({
+        title: "Switch branch?",
+        description: `Switch the workspace to "${branch}"? Git will stop if local changes cannot be carried safely.`,
+        action: () => checkout(branch, false),
+      })
+    },
+  }
+}
+
 /**
  * The git panel's actions and the state they drive: the commit message and
  * its generation, remote fetch/push/pull progress and errors, branch creation
@@ -38,15 +107,8 @@ export interface UseGitActionsInput {
  * actions are not run directly; they set `confirmAction`, which the panel's
  * confirmation dialog runs.
  */
-export function useGitActions({
-  cwd,
-  status,
-  refresh,
-  refreshBranches,
-  syncActiveThreadBranch,
-  setCurrentBranch,
-  applyFetchedStatus,
-}: UseGitActionsInput) {
+export function useGitActions(input: UseGitActionsInput) {
+  const { cwd, status, refresh, applyFetchedStatus } = input
   const [commitMsg, setCommitMsg] = useState("")
   const [commitError, setCommitError] = useState<string | null>(null)
   const [remoteError, setRemoteError] = useState<string | null>(null)
@@ -60,7 +122,7 @@ export function useGitActions({
   const [confirmAction, setConfirmAction] = useState<GitConfirmAction | null>(
     null
   )
-  const [newBranchName, setNewBranchName] = useState("")
+  const branchActions = useBranchActions(input, setConfirmAction)
   const commitGenerationRef = useRef({ id: 0 })
 
   useEffect(() => {
@@ -69,6 +131,7 @@ export function useGitActions({
     setRemoteError(null)
     setCommitMsg("")
     setCommitError(null)
+    setConfirmAction(null)
     setIsGeneratingCommit(false)
     const generation = commitGenerationRef.current
     const remoteGeneration = remoteFetchRef.current
@@ -264,49 +327,6 @@ export function useGitActions({
     }
   }, [cwd, refresh])
 
-  const handleCheckout = useCallback(
-    (branch: string) => {
-      setConfirmAction({
-        title: "Switch branch?",
-        description: `Switch the workspace to "${branch}"? Git will stop if local changes cannot be carried safely.`,
-        action: async () => {
-          try {
-            await gitCheckoutBranch(cwd, branch)
-            setCurrentBranch(branch)
-            syncActiveThreadBranch(branch)
-            refresh()
-            refreshBranches()
-          } catch (err) {
-            log.warn("Failed to checkout branch:", branch, err)
-          }
-        },
-      })
-    },
-    [cwd, refresh, refreshBranches, syncActiveThreadBranch, setCurrentBranch]
-  )
-
-  const handleCreateBranch = useCallback(async () => {
-    const branch = newBranchName.trim()
-    if (!branch) return
-    try {
-      await gitCheckoutBranch(cwd, branch, true)
-      setNewBranchName("")
-      setCurrentBranch(branch)
-      syncActiveThreadBranch(branch)
-      refresh()
-      refreshBranches()
-    } catch (err) {
-      log.warn("Failed to create branch:", newBranchName, err)
-    }
-  }, [
-    cwd,
-    newBranchName,
-    refresh,
-    refreshBranches,
-    syncActiveThreadBranch,
-    setCurrentBranch,
-  ])
-
   const handleStash = useCallback(() => {
     setConfirmAction({
       title: "Stash changes?",
@@ -363,8 +383,7 @@ export function useGitActions({
     lastFetchedAt,
     confirmAction,
     setConfirmAction,
-    newBranchName,
-    setNewBranchName,
+    branchActions,
     handleCommit,
     handleGenerateCommitMessage,
     handleFetch,
@@ -375,8 +394,6 @@ export function useGitActions({
     handleUnstageFile,
     handleStageAll,
     handleUnstageAll,
-    handleCheckout,
-    handleCreateBranch,
     handleStash,
     handleStashPop,
     handleInit,
