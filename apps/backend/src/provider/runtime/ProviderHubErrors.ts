@@ -6,6 +6,18 @@ import { isProviderChatModeUnsupportedError } from "./providerChatModeErrors"
 // Errors the provider hub and the modules it is split into raise. The public
 // ones keep their identity: ProviderHub.ts re-exports these same classes.
 
+export function combineProviderTurnFailures(
+  failures: ReadonlyArray<unknown>
+): unknown | undefined {
+  const defined = failures.filter((failure) => failure !== undefined)
+  if (defined.length === 0) return undefined
+  if (defined.length === 1) return defined[0]
+  return new AggregateError(
+    defined,
+    "Provider turn finalization encountered multiple failures"
+  )
+}
+
 export class ProviderTurnConflictError extends Error {
   readonly statusCode = 409
   readonly code = "turn_active"

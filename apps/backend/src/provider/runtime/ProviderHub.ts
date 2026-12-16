@@ -72,6 +72,7 @@ import {
   ProviderTurnConflictError,
   ProviderTurnDispatchCancelledError,
   ProviderTurnDispatchInputError,
+  combineProviderTurnFailures,
   promiseWithDeadline,
   publicProviderDispatchErrorMessage,
 } from "./ProviderHubErrors"
@@ -2634,18 +2635,6 @@ function readTurnRequestChange(
     default:
       return null
   }
-}
-
-function combineProviderTurnFailures(
-  failures: ReadonlyArray<unknown>
-): unknown | undefined {
-  const defined = failures.filter((failure) => failure !== undefined)
-  if (defined.length === 0) return undefined
-  if (defined.length === 1) return defined[0]
-  return new AggregateError(
-    defined,
-    "Provider turn finalization encountered multiple failures"
-  )
 }
 
 export { toThreadId, toApprovalRequestId }
