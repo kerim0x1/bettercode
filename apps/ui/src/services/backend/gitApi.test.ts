@@ -53,6 +53,19 @@ describe("gitApi", () => {
     })
   })
 
+  it("requests only numstat when a counter is polling the working tree", async () => {
+    mockedInvoke.mockResolvedValueOnce({
+      diff: "2\t1\ta\0",
+      truncated: false,
+      totalBytes: 6,
+    })
+    expect((await gitDiff("/repo", "numstat")).diffText).toBe("2\t1\ta\0")
+    expect(mockedInvoke).toHaveBeenCalledWith(
+      "/git/diff?format=numstat",
+      expect.objectContaining({ method: "POST", body: { cwd: "/repo" } })
+    )
+  })
+
   it("normalizes staged git diff aliases too", async () => {
     mockedInvoke.mockResolvedValueOnce({
       diff: "staged diff",

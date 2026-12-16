@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import type { ChatMessage, ThreadActivity } from "@/lib/chat-store"
 import {
+  createTranscriptToolLookup,
   deriveActivityWorkEntry,
   derivePendingApprovals,
   deriveTranscript,
@@ -238,6 +239,75 @@ describe("active turn activity", () => {
       payload: { toolId: "grep", toolName: "Grep", input: { pattern: "TODO" } },
     }),
   ]
+
+  it("reuses unchanged history and replays corrected events within a turn", () => {
+    const lookup = createTranscriptToolLookup()
+    const previous = activity({
+      id: "history",
+      turnId: "previous",
+      kind: "tool.completed",
+      payload: { toolId: "old", output: "old result" },
+    })
+    const messages: ChatMessage[] = [
+      {
+        id: "answer",
+        turnId: "previous",
+        role: "assistant",
+        content: "Done.",
+        createdAt: previous.createdAt,
+      },
+    ]
+    const result = activity({
+      id: "result",
+      kind: "tool.completed",
+      sequence: 4,
+      payload: { toolId: "grep", output: "first" },
+    })
+    const last = activity({
+      id: "another",
+      kind: "tool.started",
+      sequence: 5,
+      payload: { toolId: "second" },
+    })
+    const render = (middle: ThreadActivity) =>
+      deriveTranscript(
+        messages,
+        [previous, ...events, middle, last],
+        liveOptions,
+        lookup
+      )
+    const initial = render(result)
+    const corrected = render({
+      ...result,
+      payload: {
+        toolId: "grep",
+        output: "corrected",
+        outputTruncated: true,
+        outputBytes: 123456,
+      },
+    })
+    const history = initial.timeline.find((entry) => entry.kind === "message")
+    expect(history?.tools[0]?.output).toBe("old result")
+    expect(
+      corrected.timeline.find((entry) => entry.kind === "message")?.tools
+    ).toBe(history?.tools)
+    expect(initial.activeTools?.[0]?.output).toBe("first")
+    expect(corrected.activeTools?.[0]).toMatchObject({
+      output: "corrected",
+      outputBytes: 123456,
+      fullOutput: { threadId: result.threadId, activityId: result.id },
+    })
+  })
+
+  it("releases tool previews when their turn leaves the transcript", () => {
+    const lookup = createTranscriptToolLookup()
+    const initial = deriveTranscript([], events, liveOptions, lookup)
+    expect(initial.activeTools).toHaveLength(1)
+    expect(deriveTranscript([], events, {}, lookup).activeTools).toBeUndefined()
+    const reopened = deriveTranscript([], events, liveOptions, lookup)
+    expect(reopened.activeTools).toEqual(initial.activeTools)
+    expect(reopened.activeTools).not.toBe(initial.activeTools)
+  })
 
   it("only exposes the current turn before the first answer, respecting progress visibility", () => {
     const live = deriveTranscript([], events, {

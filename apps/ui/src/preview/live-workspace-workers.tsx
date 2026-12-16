@@ -3,6 +3,7 @@ import type { OrchestratorJob, OrchestratorSession } from "@betterc0de/schema"
 import { ProviderIcon } from "@/components/provider-icon"
 import { Button } from "@/components/ui/button"
 import { formatDuration } from "@/lib/format-duration"
+import type { NativeSubagent, NativeSubagentStep } from "@/lib/native-subagents"
 import { isLiveJob, workerRows } from "@/lib/worker-chats"
 import { compactModel } from "./compact-info"
 import { jobSignals } from "./compact-status"
@@ -40,7 +41,12 @@ function timing(job: OrchestratorJob, now: number, resumed?: LiveChat) {
 export function workspaceWorkers(
   session: OrchestratorSession | null,
   chats: ReadonlyMap<string, LiveChat>,
-  now: number
+  now: number,
+  nativeSubagents: readonly NativeSubagent[] = [],
+  fallbackProvider?: {
+    readonly icon?: LiveChat["icon"]
+    readonly providerKind?: string | null
+  }
 ) {
   const groups = session
     ? workerRows(session, session.threadId)
@@ -72,6 +78,8 @@ export function workspaceWorkers(
     return {
       id: job.threadId,
       prior: prior.reverse(),
+      steps: [] as readonly NativeSubagentStep[],
+      nativeSubagent: undefined as NativeSubagent | undefined,
       title,
       icon: chat?.icon ?? model.icon,
       model:
@@ -94,6 +102,40 @@ export function workspaceWorkers(
     if (["working", "approval", "error", "limited"].includes(row.signal))
       primary.push(row)
     else earlier.push(row)
+  }
+  const sortedNative = [...nativeSubagents].sort(
+    (a, b) =>
+      Number(b.signal === "working") - Number(a.signal === "working") ||
+      (b.startedAt ?? 0) - (a.startedAt ?? 0)
+  )
+  for (const subagent of sortedNative) {
+    const model = compactModel(
+      subagent.modelId,
+      subagent.providerKind ?? fallbackProvider?.providerKind
+    )
+    const start = subagent.startedAt ?? null
+    const time =
+      subagent.signal === "working" && start !== null
+        ? Math.max(0, now - start)
+        : subagent.durationMs
+    primary.push({
+      id: subagent.id,
+      prior: [],
+      steps: subagent.nestedTools,
+      nativeSubagent: subagent,
+      title: subagent.title,
+      icon:
+        model.icon.logo || !fallbackProvider?.icon
+          ? model.icon
+          : fallbackProvider.icon,
+      model: subagent.modelId ? model.name : "",
+      detail: subagent.detail || subagent.role,
+      signal: subagent.signal,
+      status: subagent.statusLabel,
+      tokens: subagent.tokens,
+      start,
+      time,
+    })
   }
   return { primary, earlier }
 }
@@ -125,6 +167,34 @@ function TaskHistory({ jobs }: { jobs: OrchestratorJob[] }) {
   )
 }
 
+function NativeStepHistory({
+  steps,
+}: {
+  steps: readonly NativeSubagentStep[]
+}) {
+  return (
+    <details className="worker-history">
+      <summary>
+        <ChevronRight aria-hidden="true" />
+        {steps.length} {steps.length === 1 ? "tool call" : "tool calls"}
+      </summary>
+      <ol>
+        {steps.map((step) => (
+          <li key={step.id}>
+            <span>{step.name}</span>
+            <small>
+              {step.state}
+              {step.durationMs != null
+                ? " · " + formatDuration(step.durationMs)
+                : ""}
+            </small>
+          </li>
+        ))}
+      </ol>
+    </details>
+  )
+}
+
 function WorkerRow({
   worker,
   open,
@@ -132,7 +202,19 @@ function WorkerRow({
   worker: Worker
   open: (id: string) => void
 }) {
-  const { id, title, icon, model, detail, signal, status, time, prior } = worker
+  const {
+    id,
+    title,
+    icon,
+    model,
+    detail,
+    signal,
+    status,
+    time,
+    prior,
+    steps,
+    nativeSubagent,
+  } = worker
   const showModel = !!model && model.toLowerCase() !== title.toLowerCase()
   return (
     <li>
@@ -146,7 +228,9 @@ function WorkerRow({
           <ProviderIcon provider={icon} className="size-4" />
         </span>
         <span className="worker-name">
-          <span className="sr-only">Open chat </span>
+          <span className="sr-only">
+            {nativeSubagent ? "Inspect subagent " : "Open chat "}
+          </span>
           <strong className="truncate">{title}</strong>
           {showModel && <small className="truncate">{model}</small>}
         </span>
@@ -163,6 +247,7 @@ function WorkerRow({
         <ArrowUpRight aria-hidden="true" />
       </button>
       {!!prior.length && <TaskHistory jobs={prior} />}
+      {!prior.length && !!steps.length && <NativeStepHistory steps={steps} />}
     </li>
   )
 }

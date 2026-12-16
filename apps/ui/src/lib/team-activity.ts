@@ -16,6 +16,16 @@ type Call = {
   outputPreview?: string
 }
 type Actor = { name: string; logo?: string }
+export type WorkerSpeaker = {
+  threadId: string
+  modelId?: string
+  providerKind?: string
+  modelName?: string
+}
+export type TurnTeam = {
+  rows: ReadonlyMap<string, TeamActivity>
+  speakers: ReadonlyMap<string, WorkerSpeaker | null>
+}
 export type TeamActivity = {
   caller: Actor
   peer?: Actor
@@ -66,6 +76,13 @@ function list(value: unknown) {
  * A later catalog can identify the author of an earlier note. Never use the
  * currently selected model or borrow metadata from another conversation. */
 export function teamActivity(tools: readonly Call[], source: Source = {}) {
+  return turnTeam(tools, source).rows
+}
+
+export function turnTeam(
+  tools: readonly Call[],
+  source: Source = {}
+): TurnTeam {
   const calls = tools.flatMap((tool) => {
     const action = teamTool(tool.name)
     if (action?.group !== "Sub Agents") return []
@@ -79,7 +96,8 @@ export function teamActivity(tools: readonly Call[], source: Source = {}) {
     ]
   })
   const rows = new Map<string, TeamActivity>()
-  if (!calls.length) return rows
+  const speakers = new Map<string, WorkerSpeaker | null>()
+  if (!calls.length) return { rows, speakers }
   const members = new Map<string, JsonRecord>()
   const threads = new Map<string, JsonRecord>()
   const tasks = new Map<string, JsonRecord>()
@@ -203,7 +221,39 @@ export function teamActivity(tools: readonly Call[], source: Source = {}) {
         detail = `${entries.length} ${noun}${entries.length === 1 ? "" : "s"}`
     } else {
       const task = tasks.get(readTrimmed(input, "taskId", "requestId") ?? "")
-      peer = participant({ ...task, ...input, ...out })
+      const data = { ...task, ...input, ...out }
+      peer = participant(data)
+      // Only a returned job identifies a worker. A catalog, an inbox entry
+      // or a requested name alone doesn't establish who replied.
+      if (
+        ["spawn_agent", "spawn_task", "task_status", "wait_task"].includes(key)
+      ) {
+        const threadId = readTrimmed(out, "threadId")
+        const name = readTrimmed(data, "name")?.toLowerCase()
+        if (threadId && name) {
+          const member =
+            members.get(readTrimmed(data, "memberId", "modelKey") ?? "") ?? {}
+          const previous = speakers.get(name)
+          // Two distinct chats can share a name. Never guess which to open.
+          speakers.set(
+            name,
+            previous !== undefined && previous?.threadId !== threadId
+              ? null
+              : {
+                  threadId,
+                  providerKind:
+                    readTrimmed(member, "providerKind") ??
+                    readTrimmed(data, "providerKind") ??
+                    previous?.providerKind,
+                  modelId:
+                    readTrimmed(member, "modelId") ??
+                    readTrimmed(data, "modelId") ??
+                    previous?.modelId,
+                  modelName: readTrimmed(member, "name") ?? previous?.modelName,
+                }
+          )
+        }
+      }
     }
     rows.set(tool.id, {
       caller,
@@ -212,5 +262,5 @@ export function teamActivity(tools: readonly Call[], source: Source = {}) {
       incoming: key === "read_context",
     })
   }
-  return rows
+  return { rows, speakers }
 }

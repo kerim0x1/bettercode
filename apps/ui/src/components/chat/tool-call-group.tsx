@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from "react"
+import { memo, useEffect, useMemo, useRef, useState } from "react"
 import {
   BrainIcon,
   ChevronDownIcon,
@@ -10,6 +10,10 @@ import {
   WorkflowIcon,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
+import {
+  useSubagentFocusStore,
+  type SubagentFocusTarget,
+} from "@/lib/native-subagents"
 import { teamTool } from "@/lib/team-tool"
 import { teamActivity, type TeamActivity } from "@/lib/team-activity"
 import { AnswerMark } from "./answer-heading"
@@ -145,6 +149,53 @@ export const ToolCallGroup = memo(function ToolCallGroup({
     readCollapsedNodes(treeKey)
   )
   const [open, setOpen] = useState(defaultOpen)
+  const containerRef = useRef<HTMLDivElement>(null)
+  const focusTarget = useSubagentFocusStore((s) => s.target)
+  const focusMatch = useMemo(
+    () => (focusTarget ? findFocusedSubagent(tree, focusTarget) : null),
+    [tree, focusTarget]
+  )
+
+  useEffect(() => {
+    if (!focusTarget || !focusMatch) return
+    setOpen(true)
+    if (focusMatch.ancestors.length > 0) {
+      setCollapsedNodeIds((current) => {
+        let changed = false
+        const next = new Set(current)
+        for (const ancestorId of focusMatch.ancestors) {
+          if (next.delete(ancestorId)) changed = true
+        }
+        if (changed) writeCollapsedNodes(treeKey, next)
+        return changed ? next : current
+      })
+    }
+    if (typeof window === "undefined") return
+    const frame = window.requestAnimationFrame(() => {
+      const root = containerRef.current
+      if (!root) return
+      const escapeAttr = (value: string) =>
+        typeof CSS !== "undefined" && typeof CSS.escape === "function"
+          ? CSS.escape(value)
+          : value.replace(/["\\]/g, "\\$&")
+      const selector = focusMatch.toolId
+        ? `[data-subagent-tool-id="${escapeAttr(focusMatch.toolId)}"]`
+        : focusMatch.agentId
+          ? `[data-subagent-agent-id="${escapeAttr(focusMatch.agentId)}"]`
+          : null
+      if (!selector) return
+      const targetEl = root.querySelector<HTMLElement>(selector)
+      if (!targetEl) return
+      const reduced =
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      targetEl.scrollIntoView?.({
+        block: "center",
+        behavior: reduced ? "auto" : "smooth",
+      })
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [focusTarget, focusMatch, treeKey])
 
   if (items.length === 0) return null
 
@@ -197,6 +248,8 @@ export const ToolCallGroup = memo(function ToolCallGroup({
       node={node}
       teamRows={teamRows}
       collapsedNodeIds={collapsedNodeIds}
+      focusedToolId={focusMatch?.toolId}
+      focusSeq={focusMatch ? focusTarget?.seq : undefined}
       onToggle={(nodeId) => {
         setCollapsedNodeIds((current) => {
           const next = new Set(current)
@@ -261,73 +314,83 @@ export const ToolCallGroup = memo(function ToolCallGroup({
     ? `Used ${tools.length} ${tools.length === 1 ? "tool" : "tools"}`
     : stepLabel
   return (
-    <ToolCardGroup
-      open={open}
-      onOpenChange={setOpen}
-      className={className}
-      icons={icons}
-      label={liveLabel || count}
-      title={[sharedProviderLabel, stepLabel, liveLabel]
-        .filter(Boolean)
-        .join(" · ")}
-      running={isWorking}
-      failed={failedCount}
-      time={
-        isWorking && groupStartMs !== null ? (
-          <LiveElapsedTime startedAt={groupStartMs} />
-        ) : (
-          durationLabel || null
-        )
-      }
-      badge={
-        !open &&
-        claudeCommands.size > 0 &&
-        sharedProviderLabel !== "Claude CLI" && <ClaudeCliBadge />
-      }
-      provider={
-        sharedProviderLabel && (
-          <span data-step-provider="" title={sharedProviderLabel}>
-            {sharedProviderLogo && (
-              <img
-                src={sharedProviderLogo}
-                alt=""
-                className={cn(
-                  "object-contain",
-                  logoNeedsDarkInvert(sharedProviderLogo) && "dark:invert"
-                )}
-              />
-            )}
-            <span>{sharedProviderLabel}</span>
-          </span>
-        )
-      }
-    >
-      {foldedTree.map((entry) =>
-        entry.type === "run" ? (
-          <FoldedToolRun
-            key={entry.id}
-            signature={entry.signature}
-            agents={
-              entry.signature === "Sub Agents"
-                ? groupAgents(entry.nodes, teamRows)
-                : []
-            }
-            details={entry.details}
-            count={entry.nodes.length}
-            hasClaudeCommand={entry.nodes.some(
-              (node) =>
-                node.kind === "tool" &&
-                node.value &&
-                claudeCommands.has(node.value.id)
-            )}
-          >
-            {entry.nodes.map(renderNode)}
-          </FoldedToolRun>
-        ) : (
-          renderNode(entry.node)
-        )
-      )}
-    </ToolCardGroup>
+    <div ref={containerRef} className="contents">
+      <ToolCardGroup
+        open={open}
+        onOpenChange={setOpen}
+        className={className}
+        icons={icons}
+        label={liveLabel || count}
+        title={[sharedProviderLabel, stepLabel, liveLabel]
+          .filter(Boolean)
+          .join(" · ")}
+        running={isWorking}
+        failed={failedCount}
+        time={
+          isWorking && groupStartMs !== null ? (
+            <LiveElapsedTime startedAt={groupStartMs} />
+          ) : (
+            durationLabel || null
+          )
+        }
+        badge={
+          !open &&
+          claudeCommands.size > 0 &&
+          sharedProviderLabel !== "Claude CLI" && <ClaudeCliBadge />
+        }
+        provider={
+          sharedProviderLabel && (
+            <span data-step-provider="" title={sharedProviderLabel}>
+              {sharedProviderLogo && (
+                <img
+                  src={sharedProviderLogo}
+                  alt=""
+                  className={cn(
+                    "object-contain",
+                    logoNeedsDarkInvert(sharedProviderLogo) && "dark:invert"
+                  )}
+                />
+              )}
+              <span>{sharedProviderLabel}</span>
+            </span>
+          )
+        }
+      >
+        {foldedTree.map((entry) =>
+          entry.type === "run" ? (
+            <FoldedToolRun
+              key={entry.id}
+              signature={entry.signature}
+              agents={
+                entry.signature === "Sub Agents"
+                  ? groupAgents(entry.nodes, teamRows)
+                  : []
+              }
+              details={entry.details}
+              count={entry.nodes.length}
+              forceOpenSeq={
+                focusTarget &&
+                entry.nodes.some((node) =>
+                  findFocusedSubagent([node], focusTarget)
+                )
+                  ? focusTarget.seq
+                  : undefined
+              }
+              hasClaudeCommand={entry.nodes.some(
+                (node) =>
+                  node.kind === "tool" &&
+                  node.value &&
+                  claudeCommands.has(node.value.id)
+              )}
+            >
+              {entry.nodes.map(renderNode)}
+            </FoldedToolRun>
+          ) : (
+            renderNode(entry.node)
+          )
+        )}
+      </ToolCardGroup>
+    </div>
   )
 })
 
@@ -357,6 +420,7 @@ function FoldedToolRun({
   agents,
   details,
   count,
+  forceOpenSeq,
   hasClaudeCommand,
   children,
 }: {
@@ -364,10 +428,14 @@ function FoldedToolRun({
   agents: TeamActivity["caller"][]
   details: readonly string[]
   count: number
+  forceOpenSeq?: number
   hasClaudeCommand: boolean
   children: React.ReactNode
 }) {
   const [open, setOpen] = useState(false)
+  useEffect(() => {
+    if (forceOpenSeq) setOpen(true)
+  }, [forceOpenSeq])
   const label = foldedRunLabel(signature, count, details)
   return (
     <div className="flex flex-col gap-px" data-folded-steps="">
@@ -434,10 +502,71 @@ function FoldedToolRun({
 
 type GroupTreeNode = ToolCallTreeNode<ToolCallData, ToolCallGroupWorkEntry>
 
+function findFocusedSubagent(
+  nodes: readonly GroupTreeNode[],
+  target: SubagentFocusTarget,
+  ancestors: string[] = []
+): {
+  readonly ancestors: string[]
+  readonly toolId?: string
+  readonly agentId?: string
+} | null {
+  for (const node of nodes) {
+    if (node.kind === "tool" && node.value) {
+      const tool = node.value as ToolCallData
+      if (
+        (target.toolId && tool.id === target.toolId) ||
+        (target.agentId &&
+          (tool.agentId === target.agentId || tool.taskId === target.agentId))
+      ) {
+        return {
+          ancestors: [...ancestors, node.id],
+          toolId: tool.id,
+          agentId: tool.agentId ?? target.agentId,
+        }
+      }
+    }
+    if (node.kind === "work" && node.value) {
+      const work = node.value as ToolCallGroupWorkEntry
+      if (
+        (target.toolId && work.parentToolId === target.toolId) ||
+        (target.agentId &&
+          (work.agentId === target.agentId || work.taskId === target.agentId))
+      ) {
+        return {
+          ancestors: [...ancestors, node.id],
+          toolId: work.parentToolId,
+          agentId: work.agentId ?? work.taskId ?? target.agentId,
+        }
+      }
+    }
+    if (
+      (node.kind === "agent" || node.kind === "task") &&
+      target.agentId &&
+      node.label === target.agentId
+    ) {
+      return {
+        ancestors: [...ancestors, node.id],
+        agentId: target.agentId,
+      }
+    }
+    if (node.children.length > 0) {
+      const nested = findFocusedSubagent(node.children, target, [
+        ...ancestors,
+        node.id,
+      ])
+      if (nested) return nested
+    }
+  }
+  return null
+}
+
 function ToolTreeNodeRow({
   node,
   teamRows,
   collapsedNodeIds,
+  focusedToolId,
+  focusSeq,
   onToggle,
   defaultOpen,
   streaming,
@@ -450,6 +579,8 @@ function ToolTreeNodeRow({
   node: GroupTreeNode
   teamRows: ReadonlyMap<string, TeamActivity>
   collapsedNodeIds: ReadonlySet<string>
+  focusedToolId?: string
+  focusSeq?: number
   onToggle: (nodeId: string) => void
   defaultOpen: boolean
   streaming: boolean
@@ -461,6 +592,15 @@ function ToolTreeNodeRow({
 }) {
   const hasChildren = node.children.length > 0
   const expanded = hasChildren && !collapsedNodeIds.has(node.id)
+  const toolVal = node.kind === "tool" ? (node.value as ToolCallData) : null
+  const workVal =
+    node.kind === "work" ? (node.value as ToolCallGroupWorkEntry) : null
+  const subagentToolId = toolVal?.id ?? workVal?.parentToolId
+  const subagentAgentId =
+    toolVal?.agentId ??
+    workVal?.agentId ??
+    workVal?.taskId ??
+    (node.kind === "agent" || node.kind === "task" ? node.label : undefined)
   const toggle = hasChildren ? (
     <button
       type="button"
@@ -478,15 +618,25 @@ function ToolTreeNodeRow({
   ) : null
 
   return (
-    <div className="betterc0de-tool-row" data-step-kind={node.kind}>
+    <div
+      className="betterc0de-tool-row"
+      data-step-kind={node.kind}
+      data-subagent-tool-id={subagentToolId || undefined}
+      data-subagent-agent-id={subagentAgentId || undefined}
+    >
       <div className="flex min-w-0 items-start gap-0.5">
         {toggle}
         <div className="min-w-0 flex-1">
-          {node.kind === "tool" && node.value ? (
+          {toolVal ? (
             <ToolCallItem
-              tc={node.value as ToolCallData}
-              teamRow={teamRows.get(node.value.id)}
+              tc={toolVal}
+              teamRow={teamRows.get(toolVal.id)}
               defaultOpen={defaultOpen}
+              forceOpenSeq={
+                focusedToolId && toolVal.id === focusedToolId
+                  ? focusSeq
+                  : undefined
+              }
               streaming={streaming}
               showGenericOutput={showGenericOutput}
               shellToolPartsExpanded={shellToolPartsExpanded}
@@ -494,9 +644,9 @@ function ToolTreeNodeRow({
               showProviderBadge={showProviderBadge}
               workspaceRoot={workspaceRoot}
             />
-          ) : node.kind === "work" && node.value ? (
+          ) : workVal ? (
             <WorkEntryRow
-              entry={node.value as ToolCallGroupWorkEntry}
+              entry={workVal}
               showProviderBadge={showProviderBadge}
             />
           ) : (
@@ -515,6 +665,8 @@ function ToolTreeNodeRow({
               node={child}
               teamRows={teamRows}
               collapsedNodeIds={collapsedNodeIds}
+              focusedToolId={focusedToolId}
+              focusSeq={focusSeq}
               onToggle={onToggle}
               defaultOpen={defaultOpen}
               streaming={streaming}

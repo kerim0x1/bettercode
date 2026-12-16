@@ -169,8 +169,8 @@ export function wireProviders(
         ? "busy"
         : "available"
     },
-    modelCatalog: (cwd, providers) =>
-      orchestrationModelCatalog(providerHub, cwd, providers),
+    modelCatalog: (cwd, providers, discover) =>
+      orchestrationModelCatalog(providerHub, cwd, providers, discover),
     readContextSource: createContextSourceReader(db),
     settings: () => settings.get(),
     allowed: (cwd) =>

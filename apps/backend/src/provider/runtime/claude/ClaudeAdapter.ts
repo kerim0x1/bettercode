@@ -124,6 +124,7 @@ import {
 } from "../../../services/workspace"
 import type { EventNdjsonLogger } from "../EventNdjsonLogger"
 import { prependProviderHistoryForFreshSession } from "../ProviderHistoryPrompt"
+import { boundedRetainedText } from "../boundedRetainedText"
 import { withDispatchTurnId } from "../dispatchTurnId"
 import { claudeSettingSourcesForCwd } from "../../agent-permission-runtime"
 import { logger } from "../../../observability/logger"
@@ -446,7 +447,6 @@ const CAPABILITIES: ProviderCapabilities = {
 const MAX_RETAINED_TURN_SNAPSHOTS = 20
 const MAX_RETAINED_ITEMS_PER_TURN = 64
 const MAX_RETAINED_BLOCKS_PER_ITEM = 16
-const MAX_RETAINED_TEXT_CHARS = 2_000
 
 const PROVIDER_METADATA_CACHE_TTL_MS = 5 * 60_000
 const CLAUDE_MODEL_CACHE_TTL_MS = 15 * 60_000
@@ -4992,12 +4992,6 @@ const RETAINED_SDK_MESSAGE_TYPES: ReadonlySet<string> = new Set([
   "assistant",
   "result",
 ])
-
-function boundedRetainedText(text: string): string {
-  return text.length > MAX_RETAINED_TEXT_CHARS
-    ? `${text.slice(0, MAX_RETAINED_TEXT_CHARS)}…`
-    : text
-}
 
 /**
  * Slim snapshot projection of one SDK message. `stream_event` partials (one

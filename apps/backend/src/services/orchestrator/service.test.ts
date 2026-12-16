@@ -178,80 +178,124 @@ describe("prompt orchestration", () => {
           payload: { dispatchTurnId },
         })
       )
-    const start = (id = "coordinator") => {
-      f.service.bindPromptTurn(threadId, id)
-      started(id)
-    }
     const status = () =>
       orchestratorSessionSchema.parse(f.service.status(threadId))
-    return { ...f, body, started, start, status, threadId }
+    const discover = async () => {
+      await f.service.ensureWorkerCatalog(threadId)
+      return f.service.availableModels(threadId).models
+    }
+    const assign = (
+      memberId: string,
+      index: number,
+      reasoningEffort?: string
+    ) =>
+      f.service.spawn(
+        threadId,
+        memberId,
+        "Sag kurz Hallo!",
+        crypto.randomUUID(),
+        {
+          name: `${memberId} #${index}`,
+          role: "Greeting",
+          reasoningEffort,
+        }
+      )
+    return { ...f, body, started, status, threadId, discover, assign }
   }
 
-  it("admits 20 unique worker chats once, drains in fours, and reuses their exact seats", async () => {
+  it.each([
+    "spawn mal 5 neon 4 gemini sub agents die hallo sagen",
+    "Könnte Gemini das gegenlesen?",
+    "What would spawn 20 agents do?",
+    "Hallo",
+    "spawn 65 agents",
+    "Do not start any agents.",
+  ])(
+    "passes through %s without preflighting providers or dispatching work",
+    async (text) => {
+      const f = await promptFixture()
+      f.deps.modelCatalog = vi.fn(async () => [])
+      const body = f.body(text)
+      const prepared = await f.service.prepareForTurn(body)
+      expect(prepared.message).toContain("betterc0de_orchestrator")
+      expect(prepared.message).toContain("spawn_agent")
+      expect(prepared.message.endsWith(text)).toBe(true)
+      expect(prepared.user_message_content).toBe(text)
+      f.started("one")
+      f.started("one")
+      expect(f.status()).toMatchObject({
+        promptMessageId: body.user_message_id,
+        currentTaskCount: 0,
+        jobs: [],
+      })
+      expect(f.service.canUseTools(f.threadId, f.root)).toBe(true)
+      expect(f.deps.modelCatalog).not.toHaveBeenCalled()
+      expect(f.stored.has(f.threadId)).toBe(false)
+      expect(f.dispatch).not.toHaveBeenCalled()
+      f.complete(f.threadId)
+      expect(f.service.canUseTools(f.threadId, f.root)).toBe(false)
+    }
+  )
+
+  it("only starts tool assignments, drains in fours and reuses 20 completed workers on follow-up", async () => {
     const f = await promptFixture()
     const first = f.body()
-    const prepared = await f.service.prepareForTurn(first)
-    expect(prepared.message).toContain("already delegated")
-    expect(prepared.user_message_content).toBe(first.message)
-    expect(f.status()).toMatchObject({
-      promptTaskCount: 20,
-      currentTaskCount: 0,
-      jobs: [],
-    })
-    f.service.bindPromptTurn(f.threadId, "coordinator")
-    f.started("unrelated")
-    expect(f.dispatch).not.toHaveBeenCalled()
-    expect(f.status().jobs).toHaveLength(0)
-    f.started("coordinator")
-    f.started("coordinator")
+    await f.service.prepareForTurn(first)
+    f.started("first")
+    expect((await f.discover()).some((m) => m.modelKey === "claude")).toBe(true)
+    const jobs = Array.from({ length: 20 }, (_, i) => f.assign("claude", i))
     await flush()
-    const jobs = f.status().jobs
-    expect(jobs).toHaveLength(20)
     const threads = jobs.map((job) => job.threadId)
     expect(new Set(threads).size).toBe(20)
-    expect(jobs.filter((job) => job.status === "queued")).toHaveLength(16)
+    expect(
+      f.status().jobs.filter((job) => job.status === "queued")
+    ).toHaveLength(16)
     expect(f.dispatch).toHaveBeenCalledTimes(4)
     expect(f.dispatch.mock.calls[0][0]).toMatchObject({
       provider_instance_id: "claude",
       model_id: "fable-test",
       permission_level: "ask-on-edit",
-      message: expect.stringContaining("Worker 1 of 20"),
+      user_message_content: "Sag kurz Hallo!",
     })
     expect(f.dispatch.mock.calls[0][0].orchestration_prompt).toBeUndefined()
     await expect(
       f.service.prepareForTurn({ ...first, thread_id: threads[0] })
     ).rejects.toThrow("Workers cannot")
-    expect(() =>
-      f.service.spawn(f.threadId, "claude", "duplicate", "extra")
-    ).toThrow("already scheduled")
     for (const id of threads) {
       f.complete(id)
       await flush()
     }
     expect(f.dispatch).toHaveBeenCalledTimes(20)
     f.complete(f.threadId)
-    expect(f.service.canUseTools(f.threadId, f.root)).toBe(false)
-    await f.service.prepareForTurn(f.body())
-    f.start("second")
-    expect(f.status().jobs.map((job) => job.threadId)).toEqual(threads)
-    expect(f.status().jobs[0].id).not.toEqual(jobs[0].id)
+    const next = f.body("Frag dieselben nochmal")
+    await f.service.prepareForTurn(next)
+    f.service.endFullAccess(f.threadId, first.user_message_id!)
+    await f.discover()
+    expect(f.status().currentTaskCount).toBe(0)
+    const more = threads.map((_, i) => f.assign("claude", i))
+    expect(more.map((job) => job.threadId)).toEqual(threads)
+    expect(more[0].promptMessageId).toBe(next.user_message_id)
+    expect(f.status().currentTaskCount).toBe(20)
   })
 
-  it("resolves the 42-agent mixed request before starting any paid sessions", async () => {
+  it("supports mixed models, enforces the per-turn budget, and never restarts workers on recovery", async () => {
     const f = await promptFixture()
-    const text =
-      "Spawn 42 agents: 30 GPT-6.1 Sol, 5 Claude Sonnet 5.5, 5 Gemini 4 und 2 Grok. Grüßt mich!"
-    await f.service.prepareForTurn(f.body(text))
-    f.start()
-    const counts = new Map<string, number>()
-    for (const job of f.status().jobs)
-      counts.set(job.memberId, (counts.get(job.memberId) ?? 0) + 1)
-    expect(Object.fromEntries(counts)).toEqual({
-      sol: 30,
-      sonnet: 5,
-      neon: 5,
-      grok: 2,
-    })
+    await f.service.prepareForTurn(f.body("Verteile die Arbeit sinnvoll"))
+    await f.discover()
+    for (const [member, count] of [
+      ["sol", 30],
+      ["sonnet", 5],
+      ["neon", 5],
+      ["grok", 2],
+    ] as const) {
+      for (let i = 0; i < count; i++) f.assign(member, i)
+      expect(
+        f.status().jobs.filter((job) => job.memberId === member)
+      ).toHaveLength(count)
+    }
+    for (let i = 42; i < 64; i++) f.assign("neon", i)
+    expect(() => f.assign("neon", 65)).toThrow("Task limit")
+    expect(f.status().jobs).toHaveLength(64)
     const afterRestart = new OrchestratorService(f.deps)
     services.push(afterRestart)
     expect(
@@ -267,44 +311,58 @@ describe("prompt orchestration", () => {
     )
   })
 
-  it("respects manual model grants and does not carry an automatic grant into normal chat", async () => {
+  it("honors exact manual grants even when a prompt requests other models", async () => {
     const f = await promptFixture()
-    const manual = {
-      enabled: true as const,
-      providers: ["codex" as const],
-      models: [
-        {
-          providerKind: "codex" as const,
-          providerInstanceId: "codex-work",
-          modelId: "gpt-6-astra",
-        },
-      ],
-    }
-    await expect(
-      f.service.prepareForTurn({
-        ...f.body("spawn 2 GPT-6.1 Sol agents"),
-        orchestration: manual,
-      })
-    ).rejects.toThrow("No eligible")
     await f.service.prepareForTurn({
-      ...f.body("start 2 agents"),
-      orchestration: manual,
+      ...f.body("spawn 2 Gemini agents"),
+      orchestration: {
+        enabled: true,
+        providers: ["codex"],
+        models: [
+          {
+            providerKind: "codex",
+            providerInstanceId: "codex-work",
+            modelId: "gpt-6-astra",
+          },
+        ],
+      },
     })
-    f.start()
-    await flush()
-    expect(f.status().jobs.map((job) => job.memberId)).toEqual([
-      "codex",
-      "codex",
-    ])
-    for (const job of f.status().jobs) f.complete(job.threadId)
-    f.complete(f.threadId)
-    await flush()
-    const next = { ...f.message(), thread_id: f.threadId }
-    expect(await f.service.prepareForTurn(next)).toEqual(next)
+    expect((await f.discover()).map((m) => m.modelKey)).toEqual(["codex"])
+    expect(() => f.assign("neon", 0)).toThrow("Unknown team member")
+    expect(() => f.assign("sol", 0)).toThrow("Unknown team member")
+    expect(f.dispatch).not.toHaveBeenCalled()
+    await f.service.prepareForTurn({
+      ...f.body(),
+      orchestration: { enabled: true, providers: ["claude"] },
+    })
     expect(f.service.canUseTools(f.threadId, f.root)).toBe(false)
   })
 
-  it("uses the provider's actual thinking option and rejects unsupported effort", async () => {
+  it("avoids guessing among accounts and does not authorize stale members on the next turn", async () => {
+    const f = await promptFixture()
+    await f.service.prepareForTurn(f.body())
+    await f.discover()
+    const job = f.assign("neon", 0)
+    await flush()
+    f.complete(job.threadId)
+    f.complete(f.threadId)
+    const neon = f.settings.orchestrator_team.members.find(
+      (m) => m.id === "neon"
+    )!
+    f.settings.orchestrator_team.members.push({
+      ...neon,
+      id: "other",
+      providerInstanceId: "another",
+    })
+    await f.service.prepareForTurn(f.body("Noch einmal"))
+    expect((await f.discover()).some((m) => m.modelId === neon.modelId)).toBe(
+      false
+    )
+    expect(() => f.assign("neon", 1)).toThrow("enabled provider pool")
+    expect(f.dispatch).toHaveBeenCalledTimes(1)
+  })
+
+  it("advertises and validates effort per assignment, never by searching the prompt", async () => {
     const f = await promptFixture()
     f.deps.modelCatalog = async () => [
       {
@@ -315,56 +373,63 @@ describe("prompt orchestration", () => {
               type: "select",
               id: "effort",
               label: "Thinking",
-              options: [{ id: "xhigh", label: "Extra High" }],
+              options: [
+                { id: "xhigh", label: "Extra High" },
+                { id: "ultracode", label: "Ultracode" },
+              ],
             },
           ],
         },
       },
     ]
-    await expect(
-      f.service.prepareForTurn(f.body("spawn 2 agents on Max"))
-    ).rejects.toThrow("unavailable")
-    await f.service.prepareForTurn(f.body("spawn 2 agents auf Extra High"))
-    f.start()
+    await f.service.prepareForTurn(f.body("spawn 2 agents on Max"))
+    expect(await f.discover()).toMatchObject([{ reasoningOptions: ["xhigh"] }])
+    expect(() => f.assign("claude", 0, "max")).toThrow("advertised")
+    expect(() => f.assign("claude", 0, "ultracode")).toThrow("advertised")
+    f.assign("claude", 1, "xhigh")
+    f.assign("claude", 2)
     await flush()
     expect(f.dispatch.mock.calls[0][0]).toMatchObject({
       reasoning_effort: "xhigh",
       model_selection: { options: [{ id: "effort", value: "xhigh" }] },
     })
+    expect(f.dispatch.mock.calls[1][0].reasoning_effort).toBeNull()
   })
 
-  it("never starts jobs after rejection, stop, or an app-wide opt-out", async () => {
+  it("shares discovery and rejects delayed catalog results after cancellation", async () => {
     const f = await promptFixture()
+    const catalog = vi.fn(async () => [claudeWorker])
+    f.deps.modelCatalog = catalog
     await f.service.prepareForTurn(f.body())
-    f.service.bindPromptTurn(f.threadId, "refused")
-    f.service.rejectPromptTurn(f.threadId, "refused")
-    f.started("refused")
+    const pending = Promise.all([f.discover(), f.discover()])
+    f.complete(f.threadId)
+    await expect(pending).rejects.toThrow("ended")
+    expect(catalog).toHaveBeenCalledTimes(1)
+    expect(() => f.assign("claude", 0)).toThrow("main chat")
     await f.service.prepareForTurn(f.body())
-    f.service.bindPromptTurn(f.threadId, "stopped")
     await f.service.stop(f.threadId)
-    f.started("stopped")
+    await expect(f.discover()).rejects.toThrow("stopped")
     f.settings.orchestrator_enabled = false
     await expect(f.service.prepareForTurn(f.body())).rejects.toThrow("disabled")
-    await flush()
     expect(f.dispatch).not.toHaveBeenCalled()
   })
 
-  it("rejects untrusted, oversized, unavailable and non-user requests without a partial batch", async () => {
+  it("keeps unavailable models out of the tools and never guesses a fallback", async () => {
+    const f = await promptFixture()
+    f.deps.modelCatalog = async () => []
+    await f.service.prepareForTurn(f.body("spawn 4 GPT-9.9 agents"))
+    expect(await f.discover()).toEqual([])
+    expect(() => f.assign("unknown", 1)).toThrow("Unknown team member")
+    expect(f.dispatch).not.toHaveBeenCalled()
+  })
+
+  it("rejects untrusted and non-user turns without creating a pool", async () => {
     const f = await promptFixture()
     await expect(
-      f.service.prepareForTurn(f.body("spawn 65 agents"))
-    ).rejects.toThrow("64")
-    await expect(
-      f.service.prepareForTurn(f.body("spawn 4 GPT-9.9 agents"))
-    ).rejects.toThrow("No eligible")
-    await expect(
-      f.service.prepareForTurn({
-        ...f.body(),
-        user_message_content: "What would spawn 20 agents do?",
-      })
-    ).rejects.toThrow("Specify")
-    await expect(
       f.service.prepareForTurn({ ...f.body(), chat_mode: "plan" })
+    ).rejects.toThrow("direct Agent")
+    await expect(
+      f.service.prepareForTurn({ ...f.body(), user_message_content: null })
     ).rejects.toThrow("direct Agent")
     f.deps.allowed = () => false
     await expect(f.service.prepareForTurn(f.body())).rejects.toThrow("trusted")

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { MoleculesIcon } from "@hugeicons/core-free-icons"
+import { ArrowUpRightIcon, Settings2Icon } from "lucide-react"
 import {
   chatOrchestrationSchema,
   orchestrationForMain,
@@ -17,8 +18,10 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger,
   DropdownMenuCheckboxItem,
+  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuPortal,
+  DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
@@ -56,7 +59,10 @@ import {
 } from "./orchestration-model-menu"
 import { MENU_HEADING } from "@/components/ui/menu-chrome"
 import { useChatStore } from "@/lib/chat-store"
+import { openSettingsTab } from "@/lib/chat-commands/settings-actions"
 import { useSettingsStore } from "@/lib/settings-store"
+import { isWorkerThread } from "@/lib/worker-chats"
+import { isRemoteRuntime } from "@/services/backend/runtime"
 import {
   ORCHESTRATION_OFF,
   savedOrchestration,
@@ -85,11 +91,20 @@ function useSelection(
     threadId ? state.settingsByThread[threadId]?.orchestration : undefined
   )
   const draft = useOrchestrationDraft((state) => state.selection)
-  const experiment = useSettingsStore((state) => state.orchestratorEnabled)
-  const selection = threadId ? savedOrchestration(saved) : draft
-  return experiment
-    ? orchestrationForMain(selection, mainProvider?.providerKind)
-    : ORCHESTRATION_OFF
+  const enabled = useSettingsStore((state) => state.orchestratorEnabled)
+  const remote = isRemoteRuntime()
+  const pool =
+    remote || !enabled
+      ? ORCHESTRATION_OFF
+      : threadId
+        ? savedOrchestration(saved)
+        : draft
+  return {
+    enabled,
+    remote,
+    custom: pool.enabled,
+    selection: orchestrationForMain(pool, mainProvider?.providerKind),
+  }
 }
 
 /** One write path for the panel and the composer model summary. */
@@ -98,7 +113,13 @@ function useOrchestrationEditor(
   isStreaming: Props["isStreaming"]
 ) {
   const worker = useChatStore((state) =>
-    Boolean(threadId && state.settingsByThread[threadId]?.orchestrationWorker)
+    Boolean(
+      threadId &&
+      isWorkerThread(
+        state.threads.find((thread) => thread.id === threadId),
+        state.settingsByThread[threadId]
+      )
+    )
   )
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -166,19 +187,35 @@ export function ComposerOrchestrationMenu({
   currentModelName,
   selectedModel,
   isStreaming,
+  chatMode = "agent",
+  planFollowUpActive,
 }: Props & {
   picker?: ReturnType<typeof useDelegatePicker>
   selectedModel?: string
+  chatMode?: string
+  planFollowUpActive?: boolean
 }) {
   const titleId = useId()
   const descriptionId = useId()
-  const selection = useSelection(threadId, currentProvider)
+  const { enabled, remote, custom, selection } = useSelection(
+    threadId,
+    currentProvider
+  )
   const { worker, busy, error, locked, change } = useOrchestrationEditor(
     threadId,
     isStreaming
   )
   const mainKind = currentProvider?.providerKind
   const supported = isOrchestratorMainProvider(mainKind)
+  const direct = chatMode === "agent" && !planFollowUpActive
+  const mode =
+    !enabled || !supported || worker || remote
+      ? "Off"
+      : custom
+        ? "Custom"
+        : direct
+          ? "Auto"
+          : "Off"
   const choices = subagentModelChoices(providers, mainKind)
   const selectedModels = selectedSubagentModels(selection, choices)
   const groups = orchestratorProviderSchema.options
@@ -196,19 +233,35 @@ export function ComposerOrchestrationMenu({
     ?.choices[0]
   const showTotal = groups.filter((group) => group.selected.length).length > 1
   const lead = currentModelName || currentProvider?.name || "No model selected"
-  let status: string | null = null
+  let status: string
   if (busy) status = "Saving selection…"
   else if (worker) status = "Workers cannot delegate further."
+  else if (remote) status = "Manage sub-agents in the desktop app."
   else if (!supported)
     status = currentProvider
       ? "This model can’t delegate here. Use Claude Code, Codex, Grok CLI or Antigravity."
       : "Choose Claude Code, Codex, Grok CLI or Antigravity in the model picker."
   else if (isStreaming)
     status = "You can edit the selection after this turn finishes."
-  else if (!firstAvailable)
-    status = groups.some((group) => group.loading)
-      ? "Loading subagent models…"
-      : "Connect another provider in Settings to get started."
+  else if (custom && !selection.enabled)
+    status =
+      "Your selected models use the main provider. Choose another provider or switch to Auto."
+  else if (!custom && !direct)
+    status = "Auto is available for messages you send in Agent mode."
+  else if (mode === "Auto")
+    status =
+      "The main agent can start BetterC0de sub-agents when your request needs them."
+  else if (mode === "Custom")
+    status = "The main agent can delegate only to the models you select here."
+  else
+    status =
+      "Selecting models enables orchestration for all chats. Use Settings for Auto."
+  const catalogHint =
+    !firstAvailable && supported && !remote && !worker
+      ? groups.some((group) => group.loading)
+        ? "Loading subagent models…"
+        : "Connect another provider in Settings to choose custom models."
+      : null
   return (
     <DropdownMenu
       modal={false}
@@ -217,21 +270,36 @@ export function ComposerOrchestrationMenu({
     >
       <DropdownMenuTrigger asChild>
         <PromptInputButton
-          size="icon-xs"
-          tooltip={`Orchestration · ${selection.enabled ? "On" : "Off"}`}
-          aria-label={`Orchestration: ${selection.enabled ? "On" : "Off"}`}
+          size={mode === "Off" ? "icon-xs" : "xs"}
+          tooltip={{
+            content: (
+              <span className="grid max-w-60 gap-0.5 py-0.5 text-xs leading-4">
+                <span className="font-semibold">Orchestration · {mode}</span>
+                <span className="text-pretty">{status}</span>
+              </span>
+            ),
+          }}
+          aria-label={`Orchestration: ${mode}`}
           className={cn(
             "shrink-0 rounded-md text-muted-foreground motion-reduce:transition-none",
-            selection.enabled && "text-foreground"
+            mode !== "Off" && "gap-1.5 px-1 text-foreground"
           )}
         >
           <OrchestrationIcon className="size-4" />
+          {mode !== "Off" && (
+            <span
+              aria-hidden="true"
+              className="hidden text-xs font-medium @min-[46rem]:inline"
+            >
+              {mode}
+            </span>
+          )}
         </PromptInputButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent
         side="top"
         align="start"
-        sideOffset={8}
+        sideOffset={20}
         collisionPadding={12}
         aria-labelledby={titleId}
         aria-describedby={descriptionId}
@@ -241,7 +309,7 @@ export function ComposerOrchestrationMenu({
           "max-h-[min(520px,var(--radix-dropdown-menu-content-available-height))] w-80 max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain motion-reduce:animate-none"
         )}
       >
-        <div className="flex items-center gap-2 py-1 pr-0.5 pl-2">
+        <div className="flex items-center gap-2 px-2 py-1">
           <OrchestrationIcon className="size-4 shrink-0" />
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
             <h2
@@ -254,48 +322,13 @@ export function ComposerOrchestrationMenu({
               Experimental
             </span>
           </div>
-          {/* A menu item keeps keyboard order inside the menu; the track is
-              drawn like the shared Switch, which cannot nest in a menuitem. */}
-          <DropdownMenuCheckboxItem
-            aria-label="Enable orchestration"
-            checked={selection.enabled}
-            disabled={
-              locked || (!selection.enabled && (!supported || !firstAvailable))
-            }
-            className="ml-auto shrink-0 cursor-pointer rounded-[var(--radius)] p-1.5 focus-visible:ring-2 focus-visible:ring-ring [&>[data-slot=dropdown-menu-checkbox-item-indicator]]:hidden"
-            onSelect={(event) => event.preventDefault()}
-            onCheckedChange={(enabled) => {
-              if (!enabled) {
-                void change({ enabled: false })
-                return
-              }
-              // Start with one delegate, the first provider's top model;
-              // the user adds more from its group.
-              if (firstAvailable)
-                void change(orchestrationWithModels([firstAvailable.value]))
-            }}
-          >
-            <span
-              aria-hidden="true"
-              className={cn(
-                "flex h-4 w-7 items-center rounded-full p-0.5 transition-colors motion-reduce:transition-none",
-                selection.enabled ? "bg-primary" : "bg-popover-foreground/45"
-              )}
-            >
-              <span
-                className={cn(
-                  "size-3 rounded-full shadow-sm transition-transform motion-reduce:transition-none",
-                  selection.enabled
-                    ? "translate-x-3 bg-primary-foreground"
-                    : "bg-popover dark:bg-popover-foreground"
-                )}
-              />
-            </span>
-          </DropdownMenuCheckboxItem>
+          <span className="ml-auto rounded-md bg-popover-foreground/10 px-1.5 py-0.5 text-[0.6875rem] font-medium">
+            {mode}
+          </span>
         </div>
         <div
           id={descriptionId}
-          className="my-1 rounded-[var(--radius)] bg-popover-foreground/5 p-2"
+          className="my-1 rounded-lg border border-border/60 bg-popover-foreground/5 p-2.5"
         >
           <div className="flex items-center gap-2">
             <span aria-hidden="true" className="shrink-0">
@@ -323,10 +356,7 @@ export function ComposerOrchestrationMenu({
           </div>
           <p
             role="status"
-            className={cn(
-              "mt-1 text-xs leading-4 text-balance text-popover-foreground/85",
-              !status && "sr-only"
-            )}
+            className="mt-1.5 text-xs leading-4 text-pretty text-popover-foreground/80"
           >
             {status}
           </p>
@@ -339,21 +369,61 @@ export function ComposerOrchestrationMenu({
             </p>
           )}
         </div>
-        <DropdownMenuLabel className="flex items-center justify-between px-2 text-[0.6875rem] font-medium">
-          Subagents
+        <DropdownMenuCheckboxItem
+          aria-label="Use custom models"
+          checked={custom}
+          disabled={
+            locked || remote || (!custom && (!supported || !firstAvailable))
+          }
+          className="my-0.5 cursor-pointer px-2 py-1.5 text-xs focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset [&>[data-slot=dropdown-menu-checkbox-item-indicator]]:hidden"
+          onSelect={(event) => event.preventDefault()}
+          onCheckedChange={(checked) => {
+            if (!checked) void change({ enabled: false })
+            else if (firstAvailable)
+              void change(orchestrationWithModels([firstAvailable.value]))
+          }}
+        >
+          Use custom models
           <span
             aria-live="polite"
-            className={cn("tabular-nums", !showTotal && "sr-only")}
+            className={cn(
+              "text-[0.6875rem] font-normal text-popover-foreground/70 tabular-nums",
+              !showTotal && "sr-only"
+            )}
           >
             {selectedModels.length > 0 && `${selectedModels.length} selected`}
           </span>
-        </DropdownMenuLabel>
+          <span
+            aria-hidden="true"
+            className={cn(
+              "ml-auto flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors motion-reduce:transition-none",
+              custom ? "bg-primary" : "bg-popover-foreground/45"
+            )}
+          >
+            <span
+              className={cn(
+                "size-3 rounded-full shadow-sm transition-transform motion-reduce:transition-none",
+                custom
+                  ? "translate-x-3 bg-primary-foreground"
+                  : "bg-popover dark:bg-popover-foreground"
+              )}
+            />
+          </span>
+        </DropdownMenuCheckboxItem>
+        {catalogHint && (
+          <p
+            role="status"
+            className="px-2 pb-1 text-xs leading-4 text-pretty text-popover-foreground/75"
+          >
+            {catalogHint}
+          </p>
+        )}
         {groups.map((group) => (
           <OrchestrationProviderGroup
             key={group.kind}
             {...group}
             initiallyExpanded={picker?.provider === group.kind}
-            disabled={locked || !supported}
+            disabled={locked || remote || !supported}
             onChange={(models) =>
               void change(
                 orchestrationWithModels([
@@ -366,6 +436,19 @@ export function ComposerOrchestrationMenu({
             }
           />
         ))}
+        {!remote && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              className="cursor-pointer px-2 text-xs text-popover-foreground/75 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+              onSelect={() => openSettingsTab("experimental")}
+            >
+              <Settings2Icon aria-hidden="true" />
+              {enabled ? "Orchestration settings" : "Enable Auto in Settings"}
+              <ArrowUpRightIcon aria-hidden="true" className="ml-auto" />
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -714,7 +797,7 @@ export function ComposerOrchestrationBadge({
   providers,
   isStreaming,
 }: Pick<Props, "threadId" | "currentProvider" | "providers" | "isStreaming">) {
-  const selection = useSelection(threadId, currentProvider)
+  const { selection } = useSelection(threadId, currentProvider)
   const { worker, error, change } = useOrchestrationEditor(
     threadId,
     isStreaming

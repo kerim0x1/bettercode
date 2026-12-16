@@ -7,6 +7,8 @@ import {
   browserElementAttachment,
   browserElementsPrompt,
   parseGoalCommand,
+  isOrchestratorMainProvider,
+  orchestrationForMain,
 } from "@betterc0de/schema"
 import { maskBrowserMentions } from "@/lib/browser-element-mentions"
 import { useBrowserContextStore } from "@/lib/browser-context-store"
@@ -35,12 +37,10 @@ import {
 } from "@/lib/runtime-config"
 import { sendChatMessage, sendGoalControl } from "@/lib/chat/send-message"
 import { canSteerPayload, steerTargetFor } from "@/lib/chat/steer-delivery"
-import {
-  agentRequestIssue,
-  agentRequestSummary,
-  requestedAgentCount,
-} from "@/lib/chat/orchestration-prompt"
-import { workerPrefix } from "@/lib/worker-chats"
+import { isExplicitDelegationHint } from "@/lib/chat/orchestration-prompt"
+import { isWorkerThread } from "@/lib/worker-chats"
+import { isRemoteRuntime } from "@/services/backend/runtime"
+import { parseCrossChatMessage } from "@/lib/cross-chat-message"
 import type { WorkspaceProjectReference } from "@/services/backend/workspaceApi"
 import { resolveProviderTarget } from "@/lib/resolve-provider-target"
 import { coerceThinkingModeForModel } from "@/lib/model-capabilities"
@@ -86,24 +86,18 @@ import {
 const preparingThreads = new Set<string>()
 let slashRuntimePrewarmed = false
 
-async function prepareAgentRequest(
-  count: number,
+async function offerOrchestration(
   provider: UiProvider | undefined,
   modelId: string,
   confirm: ReturnType<typeof useConfirm>
 ) {
-  const issue = agentRequestIssue(count, provider?.providerKind ?? provider?.id)
-  if (issue) {
-    toast.error(issue)
-    return false
-  }
   const settings = useSettingsStore.getState()
   if (settings.orchestratorEnabled) return true
   const model = provider?.models.find((entry) => entry.id === modelId)
   const accepted = await confirm({
     icon: UsersIcon,
     title: "Enable orchestration?",
-    description: `${agentRequestSummary(count, model?.name || modelId)} Agents share the project and count toward your provider usage. Orchestration stays on until you turn it off in Settings.`,
+    description: `${model?.name || modelId} can choose when to delegate to BetterC0de sub-agents. They share this project and use your provider accounts. You can limit models in Orchestration or turn it off in Settings.`,
     confirmLabel: "Enable and send",
     cancelLabel: "Keep draft",
   })
@@ -300,19 +294,24 @@ export function useChatSubmit({
         ? initialChat.settingsByThread[originThreadId]
         : undefined
       const composer = resolveComposerPreferences(prefs, threadSettings)
-      // Only a direct Agent message can request workers. In particular,
-      // never parse skill content, a generated plan or expanded context.
-      const agentCount =
+      // Only direct desktop Agent turns may receive the automatic tool grant.
+      // No model, worker count or task is inferred from the message.
+      const directAgentTurn =
         composer.chatMode === "agent" &&
+        !isRemoteRuntime() &&
+        !trimmedText.startsWith("/") &&
         !msg.chatModeOverride &&
         !msg.sourceProposedPlan &&
         !msg.autonomy &&
         (msg.visibleText === undefined || msg.visibleText === rawText) &&
-        !threadSettings?.orchestrationWorker &&
-        !(activeThread?.parentThreadId && workerPrefix.test(activeThread.title))
-          ? requestedAgentCount(rawText)
-          : 0
-      if (shouldQueue && !agentCount) return enqueue(steerRunningTurn)
+        !isWorkerThread(activeThread, threadSettings) &&
+        !parseCrossChatMessage(rawText)
+      // A command can offer first-time opt-in. It never schedules a worker.
+      const offerTools =
+        directAgentTurn &&
+        !useSettingsStore.getState().orchestratorEnabled &&
+        isExplicitDelegationHint(rawText)
+      if (shouldQueue && !offerTools) return enqueue(steerRunningTurn)
       const canvas = canvasCommand ? useCanvasAgentBridge.getState() : null
       if (canvasCommand) {
         const issue =
@@ -451,11 +450,15 @@ export function useChatSubmit({
         originThreadId && !preparingThreads.has(originThreadId)
       if (ownsPreparation) preparingThreads.add(originThreadId)
       try {
-        if (agentCount) {
+        if (
+          offerTools &&
+          isOrchestratorMainProvider(
+            selectedProvider?.providerKind ?? selectedProvider?.id
+          )
+        ) {
           if (
             !requireAvailableModel(selectedProvider, selectedModel) ||
-            !(await prepareAgentRequest(
-              agentCount,
+            !(await offerOrchestration(
               selectedProvider,
               selectedModel,
               confirm
@@ -915,8 +918,6 @@ export function useChatSubmit({
 
         const store = useChatStore.getState()
 
-        if (agentCount && !useSettingsStore.getState().orchestratorEnabled)
-          return false
         // Create thread if none active — no folder required, can be assigned later
         if (
           originThreadId &&
@@ -977,10 +978,18 @@ export function useChatSubmit({
         }
         userMessageRecorded = true
 
+        const providerKind = turnProvider?.providerKind ?? turnProvider?.id
+        const hasDelegationTools =
+          directAgentTurn &&
+          effectiveChatMode === "agent" &&
+          useSettingsStore.getState().orchestratorEnabled &&
+          isOrchestratorMainProvider(providerKind) &&
+          (!orchestration.enabled ||
+            orchestrationForMain(orchestration, providerKind).enabled)
         // Mark as streaming immediately + store which model is being used
         useChatStore
           .getState()
-          .setStreamingModelId(threadId, turnModel, !!agentCount)
+          .setStreamingModelId(threadId, turnModel, hasDelegationTools)
         store.appendStreamDelta(threadId, "")
         // A provider event replaces this object. A delayed HTTP result must
         // only settle our untouched placeholder, never a live or newer turn.
@@ -1036,7 +1045,7 @@ export function useChatSubmit({
           target.providerInstanceId,
           contextWindow,
           selectedModelCapabilities,
-          agentCount
+          hasDelegationTools
             ? { ...dispatchUserMessage, orchestrationPrompt: true }
             : dispatchUserMessage,
           msg.sourceProposedPlan ?? null,

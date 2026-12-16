@@ -1,3 +1,21 @@
+.thought-grid {
+  flex: none;
+  width: 0.75rem;
+  height: 0.75rem;
+  color: var(--thought-accent, var(--sample-amber, var(--primary)));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* The reasoning header and the live footer share one diagonal sweep. */
+  html:not(.animations-disabled) .thought-grid[data-active] {
+    rect { animation: thought-pulse 1.48s ease-in-out infinite; }
+    rect:is(:nth-child(2), :nth-child(4)) { animation-delay: -1.32s; }
+    rect:is(:nth-child(3), :nth-child(5), :nth-child(7)) { animation-delay: -1.16s; }
+    rect:is(:nth-child(6), :nth-child(8)) { animation-delay: -1s; }
+    rect:last-child { animation-delay: -0.84s; }
+  }
+}
+
 .thought-trail[data-thinking-state] {
   --thought-accent: var(--sample-amber, var(--primary));
   --thought-ink: color-mix(
@@ -71,11 +89,7 @@
     }
   }
   .thought-grid {
-    flex: none;
-    width: 0.75rem;
-    height: 0.75rem;
     margin-inline: 0.12rem calc(var(--thought-indent) - 0.87rem);
-    color: var(--thought-accent);
   }
   .thought-caret,
   .thought-detail > button > svg {
@@ -332,15 +346,9 @@
       &:active { transform: scale(0.98); }
     }
     &[data-thinking-state="active"] {
-      .thought-grid rect,
       .thought-row[aria-current="step"] .thought-marker::before {
         animation: thought-pulse 1.48s ease-in-out infinite;
       }
-      /* Sweep along the grid's diagonals while the provider is working. */
-      .thought-grid rect:is(:nth-child(2), :nth-child(4)) { animation-delay: -1.32s; }
-      .thought-grid rect:is(:nth-child(3), :nth-child(5), :nth-child(7)) { animation-delay: -1.16s; }
-      .thought-grid rect:is(:nth-child(6), :nth-child(8)) { animation-delay: -1s; }
-      .thought-grid rect:last-child { animation-delay: -0.84s; }
       .thought-row,
       .thought-source {
         animation: thought-appear 180ms ease-out;

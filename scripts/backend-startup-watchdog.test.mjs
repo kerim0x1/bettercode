@@ -60,6 +60,7 @@ function fakeTimers() {
  */
 function createShellFixture(timers, {
   platform = "win32",
+  isPackaged = false,
   codexBinaryPath = null,
   env = {},
   settingsEncryptionKey = "",
@@ -92,10 +93,11 @@ function createShellFixture(timers, {
   }
   let healthChecks = 0
   let forkOptions = null
+  let forkArgs = null
   const statuses = []
   const interceptors = []
   const backend = createBackendProcess({
-    app: { isPackaged: false, getAppPath: () => "/fixture" },
+    app: { isPackaged, getAppPath: () => "/fixture" },
     session: {
       defaultSession: {
         webRequest: {
@@ -108,7 +110,8 @@ function createShellFixture(timers, {
     fs: { accessSync() {} },
     shellDir: "/fixture/apps/shell",
     readline: { createInterface: ({ input }) => input },
-    fork: (_entry, _args, options) => {
+    fork: (_entry, args, options) => {
+      forkArgs = args
       forkOptions = options
       return child
     },
@@ -144,6 +147,7 @@ function createShellFixture(timers, {
     get stopped() { return sentMessages.some((message) => message?.type === "shutdown") },
     get healthChecks() { return healthChecks },
     get forkOptions() { return forkOptions },
+    get forkArgs() { return forkArgs },
     statuses,
     interceptors,
     sentMessages,
@@ -200,6 +204,15 @@ test("Finder launch forwards the resolved Codex CLI to the backend", async () =>
     shell.forkOptions.env.BETTERC0DE_CODEX_CLI_PATH,
     "/opt/homebrew/bin/codex",
   )
+})
+
+test("the dev backend never claims the installed app's preferred port", async () => {
+  for (const isPackaged of [false, true]) {
+    const shell = startShellFixture(fakeTimers(), { isPackaged })
+    shell.ready()
+    await shell.result
+    assert.deepEqual(shell.forkArgs, isPackaged ? [] : ["--ephemeral-port"])
+  }
 })
 
 test("the settings key reaches the backend over IPC, never through its environment", async () => {

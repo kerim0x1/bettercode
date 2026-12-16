@@ -169,6 +169,54 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       )
     }
 
+    it("extends only the current silence window and rechecks after activity", async () => {
+      vi.useFakeTimers()
+      try {
+        const client = new AcpJsonRpcClient({ command: "agent" })
+        attachFakeChild(client)
+        const limit = vi
+          .fn()
+          .mockReturnValueOnce(3000)
+          .mockReturnValue(undefined)
+        const pending = client.call("session/prompt", {}, 1000, {
+          resetTimeoutOnActivity: true,
+          extendedIdleLimitMs: limit,
+        })
+        const outcome = expect(pending).rejects.toThrow(/no output for 1000 ms/)
+        await vi.advanceTimersByTimeAsync(2500)
+        expect(limit).toHaveBeenCalledTimes(1)
+        feedLine(client, {
+          jsonrpc: "2.0",
+          method: "session/update",
+          params: {},
+        })
+        await vi.advanceTimersByTimeAsync(1000)
+        await outcome
+        expect(limit).toHaveBeenCalledTimes(2)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it("bounds a silent delegated turn even when the worker never returns", async () => {
+      vi.useFakeTimers()
+      try {
+        const client = new AcpJsonRpcClient({ command: "agent" })
+        attachFakeChild(client)
+        const pending = client.call("session/prompt", {}, 600000, {
+          resetTimeoutOnActivity: true,
+          extendedIdleLimitMs: () => 1800000,
+        })
+        const outcome = expect(pending).rejects.toThrow(
+          /no output for 1800000 ms/
+        )
+        await vi.advanceTimersByTimeAsync(1800000)
+        await outcome
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
     it("stays alive far past its budget while the agent keeps streaming", async () => {
       vi.useFakeTimers()
       try {

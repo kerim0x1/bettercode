@@ -234,6 +234,139 @@ describe("Live agent workspace", () => {
     await act(async () => button!.click())
   }
 
+  it("keeps a tools-only turn out of the team UI until the main agent creates a job", async () => {
+    vi.useFakeTimers()
+    try {
+      const offered = {
+        ...team,
+        mode: "chat" as const,
+        allowedProviders: ["codex" as const],
+        promptMessageId: "auto",
+        jobs: [],
+      }
+      useChatStore.setState({
+        settingsByThread: {},
+        streamingByThread: {
+          lead: {
+            ...emptyStreamState,
+            isStreaming: true,
+            orchestrationPrompt: true,
+          },
+        },
+      })
+      vi.mocked(getOrchestratorStatus).mockResolvedValue(offered)
+      let rows: LiveBranch[] = []
+      function Probe() {
+        rows = useLiveFleet([]).branches
+        return <OrchestratorTeamStatus threadId={lead.id} />
+      }
+      await act(async () =>
+        root.render(
+          <TooltipProvider>
+            <Probe />
+          </TooltipProvider>
+        )
+      )
+      expect(rows).toHaveLength(1)
+      expect(rows[0]?.role).toBe("Chat")
+      expect(rows[0]?.children).toHaveLength(0)
+      expect(rows[0]?.session).toBeUndefined()
+      expect(host.querySelector('[data-turn-panel="agents"]')).toBeNull()
+      expect(
+        useChatStore.getState().settingsByThread.lead?.orchestration
+      ).toBeUndefined()
+      vi.mocked(getOrchestratorStatus).mockResolvedValue({
+        ...offered,
+        currentTaskCount: 1,
+        jobs: team.jobs,
+      })
+      await act(async () => vi.advanceTimersByTimeAsync(1000))
+      expect(rows[0]?.role).toBe("Orchestrator")
+      expect(rows[0]?.children).toHaveLength(1)
+      expect(host.querySelector('[data-agent-job="waiting"]')).toBeTruthy()
+      expect(host.textContent).not.toContain("assigned")
+      expect(host.textContent).toContain("1 waiting")
+      expect(
+        useChatStore.getState().settingsByThread.lead?.orchestration
+      ).toBeUndefined()
+      vi.mocked(getOrchestratorStatus).mockResolvedValue({
+        ...offered,
+        promptMessageId: "solo-follow-up",
+        jobs: [
+          {
+            ...team.jobs[0]!,
+            promptMessageId: "auto",
+            status: "completed",
+            finishedAt: createdAt,
+          },
+        ],
+      })
+      await act(async () => vi.advanceTimersByTimeAsync(1000))
+      expect(host.querySelector('[data-agent-job="completed"]')).toBeTruthy()
+      expect(host.textContent).not.toMatch(/Stop all|End session/)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("continues to show a manually configured team before it gets its first task", async () => {
+    vi.mocked(getOrchestratorStatus).mockResolvedValue({ ...team, jobs: [] })
+    await act(async () =>
+      root.render(
+        <TooltipProvider>
+          <OrchestratorTeamStatus threadId={lead.id} />
+        </TooltipProvider>
+      )
+    )
+    expect(host.textContent).toContain("No tasks delegated yet.")
+  })
+
+  it("discovers assignments from an unfocused temporary turn without opening its transcript", async () => {
+    vi.useFakeTimers()
+    try {
+      const offered = {
+        ...team,
+        mode: "chat" as const,
+        promptMessageId: "automatic",
+        jobs: [],
+      }
+      useChatStore.setState({
+        settingsByThread: {},
+        activeThreadId: "other",
+        threads: [lead, { ...lead, id: "other", title: "Notes" }],
+        streamingByThread: {
+          lead: {
+            ...emptyStreamState,
+            isStreaming: true,
+            orchestrationPrompt: true,
+          },
+        },
+      })
+      vi.mocked(getOrchestratorStatus).mockResolvedValue(offered)
+      let rows: LiveBranch[] = []
+      function Probe() {
+        rows = useLiveFleet([]).branches
+        return null
+      }
+      await act(async () => root.render(<Probe />))
+      const current = () => rows.find((row) => row.id === lead.id)
+      expect(current()?.role).toBe("Chat")
+      expect(getOrchestratorStatus).toHaveBeenCalledTimes(1)
+      vi.mocked(getOrchestratorStatus).mockResolvedValue({
+        ...offered,
+        currentTaskCount: 1,
+        jobs: team.jobs,
+      })
+      await act(async () => vi.advanceTimersByTimeAsync(2600))
+      expect(current()?.role).toBe("Orchestrator")
+      expect(current()?.children[0]?.id).toBe("worker")
+      expect(useChatStore.getState().activeThreadId).toBe("other")
+      expect(loadMessages).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("discovers a prompt team after an empty probe and restores its status without enabling manual delegation", async () => {
     vi.useFakeTimers()
     try {

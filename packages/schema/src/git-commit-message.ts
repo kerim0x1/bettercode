@@ -6,6 +6,32 @@
  * its own way of reading the repository.
  */
 
+import { canonicalProviderKindAlias } from "./provider-kind"
+
+/** Native CLIs only. In particular, "grok" on its own is an API account. */
+export function commitMessageCliProviderForDriver(driver: string) {
+  const kind = canonicalProviderKindAlias(driver)
+  switch (kind) {
+    case "codex_cli":
+      return "codex" as const
+    case "anthropic_cli":
+      return "claude" as const
+    case "grok_cli":
+      return "grok-cli" as const
+    case "codex":
+    case "claude":
+    case "antigravity":
+    case "cursor":
+      return kind
+    default:
+      return null
+  }
+}
+
+export type CommitMessageCliProvider = NonNullable<
+  ReturnType<typeof commitMessageCliProviderForDriver>
+>
+
 export interface CommitMessageStatus {
   branch: string
   staged: readonly string[]
@@ -47,6 +73,7 @@ export async function generateWorkspaceCommitMessage(
 ): Promise<string> {
   const status = await sources.status()
   const staged = status.staged.length > 0
+  const newPaths = new Set(status.untracked)
   const files = staged
     ? status.staged
     : [...new Set([...status.modified, ...status.untracked])]
@@ -100,9 +127,10 @@ export async function generateWorkspaceCommitMessage(
     stagedSummary:
       `${staged ? "Staged changes only" : "Working tree changes (nothing staged)"}\n` +
       files
+        .slice(0, 20000)
         .map(
           (file) =>
-            `${!staged && status.untracked.includes(file) ? "New" : "Changed"}: ${file}`
+            `${!staged && newPaths.has(file) ? "New" : "Changed"}: ${file}`
         )
         .join("\n")
         .slice(0, 200_000),

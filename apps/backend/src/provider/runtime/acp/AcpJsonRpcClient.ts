@@ -803,7 +803,11 @@ export class AcpJsonRpcClient extends EventEmitter {
     method: string,
     params: unknown = {},
     timeoutMs?: number,
-    options: { readonly resetTimeoutOnActivity?: boolean } = {}
+    options: {
+      readonly resetTimeoutOnActivity?: boolean
+      /** Consulted once per silence window, never on the streaming hot path. */
+      readonly extendedIdleLimitMs?: () => number | undefined
+    } = {}
   ): Promise<T> {
     if (!this.child || this.closed) {
       throw new Error(`acp rpc not alive for call ${method}`)
@@ -814,9 +818,23 @@ export class AcpJsonRpcClient extends EventEmitter {
     const effectiveTimeoutMs = timeoutMs ?? this.callTimeoutMs
     const idle = options.resetTimeoutOnActivity === true
     return await new Promise<T>((resolve, reject) => {
-      const fire = () => {
+      const expire = (limitMs: number) => {
         this.pending.delete(id)
-        reject(new AcpRpcTimeoutError(method, effectiveTimeoutMs, idle))
+        reject(new AcpRpcTimeoutError(method, limitMs, idle))
+      }
+      const fire = () => {
+        const entry = this.pending.get(id)
+        if (!entry) return
+        const limit = idle ? options.extendedIdleLimitMs?.() : undefined
+        if (limit && Number.isFinite(limit) && limit > effectiveTimeoutMs) {
+          // A notification or a permission hold still cancels this timer.
+          entry.timer = setTimeout(
+            () => expire(limit),
+            limit - effectiveTimeoutMs
+          )
+          return
+        }
+        expire(effectiveTimeoutMs)
       }
       const timer = setTimeout(fire, effectiveTimeoutMs)
       // Started while the agent waits on us: the silence clock stays held

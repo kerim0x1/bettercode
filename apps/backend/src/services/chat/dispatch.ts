@@ -591,8 +591,6 @@ export async function dispatchChatTurn(
                       body.chat_mode === "debug"),
                   onAccepted: (turnId, acceptedProviderInstanceId) => {
                     acceptedTurnId = turnId
-                    if (body.orchestration_prompt)
-                      state.orchestrator.bindPromptTurn(body.thread_id, turnId)
                     durableProviderInstanceId =
                       acceptedProviderInstanceId ?? providerInstanceId
                     bindDispatchProviderTurn(state, {
@@ -639,10 +637,10 @@ export async function dispatchChatTurn(
               )
               workspaceLeaseTransferred = true
               void turn.completion.catch((err) => {
-                if (body.orchestration_prompt)
-                  state.orchestrator.rejectPromptTurn(
+                if (body.orchestration_prompt && body.user_message_id)
+                  state.orchestrator.endFullAccess(
                     body.thread_id,
-                    turn.turnId
+                    body.user_message_id
                   )
                 if (dispatchMessageId) {
                   markRejectedDispatchMessage(state, {

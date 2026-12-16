@@ -5,7 +5,7 @@ export const ORCHESTRATOR_PROMPT_MAX_TASKS = 64
 export interface OrchestrationPromptGroup {
   count: number
   provider?: OrchestratorProvider
-  /** The user's exact label. The backend resolves it against the project catalog. */
+  /** Model label in catalog order. The original chat text stays unchanged. */
   model?: string
 }
 
@@ -27,6 +27,24 @@ const withProvider = /^(?:with|using|via|mit|über)\s+/i
 const breakdown = /^[:;,]\s*(?:(?:davon|of which)\s+)?(?=\d)/i
 const nextGroup = /^(?:(?:[,;]\s*)?(?:und|and)\s+|[,;+&]\s*)(?=\d)/i
 
+const geminiModel =
+  /^gemini[ -]?\d+(?:\.\d+)?(?:[ -](?:neon|carbon|argon|pro|flash|lite))*\b/i
+
+// Spoken requests often put the variant first. Require all three parts and
+// validate the entire reordered label so an unknown variant can't silently
+// become a family request for whichever Gemini model is listed first.
+function reorderedGemini(text: string) {
+  const match =
+    /^([a-z]+)(?: +|-)(\d+(?:\.\d+)?)(?: +|-)gemini\b/i.exec(text) ??
+    /^gemini(?: +|-)([a-z]+)(?: +|-)(\d+(?:\.\d+)?)\b/i.exec(text) ??
+    /^([a-z]+)(?: +|-)gemini[ -]?(\d+(?:\.\d+)?)\b/i.exec(text)
+  if (!match) return null
+  const variant = match[1]!
+  const model = `Gemini ${match[2]} ${variant.charAt(0).toUpperCase()}${variant.slice(1).toLowerCase()}`
+  if (geminiModel.exec(model)?.[0] !== model) return null
+  return { model, rest: text.slice(match[0].length) }
+}
+
 // Match a complete model before its provider alias so that version numbers
 // stay attached to the model. A provider alone never implies a model.
 const targets = [
@@ -44,8 +62,7 @@ const targets = [
   },
   {
     provider: "antigravity",
-    model:
-      /^gemini[ -]?\d+(?:\.\d+)?(?:[ -](?:neon|carbon|argon|pro|flash|lite))*\b/i,
+    model: geminiModel,
     alias: /^(?:gemini|antigravity)\b/i,
   },
   {
@@ -56,6 +73,12 @@ const targets = [
 ] as const
 
 function readTarget(text: string) {
+  const gemini = reorderedGemini(text)
+  if (gemini)
+    return {
+      target: { provider: "antigravity" as const, model: gemini.model },
+      rest: gemini.rest,
+    }
   for (const { provider, model, alias } of targets) {
     const label = model.exec(text)?.[0]
     const match = label ?? alias.exec(text)?.[0]
@@ -98,7 +121,7 @@ function isTask(text: string, namedProvider: boolean): boolean {
   )
 }
 
-/** Counts remain intact, including oversized requests, for admission to check. */
+/** UI hint only. Tool access and the number of tasks never depend on this parse. */
 export function parseOrchestrationPrompt(
   text: string
 ): OrchestrationPrompt | null {

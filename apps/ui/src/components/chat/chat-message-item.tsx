@@ -56,6 +56,7 @@ import { displayUserMessageText } from "@/lib/user-message-display"
 import { ClampedUserText } from "@/components/chat/clamped-user-text"
 import { AnswerHeading, turnProvider } from "./answer-heading"
 import { AssistantResponse } from "./assistant-response"
+import { turnTeam } from "@/lib/team-activity"
 import { TurnThinking } from "./turn-thinking"
 import { affectUI } from "@/lib/ui-preview"
 import type { ToolCallGroupWorkEntry } from "./tool-call-group"
@@ -239,6 +240,13 @@ function ChatMessageItemInner({
   const renderedTools = hideToolCalls ? [] : allTurnTools
   const providerKind =
     msg.providerKind ?? turnProvider(allTurnTools, activityWork)
+  const team = React.useMemo(
+    () =>
+      allTurnTools.length
+        ? turnTeam(allTurnTools, { providerKind, modelId: msg.modelId })
+        : undefined,
+    [allTurnTools, providerKind, msg.modelId]
+  )
   const renderedWork = hideToolCalls ? [] : activityWork
   const structuredPlan =
     msg.role === "assistant" && isStructuredPlanMarkdown(msg.content)
@@ -450,6 +458,8 @@ function ChatMessageItemInner({
             <TurnToolSequence
               sections={sections}
               response={{
+                team,
+                leadId: activeThreadId,
                 modelId: msg.modelId,
                 providerKind,
                 concealCodeBlocks,
@@ -487,6 +497,8 @@ function ChatMessageItemInner({
             // `contents`: no box of its own; find in chat reads its text.
             <div className="contents" data-chat-find-text="true">
               <AssistantResponse
+                team={team}
+                leadId={activeThreadId}
                 modelId={msg.modelId}
                 providerKind={providerKind}
                 concealCodeBlocks={concealCodeBlocks}

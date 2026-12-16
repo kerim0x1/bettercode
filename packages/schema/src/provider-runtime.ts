@@ -1,4 +1,5 @@
 import { z } from "zod"
+import * as field from "./schema-fields"
 import {
   modelSelectionSchema,
   type ModelCapabilities,
@@ -90,14 +91,12 @@ export const runtimeEventRawSourceSchema = z.union([
 ])
 export type RuntimeEventRawSource = z.infer<typeof runtimeEventRawSourceSchema>
 
-const trimmedNonEmptyStringSchema = z.string().trim().min(1)
-
 export const runtimeEventRawSchema = z
   .object({
     source: runtimeEventRawSourceSchema,
-    method: trimmedNonEmptyStringSchema.optional(),
-    messageType: trimmedNonEmptyStringSchema.optional(),
-    payload: z.unknown(),
+    method: field.optionalTrimmedText,
+    messageType: field.optionalTrimmedText,
+    payload: field.unknownValue,
   })
   .superRefine((value, ctx) => {
     // Zod 4 treats a missing `z.unknown()` object key like `undefined`.
@@ -113,9 +112,9 @@ export const runtimeEventRawSchema = z
 export type RuntimeEventRaw = z.infer<typeof runtimeEventRawSchema>
 
 export const providerRefsSchema = z.object({
-  providerTurnId: trimmedNonEmptyStringSchema.optional(),
-  providerItemId: trimmedNonEmptyStringSchema.optional(),
-  providerRequestId: trimmedNonEmptyStringSchema.optional(),
+  providerTurnId: field.optionalTrimmedText,
+  providerItemId: field.optionalTrimmedText,
+  providerRequestId: field.optionalTrimmedText,
 })
 export type ProviderRefs = z.infer<typeof providerRefsSchema>
 
@@ -131,7 +130,7 @@ const canonicalRequestTypeSchema = z
     "auth_tokens_refresh",
     "unknown",
   ])
-  .or(z.string())
+  .or(field.text)
 
 const canonicalItemTypeSchema = z
   .enum([
@@ -152,77 +151,77 @@ const canonicalItemTypeSchema = z
     "error",
     "unknown",
   ])
-  .or(z.string())
+  .or(field.text)
 
 const runtimeItemStatusSchema = z
   .enum(["pending", "running", "completed", "failed", "cancelled"])
-  .or(z.string())
+  .or(field.text)
 
 const itemLifecyclePayloadSchema = z.object({
   itemType: canonicalItemTypeSchema,
-  text: z.string().optional(),
-  role: z.string().optional(),
-  content: z.unknown().optional(),
-  message: z.string().optional(),
+  text: field.optionalText,
+  role: field.optionalText,
+  content: field.optionalUnknown,
+  message: field.optionalText,
   status: runtimeItemStatusSchema.optional(),
-  title: z.string().optional(),
-  detail: z.string().optional(),
-  toolName: z.string().optional(),
-  input: z.unknown().optional(),
-  output: z.unknown().optional(),
-  result: z.unknown().optional(),
-  error: z.unknown().optional(),
-  data: z.unknown().optional(),
+  title: field.optionalText,
+  detail: field.optionalText,
+  toolName: field.optionalText,
+  input: field.optionalUnknown,
+  output: field.optionalUnknown,
+  result: field.optionalUnknown,
+  error: field.optionalUnknown,
+  data: field.optionalUnknown,
 })
 
 const contentDeltaPayloadSchema = z.object({
   streamKind: streamKindSchema,
-  delta: z.string(),
-  contentIndex: z.number().int().optional(),
-  summaryIndex: z.number().int().optional(),
+  delta: field.text,
+  contentIndex: field.optionalInteger,
+  summaryIndex: field.optionalInteger,
 })
 
 const messageDeltaPayloadSchema = z.object({
   streamKind: streamKindSchema.optional(),
-  delta: z.string(),
-  contentIndex: z.number().int().optional(),
-  summaryIndex: z.number().int().optional(),
+  delta: field.text,
+  contentIndex: field.optionalInteger,
+  summaryIndex: field.optionalInteger,
 })
 
 const contentReplacePayloadSchema = z.object({
   streamKind: streamKindSchema.optional(),
-  text: z.string(),
-  contentIndex: z.number().int().optional(),
-  summaryIndex: z.number().int().optional(),
+  text: field.text,
+  contentIndex: field.optionalInteger,
+  summaryIndex: field.optionalInteger,
 })
 
 const reasoningDeltaPayloadSchema = z.object({
   streamKind: z.enum(["reasoning_text", "reasoning_summary_text"]).optional(),
-  delta: z.string(),
-  contentIndex: z.number().int().optional(),
-  summaryIndex: z.number().int().optional(),
+  delta: field.text,
+  contentIndex: field.optionalInteger,
+  summaryIndex: field.optionalInteger,
 })
 
 const reasoningReplacePayloadSchema = z.object({
   streamKind: z.enum(["reasoning_text", "reasoning_summary_text"]).optional(),
-  text: z.string(),
-  contentIndex: z.number().int().optional(),
-  summaryIndex: z.number().int().optional(),
+  text: field.text,
+  contentIndex: field.optionalInteger,
+  summaryIndex: field.optionalInteger,
 })
 
 export const userInputQuestionOptionSchema = z.object({
-  label: z.string(),
-  description: z.string().optional(),
+  label: field.text,
+  description: field.optionalText,
 })
 export const userInputQuestionSchema = z.object({
-  id: z.string().optional(),
-  header: z.string().optional(),
-  question: z.string().optional(),
-  text: z.string().optional(),
+  id: field.optionalText,
+  header: field.optionalText,
+  question: field.optionalText,
+  text: field.optionalText,
   options: z
-    .array(z.union([z.string(), userInputQuestionOptionSchema]))
+    .array(z.union([field.text, userInputQuestionOptionSchema]))
     .optional(),
-  multiSelect: z.boolean().optional(),
+  multiSelect: field.optionalFlag,
 })
 export type UserInputQuestion = z.infer<typeof userInputQuestionSchema>
 
@@ -230,8 +229,8 @@ export type UserInputQuestion = z.infer<typeof userInputQuestionSchema>
 // Carried on tool-approval requests as `suggestions` and echoed back on
 // approval decisions as `updatedPermissions` ("always allow" persistence).
 export const permissionRuleValueSchema = z.object({
-  toolName: z.string(),
-  ruleContent: z.string().optional(),
+  toolName: field.text,
+  ruleContent: field.optionalText,
 })
 export type PermissionRuleValue = z.infer<typeof permissionRuleValueSchema>
 
@@ -283,12 +282,12 @@ export const permissionUpdateSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     type: z.literal("addDirectories"),
-    directories: z.array(z.string()),
+    directories: z.array(field.text),
     destination: permissionUpdateDestinationSchema,
   }),
   z.object({
     type: z.literal("removeDirectories"),
-    directories: z.array(z.string()),
+    directories: z.array(field.text),
     destination: permissionUpdateDestinationSchema,
   }),
 ])
@@ -299,229 +298,229 @@ const userInputRequestedPayloadSchema = z.object({
 })
 
 const userInputResolvedPayloadSchema = z.object({
-  answers: z.record(z.string(), z.unknown()).default({}),
+  answers: z.record(field.text, field.unknownValue).default({}),
 })
 
 const requestOpenedPayloadSchema = z.object({
   requestType: canonicalRequestTypeSchema,
-  detail: z.string().optional(),
-  args: z.unknown().optional(),
+  detail: field.optionalText,
+  args: field.optionalUnknown,
 })
 
 const requestResolvedPayloadSchema = z.object({
   requestType: canonicalRequestTypeSchema,
-  decision: z.string().optional(),
-  resolution: z.unknown().optional(),
+  decision: field.optionalText,
+  resolution: field.optionalUnknown,
 })
 
 const taskStartedPayloadSchema = z.object({
-  taskId: z.string(),
-  description: z.string().optional(),
-  taskType: z.string().optional(),
+  taskId: field.text,
+  description: field.optionalText,
+  taskType: field.optionalText,
 })
 
 const taskProgressPayloadSchema = z.object({
-  taskId: z.string(),
-  description: z.string(),
-  summary: z.string().optional(),
-  usage: z.unknown().optional(),
-  lastToolName: z.string().optional(),
+  taskId: field.text,
+  description: field.text,
+  summary: field.optionalText,
+  usage: field.optionalUnknown,
+  lastToolName: field.optionalText,
 })
 
 const taskCompletedPayloadSchema = z.object({
-  taskId: z.string(),
+  taskId: field.text,
   status: z.enum(["completed", "failed", "stopped"]),
-  summary: z.string().optional(),
-  usage: z.unknown().optional(),
+  summary: field.optionalText,
+  usage: field.optionalUnknown,
 })
 
 const hookStartedPayloadSchema = z.object({
-  hookId: z.string(),
-  hookName: z.string(),
-  hookEvent: z.string(),
+  hookId: field.text,
+  hookName: field.text,
+  hookEvent: field.text,
   // Guardrail extensions (in-process agent guard rules; all optional so
   // provider-native hook events keep validating unchanged):
-  ruleId: z.string().optional(),
-  ruleName: z.string().optional(),
-  ruleAction: z.string().optional(),
-  tool: z.string().optional(),
-  matchedPattern: z.string().optional(),
+  ruleId: field.optionalText,
+  ruleName: field.optionalText,
+  ruleAction: field.optionalText,
+  tool: field.optionalText,
+  matchedPattern: field.optionalText,
   source: z.enum(["guardrail", "provider"]).optional(),
 })
 
 const hookProgressPayloadSchema = z.object({
-  hookId: z.string(),
-  output: z.string().optional(),
-  stdout: z.string().optional(),
-  stderr: z.string().optional(),
-  ruleId: z.string().optional(),
-  ruleName: z.string().optional(),
+  hookId: field.text,
+  output: field.optionalText,
+  stdout: field.optionalText,
+  stderr: field.optionalText,
+  ruleId: field.optionalText,
+  ruleName: field.optionalText,
   source: z.enum(["guardrail", "provider"]).optional(),
 })
 
 const hookCompletedPayloadSchema = z.object({
-  hookId: z.string(),
+  hookId: field.text,
   outcome: z.enum(["success", "error", "cancelled"]),
-  output: z.string().optional(),
-  stdout: z.string().optional(),
-  stderr: z.string().optional(),
-  exitCode: z.number().int().optional(),
-  ruleId: z.string().optional(),
-  ruleName: z.string().optional(),
-  ruleAction: z.string().optional(),
-  tool: z.string().optional(),
+  output: field.optionalText,
+  stdout: field.optionalText,
+  stderr: field.optionalText,
+  exitCode: field.optionalInteger,
+  ruleId: field.optionalText,
+  ruleName: field.optionalText,
+  ruleAction: field.optionalText,
+  tool: field.optionalText,
   decision: z.enum(["deny", "allow", "ask", "none"]).optional(),
   source: z.enum(["guardrail", "provider"]).optional(),
 })
 
 // ── Pipeline events (BetterC0de PipelineRunner; providerKind "betterc0de") ──
 const pipelineRunStartedPayloadSchema = z.object({
-  runId: z.string(),
-  pipelineId: z.string(),
-  pipelineName: z.string(),
+  runId: field.text,
+  pipelineId: field.text,
+  pipelineName: field.text,
   totalSteps: z.number().int().positive(),
-  userGoal: z.string().optional(),
+  userGoal: field.optionalText,
 })
 
 const pipelineStepStartedPayloadSchema = z.object({
-  runId: z.string(),
-  stepIndex: z.number().int().nonnegative(),
-  stepId: z.string(),
-  stepName: z.string(),
+  runId: field.text,
+  stepIndex: field.count,
+  stepId: field.text,
+  stepName: field.text,
   totalSteps: z.number().int().positive(),
-  chatMode: z.string().optional(),
-  model: z.string().optional(),
-  permissionLevel: z.string().optional(),
-  promptPreview: z.string().optional(),
+  chatMode: field.optionalText,
+  model: field.optionalText,
+  permissionLevel: field.optionalText,
+  promptPreview: field.optionalText,
 })
 
 const pipelineStepCompletedPayloadSchema = z.object({
-  runId: z.string(),
-  stepIndex: z.number().int().nonnegative(),
-  stepId: z.string(),
-  stepName: z.string(),
+  runId: field.text,
+  stepIndex: field.count,
+  stepId: field.text,
+  stepName: field.text,
   status: z.enum(["completed", "failed", "skipped", "cancelled"]),
-  turnId: z.string().optional(),
-  outputPreview: z.string().optional(),
-  error: z.string().optional(),
+  turnId: field.optionalText,
+  outputPreview: field.optionalText,
+  error: field.optionalText,
 })
 
 const pipelineRunPausedPayloadSchema = z.object({
-  runId: z.string(),
-  stepIndex: z.number().int().nonnegative(),
+  runId: field.text,
+  stepIndex: field.count,
   reason: z.enum(["stop_point", "user", "restart", "step_failed"]),
 })
 
 const pipelineRunResumedPayloadSchema = z.object({
-  runId: z.string(),
-  stepIndex: z.number().int().nonnegative(),
+  runId: field.text,
+  stepIndex: field.count,
 })
 
 const pipelineRunCompletedPayloadSchema = z.object({
-  runId: z.string(),
+  runId: field.text,
   status: z.enum(["completed", "failed", "cancelled"]),
-  error: z.string().optional(),
+  error: field.optionalText,
 })
 
 const toolProgressPayloadSchema = z.object({
-  toolUseId: z.string().optional(),
-  toolName: z.string().optional(),
-  summary: z.string().optional(),
+  toolUseId: field.optionalText,
+  toolName: field.optionalText,
+  summary: field.optionalText,
   elapsedSeconds: z.number().optional(),
 })
 
 const toolSummaryPayloadSchema = z.object({
-  summary: z.string(),
-  precedingToolUseIds: z.array(z.string()).optional(),
+  summary: field.text,
+  precedingToolUseIds: z.array(field.text).optional(),
 })
 
 const authStatusPayloadSchema = z.object({
-  isAuthenticating: z.boolean().optional(),
-  output: z.array(z.string()).optional(),
-  error: z.string().optional(),
+  isAuthenticating: field.optionalFlag,
+  output: z.array(field.text).optional(),
+  error: field.optionalText,
 })
 
 const accountUpdatedPayloadSchema = z.object({
-  account: z.unknown(),
+  account: field.unknownValue,
 })
 
 const accountRateLimitsUpdatedPayloadSchema = z.object({
-  rateLimits: z.unknown(),
+  rateLimits: field.unknownValue,
 })
 
 const mcpStatusUpdatedPayloadSchema = z.object({
-  status: z.unknown(),
+  status: field.unknownValue,
 })
 
 const mcpOauthCompletedPayloadSchema = z.object({
-  success: z.boolean(),
-  name: z.string().optional(),
-  error: z.string().optional(),
+  success: field.flag,
+  name: field.optionalText,
+  error: field.optionalText,
 })
 
 const modelReroutedPayloadSchema = z.object({
-  fromModel: z.string(),
-  toModel: z.string(),
-  reason: z.string(),
+  fromModel: field.text,
+  toModel: field.text,
+  reason: field.text,
 })
 
 const configWarningPayloadSchema = z.object({
-  summary: z.string(),
-  details: z.string().optional(),
-  path: z.string().optional(),
-  range: z.unknown().optional(),
+  summary: field.text,
+  details: field.optionalText,
+  path: field.optionalText,
+  range: field.optionalUnknown,
 })
 
 const providerMetadataChangedPayloadSchema = z.object({
   metadataKind: z
     .enum(["skills", "slashCommands", "agents", "tools", "models", "all"])
-    .or(z.string())
+    .or(field.text)
     .default("all"),
   providerKind: providerKindSchema.optional(),
-  providerInstanceId: z.string().trim().min(1).optional(),
-  summary: z.string().optional(),
-  details: z.string().optional(),
-  cwd: z.string().nullable().optional(),
-  range: z.unknown().optional(),
+  providerInstanceId: field.optionalTrimmedText,
+  summary: field.optionalText,
+  details: field.optionalText,
+  cwd: field.nullishText,
+  range: field.optionalUnknown,
 })
 
 const deprecationNoticePayloadSchema = z.object({
-  summary: z.string(),
-  details: z.string().optional(),
+  summary: field.text,
+  details: field.optionalText,
 })
 
 const filesPersistedPayloadSchema = z.object({
   files: z.array(
     z.object({
-      filename: z.string(),
-      fileId: z.string(),
+      filename: field.text,
+      fileId: field.text,
     })
   ),
   failed: z
     .array(
       z.object({
-        filename: z.string(),
-        error: z.string(),
+        filename: field.text,
+        error: field.text,
       })
     )
     .optional(),
 })
 
 export const toolDeniedPayloadSchema = z.object({
-  toolName: trimmedNonEmptyStringSchema,
-  toolUseId: trimmedNonEmptyStringSchema.optional(),
-  reason: trimmedNonEmptyStringSchema.optional(),
-  agentId: trimmedNonEmptyStringSchema.optional(),
+  toolName: field.trimmedText,
+  toolUseId: field.optionalTrimmedText,
+  reason: field.optionalTrimmedText,
+  agentId: field.optionalTrimmedText,
 })
 export type ToolDeniedPayload = z.infer<typeof toolDeniedPayloadSchema>
 
 const sessionStartedPayloadSchema = z.object({
-  message: z.string().optional(),
-  resume: z.unknown().optional(),
+  message: field.optionalText,
+  resume: field.optionalUnknown,
 })
 
 const sessionConfiguredPayloadSchema = z.object({
-  config: z.record(z.string(), z.unknown()),
+  config: z.record(field.text, field.unknownValue),
 })
 
 const sessionStateSchema = z
@@ -535,55 +534,55 @@ const sessionStateSchema = z
     "stopped",
     "error",
   ])
-  .or(z.string())
+  .or(field.text)
 
 const sessionStateChangedPayloadSchema = z.object({
   state: sessionStateSchema,
-  reason: z.string().optional(),
-  detail: z.unknown().optional(),
+  reason: field.optionalText,
+  detail: field.optionalUnknown,
 })
 
 const sessionExitedPayloadSchema = z.object({
-  reason: z.string().optional(),
-  recoverable: z.boolean().optional(),
-  exitKind: z.enum(["graceful", "error"]).or(z.string()).optional(),
+  reason: field.optionalText,
+  recoverable: field.optionalFlag,
+  exitKind: z.enum(["graceful", "error"]).or(field.text).optional(),
 })
 
 const threadStartedPayloadSchema = z.object({
-  providerThreadId: z.string().optional(),
+  providerThreadId: field.optionalText,
 })
 
 const threadStateChangedPayloadSchema = z.object({
   state: z
     .enum(["active", "archived", "closed", "compacted", "error"])
-    .or(z.string()),
-  detail: z.unknown().optional(),
+    .or(field.text),
+  detail: field.optionalUnknown,
 })
 
 const threadMetadataUpdatedPayloadSchema = z.object({
-  name: z.string().optional(),
-  metadata: z.record(z.string(), z.unknown()).optional(),
+  name: field.optionalText,
+  metadata: z.record(field.text, field.unknownValue).optional(),
 })
 
 const threadTokenUsageSnapshotSchema = z.object({
-  usedTokens: z.number().int().nonnegative(),
-  totalProcessedTokens: z.number().int().nonnegative().optional(),
+  usedTokens: field.count,
+  totalProcessedTokens: field.optionalCount,
   maxTokens: z.number().int().positive().optional(),
-  inputTokens: z.number().int().nonnegative().optional(),
-  cachedInputTokens: z.number().int().nonnegative().optional(),
-  cacheReadTokens: z.number().int().nonnegative().optional(),
-  cacheCreationTokens: z.number().int().nonnegative().optional(),
-  outputTokens: z.number().int().nonnegative().optional(),
-  reasoningOutputTokens: z.number().int().nonnegative().optional(),
-  lastUsedTokens: z.number().int().nonnegative().optional(),
-  lastInputTokens: z.number().int().nonnegative().optional(),
-  lastCachedInputTokens: z.number().int().nonnegative().optional(),
-  lastOutputTokens: z.number().int().nonnegative().optional(),
-  lastReasoningOutputTokens: z.number().int().nonnegative().optional(),
-  toolUses: z.number().int().nonnegative().optional(),
-  durationMs: z.number().int().nonnegative().optional(),
-  totalCostUsd: z.number().finite().nonnegative().optional(),
-  compactsAutomatically: z.boolean().optional(),
+  inputTokens: field.optionalCount,
+  cachedInputTokens: field.optionalCount,
+  cacheReadTokens: field.optionalCount,
+  cacheCreationTokens: field.optionalCount,
+  outputTokens: field.optionalCount,
+  reasoningOutputTokens: field.optionalCount,
+  lastUsedTokens: field.optionalCount,
+  lastInputTokens: field.optionalCount,
+  lastCachedInputTokens: field.optionalCount,
+  lastOutputTokens: field.optionalCount,
+  lastReasoningOutputTokens: field.optionalCount,
+  toolUses: field.optionalCount,
+  durationMs: field.optionalCount,
+  totalCostUsd: field.optionalNonnegativeNumber,
+  compactsAutomatically: field.optionalFlag,
 })
 
 const threadTokenUsageUpdatedPayloadSchema = z.object({
@@ -591,49 +590,49 @@ const threadTokenUsageUpdatedPayloadSchema = z.object({
 })
 
 const threadRealtimeStartedPayloadSchema = z.object({
-  realtimeSessionId: z.string().optional(),
+  realtimeSessionId: field.optionalText,
 })
 
 const threadRealtimeItemAddedPayloadSchema = z.object({
-  item: z.unknown(),
+  item: field.unknownValue,
 })
 
 const threadRealtimeAudioDeltaPayloadSchema = z.object({
-  audio: z.unknown(),
+  audio: field.unknownValue,
 })
 
 const threadRealtimeErrorPayloadSchema = z.object({
-  message: z.string(),
+  message: field.text,
 })
 
 const threadRealtimeClosedPayloadSchema = z.object({
-  reason: z.string().optional(),
+  reason: field.optionalText,
 })
 
 const turnStartedPayloadSchema = z.object({
-  model: z.string().optional(),
-  effort: z.string().optional(),
-  dispatchTurnId: z.string().optional(),
+  model: field.optionalText,
+  effort: field.optionalText,
+  dispatchTurnId: field.optionalText,
 })
 
 const runtimeTurnStateSchema = z
   .enum(["completed", "failed", "interrupted", "cancelled"])
-  .or(z.string())
+  .or(field.text)
 
 const turnCompletedPayloadSchema = z.object({
   state: runtimeTurnStateSchema,
-  stopReason: z.string().nullable().optional(),
-  usage: z.unknown().optional(),
-  modelUsage: z.record(z.string(), z.unknown()).optional(),
+  stopReason: field.nullishText,
+  usage: field.optionalUnknown,
+  modelUsage: z.record(field.text, field.unknownValue).optional(),
   totalCostUsd: z.number().optional(),
-  errorMessage: z.string().optional(),
-  dispatchTurnId: z.string().optional(),
+  errorMessage: field.optionalText,
+  dispatchTurnId: field.optionalText,
 })
 
 const turnAbortedPayloadSchema = z.object({
-  reason: z.string(),
+  reason: field.text,
   status: z.enum(["interrupted", "cancelled", "timed_out"]).optional(),
-  dispatchTurnId: z.string().optional(),
+  dispatchTurnId: field.optionalText,
 })
 
 const planStepStatusSchema = z.enum([
@@ -643,21 +642,21 @@ const planStepStatusSchema = z.enum([
   "completed",
 ])
 const turnPlanStepSchema = z.object({
-  step: z.string(),
-  status: planStepStatusSchema.or(z.string()),
+  step: field.text,
+  status: planStepStatusSchema.or(field.text),
 })
 
 const turnPlanUpdatedPayloadSchema = z.object({
-  explanation: z.string().nullable().optional(),
+  explanation: field.nullishText,
   plan: z.array(turnPlanStepSchema),
 })
 
 const turnProposedDeltaPayloadSchema = z.object({
-  delta: z.string(),
+  delta: field.text,
 })
 
 const turnProposedCompletedPayloadSchema = z.object({
-  planMarkdown: z.string(),
+  planMarkdown: field.text,
 })
 
 const turnDiffEditSchema = z.object({
@@ -668,23 +667,23 @@ const turnDiffEditSchema = z.object({
     .regex(/^[a-f0-9]{64}$/)
     .nullable(),
   resultHash: z.string().regex(/^[a-f0-9]{64}$/),
-  patchComplete: z.boolean(),
+  patchComplete: field.flag,
 })
 
 const turnDiffUpdatedPayloadSchema = z.object({
-  unifiedDiff: z.string(),
+  unifiedDiff: field.text,
   files: z.array(turnDiffFileSummarySchema).optional(),
   edits: z.array(turnDiffEditSchema).optional(),
-  diffTruncated: z.boolean().optional(),
+  diffTruncated: field.optionalFlag,
   diffTruncationReason: z.literal("output_limit").optional(),
-  diffFileCount: z.number().int().nonnegative().optional(),
-  diffFilesTruncated: z.boolean().optional(),
-  checkpointRef: z.string().optional(),
-  checkpoint_ref: z.string().optional(),
-  turnIndex: z.number().int().nonnegative().optional(),
-  turn_index: z.number().int().nonnegative().optional(),
-  checkpointTurnCount: z.number().int().nonnegative().optional(),
-  checkpoint_turn_count: z.number().int().nonnegative().optional(),
+  diffFileCount: field.optionalCount,
+  diffFilesTruncated: field.optionalFlag,
+  checkpointRef: field.optionalText,
+  checkpoint_ref: field.optionalText,
+  turnIndex: field.optionalCount,
+  turn_index: field.optionalCount,
+  checkpointTurnCount: field.optionalCount,
+  checkpoint_turn_count: field.optionalCount,
 })
 
 export const runtimeErrorClassSchema = z.enum([
@@ -700,34 +699,34 @@ export const runtimeErrorClassSchema = z.enum([
 export type RuntimeErrorClass = z.infer<typeof runtimeErrorClassSchema>
 
 const runtimeWarningPayloadSchema = z.object({
-  message: z.string(),
-  detail: z.unknown().optional(),
+  message: field.text,
+  detail: field.optionalUnknown,
 })
 
 const runtimeErrorPayloadSchema = z.object({
-  message: z.string(),
+  message: field.text,
   class: runtimeErrorClassSchema.optional(),
-  detail: z.unknown().optional(),
+  detail: field.optionalUnknown,
 })
 
 const baseEvent = z.object({
-  threadId: z.string(),
-  provider: z.string().optional(),
+  threadId: field.text,
+  provider: field.optionalText,
   providerKind: providerKindSchema.optional(),
-  providerInstanceId: z.string().optional(),
-  eventId: z.string(),
-  createdAt: z.string().optional(),
+  providerInstanceId: field.optionalText,
+  eventId: field.text,
+  createdAt: field.optionalText,
   at: z.number().int().nonnegative().optional().default(0),
-  turnId: z.string().optional(),
-  itemId: z.string().optional(),
-  requestId: z.string().optional(),
-  sessionId: z.string().optional(),
-  taskId: z.string().optional(),
-  parentTaskId: z.string().optional(),
-  agentId: z.string().optional(),
-  parentAgentId: z.string().optional(),
-  parentEventId: z.string().optional(),
-  parentToolId: z.string().optional(),
+  turnId: field.optionalText,
+  itemId: field.optionalText,
+  requestId: field.optionalText,
+  sessionId: field.optionalText,
+  taskId: field.optionalText,
+  parentTaskId: field.optionalText,
+  agentId: field.optionalText,
+  parentAgentId: field.optionalText,
+  parentEventId: field.optionalText,
+  parentToolId: field.optionalText,
   providerRefs: providerRefsSchema.optional(),
   raw: runtimeEventRawSchema.optional(),
 })
@@ -735,104 +734,84 @@ const baseEvent = z.object({
 export const providerRuntimeEventSchema = z.discriminatedUnion("type", [
   baseEvent.extend({
     type: z.literal("message.delta"),
-    delta: z.string().optional(),
+    delta: field.optionalText,
     streamKind: streamKindSchema.optional(),
     payload: messageDeltaPayloadSchema.optional(),
-    itemId: z.string().optional(),
-    turnId: z.string().optional(),
   }),
   baseEvent.extend({
     type: z.literal("content.delta"),
     streamKind: streamKindSchema.optional(),
-    delta: z.string().optional(),
+    delta: field.optionalText,
     payload: contentDeltaPayloadSchema.optional(),
-    itemId: z.string().optional(),
-    turnId: z.string().optional(),
   }),
   baseEvent.extend({
     type: z.literal("content.replace"),
     streamKind: streamKindSchema.optional(),
-    text: z.string().optional(),
+    text: field.optionalText,
     payload: contentReplacePayloadSchema.optional(),
-    itemId: z.string().optional(),
-    turnId: z.string().optional(),
   }),
   baseEvent.extend({
     type: z.literal("reasoning.delta"),
     streamKind: z.enum(["reasoning_text", "reasoning_summary_text"]).optional(),
-    delta: z.string().optional(),
+    delta: field.optionalText,
     payload: reasoningDeltaPayloadSchema.optional(),
-    itemId: z.string().optional(),
-    turnId: z.string().optional(),
   }),
   baseEvent.extend({
     type: z.literal("reasoning.replace"),
     streamKind: z.enum(["reasoning_text", "reasoning_summary_text"]).optional(),
-    text: z.string().optional(),
+    text: field.optionalText,
     payload: reasoningReplacePayloadSchema.optional(),
-    itemId: z.string().optional(),
-    turnId: z.string().optional(),
   }),
   baseEvent.extend({
     type: z.literal("item.started"),
-    itemId: z.string().optional(),
-    kind: z.string().optional(),
-    turnId: z.string().optional(),
-    payload: itemLifecyclePayloadSchema.or(z.unknown()).optional(),
+    kind: field.optionalText,
+    payload: itemLifecyclePayloadSchema.or(field.unknownValue).optional(),
   }),
   baseEvent.extend({
     type: z.literal("item.completed"),
-    itemId: z.string().optional(),
-    kind: z.string().optional(),
-    turnId: z.string().optional(),
-    payload: itemLifecyclePayloadSchema.or(z.unknown()).optional(),
+    kind: field.optionalText,
+    payload: itemLifecyclePayloadSchema.or(field.unknownValue).optional(),
   }),
   baseEvent.extend({
     type: z.literal("item.updated"),
-    itemId: z.string().optional(),
-    kind: z.string().optional(),
-    turnId: z.string().optional(),
-    payload: itemLifecyclePayloadSchema.or(z.unknown()).optional(),
+    kind: field.optionalText,
+    payload: itemLifecyclePayloadSchema.or(field.unknownValue).optional(),
   }),
   baseEvent.extend({
     type: z.literal("tool.started"),
-    toolId: z.string().optional(),
-    toolName: z.string().optional(),
-    toolKind: z.string().optional(),
-    turnId: z.string().optional(),
-    input: z.unknown().optional(),
-    title: z.string().optional(),
-    detail: z.string().optional(),
-    payload: z.record(z.string(), z.unknown()).optional(),
+    toolId: field.optionalText,
+    toolName: field.optionalText,
+    toolKind: field.optionalText,
+    input: field.optionalUnknown,
+    title: field.optionalText,
+    detail: field.optionalText,
+    payload: z.record(field.text, field.unknownValue).optional(),
   }),
   baseEvent.extend({
     type: z.literal("tool.delta"),
-    toolId: z.string(),
-    toolName: z.string().optional(),
-    turnId: z.string().optional(),
-    delta: z.string(),
+    toolId: field.text,
+    toolName: field.optionalText,
+    delta: field.text,
     streamKind: streamKindSchema.optional(),
   }),
   baseEvent.extend({
     type: z.literal("tool.completed"),
-    toolId: z.string().optional(),
-    toolName: z.string().optional(),
-    toolKind: z.string().optional(),
-    turnId: z.string().optional(),
-    input: z.unknown().optional(),
-    title: z.string().optional(),
-    detail: z.string().optional(),
-    output: z.unknown().optional(),
-    payload: z.record(z.string(), z.unknown()).optional(),
+    toolId: field.optionalText,
+    toolName: field.optionalText,
+    toolKind: field.optionalText,
+    input: field.optionalUnknown,
+    title: field.optionalText,
+    detail: field.optionalText,
+    output: field.optionalUnknown,
+    payload: z.record(field.text, field.unknownValue).optional(),
   }),
   baseEvent.extend({
     type: z.literal("tool.failed"),
-    toolId: z.string(),
-    toolName: z.string(),
-    turnId: z.string().optional(),
-    input: z.unknown().optional(),
-    error: z.string(),
-    output: z.unknown().optional(),
+    toolId: field.text,
+    toolName: field.text,
+    input: field.optionalUnknown,
+    error: field.text,
+    output: field.optionalUnknown,
   }),
   baseEvent.extend({
     type: z.literal("tool.denied"),
@@ -840,73 +819,64 @@ export const providerRuntimeEventSchema = z.discriminatedUnion("type", [
   }),
   baseEvent.extend({
     type: z.literal("request.opened"),
-    requestId: z.string().optional(),
     kind: requestKindSchema.optional(),
     // Applied by the host after evaluating a tool request. The journal keeps
     // the request, but the client must not offer to answer it a second time.
     autoDecision: z.enum(["approve", "deny"]).optional(),
     // An adapter with an explicit project/session ask must keep the prompt.
-    requiresUserApproval: z.boolean().optional(),
-    tool: z.string().optional(),
-    input: z.unknown().optional(),
+    requiresUserApproval: field.optionalFlag,
+    tool: field.optionalText,
+    input: field.optionalUnknown,
     questions: z.array(userInputQuestionSchema).optional(),
     // Rich tool-approval context (Claude Agent SDK canUseTool options):
-    title: z.string().optional(),
-    description: z.string().optional(),
-    decisionReason: z.string().optional(),
-    blockedPath: z.string().optional(),
+    title: field.optionalText,
+    description: field.optionalText,
+    decisionReason: field.optionalText,
+    blockedPath: field.optionalText,
     suggestions: z.array(permissionUpdateSchema).optional(),
     // Plan-approval context (kind === "plan_approval"):
-    planMarkdown: z.string().optional(),
-    turnId: z.string().optional(),
+    planMarkdown: field.optionalText,
     payload: requestOpenedPayloadSchema.optional(),
   }),
   baseEvent.extend({
     type: z.literal("request.resolved"),
-    requestId: z.string().optional(),
     // Enum stays approve|deny|answer for backward compat; plan approvals
     // carry their extra context in the optional fields below.
     decision: z.enum(["approve", "deny", "answer"]).optional(),
     requestKind: requestKindSchema.optional(),
-    permissionMode: z.string().optional(),
-    message: z.string().optional(),
+    permissionMode: field.optionalText,
+    message: field.optionalText,
     payload: requestResolvedPayloadSchema.optional(),
   }),
   baseEvent.extend({
     type: z.literal("approval.requested"),
-    requestId: z.string().optional(),
-    requestKind: z.string().optional(),
-    detail: z.string().optional(),
-    tool: z.string().optional(),
-    input: z.unknown().optional(),
-    payload: z.record(z.string(), z.unknown()).optional(),
-    turnId: z.string().optional(),
+    requestKind: field.optionalText,
+    detail: field.optionalText,
+    tool: field.optionalText,
+    input: field.optionalUnknown,
+    payload: z.record(field.text, field.unknownValue).optional(),
   }),
   baseEvent.extend({
     type: z.literal("approval.resolved"),
-    requestId: z.string().optional(),
     decision: z.enum(["approve", "deny", "accept", "reject"]).optional(),
-    payload: z.record(z.string(), z.unknown()).optional(),
-    turnId: z.string().optional(),
+    payload: z.record(field.text, field.unknownValue).optional(),
   }),
   baseEvent.extend({
     type: z.literal("user-input.requested"),
-    requestId: z.string(),
+    requestId: field.text,
     payload: userInputRequestedPayloadSchema,
   }),
   baseEvent.extend({
     type: z.literal("user-input.resolved"),
-    requestId: z.string(),
+    requestId: field.text,
     payload: userInputResolvedPayloadSchema,
   }),
   baseEvent.extend({
     type: z.literal("task.started"),
-    turnId: z.string().optional(),
     payload: taskStartedPayloadSchema,
   }),
   baseEvent.extend({
     type: z.literal("task.progress"),
-    turnId: z.string().optional(),
     payload: taskProgressPayloadSchema,
   }),
   baseEvent.extend({
@@ -1035,14 +1005,12 @@ export const providerRuntimeEventSchema = z.discriminatedUnion("type", [
   }),
   baseEvent.extend({
     type: z.literal("turn.started"),
-    turnId: z.string().optional(),
     payload: turnStartedPayloadSchema.optional(),
   }),
   baseEvent.extend({
     type: z.literal("turn.completed"),
-    turnId: z.string().optional(),
     status: z.enum(["completed", "failed", "interrupted"]).optional(),
-    error: z.string().optional(),
+    error: field.optionalText,
     payload: turnCompletedPayloadSchema.optional(),
   }),
   baseEvent.extend({
@@ -1063,13 +1031,12 @@ export const providerRuntimeEventSchema = z.discriminatedUnion("type", [
   }),
   baseEvent.extend({
     type: z.literal("turn.diff.updated"),
-    itemId: z.string().optional(),
     payload: turnDiffUpdatedPayloadSchema,
   }),
   baseEvent.extend({
     type: z.literal("session.started"),
-    message: z.string().optional(),
-    resume: z.unknown().optional(),
+    message: field.optionalText,
+    resume: field.optionalUnknown,
     payload: sessionStartedPayloadSchema.optional(),
   }),
   baseEvent.extend({
@@ -1078,48 +1045,47 @@ export const providerRuntimeEventSchema = z.discriminatedUnion("type", [
   }),
   baseEvent.extend({
     type: z.literal("session.exited"),
-    reason: z.string().optional(),
-    recoverable: z.boolean().optional(),
-    exitKind: z.enum(["graceful", "error"]).or(z.string()).optional(),
+    reason: field.optionalText,
+    recoverable: field.optionalFlag,
+    exitKind: z.enum(["graceful", "error"]).or(field.text).optional(),
     payload: sessionExitedPayloadSchema.optional(),
   }),
   baseEvent.extend({
     type: z.literal("token.usage"),
-    turnId: z.string().optional(),
     usage: z.object({
       inputTokens: z.number().int().nonnegative().default(0),
       outputTokens: z.number().int().nonnegative().default(0),
       totalTokens: z.number().int().nonnegative().default(0),
-      cachedInputTokens: z.number().int().nonnegative().optional(),
-      cacheReadTokens: z.number().int().nonnegative().optional(),
-      cacheCreationTokens: z.number().int().nonnegative().optional(),
-      reasoningOutputTokens: z.number().int().nonnegative().optional(),
-      toolUses: z.number().int().nonnegative().optional(),
-      durationMs: z.number().int().nonnegative().optional(),
-      totalCostUsd: z.number().finite().nonnegative().optional(),
-      compactsAutomatically: z.boolean().optional(),
+      cachedInputTokens: field.optionalCount,
+      cacheReadTokens: field.optionalCount,
+      cacheCreationTokens: field.optionalCount,
+      reasoningOutputTokens: field.optionalCount,
+      toolUses: field.optionalCount,
+      durationMs: field.optionalCount,
+      totalCostUsd: field.optionalNonnegativeNumber,
+      compactsAutomatically: field.optionalFlag,
     }),
   }),
   baseEvent.extend({
     type: z.literal("runtime.warning"),
-    message: z.string().optional(),
+    message: field.optionalText,
     willRetry: z.boolean().default(false),
-    detail: z.unknown().optional(),
+    detail: field.optionalUnknown,
     payload: runtimeWarningPayloadSchema.optional(),
   }),
   baseEvent.extend({
     type: z.literal("runtime.error"),
-    message: z.string().optional(),
+    message: field.optionalText,
     class: runtimeErrorClassSchema.optional(),
-    detail: z.unknown().optional(),
+    detail: field.optionalUnknown,
     payload: runtimeErrorPayloadSchema.optional(),
   }),
   baseEvent.extend({
     type: z.literal("session.state.changed"),
     state: sessionStateSchema.optional(),
     status: sessionStateSchema.optional(),
-    reason: z.string().optional(),
-    detail: z.unknown().optional(),
+    reason: field.optionalText,
+    detail: field.optionalUnknown,
     payload: sessionStateChangedPayloadSchema.optional(),
   }),
 ])
@@ -1130,13 +1096,13 @@ export const providerApprovalDecisionSchema = z.discriminatedUnion("kind", [
     kind: z.literal("tool_approval"),
     decision: z.enum(["approve", "deny"]),
     // Optional deny feedback forwarded to the model verbatim.
-    message: z.string().optional(),
+    message: field.optionalText,
     // "Always allow" rules echoed into the SDK PermissionResult.
     updatedPermissions: z.array(permissionUpdateSchema).optional(),
   }),
   z.object({
     kind: z.literal("user_input"),
-    answers: z.record(z.string(), z.unknown()),
+    answers: z.record(field.text, field.unknownValue),
   }),
   z.object({
     kind: z.literal("user_input_reject"),
@@ -1148,7 +1114,7 @@ export const providerApprovalDecisionSchema = z.discriminatedUnion("kind", [
     // approve + default = "Approve (manual approvals)".
     permissionMode: z.enum(["acceptEdits", "default"]).optional(),
     // deny feedback: what the user wants changed about the plan.
-    message: z.string().optional(),
+    message: field.optionalText,
   }),
 ])
 export type ProviderApprovalDecision = z.infer<
@@ -1156,11 +1122,11 @@ export type ProviderApprovalDecision = z.infer<
 >
 
 export const providerSessionSchema = z.object({
-  threadId: z.string(),
-  providerInstanceId: z.string().nullable().optional(),
-  providerThreadId: z.string().nullable(),
+  threadId: field.text,
+  providerInstanceId: field.nullishText,
+  providerThreadId: field.nullableText,
   resumeCursor: z.unknown().nullable().optional(),
-  continuationKey: z.string().nullable().optional(),
+  continuationKey: field.nullishText,
   status: z.enum([
     "starting",
     "ready",
@@ -1171,11 +1137,11 @@ export const providerSessionSchema = z.object({
     "stopped",
     "error",
   ]),
-  cwd: z.string().nullable(),
-  activeTurnId: z.string().nullable(),
-  runtimeMode: z.string().nullable().optional(),
-  createdAt: z.number().int().nonnegative(),
-  updatedAt: z.number().int().nonnegative(),
+  cwd: field.nullableText,
+  activeTurnId: field.nullableText,
+  runtimeMode: field.nullishText,
+  createdAt: field.count,
+  updatedAt: field.count,
 })
 export type ProviderSession = z.infer<typeof providerSessionSchema>
 
@@ -1188,22 +1154,24 @@ export interface ProviderThreadSnapshot {
 }
 
 export const historyMessageSchema = z.object({
-  role: z.string(),
-  content: z.string(),
+  role: field.text,
+  content: field.text,
   // Durable tool-call history (in-house agent loop): assistant turns carry
   // `tool_calls`, and `role:"tool"` messages carry `tool_call_id`.
   tool_calls: z
-    .array(z.object({ id: z.string(), name: z.string(), input: z.unknown() }))
+    .array(
+      z.object({ id: field.text, name: field.text, input: field.unknownValue })
+    )
     .optional(),
-  tool_call_id: z.string().optional(),
+  tool_call_id: field.optionalText,
 })
 export type HistoryMessage = z.infer<typeof historyMessageSchema>
 
 export const providerSendTurnInputSchema = z.object({
-  providerInstanceId: z.string().optional(),
+  providerInstanceId: field.optionalText,
   /** Hub-generated admission identity used to reject delayed lifecycle events
    * from an older turn on the same provider session. */
-  dispatchTurnId: z.string().optional(),
+  dispatchTurnId: field.optionalText,
   threadId: z
     .string({ error: "threadId is required" })
     .min(1, "threadId is required"),
@@ -1216,14 +1184,14 @@ export const providerSendTurnInputSchema = z.object({
   modelSelection: modelSelectionSchema.optional(),
   history: z.array(historyMessageSchema).default([]),
   attachments: z.array(chatAttachmentSchema).optional(),
-  projectPath: z.string().nullable().optional(),
-  systemInstruction: z.string().nullable().optional(),
-  permissionLevel: z.string().optional(),
-  reasoningEffort: z.string().nullable().optional(),
-  chatMode: z.string().nullable().optional(),
+  projectPath: field.nullishText,
+  systemInstruction: field.nullishText,
+  permissionLevel: field.optionalText,
+  reasoningEffort: field.nullishText,
+  chatMode: field.nullishText,
   appMode: z.enum(["agent", "editor", "design"]).nullable().optional(),
   designContext: designBriefSchema.nullable().optional(),
-  collaborationMode: z.unknown().optional(),
+  collaborationMode: field.optionalUnknown,
   fastMode: z.boolean().nullable().optional(),
   sourceProposedPlan: sourceProposedPlanReferenceSchema.nullable().optional(),
   // "interactive" (default): ExitPlanMode opens a plan_approval request and
@@ -1242,20 +1210,20 @@ export const providerRollbackConversationSchema = z.object({
   threadId: z
     .string({ error: "threadId is required" })
     .min(1, "threadId is required"),
-  numTurns: z.number().int().nonnegative(),
+  numTurns: field.count,
   providerKind: providerKindSchema.optional(),
-  providerInstanceId: z.string().nullable().optional(),
+  providerInstanceId: field.nullishText,
 })
 export type ProviderRollbackConversationInput = z.infer<
   typeof providerRollbackConversationSchema
 >
 
 export const providerCapabilitiesSchema = z.object({
-  supportsStreaming: z.boolean(),
-  supportsTools: z.boolean(),
-  supportsApprovals: z.boolean(),
-  supportsResume: z.boolean(),
-  managesOwnLifecycle: z.boolean(),
+  supportsStreaming: field.flag,
+  supportsTools: field.flag,
+  supportsApprovals: field.flag,
+  supportsResume: field.flag,
+  managesOwnLifecycle: field.flag,
 })
 export type ProviderCapabilities = z.infer<typeof providerCapabilitiesSchema>
 

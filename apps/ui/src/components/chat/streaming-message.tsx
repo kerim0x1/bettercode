@@ -1,5 +1,5 @@
 import { memo, useMemo } from "react"
-import { BrainIcon, CheckIcon, ClockIcon } from "lucide-react"
+import { BrainIcon, CheckIcon, WrenchIcon } from "lucide-react"
 import { Message, MessageContent } from "@/components/ai-elements/message"
 import {
   LiveThinkingTimer,
@@ -24,6 +24,8 @@ import {
 import { AgentActivity } from "@/components/ai-elements/agent-activity"
 import { AnswerHeading, turnProvider } from "./answer-heading"
 import { AssistantResponse } from "./assistant-response"
+import { turnTeam } from "@/lib/team-activity"
+import { ThinkingGrid } from "./thinking-state"
 import { TurnThinking } from "./turn-thinking"
 import { affectUI } from "@/lib/ui-preview"
 import type { ReasoningSegment } from "@/lib/chat/types"
@@ -82,6 +84,54 @@ function useStreamingToolLayout(
   return { sections, remaining }
 }
 
+function LiveWorkingBar({
+  preparing,
+  isReasoning,
+  turnStartedAt,
+  toolCount,
+  reasoningDurationSeconds,
+}: {
+  preparing: boolean
+  isReasoning: boolean
+  turnStartedAt: number | null
+  toolCount: number
+  reasoningDurationSeconds: number
+}) {
+  return (
+    <div
+      data-slot="live-working-timer"
+      className="not-prose mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] text-muted-foreground tabular-nums"
+    >
+      <span className="inline-flex items-center gap-1.5">
+        <span
+          role="status"
+          className="inline-flex items-center gap-2.5 font-medium"
+        >
+          <ThinkingGrid active />
+          {preparing ? "Preparing turn" : isReasoning ? "Thinking" : "Working"}
+        </span>
+        <LiveElapsedTime startedAt={turnStartedAt} />
+      </span>
+      {toolCount > 0 && (
+        <span
+          data-slot="live-working-tools"
+          className="inline-flex items-center gap-1"
+          title={`${toolCount} ${toolCount === 1 ? "tool call" : "tool calls"}`}
+        >
+          <WrenchIcon className="size-3" aria-hidden="true" />
+          <span>{toolCount}</span>
+        </span>
+      )}
+      {!isReasoning && reasoningDurationSeconds > 0 && (
+        <span className="inline-flex items-center gap-1">
+          <BrainIcon className="size-3" aria-hidden="true" />
+          <span>Thought {formatDuration(reasoningDurationSeconds * 1000)}</span>
+        </span>
+      )}
+    </div>
+  )
+}
+
 function waitingLabel(preparing: boolean, phase: number, affectUI: boolean) {
   if (preparing) return "Preparing turn..."
   if (phase >= 2) return "Still working..."
@@ -102,6 +152,7 @@ function waitingLabel(preparing: boolean, phase: number, affectUI: boolean) {
  *      * Before content arrives, show a quiet animated activity pill.
  */
 function StreamingMessageInner({
+  leadId,
   modelId,
   providerKind: turnProviderKind,
   preparing = false,
@@ -129,6 +180,7 @@ function StreamingMessageInner({
   showGenericToolOutput = false,
   concealCodeBlocks = false,
 }: {
+  leadId?: string | null
   modelId?: string | null
   providerKind?: string
   preparing?: boolean
@@ -179,6 +231,13 @@ function StreamingMessageInner({
   const hasReasoning = showThinking && Boolean(reasoning.text || isReasoning)
   const providerKind =
     turnProviderKind ?? turnProvider(streamingTools, streamingWork)
+  const team = useMemo(
+    () =>
+      streamingTools.length
+        ? turnTeam(streamingTools, { providerKind, modelId })
+        : undefined,
+    [streamingTools, providerKind, modelId]
+  )
   const { sections, remaining } = useStreamingToolLayout(
     streamingText,
     streamingTools,
@@ -268,6 +327,8 @@ function StreamingMessageInner({
             key={turnStartedAt}
             sections={sections}
             response={{
+              team,
+              leadId,
               modelId,
               providerKind,
               concealCodeBlocks,
@@ -351,6 +412,8 @@ function StreamingMessageInner({
                 slower than it was and fought with the shimmer above it. */}
             {remaining && (
               <AssistantResponse
+                team={team}
+                leadId={leadId}
                 modelId={modelId}
                 providerKind={providerKind}
                 concealCodeBlocks={concealCodeBlocks}
@@ -375,28 +438,15 @@ function StreamingMessageInner({
             !showThinking ||
             streamingText ||
             streamingPlanText ||
-            !hasReasoning) &&
-          typeof turnStartedAt === "number" && (
-            <div
-              data-slot="live-working-timer"
-              className="not-prose mt-1 flex flex-wrap items-center gap-2 text-[10.5px] text-muted-foreground/75"
-            >
-              <span className="inline-flex items-center gap-1">
-                <ClockIcon className="size-3 shrink-0" aria-hidden="true" />
-                <LiveElapsedTime
-                  startedAt={turnStartedAt}
-                  prefix="Working"
-                  className="font-medium text-muted-foreground"
-                />
-              </span>
-              {!isReasoning && reasoning.durationSeconds > 0 && (
-                <span className="inline-flex items-center gap-1 text-muted-foreground/65 tabular-nums">
-                  <span aria-hidden="true">·</span>
-                  <BrainIcon className="size-3 shrink-0" aria-hidden="true" />
-                  Thought {formatDuration(reasoning.durationSeconds * 1000)}
-                </span>
-              )}
-            </div>
+            streamingTools.length > 0 ||
+            !hasReasoning) && (
+            <LiveWorkingBar
+              preparing={preparing}
+              isReasoning={isReasoning}
+              turnStartedAt={turnStartedAt}
+              toolCount={streamingTools.length}
+              reasoningDurationSeconds={reasoning.durationSeconds}
+            />
           )}
       </MessageContent>
     </Message>

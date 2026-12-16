@@ -1,4 +1,5 @@
 import { z } from "zod"
+import * as field from "./schema-fields"
 import { pick } from "./_helpers"
 import { modelSelectionSchema } from "./model-selection"
 import { sourceProposedPlanReferenceSchema } from "./proposed-plan"
@@ -52,7 +53,7 @@ const historyMessageSchema = z
         z.object({
           id: z.string().min(1).max(CHAT_IDENTIFIER_MAX_CHARS),
           name: z.string().min(1).max(1_024),
-          input: z.unknown(),
+          input: field.unknownValue,
         })
       )
       .max(CHAT_HISTORY_MAX_TOOL_CALLS_PER_MESSAGE)
@@ -94,7 +95,7 @@ const autoCompactionUsageSchema = z
   .object({
     usedTokens: z.number().int().nonnegative().max(16_000_000).optional(),
     maxTokens: z.number().int().positive().max(16_000_000).optional(),
-    compactsAutomatically: z.boolean().optional(),
+    compactsAutomatically: field.optionalFlag,
   })
   .strict()
 
@@ -113,7 +114,7 @@ const autoCompactionModelLimitsSchema = z
  * `ProviderSendTurnInput`-shaped object.
  */
 export const chatSendSchema = z
-  .record(z.string(), z.unknown())
+  .record(field.text, field.unknownValue)
   .transform((raw) => {
     const modelSelection =
       modelSelectionSchema
@@ -354,7 +355,7 @@ export const chatSendSchema = z
           .parse(
             pick<unknown>(raw, "sourceProposedPlan", "source_proposed_plan")
           ) ?? null,
-      // Only a direct desktop send may request prompt orchestration. Keep
+      // Only a direct desktop send may request delegation tools. Keep
       // optional hints out of the retry fingerprint of existing clients.
       ...(z
         .boolean()
@@ -389,7 +390,7 @@ export const chatSendSchema = z
 export type ChatSendBody = z.infer<typeof chatSendSchema>
 
 export const chatInterruptSchema = z
-  .record(z.string(), z.unknown())
+  .record(field.text, field.unknownValue)
   .transform((raw) => ({
     providerKind: z.coerce
       .string()
@@ -420,7 +421,7 @@ export type ChatInterruptBody = z.infer<typeof chatInterruptSchema>
  * once.
  */
 export const chatSteerSchema = z
-  .record(z.string(), z.unknown())
+  .record(field.text, field.unknownValue)
   .transform((raw) => ({
     threadId: nonBlankString(
       "threadId is required",
@@ -475,7 +476,7 @@ export const chatSteerSchema = z
 export type ChatSteerBody = z.infer<typeof chatSteerSchema>
 
 export const chatRotateSessionSchema = z
-  .record(z.string(), z.unknown())
+  .record(field.text, field.unknownValue)
   .transform((raw) => ({
     threadId: nonBlankString(
       "threadId is required",
@@ -508,7 +509,7 @@ export const chatRotateSessionSchema = z
     autoCompactionPrecondition:
       z
         .object({
-          compactionGeneration: z.number().int().nonnegative(),
+          compactionGeneration: field.count,
           lastMessageId: z.string().min(1).max(512).nullable(),
         })
         .strict()
@@ -529,7 +530,7 @@ export type ChatRotateSessionBody = z.infer<typeof chatRotateSessionSchema>
  * deciding whether the renderer may invoke the existing compaction flow.
  */
 export const chatAutoCompactionDecisionSchema = z
-  .record(z.string(), z.unknown())
+  .record(field.text, field.unknownValue)
   .transform((raw) => ({
     threadId: nonBlankString(
       "threadId is required",
@@ -573,24 +574,24 @@ export const chatAutoCompactionDecisionReasonSchema = z.enum([
 ])
 
 export const chatAutoCompactionDecisionResultSchema = z.object({
-  shouldCompact: z.boolean(),
+  shouldCompact: field.flag,
   reason: chatAutoCompactionDecisionReasonSchema,
-  enabled: z.boolean(),
-  compactsAutomatically: z.boolean(),
-  usedTokens: z.number().int().nonnegative(),
-  estimatedTokens: z.number().int().nonnegative(),
-  incomingTokens: z.number().int().nonnegative(),
-  projectedTokens: z.number().int().nonnegative(),
+  enabled: field.flag,
+  compactsAutomatically: field.flag,
+  usedTokens: field.count,
+  estimatedTokens: field.count,
+  incomingTokens: field.count,
+  projectedTokens: field.count,
   maxTokens: z.number().int().positive().nullable(),
   thresholdTokens: z.number().int().nonnegative().nullable(),
-  reservedTokens: z.number().int().nonnegative(),
-  preserveRecentTokens: z.number().int().nonnegative(),
-  tailTurns: z.number().int().nonnegative(),
-  completedTurns: z.number().int().nonnegative(),
-  compactableTokens: z.number().int().nonnegative(),
-  compactionGeneration: z.number().int().nonnegative(),
+  reservedTokens: field.count,
+  preserveRecentTokens: field.count,
+  tailTurns: field.count,
+  completedTurns: field.count,
+  compactableTokens: field.count,
+  compactionGeneration: field.count,
   precondition: z.object({
-    compactionGeneration: z.number().int().nonnegative(),
+    compactionGeneration: field.count,
     lastMessageId: z.string().min(1).max(512).nullable(),
   }),
   configSources: z.object({
@@ -605,7 +606,7 @@ export type ChatAutoCompactionDecisionResult = z.infer<
 >
 
 export const chatTitleSchema = z
-  .record(z.string(), z.unknown())
+  .record(field.text, field.unknownValue)
   .transform((raw) => ({
     userMessage: z.coerce
       .string()
@@ -616,7 +617,7 @@ export const chatTitleSchema = z
 export type ChatTitleBody = z.infer<typeof chatTitleSchema>
 
 export const chatQuestionsSchema = z
-  .record(z.string(), z.unknown())
+  .record(field.text, field.unknownValue)
   .transform((raw) => ({
     text: z.coerce
       .string()
@@ -667,7 +668,7 @@ const textGenerationPolicySchema = z.object({
 })
 
 const userInputAnswersSchema = z
-  .record(z.string().min(1).max(CHAT_IDENTIFIER_MAX_CHARS), z.unknown())
+  .record(z.string().min(1).max(CHAT_IDENTIFIER_MAX_CHARS), field.unknownValue)
   .superRefine((answers, context) => {
     if (Object.keys(answers).length > 128) {
       context.addIssue({
@@ -694,7 +695,7 @@ const userInputAnswersSchema = z
   })
 
 export const chatGenerateCommitMessageSchema = z
-  .record(z.string(), z.unknown())
+  .record(field.text, field.unknownValue)
   .transform((raw) => ({
     cwd:
       z
@@ -737,7 +738,7 @@ export type ChatGenerateCommitMessageBody = z.infer<
 >
 
 export const chatGeneratePrContentSchema = z
-  .record(z.string(), z.unknown())
+  .record(field.text, field.unknownValue)
   .transform((raw) => ({
     cwd:
       z
@@ -785,7 +786,7 @@ export type ChatGeneratePrContentBody = z.infer<
 >
 
 export const chatGenerateBranchNameSchema = z
-  .record(z.string(), z.unknown())
+  .record(field.text, field.unknownValue)
   .transform((raw) => ({
     cwd:
       z
@@ -820,7 +821,7 @@ export type ChatGenerateBranchNameBody = z.infer<
 >
 
 export const chatGenerateThreadContextSummarySchema = z
-  .record(z.string(), z.unknown())
+  .record(field.text, field.unknownValue)
   .transform((raw) => ({
     cwd:
       z
@@ -857,7 +858,7 @@ export type ChatGenerateThreadContextSummaryBody = z.infer<
 >
 
 export const chatGenerateSkillContentSchema = z
-  .record(z.string(), z.unknown())
+  .record(field.text, field.unknownValue)
   .transform((raw) => ({
     name: nonBlankString("name is required", 1_024).parse(
       pick<unknown>(raw, "name", "skillName")
@@ -882,7 +883,7 @@ export type ChatGenerateSkillContentBody = z.infer<
 >
 
 export const chatApprovalSchema = z
-  .record(z.string(), z.unknown())
+  .record(field.text, field.unknownValue)
   .transform((raw) => ({
     providerKind: z.coerce
       .string()
@@ -931,7 +932,7 @@ export type ChatApprovalBody = z.infer<typeof chatApprovalSchema>
 
 /** Body for POST /chat/plan-approval — resolves a pending plan_approval. */
 export const chatPlanApprovalSchema = z
-  .record(z.string(), z.unknown())
+  .record(field.text, field.unknownValue)
   .transform((raw) => ({
     providerKind: z.coerce
       .string()
@@ -975,7 +976,7 @@ export type ChatPlanApprovalBody = z.infer<typeof chatPlanApprovalSchema>
 
 /** Body for POST /chat/permission-mode — mid-session permission switching. */
 export const chatPermissionModeSchema = z
-  .record(z.string(), z.unknown())
+  .record(field.text, field.unknownValue)
   .transform((raw) => ({
     providerKind: z.coerce
       .string()
@@ -1005,7 +1006,7 @@ export type ChatPermissionModeBody = z.infer<typeof chatPermissionModeSchema>
 
 /** Body for POST /permissions/claude-rules/list and session-rules/list. */
 export const permissionRulesListSchema = z
-  .record(z.string(), z.unknown())
+  .record(field.text, field.unknownValue)
   .transform((raw) => ({
     cwd:
       z
@@ -1024,7 +1025,7 @@ export type PermissionRulesListBody = z.infer<typeof permissionRulesListSchema>
 
 /** Body for POST /permissions/claude-rules/delete. */
 export const permissionRuleDeleteSchema = z
-  .record(z.string(), z.unknown())
+  .record(field.text, field.unknownValue)
   .transform((raw) => ({
     source: z
       .enum(["userSettings", "projectSettings", "localSettings", "session"])
@@ -1055,7 +1056,7 @@ export type PermissionRuleDeleteBody = z.infer<
 >
 
 export const chatUserInputSchema = z
-  .record(z.string(), z.unknown())
+  .record(field.text, field.unknownValue)
   .transform((raw) => ({
     providerKind: z.coerce
       .string()
@@ -1087,7 +1088,7 @@ export const chatUserInputSchema = z
 export type ChatUserInputBody = z.infer<typeof chatUserInputSchema>
 
 export const chatUserInputRejectSchema = z
-  .record(z.string(), z.unknown())
+  .record(field.text, field.unknownValue)
   .transform((raw) => ({
     providerKind: z.coerce
       .string()

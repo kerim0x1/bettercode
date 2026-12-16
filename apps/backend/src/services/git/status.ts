@@ -37,7 +37,7 @@ export interface LocatedGitWorktree {
 const statusCache = new Map<
   string,
   {
-    checkedAt: number
+    checkedAt: number | null
     headIdentity: string | null
     promise: Promise<GitStatusResult>
   }
@@ -55,7 +55,7 @@ const isRepoCache = new Map<
 const branchesCache = new Map<
   string,
   {
-    checkedAt: number
+    checkedAt: number | null
     headIdentity: string | null
     promise: Promise<GitBranchesResult>
   }
@@ -406,19 +406,28 @@ export async function status(cwd: string): Promise<GitStatusResult> {
   const cached = statusCache.get(key)
   if (
     cached &&
-    now - cached.checkedAt < STATUS_CACHE_TTL_MS &&
+    (cached.checkedAt === null ||
+      now - cached.checkedAt < STATUS_CACHE_TTL_MS) &&
     cached.headIdentity === headIdentity
   ) {
     return cached.promise
   }
 
-  const promise = readStatusUncached(cwd).catch((error) => {
-    if (statusCache.get(key)?.promise === promise) {
-      statusCache.delete(key)
-    }
-    throw error
-  })
-  statusCache.set(key, { checkedAt: now, headIdentity, promise })
+  // A slow git process must still be shared after the usual TTL. Mutations
+  // and HEAD changes can replace it; never refresh a newer entry's age.
+  const promise = readStatusUncached(cwd)
+    .then((result) => {
+      const current = statusCache.get(key)
+      if (current?.promise === promise) current.checkedAt = Date.now()
+      return result
+    })
+    .catch((error) => {
+      if (statusCache.get(key)?.promise === promise) {
+        statusCache.delete(key)
+      }
+      throw error
+    })
+  statusCache.set(key, { checkedAt: null, headIdentity, promise })
   trimStatusCache()
   return promise
 }
@@ -471,19 +480,28 @@ export async function listBranches(cwd: string): Promise<GitBranchesResult> {
   const cached = branchesCache.get(key)
   if (
     cached &&
-    now - cached.checkedAt < BRANCHES_CACHE_TTL_MS &&
+    (cached.checkedAt === null ||
+      now - cached.checkedAt < BRANCHES_CACHE_TTL_MS) &&
     cached.headIdentity === headIdentity
   ) {
     return cached.promise
   }
 
-  const promise = readBranchesUncached(cwd).catch((error) => {
-    if (branchesCache.get(key)?.promise === promise) {
-      branchesCache.delete(key)
-    }
-    throw error
-  })
-  branchesCache.set(key, { checkedAt: now, headIdentity, promise })
+  // A slow git process must still be shared after the usual TTL. Mutations
+  // and HEAD changes can replace it; never refresh a newer entry's age.
+  const promise = readBranchesUncached(cwd)
+    .then((result) => {
+      const current = branchesCache.get(key)
+      if (current?.promise === promise) current.checkedAt = Date.now()
+      return result
+    })
+    .catch((error) => {
+      if (branchesCache.get(key)?.promise === promise) {
+        branchesCache.delete(key)
+      }
+      throw error
+    })
+  branchesCache.set(key, { checkedAt: null, headIdentity, promise })
   trimStatusCache()
   return promise
 }

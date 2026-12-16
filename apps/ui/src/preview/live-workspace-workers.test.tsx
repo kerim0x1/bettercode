@@ -7,6 +7,7 @@ import { compactModel } from "./compact-info"
 import type { LiveChat } from "./live-fleet-data"
 import LiveWorkspaceOverview from "./live-workspace-overview"
 import { workspaceWorkers } from "./live-workspace-workers"
+import { useSubagentFocusStore } from "@/lib/native-subagents"
 
 const state = vi.hoisted(() => ({
   thread: {
@@ -15,26 +16,44 @@ const state = vi.hoisted(() => ({
     projectName: "app",
     projectPath: "/work/app",
     worktreePath: "/work/tree",
-    messages: [],
+    messages: [] as unknown[],
+    session: undefined as
+      | { providerKind?: string; activeTurnId?: string }
+      | undefined,
   },
+  streamingTools: [] as unknown[],
+  isStreaming: false,
   team: null as OrchestratorSession | null,
   open: vi.fn(),
 }))
 vi.mock("@/lib/chat-store", () => ({
   useChatStore: Object.assign(
     (select: (value: unknown) => unknown) =>
-      select({ settingsByThread: {}, messageHydrationErrorsByThread: {} }),
+      select({
+        settingsByThread: {},
+        messageHydrationErrorsByThread: {},
+        streamingByThread: {},
+        activitiesByThread: {},
+        threads: [state.thread],
+      }),
     { getState: () => ({ threads: [state.thread] }) }
   ),
   useThreadById: () => state.thread,
   useThreadActivities: () => [],
-  getThreadStream: () => ({ pendingQuestions: [], streamingTools: [] }),
+  getThreadStream: () => ({
+    isStreaming: state.isStreaming,
+    pendingQuestions: [],
+    streamingTools: state.streamingTools,
+  }),
 }))
 vi.mock("@/lib/chat-list-nav", () => ({ openChatFromList: state.open }))
 vi.mock("@/lib/orchestrator", () => ({ adoptOrchestratorChat: vi.fn() }))
 vi.mock("@/hooks/use-providers", () => ({ useProviders: () => [] }))
 vi.mock("@/lib/workspace-git-store", () => ({
-  useWorkspaceGit: () => ({ isRepo: true, status: { branch: "preview" } }),
+  useWorkspaceGit: () => ({
+    isRepo: true,
+    status: { branch: "preview", modified: [], staged: [], untracked: [] },
+  }),
 }))
 vi.mock("@/lib/settings-store", () => ({
   useSettingsStore: (select: (s: unknown) => unknown) =>
@@ -181,6 +200,36 @@ it("shows a directly resumed chat and keeps interleaved assignments in their own
   ])
 })
 
+it("keeps the Sub Agents section hidden when no automatic assignments are visible", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  const host = document.createElement("div")
+  const root = createRoot(host)
+  try {
+    for (const jobs of [[], [job("archived", "Archived")]]) {
+      state.team = { ...team(jobs), mode: "chat", promptMessageId: "auto" }
+      await act(async () =>
+        root.render(
+          <LiveWorkspaceOverview
+            tab="agents"
+            threadId="lead"
+            projectPath="/work/tree"
+            review={vi.fn()}
+            openFile={vi.fn()}
+            setWorkspaceTab={vi.fn()}
+            emptyFolder={null}
+          />
+        )
+      )
+      expect(host.textContent).not.toContain("Sub Agents")
+      expect(host.textContent).toContain("Agent overview")
+    }
+  } finally {
+    state.team = null
+    await act(async () => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
 it("places folder and workers above the chart, expands earlier tasks and opens each original chat", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
   const host = document.createElement("div")
@@ -236,6 +285,91 @@ it("places folder and workers above the chart, expands earlier tasks and opens e
     await click(".worker-list ul:last-child .worker-chat")
     expect(state.open).toHaveBeenLastCalledWith("older", undefined)
   } finally {
+    await act(async () => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
+it("projects chat-spawned native CLI subagents into Agent Overview and focuses them on click", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  const host = document.createElement("div")
+  const root = createRoot(host)
+  state.team = null
+  state.isStreaming = true
+  state.thread.session = { providerKind: "claude", activeTurnId: "turn-1" }
+  state.streamingTools = [
+    {
+      id: "agent-call-1",
+      name: "Agent",
+      state: "input-available",
+      startedAt: new Date(now - 4_000).toISOString(),
+      input: {
+        subagent_type: "Explore",
+        description: "Audit API routes",
+        model: "claude-sonnet-4-6",
+      },
+    },
+    {
+      id: "read-call-1",
+      name: "Read",
+      parentToolId: "agent-call-1",
+      state: "output-available",
+      durationMs: 250,
+    },
+    {
+      id: "agent-call-2",
+      name: "spawnAgent",
+      state: "output-available",
+      startedAt: new Date(now - 8_000).toISOString(),
+      completedAt: new Date(now - 3_000).toISOString(),
+      durationMs: 5_000,
+      input: {
+        name: "Verifier",
+        message: "Run tests",
+      },
+    },
+  ]
+  useSubagentFocusStore.getState().clear()
+  state.open.mockClear()
+  try {
+    await act(async () =>
+      root.render(
+        <LiveWorkspaceOverview
+          tab="overview"
+          threadId="lead"
+          projectPath="/work/tree"
+          review={vi.fn()}
+          openFile={vi.fn()}
+          setWorkspaceTab={vi.fn()}
+          emptyFolder={null}
+        />
+      )
+    )
+    expect(
+      [...host.querySelectorAll("h3")].map((node) => node.textContent)
+    ).toContain("Sub Agents 2")
+    const rows = [...host.querySelectorAll<HTMLButtonElement>(".worker-chat")]
+    expect(rows).toHaveLength(2)
+    expect(rows[0].textContent).toContain("Explore")
+    expect(rows[0].textContent).toContain("Working")
+    expect(rows[1].textContent).toContain("Verifier")
+    expect(rows[1].textContent).toContain("5.0s")
+    expect(host.querySelector(".worker-history")?.textContent).toContain(
+      "1 tool call"
+    )
+    expect(
+      host.querySelector(".run-metrics strong")?.firstChild?.textContent
+    ).toBe("3")
+    await act(async () => rows[0].click())
+    expect(state.open).toHaveBeenCalledWith("lead", "Check layout")
+    expect(useSubagentFocusStore.getState().target).toMatchObject({
+      threadId: "lead",
+      toolId: "agent-call-1",
+    })
+  } finally {
+    state.isStreaming = false
+    state.streamingTools = []
+    state.thread.session = undefined
     await act(async () => root.unmount())
     vi.unstubAllGlobals()
   }

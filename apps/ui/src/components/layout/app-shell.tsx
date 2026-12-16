@@ -10,7 +10,6 @@ import { WorkspaceRightPanel } from "@/components/layout/workspace-right-panel"
 import { useAppUiStore } from "@/lib/app-ui-store"
 import { affectUI } from "@/lib/ui-preview"
 import { useStudio } from "@/preview/studio-store"
-import { SampleWorkspace } from "@/preview/workspace"
 import { useDemo, showOverlay, showReport, showDirectory } from "@/preview/demo"
 import { SidebarRestore } from "@/preview/sidebar"
 import {
@@ -42,6 +41,11 @@ const UsagePage = lazy(() =>
   import("@/components/usage-page").then((m) => ({ default: m.UsagePage }))
 )
 const Studio = lazy(() => import("@/preview/studio"))
+const SampleWorkspace = lazy(() =>
+  import("@/preview/workspace").then((m) => ({
+    default: m.SampleWorkspace,
+  }))
+)
 const LiveDirectory = lazy(() => import("@/preview/live-directory"))
 const LiveAgents = lazy(() => import("@/preview/live-agents"))
 const PreviewDirectory = lazy(() => import("@/preview/directory"))
@@ -414,10 +418,15 @@ export function AppShell({
   // own and would otherwise sit edge to edge against the sidebar.
   const studioOpen = useStudio((s) => Boolean(s.page || s.integrations))
   const demo = useDemo((s) => s.enabled)
-  const Panel =
+  const useSampleWorkspace =
     affectUI && demo && !workspaceRightPanelProps.activeThread
-      ? SampleWorkspace
-      : WorkspaceRightPanel
+  const workspacePanel = useSampleWorkspace ? (
+    <Suspense fallback={null}>
+      <SampleWorkspace {...workspaceRightPanelProps} />
+    </Suspense>
+  ) : (
+    <WorkspaceRightPanel {...workspaceRightPanelProps} />
+  )
   const page = settingsOpen
     ? "settings"
     : (livePage ??
@@ -493,7 +502,7 @@ export function AppShell({
               </div>
               {showWorkspaceRightPanel && !(affectUI && pageOpen) && (
                 <ErrorBoundary label="Workspace Right Panel">
-                  <Panel {...workspaceRightPanelProps} />
+                  {workspacePanel}
                 </ErrorBoundary>
               )}
             </div>
@@ -502,7 +511,7 @@ export function AppShell({
               {mainBody}
               {showWorkspaceRightPanel && (
                 <ErrorBoundary label="Workspace Right Panel">
-                  <Panel {...workspaceRightPanelProps} />
+                  {workspacePanel}
                 </ErrorBoundary>
               )}
             </>

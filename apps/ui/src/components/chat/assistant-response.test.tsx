@@ -2,6 +2,7 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 import { splitAssistantDialogue } from "@/lib/assistant-dialogue"
+import { turnTeam, type TurnTeam } from "@/lib/team-activity"
 import { AnswerHeading, turnProvider } from "./answer-heading"
 import { AssistantResponse } from "./assistant-response"
 
@@ -11,10 +12,10 @@ vi.mock("@/components/ai-elements/streamdown-plugins", () => ({
   useStreamdownPlugins: () => ({}),
 }))
 
-const render = (text: string, streaming = false) => {
+const render = (text: string, streaming = false, team?: TurnTeam) => {
   const host = document.createElement("div")
   host.innerHTML = renderToStaticMarkup(
-    <AssistantResponse providerKind="codex" streaming={streaming}>
+    <AssistantResponse providerKind="codex" streaming={streaming} team={team}>
       {text}
     </AssistantResponse>
   )
@@ -22,6 +23,80 @@ const render = (text: string, streaming = false) => {
 }
 
 describe("reported dialogue", () => {
+  const catalog = {
+    id: "models",
+    name: "mcp__betterc0de_orchestrator__available_models",
+    input: {},
+    output: {
+      structuredContent: {
+        models: [
+          {
+            modelKey: "g",
+            providerKind: "antigravity",
+            modelId: "gemini-4-neon",
+            name: "Gemini 4 Neon",
+          },
+        ],
+      },
+    },
+  }
+  const assigned = (name: string, threadId: string) => ({
+    id: threadId,
+    name: "mcp__betterc0de_orchestrator__spawn_agent",
+    input: { name, modelKey: "g" },
+    output: { structuredContent: { threadId, name, memberId: "g" } },
+  })
+
+  it.each([true, false])(
+    "styles only recorded worker quotes, streaming %s",
+    (streaming) => {
+      const team = turnTeam([
+        assigned("Neon 1", "one"),
+        assigned("Neon 2", "two"),
+        catalog,
+      ])
+      const text =
+        "Started.\n\n🤖 **Neon 1**\n> Hallo **Kerim**!\n> Schön, dass du da bist!\n\n🤖 **Neon 2**\n\n> Viele Grüße.\n\nDone."
+      const host = render(text, streaming, team)
+      const names = host.querySelectorAll('[data-dialogue-speaker="worker"]')
+      expect(names).toHaveLength(2)
+      expect(names[0]?.querySelector("img")?.src).toContain("gemini.svg")
+      expect(names[1]?.querySelector("small")?.textContent).toBe(
+        "Gemini 4 Neon"
+      )
+      expect(host.querySelector("blockquote")).toBeNull()
+      expect(host.querySelector("button")).toBeNull()
+      expect(
+        host.querySelector('li [data-streamdown="strong"]')?.textContent
+      ).toBe("Kerim")
+      expect(host.textContent).toContain("Schön, dass du da bist!")
+      expect(host.textContent).toContain("Viele Grüße.")
+      expect(host.textContent).not.toContain("🤖")
+      expect(host.textContent).toMatch(/^Started\..*Done\.$/s)
+    }
+  )
+
+  it("leaves unassigned, ambiguous, fenced and incomplete quotes alone", () => {
+    const quote = "🤖 **Neon 1**\n> Hello!"
+    const team = turnTeam([assigned("Neon 1", "one"), catalog])
+    const ambiguous = turnTeam([
+      assigned("Neon 1", "one"),
+      assigned("Neon 1", "two"),
+      assigned("Neon 1", "two"),
+      catalog,
+    ])
+    expect(splitAssistantDialogue(quote)).toBeNull()
+    expect(splitAssistantDialogue(quote, ambiguous.speakers)).toBeNull()
+    for (const text of [
+      "~~~\n" + quote + "\n~~~",
+      "**Neon 1**\n> ",
+      "**Neon 3**\n> Hello",
+      "**Neon 1**\n\nSomething else\n> Hello",
+    ]) {
+      expect(splitAssistantDialogue(text, team.speakers)).toBeNull()
+    }
+  })
+
   it("recognizes the speaker labels from orchestrated conversations", () => {
     const host = render(
       "🟠 **Opus 5.5** – Hallo!\n\n**Codex** · Morgen!\n\n**Grok** · **Ja**.\n\nUnd weiter."

@@ -80,62 +80,95 @@ export async function runCliSync(
  * Best-effort / non-blocking: failures are silently swallowed so the
  * app startup is never delayed or interrupted.
  */
-export function useCliAutoSync(activeProjectPath?: string | null) {
+const CLI_AUTO_SYNC_IDLE_TIMEOUT_MS = 2_000
+
+function scheduleCliAutoSync(run: () => void): () => void {
+  if (
+    typeof window !== "undefined" &&
+    typeof window.requestIdleCallback === "function"
+  ) {
+    const idleId = window.requestIdleCallback(run, {
+      timeout: CLI_AUTO_SYNC_IDLE_TIMEOUT_MS,
+    })
+    return () => {
+      window.cancelIdleCallback?.(idleId)
+    }
+  }
+  const timer = setTimeout(run, 0)
+  return () => {
+    clearTimeout(timer)
+  }
+}
+
+export function useCliAutoSync(
+  activeProjectPath?: string | null,
+  options: { enabled?: boolean } = {}
+) {
+  const { enabled = true } = options
   useEffect(() => {
-    if (!getElectronApi()?.cliAutoSync) return
+    if (!enabled || !getElectronApi()?.cliAutoSync) return
     let cancelled = false
 
-    resolveCliScanContext(activeProjectPath)
-      .then((scanContext) => runCliSync(scanContext))
-      .then((result) => {
-        if (cancelled) return
-        if (!result?.ok) return
-        const { imported, total, projectScope } = result
-        const projectStatus = projectScope?.status ?? "not-selected"
-        const skipped = result.skippedWorkspaceAssets ?? 0
-        const skippedNote =
-          skipped > 0
-            ? [
-                `(skipped ${skipped} project-scoped item(s); they stay with their project)`,
-              ]
-            : []
-        const dismissed = result.dismissed
-          ? result.dismissed.mcpServers +
-            result.dismissed.skills +
-            result.dismissed.agents
-          : 0
-        const dismissedNote =
-          dismissed > 0
-            ? [`(left out ${dismissed} item(s) removed in Settings)`]
-            : []
-        const any =
-          imported.mcpServers > 0 || imported.skills > 0 || imported.agents > 0
-        if (any) {
-          console.info(
-            "[cli-auto-sync] Imported from CLI configs:",
-            `${imported.mcpServers} MCP server(s),`,
-            `${imported.skills} skill(s),`,
-            `${imported.agents} agent(s)`,
-            `(scanned ${total.mcpServers} server(s), ${total.skills} skill(s), ${total.agents} agent(s) total)`,
-            `(project scope: ${projectStatus})`,
-            ...skippedNote,
-            ...dismissedNote
-          )
-        } else {
-          console.info(
-            "[cli-auto-sync] No new items to import",
-            `(scanned ${total.mcpServers} server(s), ${total.skills} skill(s), ${total.agents} agent(s))`,
-            `(project scope: ${projectStatus})`,
-            ...skippedNote,
-            ...dismissedNote
-          )
-        }
-      })
-      .catch(() => {
-        // Silent — auto-sync is best-effort and must never block startup.
-      })
+    const cancelScheduled = scheduleCliAutoSync(() => {
+      if (cancelled) return
+      resolveCliScanContext(activeProjectPath)
+        .then((scanContext) => {
+          if (cancelled) return null
+          return runCliSync(scanContext)
+        })
+        .then((result) => {
+          if (cancelled) return
+          if (!result?.ok) return
+          const { imported, total, projectScope } = result
+          const projectStatus = projectScope?.status ?? "not-selected"
+          const skipped = result.skippedWorkspaceAssets ?? 0
+          const skippedNote =
+            skipped > 0
+              ? [
+                  `(skipped ${skipped} project-scoped item(s); they stay with their project)`,
+                ]
+              : []
+          const dismissed = result.dismissed
+            ? result.dismissed.mcpServers +
+              result.dismissed.skills +
+              result.dismissed.agents
+            : 0
+          const dismissedNote =
+            dismissed > 0
+              ? [`(left out ${dismissed} item(s) removed in Settings)`]
+              : []
+          const any =
+            imported.mcpServers > 0 ||
+            imported.skills > 0 ||
+            imported.agents > 0
+          if (any) {
+            console.info(
+              "[cli-auto-sync] Imported from CLI configs:",
+              `${imported.mcpServers} MCP server(s),`,
+              `${imported.skills} skill(s),`,
+              `${imported.agents} agent(s)`,
+              `(scanned ${total.mcpServers} server(s), ${total.skills} skill(s), ${total.agents} agent(s) total)`,
+              `(project scope: ${projectStatus})`,
+              ...skippedNote,
+              ...dismissedNote
+            )
+          } else {
+            console.info(
+              "[cli-auto-sync] No new items to import",
+              `(scanned ${total.mcpServers} server(s), ${total.skills} skill(s), ${total.agents} agent(s))`,
+              `(project scope: ${projectStatus})`,
+              ...skippedNote,
+              ...dismissedNote
+            )
+          }
+        })
+        .catch(() => {
+          // Silent — auto-sync is best-effort and must never block startup.
+        })
+    })
     return () => {
       cancelled = true
+      cancelScheduled()
     }
-  }, [activeProjectPath])
+  }, [activeProjectPath, enabled])
 }

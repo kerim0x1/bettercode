@@ -6,7 +6,12 @@ import { isRemoteRuntime } from "@/services/backend/runtime"
 import { useVisibilityInterval } from "@/hooks/use-visibility-interval"
 import { jsonEqual } from "@/lib/shared-resource"
 import { useChatStore } from "@/lib/chat-store"
-import { isLiveJob, workerChats } from "@/lib/worker-chats"
+import {
+  isLiveJob,
+  isPromptTeam,
+  visibleTeam,
+  workerChats,
+} from "@/lib/worker-chats"
 
 interface TeamStatus {
   session: OrchestratorSession | null
@@ -41,12 +46,16 @@ function update(id: string, value: TeamStatus) {
 
 /** Both the transcript and Fleet receive team snapshots. Publish the same
  * revision to all tabs, including worker chats discovered while unfocused. */
-export function publishTeam(session: OrchestratorSession) {
-  const id = session.threadId
-  const previous = useLiveTeams.getState().teams.get(id)?.session
-  if (previous === session) return
+export function publishTeam(snapshot: OrchestratorSession) {
+  const id = snapshot.threadId
+  const session = visibleTeam(snapshot)
+  const cached = useLiveTeams.getState().teams.get(id)
+  const previous = cached?.session
+  if (!session && !cached) return
   checked.set(id, Date.now())
+  if (previous === session && !cached?.loading && !cached?.error) return
   update(id, { ...empty, session })
+  if (!session) return
   const old = new Map(previous?.jobs.map((job) => [job.threadId, job]))
   const state = useChatStore.getState()
   for (const job of workerChats(session)) {
@@ -145,11 +154,10 @@ export function useLiveOrchestration(
 ) {
   // The transcript discovers one-turn teams on reload. Keep their workers
   // visible in other panels without persisting the temporary model selection.
-  const promptTeam = useLiveTeams((state) =>
-    promptThreadId && state.teams.get(promptThreadId)?.session?.promptTaskCount
-      ? promptThreadId
-      : null
-  )
+  const promptTeam = useLiveTeams((state) => {
+    const session = promptThreadId && state.teams.get(promptThreadId)?.session
+    return session && isPromptTeam(session) ? promptThreadId : null
+  })
   const id = isRemoteRuntime() ? null : (rootThreadId ?? promptTeam)
   const status = useLiveTeams((state) => (id && state.teams.get(id)) || empty)
   const refresh = useCallback(() => {

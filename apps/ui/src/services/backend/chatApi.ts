@@ -134,17 +134,20 @@ export const extractQuestions = (
 ): Promise<{ text: string; options: string[] }[]> =>
   invokeContract("chatQuestions", { body: { assistantText } })
 
-export const generateCommitMessage = (input: {
-  cwd?: string | null
-  branch?: string | null
-  stagedSummary: string
-  stagedPatch: string
-  includeBranch?: boolean
-  modelSelection?: ModelSelection | null
-}): Promise<{ subject: string; body: string; branch?: string }> =>
+export const generateCommitMessage = (
+  input: {
+    cwd?: string | null
+    branch?: string | null
+    stagedSummary: string
+    stagedPatch: string
+    includeBranch?: boolean
+    modelSelection?: ModelSelection | null
+  },
+  signal?: AbortSignal
+): Promise<{ subject: string; body: string; branch?: string }> =>
   invokeContract("generateCommitMessage", {
-    // Native generation allows 180s, followed by two 30s helper attempts.
-    timeoutMs: 250_000,
+    signal,
+    timeoutMs: 190_000,
     body: input,
   })
 

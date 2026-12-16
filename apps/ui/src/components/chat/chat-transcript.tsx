@@ -1,7 +1,7 @@
 import { nonEmptyString } from "@betterc0de/schema/json-read"
 import { asRecord } from "@betterc0de/schema"
 import { cn } from "@/lib/utils"
-import { providerHandoffMessageIds } from "@/lib/chat-context"
+import { hiddenTranscriptMessageIds } from "@/lib/chat-context"
 import { parseCrossChatMessage } from "@/lib/cross-chat-message"
 import {
   deriveProviderHandoffs,
@@ -10,6 +10,7 @@ import {
 import { ProviderHandoffStatus } from "@/components/chat/provider-handoff-status"
 import { OrchestratorTeamStatus } from "@/components/chat/orchestrator-team-status"
 import { useLiveTeams } from "@/preview/live-orchestration"
+import { teamAnchorId } from "@/lib/worker-chats"
 import { ImportedThreadNote } from "@/components/chat/imported-thread-note"
 import { AutomaticResumeNote } from "@/components/chat/automatic-resume-note"
 import { runtimeFailurePresentation } from "@/lib/execution-diagnostics"
@@ -299,16 +300,23 @@ export function ChatTranscript({
       ? state.streamingByThread[activeThreadId]?.streamingProviderKind
       : undefined
   )
+  const toolLookup = useMemo(() => createTranscriptToolLookup(), [])
   const { timeline, activeTools, activeWork } = useMemo(
     () =>
-      deriveTranscript(messages, activities, {
-        activeTurnId,
-        showSessionProgressBar,
-        isStreaming,
-        hasProviderOutput,
-        pendingPlanApprovals,
-      }),
+      deriveTranscript(
+        messages,
+        activities,
+        {
+          activeTurnId,
+          showSessionProgressBar,
+          isStreaming,
+          hasProviderOutput,
+          pendingPlanApprovals,
+        },
+        toolLookup
+      ),
     [
+      toolLookup,
       activeTurnId,
       messages,
       activities,
@@ -382,7 +390,7 @@ export function ChatTranscript({
   // Subscribe only to its anchor, never to per-worker status changes.
   const teamMessageId = useLiveTeams((state) =>
     isVisible && activeThreadId
-      ? state.teams.get(activeThreadId)?.session?.promptMessageId
+      ? teamAnchorId(state.teams.get(activeThreadId)?.session)
       : undefined
   )
   const teamPanel = isVisible && activeThreadId && (
@@ -723,6 +731,7 @@ export function ChatTranscript({
               <ErrorBoundary label="Streaming message">
                 <StreamingMessage
                   key={activeThreadId}
+                  leadId={activeThreadId}
                   modelId={streamingModelId}
                   providerKind={streamingProviderKind}
                   preparing={!activeTurnId && !streamingProviderKind}
@@ -985,24 +994,52 @@ export function deriveTranscriptTimeline(
   return deriveTranscript(messages, activities, options).timeline
 }
 
+/**
+ * Replay a turn's tool events only when a loaded row or the live reply needs
+ * them. Store upserts replace individual activity objects, so checking every
+ * reference in order also catches corrections in the middle of a turn.
+ * Each transcript keeps just the turns requested in its last pass.
+ */
+export function createTranscriptToolLookup() {
+  type Turn = { events: ThreadActivity[]; tools: ActivityTool[] }
+  let previous = new Map<string, Turn>()
+  return (activities: ThreadActivity[]) => {
+    const groups = groupToolActivitiesByTurn(activities)
+    const prior = previous
+    const current = new Map<string, Turn>()
+    previous = current
+    return (turnId: string) => {
+      const events = groups.get(turnId)
+      if (!events) return undefined
+      const found = current.get(turnId)
+      if (found) return found.tools
+      const cached = prior.get(turnId)
+      const turn =
+        cached &&
+        cached.events.length === events.length &&
+        events.every((event, index) => event === cached.events[index])
+          ? cached
+          : {
+              events,
+              tools: withActivityOutputBounds(
+                buildActivityTools(events),
+                events
+              ),
+            }
+      current.set(turnId, turn)
+      return turn.tools
+    }
+  }
+}
+
 /** Reuse the turn maps built for history. A task may have no text yet. */
 export function deriveTranscript(
   messages: ChatMessage[],
   activities: ThreadActivity[],
-  options: TranscriptOptions
+  options: TranscriptOptions,
+  toolLookup = createTranscriptToolLookup()
 ) {
-  const toolsByTurn = new Map<string, ActivityTool[]>()
-  for (const [turnId, turnActivities] of groupToolActivitiesByTurn(
-    activities
-  )) {
-    toolsByTurn.set(
-      turnId,
-      withActivityOutputBounds(
-        buildActivityTools(turnActivities),
-        turnActivities
-      )
-    )
-  }
+  const toolsForTurn = toolLookup(activities)
   const workByTurn = groupWorkActivitiesByTurn(activities, options)
   const implementedPlans = new Map<
     string,
@@ -1065,7 +1102,7 @@ export function deriveTranscript(
         implemented: Boolean(implementation),
         implementedAt: implementation?.implementedAt ?? null,
         implementationThreadId: implementation?.implementationThreadId ?? null,
-        tools: turnId ? (toolsByTurn.get(turnId) ?? []) : [],
+        tools: turnId ? (toolsForTurn(turnId) ?? []) : [],
         work: turnId ? (workByTurn.get(turnId) ?? []) : [],
       } satisfies TranscriptTimelineEntry
     })
@@ -1084,7 +1121,7 @@ export function deriveTranscript(
     if (fingerprint) proposedPlanFingerprints.add(fingerprint)
   }
 
-  const hiddenMessageIds = providerHandoffMessageIds(messages)
+  const hiddenMessageIds = hiddenTranscriptMessageIds(messages)
   const messageEntries: TranscriptTimelineEntry[] = messages.map((msg, idx) => {
     // Fail open: the model writes the plan twice (streamed, then as the
     // ExitPlanMode argument), so byte equality isn't guaranteed. A duplicate
@@ -1106,7 +1143,7 @@ export function deriveTranscript(
       // predates the message finalized at the approval boundary).
       tools:
         msg.role === "assistant" && msg.turnId && !hidePlanCard
-          ? (toolsByTurn.get(msg.turnId) ?? [])
+          ? (toolsForTurn(msg.turnId) ?? [])
           : [],
       work:
         msg.role === "assistant" && msg.turnId && !hidePlanCard
@@ -1172,7 +1209,7 @@ export function deriveTranscript(
     )
   return {
     timeline: placeModelSwitchesAtTurnBoundaries(timeline),
-    activeTools: showLiveWork ? toolsByTurn.get(turn) : undefined,
+    activeTools: showLiveWork ? toolsForTurn(turn) : undefined,
     activeWork: showLiveWork ? workByTurn.get(turn) : undefined,
   }
 }
@@ -1361,9 +1398,6 @@ function sortedActivities(
 export function deriveActivityWorkEntry(
   activity: ThreadActivity
 ): ActivityWorkEntry | null {
-  const payload = asRecord(activity.payload)
-  const providerFields = workEntryProviderFields(activity, payload)
-  const correlationFields = activityCorrelationFields(payload)
   if (
     activity.kind === "tool.started" ||
     activity.kind === "tool.updated" ||
@@ -1372,6 +1406,9 @@ export function deriveActivityWorkEntry(
   ) {
     return null
   }
+  const payload = asRecord(activity.payload)
+  const providerFields = workEntryProviderFields(activity, payload)
+  const correlationFields = activityCorrelationFields(payload)
   if (activity.kind === "task.started" || activity.kind === "task.progress") {
     const label =
       nonEmptyString(payload.summary) ??

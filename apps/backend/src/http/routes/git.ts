@@ -238,7 +238,12 @@ export function registerGitRoutes(api: Hono, state: AppState): void {
     handleHttpContract(
       c,
       "gitDiff",
-      read((b) => git.diff(b.cwd)),
+      read((b) =>
+        git.diff(
+          b.cwd,
+          c.req.query("format") === "numstat" ? "numstat" : "patch"
+        )
+      ),
       {
         operation: "git diff",
       }

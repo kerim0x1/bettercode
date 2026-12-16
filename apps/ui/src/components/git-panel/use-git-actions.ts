@@ -15,7 +15,11 @@ import {
   gitUnstage,
   gitUnstageAll,
 } from "@/services/backend/gitApi"
-import { generateWorkspaceCommitMessage } from "@/lib/git-commit-message"
+import {
+  formatCommitMessageError,
+  generateWorkspaceCommitMessage,
+  isCommitGenerationAbortError,
+} from "@/lib/git-commit-message"
 import { createLogger } from "@/lib/logger"
 import type { GitConfirmAction } from "./git-panel-utils"
 
@@ -122,6 +126,8 @@ export function useGitActions(input: UseGitActionsInput) {
   )
   const branchActions = useBranchActions(input, setConfirmAction)
   const commitGenerationRef = useRef({ id: 0 })
+  const generatingCommitRef = useRef(false)
+  const commitGenerationAbortRef = useRef<AbortController | null>(null)
 
   useEffect(() => {
     setIsFetching(false)
@@ -131,11 +137,17 @@ export function useGitActions(input: UseGitActionsInput) {
     setCommitError(null)
     setConfirmAction(null)
     setIsGeneratingCommit(false)
+    generatingCommitRef.current = false
+    commitGenerationAbortRef.current?.abort()
+    commitGenerationAbortRef.current = null
     const generation = commitGenerationRef.current
     const remoteGeneration = remoteFetchRef.current
     return () => {
       generation.id++
       remoteGeneration.id++
+      generatingCommitRef.current = false
+      commitGenerationAbortRef.current?.abort()
+      commitGenerationAbortRef.current = null
     }
   }, [cwd])
 
@@ -169,23 +181,42 @@ export function useGitActions(input: UseGitActionsInput) {
   }, [cwd, commitMsg, isCommitting, isGeneratingCommit, status])
 
   const handleGenerateCommitMessage = useCallback(async () => {
-    if (!status || isGeneratingCommit || isCommitting) return
+    if (
+      !status ||
+      isGeneratingCommit ||
+      generatingCommitRef.current ||
+      isCommitting
+    )
+      return
     const request = ++commitGenerationRef.current.id
+    const controller = new AbortController()
+    commitGenerationAbortRef.current?.abort()
+    commitGenerationAbortRef.current = controller
+    generatingCommitRef.current = true
     setIsGeneratingCommit(true)
     setCommitError(null)
     try {
-      const message = await generateWorkspaceCommitMessage(cwd)
+      const message = await generateWorkspaceCommitMessage(cwd, {
+        signal: controller.signal,
+      })
       if (commitGenerationRef.current.id === request) setCommitMsg(message)
     } catch (error) {
-      if (commitGenerationRef.current.id !== request) return
-      setCommitError(
-        error instanceof Error
-          ? error.message
-          : "Commit message generation failed."
-      )
+      if (
+        commitGenerationRef.current.id !== request ||
+        controller.signal.aborted ||
+        isCommitGenerationAbortError(error)
+      ) {
+        return
+      }
+      setCommitError(formatCommitMessageError(error))
     } finally {
-      if (commitGenerationRef.current.id === request)
+      if (commitGenerationAbortRef.current === controller) {
+        commitGenerationAbortRef.current = null
+      }
+      if (commitGenerationRef.current.id === request) {
+        generatingCommitRef.current = false
         setIsGeneratingCommit(false)
+      }
     }
   }, [cwd, isGeneratingCommit, isCommitting, status])
 

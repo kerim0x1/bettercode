@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ConfirmProvider } from "@/components/dialogs/confirm-provider"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { useChatStore } from "@/lib/chat-store"
+import { useSettingsStore } from "@/lib/settings-store"
 import { useOrchestrationDraft } from "@/lib/orchestration-composer-store"
 import { NewChat } from "@/preview/new-chat"
 import { ChatComposer } from "./chat-composer"
@@ -40,6 +41,7 @@ const delegate = {
 const submit = vi.fn()
 const setMode = vi.fn()
 const initialChat = useChatStore.getState()
+const initialOrchestration = useSettingsStore.getState().orchestratorEnabled
 const scroll = HTMLElement.prototype.scrollIntoView
 let host: HTMLDivElement
 let root: Root
@@ -63,6 +65,7 @@ afterEach(async () => {
   host.remove()
   HTMLElement.prototype.scrollIntoView = scroll
   useChatStore.setState(initialChat, true)
+  useSettingsStore.setState({ orchestratorEnabled: initialOrchestration })
   vi.restoreAllMocks()
   vi.clearAllMocks()
   vi.unstubAllGlobals()
@@ -135,13 +138,16 @@ async function select(text: string) {
 }
 
 describe.each([true, false])("Add menu (minimal=%s)", (minimalChat) => {
-  it("previews a short agent request and keeps it editable on the new chat dashboard after cancellation", async () => {
+  it("leaves delegation to the main agent and keeps its prompt editable after cancellation", async () => {
     submit.mockResolvedValueOnce(false)
+    useSettingsStore.setState({ orchestratorEnabled: true })
     await render({ minimalChat })
+    const trigger = host.querySelector('[aria-label="Orchestration: Auto"]')
+    expect(trigger).not.toBeNull()
     const editor = host.querySelector<HTMLTextAreaElement>(
       ".start-prompt textarea"
     )!
-    const text = "spawn mal 20 agents"
+    const text = "spawn mal 5 neon 4 gemini sub agents die hallo sagen"
     await act(async () => {
       Object.getOwnPropertyDescriptor(
         HTMLTextAreaElement.prototype,
@@ -149,7 +155,11 @@ describe.each([true, false])("Add menu (minimal=%s)", (minimalChat) => {
       )!.set!.call(editor, text)
       editor.dispatchEvent(new Event("input", { bubbles: true }))
     })
-    expect(host.textContent).toContain("GPT-6 will coordinate 20 agents")
+    expect(host.textContent).not.toContain("will coordinate")
+    expect(host.querySelector('[aria-label="Orchestration: Auto"]')).toBe(
+      trigger
+    )
+    expect(useOrchestrationDraft.getState().selection.enabled).toBe(false)
     await act(async () => {
       editor.dispatchEvent(
         new KeyboardEvent("keydown", {

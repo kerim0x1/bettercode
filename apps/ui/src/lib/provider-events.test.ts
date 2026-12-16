@@ -1422,6 +1422,24 @@ describe("provider-events: handleProviderEvent", () => {
       ])
     })
 
+    it("keeps one copy of an unscoped error replayed after reconnect", () => {
+      const error = { eventId: "err:1", message: "Provider stopped responding" }
+      handleProviderEvent(threadId, "runtime.error", error)
+      handleProviderEvent(threadId, "runtime.error", error)
+      handleProviderEvent(threadId, "runtime.error", {
+        ...error,
+        eventId: "err:2",
+      })
+      const thread = useChatStore
+        .getState()
+        .threads.find((t) => t.id === threadId)!
+      expect(
+        thread.messages.filter(
+          (msg) => msg.content === "Error: Provider stopped responding"
+        )
+      ).toHaveLength(2)
+    })
+
     it("uses default error message when none provided", () => {
       handleProviderEvent(threadId, "turn_error", {})
       vi.advanceTimersByTime(10)

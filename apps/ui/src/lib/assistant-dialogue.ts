@@ -1,8 +1,10 @@
 import { parseMarkdownIntoBlocks } from "streamdown"
+import type { TurnTeam, WorkerSpeaker } from "./team-activity"
 
 export interface DialogueTurn {
   name: string
-  kind: "self" | "person" | "provider"
+  kind: "self" | "person" | "provider" | "worker"
+  worker?: WorkerSpeaker
   text: string
 }
 
@@ -34,6 +36,7 @@ function parseTurn(line: string): DialogueTurn | null {
 }
 
 function isDialogue(turns: DialogueTurn[]) {
+  if (turns.some((turn) => turn.worker)) return true
   if (!turns.some((turn) => turn.kind === "provider")) return false
   return (
     turns.some((turn) => /^["„“«»‘’「]/.test(turn.text)) ||
@@ -56,14 +59,47 @@ function mentionedClaudeModel(intro: string) {
     : undefined
 }
 
+// A Markdown paragraph and its blockquote are separate Streamdown blocks.
+// Match a whole, recorded label only, outside code, lists and headings.
+function quotedWorker(
+  blocks: string[],
+  at: number,
+  speakers: TurnTeam["speakers"]
+) {
+  const block = blocks[at]!.trimEnd()
+  if (/^(?: {4}|\t)|[\r\n]/.test(block)) return null
+  const label = block
+    .trimStart()
+    .replace(/^🤖\uFE0F?\s*/u, "")
+    .replace(/:$/, "")
+  const name = label
+    .replace(/^(\*\*|__)(.+)\1$/, "$2")
+    .replace(/^🤖\uFE0F?\s*/u, "")
+    .replace(/:$/, "")
+    .trim()
+  const worker = speakers.get(name.toLowerCase())
+  if (!worker) return null
+  let next = at + 1
+  while (next < blocks.length && !blocks[next]!.trim()) next++
+  const quote = blocks[next]
+  if (!quote || !/^ {0,3}>/.test(quote)) return null
+  const text = quote.replace(/^ {0,3}>[ \t]?/gm, "").trimEnd()
+  if (!text) return null
+  return { next, turn: { name, kind: "worker" as const, worker, text } }
+}
+
 /** A presentation pass for assistant prose. Keep ordinary replies on the
  * single Markdown path and let Streamdown determine protected block boundaries. */
-export function splitAssistantDialogue(source: string): Part[] | null {
+export function splitAssistantDialogue(
+  source: string,
+  speakers?: TurnTeam["speakers"]
+): Part[] | null {
   if (
     source.length > 200_000 ||
-    !/\b(?:Claude|Opus|Sonnet|Haiku|Fable|Codex|ChatGPT|OpenAI|Gemini|Grok|DeepSeek)\b[^\n:]{0,40}(?::|[ \t][·–—-][ \t])/im.test(
-      source
-    ) ||
+    (!(speakers?.size && /^ {0,3}>/m.test(source)) &&
+      !/\b(?:Claude|Opus|Sonnet|Haiku|Fable|Codex|ChatGPT|OpenAI|Gemini|Grok|DeepSeek)\b[^\n:]{0,40}(?::|[ \t][·–—-][ \t])/im.test(
+        source
+      )) ||
     /^ {0,3}\[[^\]\n]+\]:/m.test(source)
   )
     return null
@@ -89,10 +125,20 @@ export function splitAssistantDialogue(source: string): Part[] | null {
     pending = ""
     turns = []
   }
-  for (const block of parseMarkdownIntoBlocks(source)) {
+  const blocks = parseMarkdownIntoBlocks(source)
+  for (let i = 0; i < blocks.length; i++) {
+    const block = blocks[i]!
     if (!block.trim()) {
       if (turns.length) pending += block
       else markdown += block
+      continue
+    }
+    const reply = speakers?.size ? quotedWorker(blocks, i, speakers) : null
+    if (reply) {
+      count++
+      if (count > 80) return null
+      turns.push(reply.turn)
+      i = reply.next
       continue
     }
     const lines = block.trimEnd().split("\n")

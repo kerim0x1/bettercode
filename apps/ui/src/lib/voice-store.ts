@@ -252,8 +252,13 @@ export function useVoiceReady(): boolean {
     (s) => !!localModelId && !!s.downloaded[localModelId]
   )
   useEffect(() => {
-    if (engine === "local") void useLocalSpeechStore.getState().init()
-  }, [engine])
+    // Only probe WebGPU and IndexedDB manifests when a local speech model is
+    // configured; otherwise `localReady` is always false and the voice setup
+    // dialog initializes the local speech store on demand when opened.
+    if (engine === "local" && localModelId) {
+      void useLocalSpeechStore.getState().init()
+    }
+  }, [engine, localModelId])
   return engine === "local" ? localReady : deepgramReady
 }
 

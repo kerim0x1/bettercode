@@ -49,8 +49,7 @@ import {
   shouldShowThreadInSidebar,
 } from "@/lib/sidebar-thread-visibility"
 import { THREAD_DRAG_TYPE } from "@/components/layout/panes/pane-drop-zone"
-import { buildSessionTree, type SessionTreeNode } from "@/lib/session-tree"
-import { isUserFork } from "@/lib/thread-branching"
+import type { SessionTreeNode } from "@/lib/session-tree"
 import type { ChatThread } from "@betterc0de/schema"
 import {
   HoverCard,
@@ -87,12 +86,18 @@ import {
   useSidebarRowMenu,
   useSnoozeWakeTick,
 } from "@/components/sidebar/chat-row-behavior"
-import { sidebarProjects } from "./sidebar-projects"
+import { sidebarFolders } from "./sidebar-projects"
 import { canAddChatFolder } from "@/lib/chat-folders"
 import { TaskFolders } from "./task-folders"
 import { ChatFolderMenuContext, useChatFolders } from "./use-chat-folders"
 import { ChatRowActions } from "./chat-row-actions"
+import { NativeSubagentRow } from "./native-subagent-row"
 import { SidebarChatRow, SidebarCheckouts } from "./sidebar-chat-row"
+import { lastRecordedModelId } from "@/lib/chat/pure-helpers"
+import {
+  useNativeSubagentsByThread,
+  type NativeSubagent,
+} from "@/lib/native-subagents"
 import { ChatBulkBar } from "@/components/sidebar/chat-bulk-bar"
 import { PinnedChats } from "@/components/sidebar/pinned-chats"
 import { SnoozedSection } from "@/components/sidebar/snoozed-section"
@@ -374,6 +379,7 @@ export const SidebarThreadList = memo(function SidebarThreadList({
   })
 
   const filed = new Set(folders.flatMap((folder) => folder.thread_ids))
+  const nativeByThread = useNativeSubagentsByThread(filtered)
   const isSwarm = (thread: ChatThread) =>
     thread.title?.startsWith("[Swarm:") && !filed.has(thread.id)
   const swarmThreads = filtered.filter(isSwarm)
@@ -400,9 +406,15 @@ export const SidebarThreadList = memo(function SidebarThreadList({
     (thread) => !sections.hidden.has(thread.id)
   )
 
-  const projectGroups = sidebarProjects(
-    regularThreads.filter((thread) => !filed.has(thread.id))
+  const { projects: projectGroups, placed } = sidebarFolders(
+    [...sections.pinned, ...regularThreads],
+    settingsByThread,
+    new Set([...filed, ...pinnedThreadIds])
   )
+  const placedOrder = (id: string) => {
+    const node = placed.get(id)
+    return node ? visibleTreeIds([node]) : []
+  }
   const filtering = Boolean(query) || dateFilter !== "all"
   const hasFolders = filtering
     ? regularThreads.some((thread) => filed.has(thread.id))
@@ -411,22 +423,17 @@ export const SidebarThreadList = memo(function SidebarThreadList({
   // The visible order, for Ctrl/Cmd+1…9 and Shift+click ranges: pinned
   // chats, filed chats, then the rows of open projects with their open forks.
   const orderKey = [
-    ...sections.pinned.map((thread) => thread.id),
-    ...folderOrder,
+    ...sections.pinned.flatMap((thread) => placedOrder(thread.id)),
+    ...folderOrder.flatMap(placedOrder),
     ...(affectUI && swarmOpen ? swarmThreads.map((thread) => thread.id) : []),
-    ...Array.from(projectGroups.entries()).flatMap(
-      ([key, { threads: projectThreads }]) => {
-        if (!openProjects.has(key)) return []
-        const tree = buildSessionTree(projectThreads, (thread) =>
-          isUserFork(thread, settingsByThread[thread.id])
-        )
-        return visibleTreeIds(
-          !minimal || allShownProjects.has(key)
-            ? tree
-            : tree.slice(0, PROJECT_VISIBLE_THREADS)
-        )
-      }
-    ),
+    ...Array.from(projectGroups.entries()).flatMap(([key, { tree }]) => {
+      if (!openProjects.has(key)) return []
+      return visibleTreeIds(
+        !minimal || allShownProjects.has(key)
+          ? tree
+          : tree.slice(0, PROJECT_VISIBLE_THREADS)
+      )
+    }),
   ].join("\n")
   useEffect(() => {
     publishChatListOrder("folders", orderKey ? orderKey.split("\n") : [])
@@ -465,20 +472,18 @@ export const SidebarThreadList = memo(function SidebarThreadList({
   )
 
   const renderSingle = (thread: ChatThread) => {
-    const props = {
-      thread,
-      threadId: thread.id,
-      title: thread.title,
-      back: sections.back.has(thread.id),
-      ...rowCallbacks,
-    }
-    if (affectUI)
-      return <FolderChatRow {...props} guided={filed.has(thread.id)} />
-    return minimal ? (
-      <ThreadListRow {...props} />
-    ) : (
-      <ExtendedProjectRow {...props} updatedAt={thread.updatedAt} />
-    )
+    const node = placed.get(thread.id)
+    return node ? (
+      <SessionTreeBranch
+        node={node}
+        nativeByThread={nativeByThread}
+        variant={minimal ? "minimal" : "extended"}
+        guided={filed.has(thread.id)}
+        onForkToggle={onForkToggle}
+        backIds={sections.back}
+        {...rowCallbacks}
+      />
+    ) : null
   }
 
   const renderList = (projects: ReactNode) => (
@@ -608,11 +613,16 @@ export const SidebarThreadList = memo(function SidebarThreadList({
           </div>
         )}
         {Array.from(projectGroups.entries()).map(
-          ([key, { label: projectName, path, threads: projectThreads }]) => (
+          ([
+            key,
+            { label: projectName, path, threads: projectThreads, tree },
+          ]) => (
             <ProjectSection
               key={key}
               projectName={projectName}
               threads={projectThreads}
+              sessionTree={tree}
+              nativeByThread={nativeByThread}
               expanded={openProjects.has(key)}
               showAll={allShownProjects.has(key)}
               onToggleExpanded={() => toggleProject(key)}
@@ -684,7 +694,10 @@ export const SidebarThreadList = memo(function SidebarThreadList({
         </Collapsible>
       )}
       {Array.from(projectGroups.entries()).map(
-        ([key, { label: projectName, path, threads: projectThreads }]) => (
+        ([
+          key,
+          { label: projectName, path, threads: projectThreads, tree },
+        ]) => (
           <Collapsible
             key={key}
             open={openProjects.has(key)}
@@ -733,9 +746,8 @@ export const SidebarThreadList = memo(function SidebarThreadList({
                   className="ml-3 border-l border-border/50 pl-1"
                 >
                   <SessionTreeRows
-                    nodes={buildSessionTree(projectThreads, (thread) =>
-                      isUserFork(thread, settingsByThread[thread.id])
-                    )}
+                    nodes={tree}
+                    nativeByThread={nativeByThread}
                     variant="extended"
                     onForkToggle={onForkToggle}
                     backIds={sections.back}
@@ -762,6 +774,8 @@ const PROJECT_VISIBLE_THREADS = 5
 interface ProjectSectionProps {
   projectName: string
   threads: ChatThread[]
+  sessionTree: SessionTreeNode<ChatThread>[]
+  nativeByThread: ReadonlyMap<string, readonly NativeSubagent[]>
   /** Open, and showing every chat (both held by the list). */
   expanded: boolean
   showAll: boolean
@@ -855,6 +869,8 @@ function ProjectHeader({
 const ProjectSection = memo(function ProjectSection({
   projectName,
   threads,
+  sessionTree,
+  nativeByThread,
   expanded,
   showAll,
   onToggleExpanded,
@@ -873,14 +889,6 @@ const ProjectSection = memo(function ProjectSection({
   // show once the user opens a project.
   const containsActive = useChatStore((s) =>
     threads.some((t) => t.id === s.activeThreadId)
-  )
-  const settingsByThread = useChatStore((s) => s.settingsByThread)
-  const sessionTree = useMemo(
-    () =>
-      buildSessionTree(threads, (thread) =>
-        isUserFork(thread, settingsByThread[thread.id])
-      ),
-    [threads, settingsByThread]
   )
   const visible = showAll
     ? sessionTree
@@ -950,6 +958,7 @@ const ProjectSection = memo(function ProjectSection({
             >
               <SessionTreeRows
                 nodes={visible}
+                nativeByThread={nativeByThread}
                 variant="minimal"
                 onForkToggle={onForkToggle}
                 backIds={backIds}
@@ -987,6 +996,7 @@ const ProjectSection = memo(function ProjectSection({
 
 type SessionTreeRowsProps = {
   nodes: SessionTreeNode<ChatThread>[]
+  nativeByThread: ReadonlyMap<string, readonly NativeSubagent[]>
   variant: "minimal" | "extended"
   onForkToggle: (id: string) => void
   /** Chats back from a snooze, which carry a mark. */
@@ -1015,20 +1025,32 @@ function SessionTreeRows({ nodes, ...props }: SessionTreeRowsProps) {
 
 function SessionTreeBranch({
   node,
+  guided,
+  nativeByThread,
   variant,
   onForkToggle,
   backIds,
   ...callbacks
 }: Omit<SessionTreeRowsProps, "nodes"> & {
   node: SessionTreeNode<ChatThread>
+  guided?: boolean
 }) {
-  const hasChildren = node.children.length > 0
+  const nativeChildren = nativeByThread.get(node.id) ?? []
+  const totalChildren = node.children.length + nativeChildren.length
+  const hasChildren = totalChildren > 0
   const expanded = readSessionTreeExpanded(node.id)
+  const settingsModel = useChatStore(
+    (s) => s.settingsByThread[node.value.id]?.selectedModel
+  )
+  const fallbackModelId =
+    lastRecordedModelId(node.value) ||
+    settingsModel ||
+    node.value.settings?.selectedModel
   const rowProps = {
     thread: node.value,
     threadId: node.value.id,
     title: node.value.title,
-    childCount: node.children.length,
+    childCount: totalChildren,
     expanded,
     onToggle: hasChildren ? () => onForkToggle(node.id) : undefined,
     back: backIds.has(node.value.id),
@@ -1038,7 +1060,7 @@ function SessionTreeBranch({
   return (
     <div>
       {affectUI ? (
-        <FolderChatRow {...rowProps} guided={variant === "minimal"} />
+        <FolderChatRow {...rowProps} guided={guided ?? variant === "minimal"} />
       ) : variant === "minimal" ? (
         <ThreadListRow {...rowProps} />
       ) : (
@@ -1048,11 +1070,22 @@ function SessionTreeBranch({
         <div className="ml-3 border-l border-border/50 pl-1">
           <SessionTreeRows
             nodes={node.children}
+            nativeByThread={nativeByThread}
             variant={variant}
             onForkToggle={onForkToggle}
             backIds={backIds}
             {...callbacks}
           />
+          {nativeChildren.map((subagent) => (
+            <NativeSubagentRow
+              key={subagent.id}
+              subagent={subagent}
+              variant="folders"
+              guided={variant === "minimal"}
+              fallbackProviderKind={node.value.session?.providerKind}
+              fallbackModelId={fallbackModelId}
+            />
+          ))}
         </div>
       ) : null}
     </div>
@@ -1114,6 +1147,7 @@ interface ThreadListRowProps {
 
 function FolderChatRow(props: ThreadListRowProps & { guided?: boolean }) {
   const { onToggle, expanded, childCount } = props
+  const childNoun = childCount === 1 ? "sub-chat" : "sub-chats"
   return (
     <SidebarChatRow
       {...props}
@@ -1123,7 +1157,7 @@ function FolderChatRow(props: ThreadListRowProps & { guided?: boolean }) {
         onToggle ? (
           <button
             type="button"
-            aria-label={`${expanded ? "Collapse" : "Expand"} ${childCount} forks`}
+            aria-label={`${expanded ? "Collapse" : "Expand"} ${childCount} ${childNoun}`}
             aria-expanded={expanded}
             className="flex h-4 shrink-0 items-center gap-0.5 rounded px-0.5 text-[9px] text-sidebar-foreground/45 tabular-nums hover:bg-foreground/[0.06] hover:text-sidebar-foreground"
             onClick={(event) => {

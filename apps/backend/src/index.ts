@@ -135,6 +135,7 @@ async function main(): Promise<void> {
     }
     const started = await startNodeBackend({
       dataDir: process.env.BETTERC0DE_DATA_DIR,
+      preferredPort: process.argv.includes("--ephemeral-port") ? 0 : undefined,
       // The desktop configuration folder the shell resolved
       // (apps/shell/shared/runtime-paths.cjs).
       runtimeHome: process.env.BETTERC0DE_RUNTIME_HOME,

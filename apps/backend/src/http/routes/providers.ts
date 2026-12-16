@@ -93,7 +93,9 @@ export function registerProvidersRoutes(api: Hono, state: AppState): void {
     return contractResult(
       c,
       "providerInstances",
-      await listProjectScopedProviderInstances(state, cwd)
+      c.req.query("startup") === "1"
+        ? await state.providerHub.startupInstances(cwd)
+        : await listProjectScopedProviderInstances(state, cwd)
     )
   })
   api.get("/providers/sessions", async (c) =>

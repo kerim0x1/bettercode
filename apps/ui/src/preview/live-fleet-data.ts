@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react"
 import { create } from "zustand"
 import { shallow } from "zustand/shallow"
+import { useShallow } from "zustand/react/shallow"
 import type {
   ChatThread,
   OrchestratorJob,
@@ -27,6 +28,11 @@ import { clearSnoozeOnOpen } from "@/lib/chat-list-actions"
 import { openChatFromList } from "@/lib/chat-list-nav"
 import { resolveThreadRuntimePath } from "@/lib/thread-context"
 import { adoptOrchestratorChat } from "@/lib/orchestrator"
+import {
+  openNativeSubagent,
+  useNativeSubagentsByThread,
+  type NativeSubagent,
+} from "@/lib/native-subagents"
 import { workerPrefix } from "@/lib/worker-chats"
 import { toast } from "@/lib/toast"
 import { isRemoteRuntime } from "@/services/backend/runtime"
@@ -66,6 +72,8 @@ export interface LiveChat {
   thread?: ChatThread
   session?: OrchestratorSession
   job?: OrchestratorJob
+  nativeSubagent?: NativeSubagent
+  orchestratorBacked?: boolean
   cost?: number
 }
 
@@ -131,6 +139,7 @@ export function reportedCost(rows: LiveChat[]) {
 /** Use the worker's existing backend identity, even when it appeared
  * after this window loaded the chat list. Never create a replacement. */
 export function prepareFleetChat(chat: LiveChat, providers: UiProvider[]) {
+  if (chat.nativeSubagent) return false
   try {
     if (chat.session && chat.job)
       adoptOrchestratorChat(chat.session, providers, chat.id)
@@ -149,6 +158,11 @@ export function openFleetThread(
   onClose: () => void,
   placement?: "right" | "bottom"
 ) {
+  if (chat.nativeSubagent) {
+    toggleBranch(chat.nativeSubagent.parentThreadId)
+    openNativeSubagent(chat.nativeSubagent, onClose)
+    return true
+  }
   if (!prepareFleetChat(chat, providers)) return false
   if (chat.parentThreadId) toggleBranch(chat.parentThreadId)
   onClose()
@@ -209,7 +223,6 @@ function createDirectorySelectors() {
       (s) => s.streamingByThread,
       (stream) => ({
         waiting: stream.pendingQuestions.length > 0,
-        orchestrationPrompt: stream.orchestrationPrompt,
         running: stream.isStreaming && !stream.pendingQuestions.length,
         model: stream.isStreaming ? stream.streamingModelId : null,
       })
@@ -237,6 +250,7 @@ function createDirectorySelectors() {
 export function useLiveChatBranches(providers: UiProvider[]) {
   const [select] = useState(createDirectorySelectors)
   const { threads, messagesLoadedByThread } = useSidebarThreads(true)
+  const nativeByThread = useNativeSubagentsByThread(threads)
   const settings = useChatStore((s) => s.settingsByThread)
   const activities = useChatStore(select.activities)
   const autonomy = useChatStore((s) => s.autonomyByThread)
@@ -300,7 +314,6 @@ export function useLiveChatBranches(providers: UiProvider[]) {
         !!(parentThreadId && thread && workerPrefix.test(thread.title))
       const orchestrator =
         !!session ||
-        !!streams.get(id)?.orchestrationPrompt ||
         !!config?.orchestration?.enabled ||
         !!thread?.settings?.orchestration?.enabled
       const role = worker
@@ -398,6 +411,7 @@ export function useLiveChatBranches(providers: UiProvider[]) {
         thread,
         job,
         session,
+        orchestratorBacked: orchestrator || undefined,
         project,
         path,
         branch,
@@ -447,10 +461,55 @@ export function useLiveChatBranches(providers: UiProvider[]) {
           readContextUsage(thread?.usage),
         cost: thread?.usage?.totalCostUsd,
       })
+      if (thread) {
+        const nativeChildren = nativeByThread.get(thread.id)
+        if (nativeChildren?.length) {
+          for (const sub of nativeChildren) {
+            const subModel = compactModel(
+              sub.modelId ?? modelId,
+              sub.providerKind ?? provider?.id ?? kind ?? providerId
+            )
+            rows.push({
+              id: sub.id,
+              parentThreadId: thread.id,
+              role: "Sub Agent",
+              nativeSubagent: sub,
+              project,
+              path,
+              branch,
+              worktreePath,
+              name: sub.title,
+              model:
+                (sub.modelId && subModel.name) ||
+                modelLabel ||
+                (modelId && model.name) ||
+                provider?.name ||
+                (kind && model.name) ||
+                "Sub Agent",
+              icon: subModel.icon.logo
+                ? subModel.icon
+                : model.icon.logo || !provider
+                  ? model.icon
+                  : provider,
+              signal: sub.signal,
+              status: sub.statusLabel,
+              work: sub.detail || sub.role,
+              createdAt: sub.createdAt,
+              updatedAt: sub.updatedAt,
+              startedAt: sub.signal === "working" ? sub.startedAt : undefined,
+              usage:
+                sub.tokens !== undefined
+                  ? readContextUsage({ usedTokens: sub.tokens })
+                  : undefined,
+            })
+          }
+        }
+      }
     }
     return groupFleet(rows)
   }, [
     threads,
+    nativeByThread,
     messagesLoadedByThread,
     drafts,
     settings,
@@ -469,6 +528,15 @@ export function useLiveChatBranches(providers: UiProvider[]) {
 
 export function useLiveFleet(providers: UiProvider[]) {
   const branches = useLiveChatBranches(providers)
+  // Monitor eligible turns even if the transcript is not mounted. The tool
+  // grant itself must not promote a chat or fork to an orchestrator.
+  const candidates = useChatStore(
+    useShallow((s) =>
+      Object.entries(s.streamingByThread).flatMap(([id, stream]) =>
+        stream.isStreaming && stream.orchestrationPrompt ? [id] : []
+      )
+    )
+  )
   const active = useChatStore((s) => s.activeThreadId)
   const selected = useFleetSelection((s) => s.expanded)
   const current = branches.find(
@@ -481,10 +549,15 @@ export function useLiveFleet(providers: UiProvider[]) {
           : branches.find((b) => b.children.length)?.id) ?? null)
       : selected
   const branch = branches.find((b) => b.id === expanded)
+  const hasOrchestratorTeam = (item: LiveBranch | undefined) =>
+    Boolean(
+      item &&
+      (item.session ||
+        item.orchestratorBacked ||
+        item.children.some((c) => !c.nativeSubagent))
+    )
   const watching = (item: LiveBranch | undefined) =>
-    item && (item.children.length || item.role === "Orchestrator")
-      ? item.id
-      : null
+    hasOrchestratorTeam(item) ? item!.id : null
   const currentStatus = useLiveOrchestration(
     watching(current),
     current?.signal === "working"
@@ -493,23 +566,29 @@ export function useLiveFleet(providers: UiProvider[]) {
     branch !== current ? watching(branch) : null,
     branch?.signal === "working"
   )
-  useBackgroundTeams(
+  const background = new Set(
     branches
       .filter(
         (item) =>
           item !== branch &&
           item !== current &&
+          hasOrchestratorTeam(item) &&
           item.role === "Orchestrator" &&
           (item.signal === "working" ||
             item.children.some(
               (c) =>
-                c.signal === "working" ||
-                c.signal === "approval" ||
-                c.job?.status === "queued"
+                !c.nativeSubagent &&
+                (c.signal === "working" ||
+                  c.signal === "approval" ||
+                  c.job?.status === "queued")
             ))
       )
       .map((item) => item.id)
   )
+  for (const id of candidates) {
+    if (id !== watching(current) && id !== watching(branch)) background.add(id)
+  }
+  useBackgroundTeams([...background])
   return {
     branches,
     active,

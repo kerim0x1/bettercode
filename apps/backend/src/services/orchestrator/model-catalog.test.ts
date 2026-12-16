@@ -144,6 +144,44 @@ describe("orchestration model catalog", () => {
     ).toThrow("No available Grok")
   })
 
+  it("discovers available native models without requiring every CLI to be set up", () => {
+    const neon = {
+      ...codex,
+      instanceId: "local-agy",
+      driver: "antigravity",
+      models: [{ slug: "gemini-4-neon", name: "Gemini 4 Neon" }],
+    }
+    const models = selectOrchestrationModels(
+      [
+        codex,
+        { ...claude, configured: false },
+        grok,
+        neon,
+        { ...neon, instanceId: "offline-agy", availability: "unavailable" },
+        { ...neon, instanceId: "disabled-agy", enabled: false },
+      ],
+      {
+        enabledProviders: [],
+        disabledProviders: ["grok_cli"],
+        providers: [{ id: "codex", whitelist: ["gpt-6-astra"] }],
+      },
+      ["codex", "claude", "antigravity", "grok_cli"],
+      true
+    )
+    expect(
+      models.map(({ providerInstanceId, modelId }) => [
+        providerInstanceId,
+        modelId,
+      ])
+    ).toEqual([
+      ["codex-account-a", "gpt-6-astra"],
+      ["local-agy", "gemini-4-neon"],
+    ])
+    expect(selectOrchestrationModels([codex], null, ["claude"], true)).toEqual(
+      []
+    )
+  })
+
   it("returns a larger catalog so admission can enforce the limit after the user's model selection", () => {
     const models = Array.from({ length: 129 }, (_, i) => ({
       slug: `model-${i}`,

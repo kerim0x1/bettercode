@@ -10,9 +10,10 @@ import {
 import {
   ChevronDownIcon,
   FileTextIcon,
-  PlusIcon,
+  LayersIcon,
   Share2Icon,
   Trash2Icon,
+  XIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { workerChats } from "@/lib/worker-chats"
@@ -164,40 +165,61 @@ export function OrchestratorContext({
     opened && session.context.some((entry) => entry.id === opened.id)
       ? opened
       : null
+  const canShare = session.status === "ready"
+  const hasContext = session.context.length > 0
+  if (!canShare && !hasContext && !error) return null
   return (
-    <div className="border-t border-border/40 px-3 py-1.5">
-      <div className="flex items-center justify-between gap-3">
-        <button
-          type="button"
-          aria-expanded={expanded}
-          onClick={() => setExpanded((value) => !value)}
-          className="flex items-center gap-2 rounded text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-        >
-          <Share2Icon className="size-3.5" /> Shared context
-          <span className="tabular-nums">{session.context.length}</span>
-          <ChevronDownIcon
-            className={`size-3.5 transition-transform motion-reduce:transition-none ${expanded ? "rotate-180" : ""}`}
-          />
-        </button>
-        {session.status === "ready" && (
+    <>
+      <div className="flex shrink-0 items-center gap-1 text-muted-foreground">
+        {hasContext && (
           <Button
-            size="sm"
+            type="button"
+            size="xs"
             variant="ghost"
+            aria-expanded={expanded}
+            aria-label={`Shared context (${session.context.length})`}
+            title="Shared context"
+            onClick={() => setExpanded((value) => !value)}
+            className="rounded-md px-1.5"
+          >
+            <LayersIcon className="size-3.5" />
+            <span className="tabular-nums">{session.context.length}</span>
+            <span className="hidden @[42rem]:inline">shared</span>
+            <ChevronDownIcon
+              className={`size-3 transition-transform motion-reduce:transition-none ${expanded ? "rotate-180" : ""}`}
+            />
+          </Button>
+        )}
+        {canShare && (
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            className="gap-1.5 rounded-md px-1.5"
             disabled={busy}
+            aria-expanded={adding}
+            aria-label={adding ? "Close share context" : "Share context"}
+            title={adding ? "Close share context" : "Share context"}
             onClick={() => {
               setAdding((value) => !value)
               setExpanded(true)
               setError(null)
             }}
           >
-            <PlusIcon className="size-3.5" />{" "}
-            {adding ? "Close" : "Share context"}
+            {adding ? (
+              <XIcon className="size-3.5" />
+            ) : (
+              <Share2Icon className="size-3.5" />
+            )}
+            <span className="hidden @[36rem]:inline">
+              {adding ? "Close" : "Share context"}
+            </span>
           </Button>
         )}
       </div>
-      {adding && session.status === "ready" && (
-        <div className="mt-3 space-y-3 rounded-lg border border-border/60 bg-background/40 p-3">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      {adding && canShare && (
+        <div className="min-w-0 basis-full space-y-3 rounded-lg border border-border/60 bg-background/40 p-3">
+          <div className="grid grid-cols-1 gap-3 @[30rem]:grid-cols-2">
             <Select
               value={
                 recipient.kind === "member"
@@ -347,14 +369,8 @@ export function OrchestratorContext({
           </Button>
         </div>
       )}
-      {expanded && (
-        <div className="mt-3 max-h-80 space-y-2 overflow-y-auto">
-          {!session.context.length && (
-            <p className="py-1 text-xs text-muted-foreground">
-              Give an agent a thread, plan or note. Shared findings will appear
-              here.
-            </p>
-          )}
+      {expanded && hasContext && (
+        <div className="max-h-80 min-w-0 basis-full space-y-2 overflow-y-auto">
           {session.context.map((entry) => {
             const sender =
               entry.author.kind === "user"
@@ -453,10 +469,10 @@ export function OrchestratorContext({
         </div>
       )}
       {error && (
-        <p role="alert" className="mt-3 text-xs text-destructive">
+        <p role="alert" className="basis-full text-xs text-destructive">
           {error}
         </p>
       )}
-    </div>
+    </>
   )
 }

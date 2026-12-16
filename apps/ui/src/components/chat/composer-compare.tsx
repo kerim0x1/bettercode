@@ -28,7 +28,7 @@ import {
 } from "@/components/ui/tooltip"
 import { useChatStore, useThreadById } from "@/lib/chat-store"
 import type { ChatSubmitPayload } from "@/lib/chat/types"
-import { requestedAgentCount } from "@/lib/chat/orchestration-prompt"
+import { isExplicitDelegationHint } from "@/lib/chat/orchestration-prompt"
 import {
   COMPARE_MAX_MODELS,
   compareEntries,
@@ -795,7 +795,7 @@ export function useCompareSubmit({
       extras
     )
     if (entries.length < 2) return handleSubmit(payload)
-    if (chatMode === "agent" && requestedAgentCount(payload.text)) {
+    if (chatMode === "agent" && isExplicitDelegationHint(payload.text)) {
       toast.info("Choose one model to coordinate agents before sending.")
       return Promise.resolve(false)
     }

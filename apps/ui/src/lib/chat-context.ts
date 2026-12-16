@@ -3,6 +3,39 @@ import { providerHandoffMessageIds, type ChatMessage } from "@betterc0de/schema"
 // Shared with the phone app, which hides the same messages.
 export { providerHandoffMessageIds }
 
+// Old clients persisted the timeout, its diagnostic and a generic dispatch
+// failure on each reconnect. Only fold adjacent legacy copies for display.
+export function hiddenTranscriptMessageIds(
+  messages: readonly ChatMessage[]
+): ReadonlySet<string> {
+  const hidden = new Set(providerHandoffMessageIds(messages))
+  let timeout: string | undefined
+  for (const msg of messages) {
+    if (
+      msg.role !== "assistant" ||
+      msg.turnId ||
+      msg.id.startsWith("provider-error:") ||
+      msg.toolCalls?.length
+    ) {
+      timeout = undefined
+    } else if (
+      timeout &&
+      (msg.content === timeout ||
+        msg.content === "Error: Provider turn dispatch failed.")
+    ) {
+      hidden.add(msg.id)
+    } else {
+      timeout =
+        /^Error: (?:Antigravity|Grok|Cursor) stopped responding — nothing received for \d+ minutes?\.$/.test(
+          msg.content
+        )
+          ? msg.content
+          : undefined
+    }
+  }
+  return hidden
+}
+
 export const COMPACTED_CONTEXT_HEADING = "# Compacted Session Context"
 
 export function previousVisibleUserMessage(

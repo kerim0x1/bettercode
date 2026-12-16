@@ -34,6 +34,8 @@ import { resolveThreadRuntimePath } from "@/lib/thread-context"
 import { useThreadPullRequest } from "@/lib/thread-pull-request"
 import { affectUI } from "@/lib/ui-preview"
 import { cn } from "@/lib/utils"
+import { isWorkerThread } from "@/lib/worker-chats"
+import { isScratchWorkspace } from "./sidebar-projects"
 import {
   compactModel,
   shortAgo,
@@ -130,7 +132,7 @@ function useRowIdentity(thread: ChatThread) {
       thread.settings?.selectedProviderId
     return {
       model: compactModel(modelId, provider),
-      worker: settings?.orchestrationWorker === true,
+      worker: isWorkerThread(thread, settings),
     }
   }, [thread, streamModel, settings])
 }
@@ -216,7 +218,15 @@ export const SidebarChatRow = memo(function SidebarChatRow({
   const metadata = (
     <ThreadMeta
       thread={thread}
-      workspace={workspace}
+      workspace={
+        variant === "folders" && isScratchWorkspace(thread)
+          ? {
+              ...workspace,
+              projectName: worker ? "" : "BetterC0de",
+              projectPath: "",
+            }
+          : workspace
+      }
       name={model.name}
       cardProvider={card ? model.icon : undefined}
       showFolderIcon={variant === "folders"}

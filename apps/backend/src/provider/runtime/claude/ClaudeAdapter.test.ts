@@ -3167,6 +3167,52 @@ describe("ClaudeAdapter conversation rollback", () => {
     await adapter.stopAll()
   })
 
+  it("copies only the retained prefixes of large prompts and replies", async () => {
+    const prompt = "p".repeat(200_000)
+    const reply = "漢字".repeat(100_000)
+    queryMock.mockReturnValueOnce(
+      makeQuery([
+        {
+          type: "assistant",
+          uuid: "large-answer",
+          message: { content: [{ type: "text", text: reply }] },
+        },
+        { type: "result", subtype: "success" },
+      ])
+    )
+    const adapter = new ClaudeAdapter()
+    const threadId = "thread-large-snapshot" as ThreadId
+    const events: ProviderRuntimeEvent[] = []
+    adapter.subscribe((event) => events.push(event))
+    // String equality alone cannot distinguish a copy from a slice that
+    // keeps the entire source string alive.
+    const copy = vi.spyOn(globalThis, "structuredClone")
+    try {
+      await adapter.sendTurn({
+        threadId,
+        message: prompt,
+        modelId: "claude-opus-4-7",
+        history: [],
+      })
+      const [turn] = (await adapter.readThread(threadId)).turns
+      const promptPrefix = prompt.slice(0, 2_000)
+      const replyPrefix = reply.slice(0, 2_000)
+      expect(copy).toHaveBeenCalledWith(promptPrefix)
+      expect(copy).toHaveBeenCalledWith(replyPrefix)
+      expect(turn?.items).toMatchObject([
+        { type: "user", text: `${promptPrefix}…` },
+        { message: { content: [{ text: `${replyPrefix}…` }] } },
+        { type: "result" },
+      ])
+      expect(events).toContainEqual(
+        expect.objectContaining({ type: "content.replace", text: reply })
+      )
+    } finally {
+      copy.mockRestore()
+      await adapter.stopAll()
+    }
+  })
+
   it("hydrates and persists Claude resume cursors across adapter restarts", async () => {
     queryMock.mockReturnValueOnce(
       makeQuery([

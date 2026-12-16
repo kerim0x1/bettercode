@@ -45,8 +45,9 @@ export function SettingsOrchestratorSection() {
         description={
           <>
             Claude Code, Codex, Grok CLI and Antigravity can lead a chat or run
-            subagents. Open Orchestration in the composer to choose models. Look
-            under Antigravity for Gemini.
+            subagents. In Auto, the main agent decides when to delegate your
+            requests. Choose custom models in the composer to limit which
+            accounts and models it can use. Find Gemini under Antigravity.
             <span className="mt-1.5 flex">
               <BrandMarks ids={orchestratorProviderSchema.options} />
             </span>

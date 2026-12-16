@@ -43,16 +43,27 @@ function render(overrides: Partial<ChatComposerProps> = {}) {
 }
 
 describe("Simple chat input", () => {
-  it("shows the count and coordinator only for an Agent draft", () => {
+  it("keeps orchestration off in both footers regardless of the draft until opted in", () => {
     const threadId = "agents"
-    useChatStore.getState().setDraft(threadId, "spawn mal 20 agents")
+    preview.affectUI = true
     try {
-      const summary = "GPT-6 will coordinate 20 agents for this turn."
-      expect(render({ threadId })).toContain(summary)
-      expect(render({ threadId, minimalChat: false })).toContain(summary)
-      expect(render({ threadId, chatMode: "plan" })).not.toContain(summary)
+      for (const draft of [
+        "spawn mal 5 neon 4 gemini sub agents die hallo sagen",
+        "Can you help me?",
+        "spawn mal 20 agents",
+      ]) {
+        useChatStore.getState().setDraft(threadId, draft)
+        for (const minimalChat of [true, false]) {
+          const html = render({ threadId, minimalChat })
+          expect(html).toContain(draft)
+          expect(html).toContain('aria-label="Orchestration: Off"')
+          expect(html).not.toContain("will coordinate")
+          expect(html).not.toContain('aria-label="Selected agent models"')
+        }
+      }
     } finally {
       useChatStore.getState().setDraft(threadId, "")
+      preview.affectUI = false
     }
   })
 

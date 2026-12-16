@@ -13,7 +13,7 @@ import { useChatSelectionStore } from "@/lib/chat-list-selection"
 import { useChatStore } from "@/lib/chat-store"
 import { emptyStreamState } from "@/lib/chat/types"
 import { useSettingsStore } from "@/lib/settings-store"
-import { sidebarProjects } from "./sidebar-projects"
+import { sidebarFolders } from "./sidebar-projects"
 import { SidebarThreadList } from "./thread-list"
 import { SidebarTaskList } from "./thread-task-list"
 
@@ -44,8 +44,25 @@ const lead: ChatThread = {
 }
 
 describe("sidebar checkouts", () => {
+  it("uses the lead checkout for workers only and keeps isolated paths intact", () => {
+    const worker = {
+      ...lead,
+      id: "worker",
+      title: "Renamed",
+      parentThreadId: lead.id,
+      worktreePath: "/trees/isolated",
+    }
+    const fork = { ...worker, id: "fork" }
+    const { projects } = sidebarFolders([worker, fork, lead], {
+      worker: { orchestrationWorker: true },
+    })
+    expect(projects.get("path:/trees/review")?.threads).toEqual([lead, worker])
+    expect(projects.get("path:/trees/isolated")?.threads).toEqual([fork])
+    expect(worker.worktreePath).toBe("/trees/isolated")
+  })
+
   it("keeps equally named projects and worktrees separate and normalizes Windows paths", () => {
-    const groups = sidebarProjects([
+    const { projects: groups } = sidebarFolders([
       lead,
       { ...lead, id: "other", worktreePath: "/other/review" },
       { ...lead, id: "root", worktreePath: null },
@@ -169,6 +186,54 @@ describe("live sidebar chat rows", () => {
       expect(row().querySelector("img")?.alt).toBe("Claude")
       expect(row().querySelector('[data-chat-ping="working"]')).toBeTruthy()
       expect(row().querySelector("time")?.textContent).toBe("1m 2s")
+    }
+  )
+
+  it.each(["folders", "extended"] as const)(
+    "keeps scratch workers under their lead after reload in %s",
+    async (layout) => {
+      const parent = {
+        ...lead,
+        id: "main-" + layout,
+        projectName: "BetterC0de",
+        projectPath: "",
+        worktreePath: null,
+      }
+      const children = [1, 2].map((n) => ({
+        ...parent,
+        id: "neon-" + n,
+        title: "[Sub Agent] Neon " + n,
+        parentThreadId: parent.id,
+        projectName: parent.id,
+        projectPath: "C:\\UserData\\scratch\\" + parent.id,
+        lastModelId: "gemini-4-neon",
+      }))
+      useChatStore.setState({
+        threads: [...children, parent],
+        settingsByThread: {},
+      })
+      await render(layout)
+      const group = host.querySelector<HTMLButtonElement>(
+        "button[aria-expanded]"
+      )!
+      expect(group.textContent).toContain("BetterC0de")
+      await act(async () => group.click())
+      expect(host.querySelectorAll('[role="listbox"]')).toHaveLength(1)
+      expect(host.textContent).not.toContain(parent.id)
+      expect(useChatListNavStore.getState().order).toEqual([
+        parent.id,
+        "neon-1",
+        "neon-2",
+      ])
+      const toggle = host.querySelector<HTMLButtonElement>(
+        `[data-chat-row="${parent.id}"] button[aria-expanded]`
+      )!
+      expect(toggle.getAttribute("aria-label")).toBe("Collapse 2 sub-chats")
+      await act(async () => toggle.click())
+      expect(useChatListNavStore.getState().order).toEqual([parent.id])
+      await render(layout, "Neon 2")
+      expect(host.textContent).toContain("Neon 2")
+      expect(host.textContent).not.toContain(parent.id)
     }
   )
 
@@ -424,6 +489,36 @@ describe("live sidebar chat rows", () => {
     expect(row()).toBeTruthy()
     expect(useChatListNavStore.getState().order).toEqual([lead.id])
   })
+
+  it.each(["pinned", "filed"])(
+    "nests new workers under a %s lead once",
+    async (placement) => {
+      const parent = { ...lead, id: placement }
+      const child = {
+        ...lead,
+        id: "child",
+        parentThreadId: parent.id,
+        title: "[Sub Agent] Neon",
+      }
+      useChatStore.setState({ threads: [child, parent] })
+      useSettingsStore.setState(
+        placement === "pinned"
+          ? { pinnedThreadIds: [parent.id] }
+          : {
+              chatFolders: [
+                { id: "personal", name: "Personal", thread_ids: [parent.id] },
+              ],
+            }
+      )
+      await render("folders")
+      expect(host.querySelectorAll("[data-chat-row]")).toHaveLength(2)
+      expect(useChatListNavStore.getState().order).toEqual([
+        parent.id,
+        child.id,
+      ])
+      expect(host.querySelector('button[title="/trees/review"]')).toBeNull()
+    }
+  )
 
   it("only groups filed chats in Folder list and keeps them visible when switching layouts", async () => {
     useSettingsStore.setState({

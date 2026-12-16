@@ -1711,6 +1711,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }
 
     const thread = snap.threads.find((t) => t.id === threadId)
+    // Check after hydration, including when a replay arrived during startup.
+    if (thread?.messages.some((saved) => saved.id === message.id)) return
     const isFirstUserMessage =
       thread && thread.messages.length === 0 && message.role === "user"
 

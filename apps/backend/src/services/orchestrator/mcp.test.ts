@@ -100,6 +100,117 @@ async function fixture() {
 }
 
 describe("coordinator-scoped MCP harness", () => {
+  it("exposes Auto tools to Codex, then runs only the five requested Neon tool calls", async () => {
+    const f = await fixture()
+    const text = "spawn mal 5 neon 4 gemini sub agents die hallo sagen"
+    const threadId = "codex-agent"
+    f.settings.orchestrator_team.members.push(
+      {
+        id: "coordinator",
+        name: "Orchestrator (Neon)",
+        role: "Coordinator",
+        providerKind: "antigravity",
+        providerInstanceId: "google-work",
+        modelId: "gemini-pro-orchestrator-neon",
+      },
+      {
+        id: "neon",
+        name: "Gemini 4 Neon",
+        role: "Worker",
+        providerKind: "antigravity",
+        providerInstanceId: "google-work",
+        modelId: "gemini-4-neon",
+      }
+    )
+    await f.service.prepareForTurn(
+      chatSendSchema.parse({
+        threadId,
+        providerKind: "codex",
+        providerInstanceId: "codex",
+        modelId: "gpt-6.3-astra",
+        projectPath: f.cwd,
+        chatMode: "agent",
+        permissionLevel: "ask-on-edit",
+        message: text,
+        userMessageContent: text,
+        userMessageId: "ask-1",
+        orchestrationPrompt: true,
+        orchestration: { enabled: false },
+      })
+    )
+    const server = await f.harness.resolveServer(f.cwd, threadId)
+    if (!server) throw new Error("Missing Codex coordinator tools")
+    const client = new Client({ name: "codex-auto-test", version: "1.0" })
+    cleanups.push(() => client.close())
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(server.url), {
+        requestInit: { headers: server.headers },
+      })
+    )
+    expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(
+      expect.arrayContaining(["available_models", "spawn_agent", "wait_task"])
+    )
+    const catalog = await client.callTool({
+      name: "available_models",
+      arguments: {},
+    })
+    expect(catalog.structuredContent).toMatchObject({
+      models: [
+        { modelKey: "builder", providerKind: "codex" },
+        {
+          modelKey: "neon",
+          providerKind: "antigravity",
+          modelId: "gemini-4-neon",
+        },
+      ],
+    })
+    expect(f.dispatch).not.toHaveBeenCalled()
+    const spawn = (index: number) =>
+      client.callTool({
+        name: "spawn_agent",
+        arguments: {
+          modelKey: "neon",
+          requestId: `hello-${index}`,
+          name: `Neon ${index}`,
+          role: "Greeting",
+          task: "Sag Hallo",
+        },
+      })
+    const replies = await Promise.all([1, 2, 3, 4, 5].map(spawn))
+    const jobs = replies.map((reply) =>
+      orchestratorJobSchema.parse(reply.structuredContent)
+    )
+    expect(new Set(jobs.map((job) => job.threadId)).size).toBe(5)
+    expect(
+      orchestratorJobSchema.parse((await spawn(1)).structuredContent).threadId
+    ).toBe(jobs[0].threadId)
+    expect(f.service.status(threadId)?.jobs).toHaveLength(5)
+    expect(f.dispatch).toHaveBeenCalledTimes(4)
+    f.service.onEvent(
+      providerRuntimeEventSchema.parse({
+        type: "turn.completed",
+        threadId: jobs.find((job) => job.status === "running")!.threadId,
+        eventId: crypto.randomUUID(),
+        at: Date.now(),
+        status: "completed",
+      })
+    )
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(f.dispatch).toHaveBeenCalledTimes(5)
+    for (let i = 1; i <= 5; i++)
+      expect(f.dispatch).toHaveBeenNthCalledWith(
+        i,
+        expect.objectContaining({
+          provider_kind: "antigravity",
+          provider_instance_id: "google-work",
+          model_id: "gemini-4-neon",
+          user_message_content: "Sag Hallo",
+        })
+      )
+    f.service.endFullAccess(threadId)
+    expect(await f.harness.resolveServer(f.cwd, threadId)).toBeNull()
+  })
+
   it("dispatches the project's Gemini model on the selected Antigravity account with worker-only tools", async () => {
     const f = await fixture()
     const members = selectOrchestrationModels(

@@ -1151,15 +1151,15 @@
     display: inline-block;
     background-image: linear-gradient(
       110deg,
-      var(--muted-foreground) 35%,
+      color-mix(in srgb, var(--muted-foreground) 85%, transparent) 30%,
       var(--foreground) 50%,
-      var(--muted-foreground) 65%
+      color-mix(in srgb, var(--muted-foreground) 85%, transparent) 70%
     );
     background-size: 250% 100%;
     background-clip: text;
     -webkit-background-clip: text;
     color: transparent;
-    animation: agent-activity-shimmer 2.4s linear infinite;
+    animation: agent-activity-shimmer 2s linear infinite;
   }
 }
 

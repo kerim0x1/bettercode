@@ -46,11 +46,12 @@ function ThinkingTime({
   ) : null
 }
 
-function ThinkingGrid() {
+export function ThinkingGrid({ active }: { active: boolean }) {
   return (
     <svg
       aria-hidden="true"
       className="thought-grid"
+      data-active={active || undefined}
       viewBox="0 0 12 12"
       fill="currentColor"
     >
@@ -119,7 +120,7 @@ export const ThinkingState = memo(function ThinkingState({
           : "Worked"
   const header = (
     <>
-      <ThinkingGrid />
+      <ThinkingGrid active={active} />
       <span className="thought-title">
         <span>{title}</span>
         {active && (

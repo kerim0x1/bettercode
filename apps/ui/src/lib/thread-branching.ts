@@ -6,6 +6,7 @@ import {
 import type { ThreadSettings } from "@/lib/chat/types"
 import { useMessageQueueStore } from "@/lib/message-queue-store"
 import { changedFilesAfter, mergeChangedFiles } from "@/lib/message-rewind"
+import { isWorkerThread } from "@/lib/worker-chats"
 
 /**
  * Branching a chat: "Fork from here" starts a new chat with the history up
@@ -27,12 +28,13 @@ export const HAND_BACK_MAX_FILES = 40
  * a parent, but report to their lead on their own.
  */
 export function isUserFork(
-  thread: Pick<ChatThread, "parentThreadId"> | null | undefined,
+  thread:
+    | (Pick<ChatThread, "parentThreadId"> & { title?: string })
+    | null
+    | undefined,
   settings: Pick<ThreadSettings, "orchestrationWorker"> | undefined
 ): boolean {
-  return (
-    Boolean(thread?.parentThreadId) && settings?.orchestrationWorker !== true
-  )
+  return Boolean(thread?.parentThreadId) && !isWorkerThread(thread, settings)
 }
 
 /**

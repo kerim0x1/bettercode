@@ -60,6 +60,39 @@ test("Codex scan includes native TOML agents alongside skills", async () => {
   ])
 })
 
+test("agent discovery bounds open files and keeps the last definition in sorted order", async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "bc0de-agent-reads-"))
+  tempRoots.push(root)
+  const dir = path.join(root, "agents")
+  await fs.mkdir(dir)
+  for (let n = 0; n < 32; n++) {
+    const name = n === 0 || n === 31 ? "shared" : `agent-${n}`
+    await fs.writeFile(
+      path.join(dir, `${n}.toml`),
+      `name = "${name}"\ndescription = "Überprüft Änderungen – ${n}"\n`
+    )
+  }
+  const open = fs.open
+  let active = 0
+  let peak = 0
+  t.mock.method(fs, "open", async (file, ...args) => {
+    const handle = await open(file, ...args)
+    if (path.dirname(file) === dir) {
+      peak = Math.max(peak, ++active)
+      handle.once("close", () => { active-- })
+    }
+    return handle
+  })
+
+  const scan = await scanCodex({ codexDir: root, homeDir: root })
+  assert.equal(scan.agents.length, 31)
+  const shared = scan.agents.find((agent) => agent.name === "shared")
+  assert.equal(shared.sourcePath, path.join(dir, "31.toml"))
+  assert.equal(shared.description, "Überprüft Änderungen – 31")
+  assert.equal(active, 0)
+  assert.ok(peak > 0 && peak <= 8, `peak open agent files: ${peak}`)
+})
+
 test("Codex scan imports command and URL MCP servers with config metadata", async () => {
   const codexDir = await fs.mkdtemp(path.join(os.tmpdir(), "bc0de-codex-mcp-"))
   tempRoots.push(codexDir)

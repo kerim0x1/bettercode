@@ -1,4 +1,5 @@
 import { z } from "zod"
+import * as field from "./schema-fields"
 import { chatAttachmentSchema } from "./chat"
 import { providerOptionSelectionSchema } from "./model-selection"
 import { chatOrchestrationSchema } from "./orchestrator"
@@ -64,18 +65,18 @@ export const threadSaveMessageSchema = z.object({
     ),
   turnId: z.string().trim().min(1).max(256).nullish(),
   turnStatus: assistantTurnStatusSchema.optional(),
-  reasoning: z.unknown().optional(),
+  reasoning: field.optionalUnknown,
   reasoningDurationMs: z.number().nonnegative().optional(),
-  toolCalls: z.unknown().optional(),
-  questions: z.unknown().optional(),
-  answeredQuestions: z.unknown().optional(),
-  diffs: z.unknown().optional(),
+  toolCalls: field.optionalUnknown,
+  questions: field.optionalUnknown,
+  answeredQuestions: field.optionalUnknown,
+  diffs: field.optionalUnknown,
   attachments: z.array(chatAttachmentSchema).max(100).default([]),
-  usage: z.unknown().optional(),
-  modelId: z.unknown().optional(),
-  compactedContext: z.boolean().optional(),
+  usage: field.optionalUnknown,
+  modelId: field.optionalUnknown,
+  compactedContext: field.optionalFlag,
   internalContext: z.literal("provider-handoff").optional(),
-  compactionGeneration: z.number().int().nonnegative().optional(),
+  compactionGeneration: field.optionalCount,
 })
 
 export const threadSaveSchema = z
@@ -84,12 +85,12 @@ export const threadSaveSchema = z
     title: z.string().max(1_024).default("New Chat"),
     projectName: z.string().trim().min(1).max(1_024).default("default"),
     projectPath: z.string().max(32_768).default(""),
-    envMode: z.string().nullish(),
-    branch: z.string().nullish(),
-    worktreePath: z.string().nullish(),
-    baseBranch: z.string().nullish(),
-    worktreeState: z.string().nullish(),
-    parentThreadId: z.string().nullish(),
+    envMode: field.nullishText,
+    branch: field.nullishText,
+    worktreePath: field.nullishText,
+    baseBranch: field.nullishText,
+    worktreeState: field.nullishText,
+    parentThreadId: field.nullishText,
     createdAt: z
       .string()
       .min(1, "thread.createdAt is required")
@@ -106,7 +107,7 @@ export const threadSaveSchema = z
         (value) => Number.isFinite(Date.parse(value)),
         "Invalid thread timestamp"
       ),
-    codexThreadId: z.string().nullish(),
+    codexThreadId: field.nullishText,
     messages: z.array(threadSaveMessageSchema).max(10_000).default([]),
   })
   .superRefine((thread, context) => {
@@ -141,15 +142,15 @@ export const threadMetaSchema = z.object({
   title: z.string().max(1_024).default("New Chat"),
   projectName: z.string().trim().min(1).max(1_024).default("default"),
   projectPath: z.string().max(32_768).default(""),
-  envMode: z.string().nullish(),
-  branch: z.string().nullish(),
-  worktreePath: z.string().nullish(),
-  baseBranch: z.string().nullish(),
-  worktreeState: z.string().nullish(),
-  parentThreadId: z.string().nullish(),
+  envMode: field.nullishText,
+  branch: field.nullishText,
+  worktreePath: field.nullishText,
+  baseBranch: field.nullishText,
+  worktreeState: field.nullishText,
+  parentThreadId: field.nullishText,
   createdAt: z.string().min(1, "thread.createdAt is required"),
   updatedAt: z.string().min(1, "thread.updatedAt is required"),
-  codexThreadId: z.string().nullish(),
+  codexThreadId: field.nullishText,
 })
 
 export type ThreadMetaBody = z.infer<typeof threadMetaSchema>
@@ -162,7 +163,7 @@ export const threadProviderModelSettingsSchema = z.object({
   selectedModel: z.string().max(THREAD_SETTINGS_ID_MAX_CHARS).optional(),
   thinkingMode: z.string().max(128).nullable().optional(),
   contextWindow: z.string().max(32).optional(),
-  fastMode: z.boolean().optional(),
+  fastMode: field.optionalFlag,
   optionSelections: z.array(providerOptionSelectionSchema).max(128).optional(),
 })
 
@@ -198,7 +199,7 @@ export const threadSettingsSchema = z.object({
    * review or a merge conflict. Turned on only from the desktop; the backend
    * clears it once the pull request is merged or closed.
    */
-  pullRequestWake: z.boolean().optional(),
+  pullRequestWake: field.optionalFlag,
 })
 
 export type ThreadSettings = z.infer<typeof threadSettingsSchema>
