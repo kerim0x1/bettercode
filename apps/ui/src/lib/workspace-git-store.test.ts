@@ -22,6 +22,7 @@ import {
   loadWorkspaceBranches,
   normalizeWorkspaceGitKey,
   refreshWorkspaceGit,
+  prefetchWorkspaceGit,
   resetWorkspaceGitStore,
 } from "./workspace-git-store"
 import {
@@ -75,6 +76,23 @@ describe("workspace-git-store", () => {
     expect(isPathInWorkspace(root, "/work/repo/src/index.ts")).toBe(true)
     expect(isPathInWorkspace(root, "/work/repo2/src/index.ts")).toBe(false)
     expect(isPathInWorkspace(root, "/work/other")).toBe(false)
+  })
+
+  it("retries a failed prefetch immediately and shares the retry", async () => {
+    gitApiMocks.isGitRepo
+      .mockRejectedValueOnce(new Error("Backend unavailable"))
+      .mockResolvedValue(true)
+    gitApiMocks.gitStatus.mockResolvedValue(makeStatus())
+    await refreshWorkspaceGit("/repo")
+    expect(getWorkspaceGitSnapshot("/repo").error).toBe("Backend unavailable")
+    prefetchWorkspaceGit("/repo")
+    expect(gitApiMocks.isGitRepo).toHaveBeenCalledTimes(2)
+    await refreshWorkspaceGit("/repo")
+    expect(gitApiMocks.gitStatus).toHaveBeenCalledTimes(1)
+    expect(getWorkspaceGitSnapshot("/repo")).toMatchObject({
+      isRepo: true,
+      error: null,
+    })
   })
 
   it("deduplicates concurrent refreshes and skips isGitRepo on subsequent polls", async () => {
@@ -143,6 +161,43 @@ describe("workspace-git-store", () => {
       deletions: 1,
       byFile: { "src/app.ts": { additions: 2, deletions: 1 } },
       truncated: false,
+    })
+  })
+
+  it("polls for counts without patches, preserving odd paths, binary files and renames", async () => {
+    gitApiMocks.isGitRepo.mockResolvedValue(true)
+    gitApiMocks.gitStatus.mockResolvedValueOnce(
+      makeStatus({
+        is_clean: false,
+        modified: ["a\tb\nc", "bin", "new", "__proto__"],
+      })
+    )
+    gitApiMocks.gitDiff.mockResolvedValueOnce({
+      diffText: [
+        "3\t8\ta\tb\nc",
+        "-\t-\tbin",
+        "7\t2\t",
+        "old",
+        "new",
+        "1\t1\t__proto__",
+        "2\t1\t",
+        "old2",
+        "",
+      ].join("\0"),
+      truncated: true,
+    })
+    await refreshWorkspaceGit("/repo", { includeDiffStats: true })
+    expect(gitApiMocks.gitDiff).toHaveBeenCalledWith("/repo", "numstat")
+    expect(getWorkspaceGitSnapshot("/repo").diffStats).toEqual({
+      additions: 11,
+      deletions: 11,
+      byFile: {
+        "a\tb\nc": { additions: 3, deletions: 8 },
+        bin: { additions: 0, deletions: 0 },
+        new: { additions: 7, deletions: 2 },
+        ["__proto__"]: { additions: 1, deletions: 1 },
+      },
+      truncated: true,
     })
   })
 

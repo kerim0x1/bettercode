@@ -7,7 +7,7 @@ import {
 import type { UiProvider } from "./provider-types"
 import { useChatStore } from "./chat-store"
 import { openChatFromList } from "./chat-list-nav"
-import { workerChats } from "./worker-chats"
+import { isPromptTeam, workerChats } from "./worker-chats"
 import { usePendingDeletesStore } from "./pending-thread-deletes"
 import { useSettingsStore } from "./settings-store"
 
@@ -39,8 +39,8 @@ export const teamModelKey = orchestratorModelKey
 export function restoreOrchestrationSelection(
   session: OrchestratorSession
 ): void {
-  // The models assigned by a prompt are granted only for that turn.
-  if (session.promptTaskCount !== undefined) return
+  // The automatically discovered catalog is granted only for that turn.
+  if (isPromptTeam(session)) return
   const store = useChatStore.getState()
   if (store.settingsByThread[session.threadId]?.orchestration !== undefined)
     return
@@ -131,7 +131,8 @@ export function syncWorkerChats(
               modelSelectionByProvider: {
                 [providerId]: {
                   selectedModel: member.modelId,
-                  thinkingMode: member.reasoningEffort ?? null,
+                  thinkingMode:
+                    job.reasoningEffort ?? member.reasoningEffort ?? null,
                   fastMode: false,
                   contextWindow: "1m",
                   optionSelections: [],
@@ -232,7 +233,7 @@ export function adoptOrchestratorChat(
   store.setThreadSetting(id, "modelSelectionByProvider", {
     [providerId]: {
       selectedModel: model.modelId,
-      thinkingMode: null,
+      thinkingMode: job?.reasoningEffort ?? member?.reasoningEffort ?? null,
       fastMode: false,
       contextWindow: "1m",
       optionSelections: [],

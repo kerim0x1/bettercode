@@ -154,13 +154,20 @@ describe("streaming thinking disclosure", () => {
     ).not.toContain('data-slot="turn-reasoning"')
   })
 
-  it("shows live working time and completed thinking time while streaming", () => {
+  it("shows the live activity grid, tool count and completed thinking time while streaming", () => {
     const html = render({
       turnStartedAt: Date.now() - 4500,
       streamingText: "Working on it...",
+      streamingTools: [
+        { id: "t1", name: "Read", input: {}, state: "output-available" },
+        { id: "t2", name: "Grep", input: {}, state: "input-available" },
+      ],
     })
     expect(html).toContain('data-slot="live-working-timer"')
-    expect(html).toContain("Working")
+    expect(html).toContain('class="thought-grid" data-active="true"')
+    expect(html).toContain(">Working<")
+    expect(html).toContain('data-slot="live-working-tools"')
+    expect(html).toContain(">2<")
     expect(html).toContain("Thought 6.0s")
   })
 })

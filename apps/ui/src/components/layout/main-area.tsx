@@ -1,7 +1,6 @@
-import { lazy, Suspense, type CSSProperties } from "react"
+import { lazy, Suspense, useEffect, useState, type CSSProperties } from "react"
 import { FolderOpenIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { SampleGrid } from "@/preview/sample-grid"
 import { useDemo } from "@/preview/demo"
 import { affectUI } from "@/lib/ui-preview"
 import { useChatStore, type ThreadMeta } from "@/lib/chat-store"
@@ -42,6 +41,11 @@ const AgentTerminal = lazy(() =>
 const DesignModeSurface = lazy(() =>
   import("@/components/layout/design-mode-surface").then((module) => ({
     default: module.DesignModeSurface,
+  }))
+)
+const SampleGrid = lazy(() =>
+  import("@/preview/sample-grid").then((module) => ({
+    default: module.SampleGrid,
   }))
 )
 
@@ -334,7 +338,9 @@ export function MainArea(props: MainAreaProps) {
               <MultiAgentSwarmView providers={providers} />
             </Suspense>
           ) : demo ? (
-            <SampleGrid chatBag={chatBag} />
+            <Suspense fallback={null}>
+              <SampleGrid chatBag={chatBag} />
+            </Suspense>
           ) : (
             <PaneGrid
               layout={paneLayout}
@@ -353,14 +359,12 @@ export function MainArea(props: MainAreaProps) {
               terminal sits once under the whole grid, in the active
               thread's folder. */}
           {appMode === "agent" && !swarmActive && !demo && (
-            <Suspense fallback={null}>
-              <AgentTerminal
-                threadId={activeThreadId}
-                projectPath={resolveThreadRuntimePath(activeThread)}
-                open={terminalOpen}
-                onClose={() => setTerminalOpen(false)}
-              />
-            </Suspense>
+            <AgentTerminalSlot
+              threadId={activeThreadId}
+              projectPath={resolveThreadRuntimePath(activeThread)}
+              open={terminalOpen}
+              onClose={() => setTerminalOpen(false)}
+            />
           )}
 
           {consolePanel}
@@ -368,6 +372,39 @@ export function MainArea(props: MainAreaProps) {
       )}
       {/* end chat column */}
     </main>
+  )
+}
+
+/**
+ * Keeps the lazy `agent-terminal-diff` chunk off the cold-start path while the
+ * bottom terminal starts closed. Once opened, it stays mounted while hidden so
+ * live shell sessions survive toggling it.
+ */
+function AgentTerminalSlot({
+  threadId,
+  projectPath,
+  open,
+  onClose,
+}: {
+  threadId: string | null
+  projectPath: string | null | undefined
+  open: boolean
+  onClose: () => void
+}) {
+  const [mounted, setMounted] = useState(open)
+  useEffect(() => {
+    if (open) setMounted(true)
+  }, [open])
+  if (!mounted) return null
+  return (
+    <Suspense fallback={null}>
+      <AgentTerminal
+        threadId={threadId}
+        projectPath={projectPath}
+        open={open}
+        onClose={onClose}
+      />
+    </Suspense>
   )
 }
 

@@ -75,6 +75,55 @@ export function modelDetail(book: PriceBook, id: string, usage?: PricedTokens) {
 }
 
 /**
+ * `modelDetail` for one model's tallies under several `priceKey`s, such as
+ * its Standard and Fast requests. Charges cover the priced keys only.
+ */
+export function variantsDetail(
+  book: PriceBook,
+  variants: Iterable<readonly [string, PricedTokens]> | undefined
+): Pick<UsageEntry, "breakdown" | "charges"> {
+  let breakdown: UsageEntry["breakdown"]
+  let charges: UsageEntry["charges"]
+  for (const [key, usage] of variants ?? []) {
+    if (!tokenTotal(usage)) continue
+    breakdown ??= emptyCost()
+    addCost(breakdown, {
+      input: usage.input,
+      output: usage.output,
+      cacheRead: usage.cacheRead,
+      cacheWrite: usage.cacheWrite5m + usage.cacheWrite1h,
+    })
+    const cost = book.cost(key, usage)
+    if (cost) addCost((charges ??= emptyCost()), cost)
+  }
+  return {
+    ...(breakdown && { breakdown }),
+    ...(charges && { charges }),
+  }
+}
+
+/** Adds `add` to the tally under `key`. */
+export function addPricedTokens(
+  target: Map<string, PricedTokens>,
+  key: string,
+  add: PricedTokens
+): void {
+  const current = target.get(key) ?? {
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite5m: 0,
+    cacheWrite1h: 0,
+  }
+  current.input += add.input
+  current.output += add.output
+  current.cacheRead += add.cacheRead
+  current.cacheWrite5m += add.cacheWrite5m
+  current.cacheWrite1h += add.cacheWrite1h
+  target.set(key, current)
+}
+
+/**
  * Index totals and retained token splits are independent. In particular a
  * Codex thread may still have indexed tokens after its rollout was pruned.
  * Keep the original day total and price only the splits we actually read.

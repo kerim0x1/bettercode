@@ -377,6 +377,22 @@ describe("git hunk routes", () => {
     }
   })
 
+  it("keeps statistics separate from a concurrent review patch", async () => {
+    const cwd = createRepo(tempDirs)
+    const app = buildApp(makeConfig(), makeState(new Map(), [cwd]))
+    const headers = {
+      Authorization: "Bearer secret",
+      "Content-Type": "application/json",
+    }
+    fs.writeFileSync(path.join(cwd, "README.md"), "changed\nsecond\n")
+    const [stats, patch] = await Promise.all([
+      postJson(app, "/api/v1/git/diff?format=numstat", headers, { cwd }),
+      postJson(app, "/api/v1/git/diff", headers, { cwd }),
+    ])
+    expect(stats).toMatchObject({ diff: "2\t1\tREADME.md\0", truncated: false })
+    expect(patch).toMatchObject({ diff: expect.stringContaining("+changed") })
+  })
+
   it("applies only a current exact hunk and reports stale review conflicts", async () => {
     const cwd = createRepo(tempDirs)
     const receipts = new Map<string, TestCommandReceipt>()

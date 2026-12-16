@@ -27,6 +27,7 @@ const {
 const MAX_DISCOVERED_FILES = 512
 const MAX_DISCOVERY_DEPTH = 8
 const MAX_DISCOVERY_FILE_BYTES = 1024 * 1024
+const DISCOVERY_CONCURRENCY = 8
 const HTTP_HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,128}$/
 const ENVIRONMENT_VARIABLE_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
 
@@ -131,6 +132,12 @@ function slug(value) {
 
 const FRONTMATTER_PREFIX_BYTES = 8 * 1024
 
+// V8 can keep a whole Markdown or TOML document alive through a short regex
+// capture. Give each field its own storage before it leaves the scanner.
+function copyMetadataValue(value) {
+  return Buffer.from(value, "utf8").toString("utf8")
+}
+
 async function readFrontmatter(file) {
   let content
   let handle = null
@@ -171,7 +178,7 @@ async function readFrontmatter(file) {
   for (const line of content.slice(3, end).split(/\r?\n/)) {
     const match = line.match(/^(name|description)\s*:\s*(.+?)\s*$/)
     if (!match) continue
-    metadata[match[1]] = match[2].replace(/^["']|["']$/g, "").trim()
+    metadata[match[1]] = copyMetadataValue(match[2].replace(/^["']|["']$/g, "").trim())
   }
   return metadata
 }
@@ -188,9 +195,21 @@ async function findSkillFile(skillDir) {
   return null
 }
 
-/** Map `items` through an async function, keeping their order. */
-function mapInOrder(items, mapper) {
-  return Promise.all(items.map((item) => mapper(item)))
+// Keep a small number of reads in flight per group. An agent file can need
+// a 1 MiB buffer, and a single directory can contain hundreds of them.
+// Merge order determines which definition wins, regardless of read speed.
+async function mapInOrder(items, mapper) {
+  const results = new Array(items.length)
+  let next = 0
+  async function worker() {
+    while (next < items.length) {
+      const index = next++
+      results[index] = await mapper(items[index])
+    }
+  }
+  const count = Math.min(items.length, DISCOVERY_CONCURRENCY)
+  await Promise.all(Array.from({ length: count }, worker))
+  return results
 }
 
 async function readSkills(root, source, scope, idNamespace = "") {
@@ -881,7 +900,7 @@ async function readTomlAgentMetadata(file) {
     const match = line.match(
       /^(name|description)\s*=\s*(["'])(.*?)\2\s*(?:#.*)?$/
     )
-    if (match) metadata[match[1]] = match[3].trim()
+    if (match) metadata[match[1]] = copyMetadataValue(match[3].trim())
   }
   return metadata
 }

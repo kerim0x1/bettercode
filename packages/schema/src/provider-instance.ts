@@ -1,4 +1,5 @@
 import { z } from "zod"
+import * as field from "./schema-fields"
 import { modelCapabilitiesSchema } from "./model-selection"
 import { secretStateSchema } from "./secret"
 
@@ -54,8 +55,8 @@ export const providerInstanceEnvironmentVariableSchema = z
         "environment variable names must start with a letter or underscore and contain only letters, digits, or underscores"
       ),
     value: z.string().default(""),
-    sensitive: z.boolean().optional(),
-    valueRedacted: z.boolean().optional(),
+    sensitive: field.optionalFlag,
+    valueRedacted: field.optionalFlag,
     secretState: secretStateSchema.optional(),
   })
   .transform((entry) => ({
@@ -70,8 +71,8 @@ export type ProviderInstanceEnvironmentVariable = z.infer<
 export const providerInstanceConfigSchema = z.object({
   instanceId: providerInstanceIdSchema,
   driver: providerDriverKindSchema,
-  displayName: z.string().trim().min(1).optional(),
-  accentColor: z.string().trim().min(1).optional(),
+  displayName: field.optionalTrimmedText,
+  accentColor: field.optionalTrimmedText,
   enabled: z.boolean().default(true),
   environment: z.array(providerInstanceEnvironmentVariableSchema).default([]),
   config: z.unknown().default({}),
@@ -107,126 +108,128 @@ export type ProviderInstanceConfigMap = z.infer<
 >
 
 export const providerModelCatalogSchema = z.object({
-  providerId: z.string().trim().min(1).optional(),
-  modelId: z.string().trim().min(1).optional(),
+  providerId: field.optionalTrimmedText,
+  modelId: field.optionalTrimmedText,
   api: z
     .object({
-      id: z.string().trim().min(1).optional(),
-      url: z.string().trim().min(1).optional(),
-      package: z.string().trim().min(1).optional(),
+      id: field.optionalTrimmedText,
+      url: field.optionalTrimmedText,
+      package: field.optionalTrimmedText,
     })
     .optional(),
-  status: z.string().trim().min(1).optional(),
-  releaseDate: z.string().trim().min(1).optional(),
+  status: field.optionalTrimmedText,
+  releaseDate: field.optionalTrimmedText,
   limit: z
     .object({
-      context: z.number().finite().nonnegative().optional(),
-      input: z.number().finite().nonnegative().optional(),
-      output: z.number().finite().nonnegative().optional(),
+      context: field.optionalNonnegativeNumber,
+      input: field.optionalNonnegativeNumber,
+      output: field.optionalNonnegativeNumber,
     })
     .optional(),
   cost: z
     .object({
-      input: z.number().finite().nonnegative().optional(),
-      output: z.number().finite().nonnegative().optional(),
+      input: field.optionalNonnegativeNumber,
+      output: field.optionalNonnegativeNumber,
       cache: z
         .object({
-          read: z.number().finite().nonnegative().optional(),
-          write: z.number().finite().nonnegative().optional(),
+          read: field.optionalNonnegativeNumber,
+          write: field.optionalNonnegativeNumber,
         })
         .optional(),
     })
     .optional(),
-  variants: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
+  variants: z
+    .record(field.text, z.record(field.text, field.unknownValue))
+    .optional(),
 })
 export type ProviderModelCatalog = z.infer<typeof providerModelCatalogSchema>
 
 export const providerCatalogEndpointSchema = z.object({
-  type: z.string().trim().min(1),
-  url: z.string().trim().min(1).optional(),
-  package: z.string().trim().min(1).optional(),
-  websocket: z.boolean().optional(),
+  type: field.trimmedText,
+  url: field.optionalTrimmedText,
+  package: field.optionalTrimmedText,
+  websocket: field.optionalFlag,
 })
 export type ProviderCatalogEndpoint = z.infer<
   typeof providerCatalogEndpointSchema
 >
 
 export const providerCatalogEntrySchema = z.object({
-  id: z.string().trim().min(1),
-  name: z.string().trim().min(1),
-  source: z.string().trim().min(1).optional(),
+  id: field.trimmedText,
+  name: field.trimmedText,
+  source: field.optionalTrimmedText,
   connected: z.boolean().default(false),
   enabled: z.boolean().default(false),
-  enabledVia: z.string().trim().min(1).optional(),
-  env: z.array(z.string().trim().min(1)).default([]),
+  enabledVia: field.optionalTrimmedText,
+  env: z.array(field.trimmedText).default([]),
   endpoint: providerCatalogEndpointSchema.optional(),
-  modelCount: z.number().int().nonnegative().optional(),
+  modelCount: field.optionalCount,
 })
 export type ProviderCatalogEntry = z.infer<typeof providerCatalogEntrySchema>
 
 export const providerInstanceModelSchema = z.object({
-  slug: z.string(),
-  name: z.string(),
-  shortName: z.string().optional(),
-  subProvider: z.string().optional(),
+  slug: field.text,
+  name: field.text,
+  shortName: field.optionalText,
+  subProvider: field.optionalText,
   isCustom: z.boolean().default(false),
   capabilities: modelCapabilitiesSchema.nullable().default(null),
-  context: z.string().optional(),
-  tier: z.string().optional(),
+  context: field.optionalText,
+  tier: field.optionalText,
   catalog: providerModelCatalogSchema.optional(),
 })
 
 export const providerSlashCommandInputSchema = z.object({
-  hint: z.string().trim().min(1),
+  hint: field.trimmedText,
 })
 export type ProviderSlashCommandInput = z.infer<
   typeof providerSlashCommandInputSchema
 >
 
 export const providerSlashCommandSchema = z.object({
-  name: z.string().trim().min(1),
-  description: z.string().trim().min(1).optional(),
+  name: field.trimmedText,
+  description: field.optionalTrimmedText,
   input: providerSlashCommandInputSchema.optional(),
 })
 export type ProviderSlashCommand = z.infer<typeof providerSlashCommandSchema>
 
 export const providerSkillSchema = z.object({
-  name: z.string().trim().min(1),
-  description: z.string().trim().min(1).optional(),
-  path: z.string().trim().min(1),
-  scope: z.string().trim().min(1).optional(),
-  enabled: z.boolean(),
-  displayName: z.string().trim().min(1).optional(),
-  shortDescription: z.string().trim().min(1).optional(),
+  name: field.trimmedText,
+  description: field.optionalTrimmedText,
+  path: field.trimmedText,
+  scope: field.optionalTrimmedText,
+  enabled: field.flag,
+  displayName: field.optionalTrimmedText,
+  shortDescription: field.optionalTrimmedText,
   /** CLI plugin that bundles this skill (`name@marketplace`), when any. */
-  pluginId: z.string().trim().min(1).optional(),
+  pluginId: field.optionalTrimmedText,
 })
 export type ProviderSkill = z.infer<typeof providerSkillSchema>
 
 export const providerAgentSchema = z.object({
-  name: z.string().trim().min(1),
-  description: z.string().trim().min(1).optional(),
+  name: field.trimmedText,
+  description: field.optionalTrimmedText,
   mode: z.enum(["primary", "subagent", "all"]).optional(),
   hidden: z.boolean().default(false),
-  displayName: z.string().trim().min(1).optional(),
+  displayName: field.optionalTrimmedText,
 })
 export type ProviderAgent = z.infer<typeof providerAgentSchema>
 
 export const providerToolSchema = z.object({
-  id: z.string().trim().min(1),
-  description: z.string().trim().min(1).optional(),
-  displayName: z.string().trim().min(1).optional(),
-  parameters: z.unknown().optional(),
+  id: field.trimmedText,
+  description: field.optionalTrimmedText,
+  displayName: field.optionalTrimmedText,
+  parameters: field.optionalUnknown,
 })
 export type ProviderTool = z.infer<typeof providerToolSchema>
 
 export const providerInstanceMetadataSchema = z.object({
   checkedAt: z.number().int().nonnegative().nullable().optional(),
-  skillsError: z.string().optional(),
-  slashCommandsError: z.string().optional(),
-  agentsError: z.string().optional(),
-  toolsError: z.string().optional(),
-  providerCatalogError: z.string().optional(),
+  skillsError: field.optionalText,
+  slashCommandsError: field.optionalText,
+  agentsError: field.optionalText,
+  toolsError: field.optionalText,
+  providerCatalogError: field.optionalText,
 })
 export type ProviderInstanceMetadata = z.infer<
   typeof providerInstanceMetadataSchema
@@ -261,14 +264,14 @@ export type ProviderInstanceAuthStatus = z.infer<
 
 export const providerInstanceAuthSchema = z.object({
   status: providerInstanceAuthStatusSchema,
-  type: z.string().trim().min(1).optional(),
-  label: z.string().trim().min(1).optional(),
-  email: z.string().trim().min(1).optional(),
+  type: field.optionalTrimmedText,
+  label: field.optionalTrimmedText,
+  email: field.optionalTrimmedText,
 })
 export type ProviderInstanceAuth = z.infer<typeof providerInstanceAuthSchema>
 
 export const providerInstanceContinuationSchema = z.object({
-  groupKey: z.string().trim().min(1),
+  groupKey: field.trimmedText,
 })
 export type ProviderInstanceContinuation = z.infer<
   typeof providerInstanceContinuationSchema
@@ -306,20 +309,20 @@ export type ProviderInstanceUpdateState = z.infer<
 >
 
 const providerInstanceSnapshotBaseSchema = providerInstanceConfigSchema.extend({
-  config: z.record(z.string(), z.unknown()).default({}),
-  configured: z.boolean(),
-  badgeLabel: z.string().trim().min(1).optional(),
+  config: z.record(field.text, field.unknownValue).default({}),
+  configured: field.flag,
+  badgeLabel: field.optionalTrimmedText,
   continuation: providerInstanceContinuationSchema.optional(),
-  showInteractionModeToggle: z.boolean().optional(),
-  installed: z.boolean(),
+  showInteractionModeToggle: field.optionalFlag,
+  installed: field.flag,
   version: z.string().trim().min(1).nullable().default(null),
   status: providerInstanceStatusSchema,
   auth: providerInstanceAuthSchema,
   checkedAt: z.string().datetime(),
-  message: z.string().trim().min(1).optional(),
+  message: field.optionalTrimmedText,
   availability: providerInstanceAvailabilitySchema.default("available"),
-  unavailableReason: z.string().optional(),
-  continuationKey: z.string().optional(),
+  unavailableReason: field.optionalText,
+  continuationKey: field.optionalText,
   models: z.array(providerInstanceModelSchema).default([]),
   providerCatalog: z.array(providerCatalogEntrySchema).default([]),
   slashCommands: z.array(providerSlashCommandSchema).default([]),
@@ -329,11 +332,11 @@ const providerInstanceSnapshotBaseSchema = providerInstanceConfigSchema.extend({
   metadata: providerInstanceMetadataSchema.optional(),
   capabilities: z
     .object({
-      supportsStreaming: z.boolean(),
-      supportsTools: z.boolean(),
-      supportsApprovals: z.boolean(),
-      supportsResume: z.boolean(),
-      managesOwnLifecycle: z.boolean(),
+      supportsStreaming: field.flag,
+      supportsTools: field.flag,
+      supportsApprovals: field.flag,
+      supportsResume: field.flag,
+      managesOwnLifecycle: field.flag,
     })
     .optional(),
   versionAdvisory: providerInstanceVersionAdvisorySchema.optional(),

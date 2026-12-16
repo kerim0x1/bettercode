@@ -1,4 +1,4 @@
-import { requestedAgentCount } from "./orchestration-prompt"
+import { isExplicitDelegationHint } from "./orchestration-prompt"
 
 /**
  * What sending does while the agent works, as plain decisions and copy for
@@ -81,7 +81,7 @@ export function canSteerPayload(payload: {
     !payload.chatModeOverride &&
     !payload.sourceProposedPlan &&
     !payload.autonomy &&
-    !requestedAgentCount(payload.text)
+    !isExplicitDelegationHint(payload.text)
   )
 }
 

@@ -710,7 +710,10 @@ function createBackendProcess(deps) {
     // settings master key is never part of it — it follows over the IPC channel
     // below. Without a dev Node binary the sidecar is the app binary running
     // as Node (ELECTRON_RUN_AS_NODE), which keeps the RunAsNode fuse required.
-    const child = fork(backendEntry, [], {
+    // On Windows a dev listener on 127.0.0.1 can shadow a running LAN
+    // listener on 0.0.0.0 at the same port. Only the installed app needs
+    // a stable port. Dev windows get the actual port over the ready IPC.
+    const child = fork(backendEntry, app.isPackaged ? [] : ["--ephemeral-port"], {
       ...(devNodeExecPath ? { execPath: devNodeExecPath, execArgv: [] } : {}),
       cwd: userDataDir,
       env: buildBackendEnvironment(process.env, {

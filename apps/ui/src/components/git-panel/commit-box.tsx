@@ -49,6 +49,7 @@ export function CommitBox({
 }) {
   const [draftOpen, setDraftOpen] = useState(false)
   const draftId = useId()
+  const errorId = useId()
   const canFold =
     compact &&
     totalChanges === 0 &&
@@ -66,6 +67,12 @@ export function CommitBox({
       : stagedCount
         ? "Commit staged"
         : "Commit all"
+  const generateTitle =
+    totalChanges === 0
+      ? "No changes to summarize"
+      : stagedCount > 0
+        ? "Generate a commit message for the staged changes"
+        : "Generate a commit message from the working tree changes"
   return (
     <>
       {canFold && (
@@ -120,6 +127,8 @@ export function CommitBox({
       >
         <textarea
           aria-label="Commit message"
+          aria-invalid={Boolean(commitError) || undefined}
+          aria-describedby={commitError ? errorId : undefined}
           readOnly={isGeneratingCommit || isCommitting}
           aria-busy={isGeneratingCommit}
           value={commitMsg}
@@ -160,11 +169,18 @@ export function CommitBox({
             className="gap-1.5"
             disabled={isGeneratingCommit || isCommitting || totalChanges === 0}
             onClick={onGenerateCommitMessage}
-            title="Generate a commit message from the reviewed changes"
-            aria-label={compact ? "Generate commit message" : undefined}
+            title={generateTitle}
+            aria-busy={isGeneratingCommit || undefined}
+            aria-label={
+              compact
+                ? isGeneratingCommit
+                  ? "Generating commit message"
+                  : "Generate commit message"
+                : undefined
+            }
           >
             {isGeneratingCommit ? (
-              <Loader2Icon className="size-3.5 animate-spin" />
+              <Loader2Icon className="size-3.5 animate-spin motion-reduce:animate-none" />
             ) : (
               <SparklesIcon className="size-3.5" />
             )}
@@ -189,7 +205,7 @@ export function CommitBox({
             title={`${action} (Ctrl+Enter)`}
           >
             {isCommitting ? (
-              <Loader2Icon className="size-3.5 animate-spin" />
+              <Loader2Icon className="size-3.5 animate-spin motion-reduce:animate-none" />
             ) : (
               <CheckIcon className="size-3.5" />
             )}
@@ -204,8 +220,9 @@ export function CommitBox({
       )}
       {commitError && (
         <p
+          id={errorId}
           role="alert"
-          className="mt-1.5 rounded-md border border-destructive/30 bg-destructive/10 px-2 py-1 text-[11px] text-destructive"
+          className="mt-1.5 rounded-md border border-destructive/30 bg-destructive/10 px-2 py-1 text-[11px] break-words text-destructive"
         >
           {commitError}
         </p>

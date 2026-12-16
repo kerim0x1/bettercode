@@ -34,7 +34,12 @@ import {
 } from "@/lib/context-usage"
 import { formatDuration } from "@/lib/format-duration"
 import { adoptOrchestratorChat } from "@/lib/orchestrator"
-import { isLiveJob, workerPrefix } from "@/lib/worker-chats"
+import {
+  openNativeSubagent,
+  useThreadNativeSubagents,
+  type NativeSubagent,
+} from "@/lib/native-subagents"
+import { isLiveJob, visibleTeam, workerPrefix } from "@/lib/worker-chats"
 import { usePendingDeletesStore } from "@/lib/pending-thread-deletes"
 import type { UiProvider } from "@/lib/provider-types"
 import type { WorkspaceTab } from "@/lib/preferences-store"
@@ -206,6 +211,7 @@ function AgentSummary({
   status,
   model,
   session,
+  nativeSubagents,
   context,
   openActivity,
   showFiles,
@@ -218,6 +224,7 @@ function AgentSummary({
   status: string
   model?: string
   session: OrchestratorSession | null
+  nativeSubagents: readonly NativeSubagent[]
   context?: number
   openActivity: () => void
   showFiles: () => void
@@ -240,28 +247,24 @@ function AgentSummary({
   const pending = usePendingDeletesStore((state) => state.hidden)
   const team = useMemo(() => {
     if (session?.threadId !== thread.id) return null
-    return {
+    return visibleTeam({
       ...session,
       jobs: session.jobs.filter(
         (job) => !archived.includes(job.threadId) && !pending[job.threadId]
       ),
-    }
+    })
   }, [session, thread.id, archived, pending])
   const [showEarlier, setShowEarlier] = useState(false)
   const [now, setNow] = useState(() => Date.now())
   useVisibilityInterval(() => setNow(Date.now()), 1000, {
     enabled:
       !!turn.startedAt ||
+      nativeSubagents.some((sub) => sub.signal === "working") ||
       !!team?.jobs.some(
         (job) => isLiveJob(job) || chats.get(job.threadId)?.signal === "working"
       ),
     runOnVisible: true,
   })
-  const workers = workspaceWorkers(team, chats, now)
-  const agentCount = 1 + workers.primary.length + workers.earlier.length
-  const jobs = showEarlier
-    ? [...workers.primary, ...workers.earlier]
-    : workers.primary
   const current = chats.get(thread.id)
   const lead = compactModel(
     model,
@@ -270,7 +273,20 @@ function AgentSummary({
   const title = model ? lead.name : current?.model || "Current chat"
   const icon =
     model && lead.icon.logo ? lead.icon : (current?.icon ?? lead.icon)
+  const workers = workspaceWorkers(team, chats, now, nativeSubagents, {
+    icon,
+    providerKind: thread.session?.providerKind,
+  })
+  const agentCount = 1 + workers.primary.length + workers.earlier.length
+  const jobs = showEarlier
+    ? [...workers.primary, ...workers.earlier]
+    : workers.primary
   const open = (id: string) => {
+    const native = nativeSubagents.find((sub) => sub.id === id)
+    if (native) {
+      openNativeSubagent(native, closeLivePage)
+      return
+    }
     if (thread.id === id || !session) return openActivity()
     const workerId = id !== session.threadId ? id : undefined
     try {
@@ -329,10 +345,11 @@ function AgentSummary({
           Open main chat <ArrowUpRight />
         </Button>
       )}
-      {team && (expanded || !!jobs.length) && (
+      {((team && (expanded || !!jobs.length)) ||
+        nativeSubagents.length > 0) && (
         <WorkspaceWorkers
           groups={workers}
-          permission={team.permissionLevel}
+          permission={team?.permissionLevel ?? null}
           expanded={showEarlier}
           setExpanded={setShowEarlier}
           open={open}
@@ -437,6 +454,7 @@ export default function LiveWorkspaceOverview({
       const live = getThreadStream(state, threadId)
       return {
         running: live.isStreaming || !!thread?.session?.activeTurnId,
+        orchestrationPrompt: live.orchestrationPrompt,
         turnId: live.activeTurnId ?? thread?.session?.activeTurnId,
         startedAt: live.turnStartedAt,
         tools: live.streamingTools,
@@ -445,6 +463,7 @@ export default function LiveWorkspaceOverview({
       }
     })
   )
+  const nativeSubagents = useThreadNativeSubagents(threadId)
   const turn = useMemo(
     () => workspaceTurn(thread?.messages ?? [], events, stream),
     [thread?.messages, events, stream]
@@ -454,7 +473,10 @@ export default function LiveWorkspaceOverview({
   const root =
     worker && thread?.parentThreadId ? thread.parentThreadId : threadId
   const showTeam =
-    worker || settings?.orchestration?.enabled || tab === "agents"
+    worker ||
+    settings?.orchestration?.enabled ||
+    stream.orchestrationPrompt ||
+    tab === "agents"
   const team = useLiveOrchestration(
     showTeam && tab !== "activity" ? root : null,
     stream.running,
@@ -519,13 +541,14 @@ export default function LiveWorkspaceOverview({
               compact ? setWorkspaceTab("agents") : openLivePage("agents")
             }
             session={team.session}
+            nativeSubagents={nativeSubagents}
             context={context?.usedTokens}
             openActivity={openActivity}
             cwd={projectPath}
             showFiles={() => setWorkspaceTab("files")}
             expanded={!compact}
           />
-          {team.error && (
+          {team.error && (!stream.orchestrationPrompt || team.session) && (
             <div
               className="mt-2 flex justify-between text-xs text-muted-foreground"
               role="status"

@@ -50,6 +50,32 @@
     gap: var(--speaker-gap);
     min-height: var(--speaker-size);
     color: var(--foreground);
+    &[data-dialogue-speaker="worker"] {
+      max-width: 100%;
+      width: fit-content;
+      font-size: inherit;
+      height: auto;
+      padding: 2px 5px;
+      margin-inline-start: -6px;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      > small {
+        padding: 1px 5px;
+        background: color-mix(in srgb, var(--foreground) 6%, transparent);
+        border-radius: 4px;
+      }
+      > svg:last-child {
+        width: 0.94em;
+        height: 0.94em;
+        color: var(--muted-foreground);
+      }
+      &:is(:hover, :focus-visible) > svg:last-child {
+        color: var(--foreground);
+      }
+      @media (prefers-reduced-motion: reduce) {
+        transition: none;
+      }
+    }
     > :is(img, svg) {
       width: var(--speaker-size);
       height: var(--speaker-size);

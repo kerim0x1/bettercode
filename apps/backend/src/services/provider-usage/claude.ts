@@ -15,6 +15,7 @@ import {
 import {
   addDay,
   addDayModel,
+  addPricedTokens,
   addTokens,
   countMax,
   localDay,
@@ -23,11 +24,15 @@ import {
   percent,
   summarize,
   topEntries,
+  variantsDetail,
   type DayBucket,
 } from "./shared"
 import {
+  CLAUDE_PROMPT_TIER_TOKENS,
   PriceBook,
   normalizeModelId,
+  priceKey,
+  priceKeyModel,
   priceModels,
   tokenTotal,
   type PricedTokens,
@@ -58,8 +63,10 @@ const SESSION_IDLE_GAP_MS = 30 * 60_000
 /**
  * The transcript aggregate's format. 1: a message written as several rows is
  * counted once. 2: every row is also summed, as Claude's stats cache does.
+ * 3: per-day model tallies are keyed by `priceKey`, which records fast mode,
+ * US-only inference and the prompt size a model's rate depends on.
  */
-const TRANSCRIPT_CACHE_REVISION = 2
+const TRANSCRIPT_CACHE_REVISION = 3
 /** Full days before the stats cache's last one that test how it counts. */
 const STATS_CHECK_DAYS = 7
 /** Fewer row tokens than this and a model's own factor is noise. */
@@ -75,7 +82,10 @@ type FileSessions = Record<
   [first: number, last: number, messages: number, activeMs: number]
 >
 
-/** `[input, output, cacheRead, cacheWrite5m, cacheWrite1h]` per model. */
+/**
+ * `[input, output, cacheRead, cacheWrite5m, cacheWrite1h]` per `priceKey`:
+ * the model, and how its replies ran where that changes their rate.
+ */
 type FileModelTokens = [number, number, number, number, number]
 /** `[input, output, cacheRead, cacheWrite]` */
 type RowTokens = [number, number, number, number]
@@ -87,6 +97,7 @@ type RowTokens = [number, number, number, number]
 type LastMessage = [
   key: string,
   day: string | null,
+  /** The reply's `priceKey`. */
   model: string | null,
   output: number,
   reasoning: number,
@@ -203,6 +214,17 @@ export async function scanClaudeTranscript(
       const stamp = timestamp ? Date.parse(timestamp) : Number.NaN
       const model = stringValue(message.model)
       const day = Number.isFinite(stamp) ? localDay(stamp) : null
+      // How the reply ran, where that changes its rate. Haiku 5.5 bills by
+      // the prompt, which counts its cache reads and writes too.
+      const priceAs =
+        model && model !== "<synthetic>"
+          ? priceKey(model, {
+              tier: stringValue(usage.speed) === "fast" ? "fast" : null,
+              usOnly: stringValue(usage.inference_geo) === "us",
+              longContext:
+                input + cacheRead + cacheWrite > CLAUDE_PROMPT_TIER_TOKENS,
+            })
+          : null
       if (day !== null && model && model !== "<synthetic>") {
         const rows = (aggregate.rowModels ??= {})
         const counted = (rows[model] ??= [0, 0, 0, 0])
@@ -226,13 +248,7 @@ export async function scanClaudeTranscript(
       aggregate.messages += 1
 
       if (key !== null) {
-        aggregate.last = [
-          key,
-          day,
-          model && model !== "<synthetic>" ? model : null,
-          output,
-          reasoning,
-        ]
+        aggregate.last = [key, day, priceAs, output, reasoning]
       } else {
         delete aggregate.last
       }
@@ -246,15 +262,15 @@ export async function scanClaudeTranscript(
         bucket[5] += cacheRead
         bucket[6] += cacheWrite
         aggregate.days[day] = bucket
-        if (model && model !== "<synthetic>") {
+        if (priceAs) {
           const byModel = aggregate.dayModels[day] ?? {}
-          const entry = byModel[model] ?? [0, 0, 0, 0, 0]
+          const entry = byModel[priceAs] ?? [0, 0, 0, 0, 0]
           entry[0] += input
           entry[1] += output
           entry[2] += cacheRead
           entry[3] += write5m
           entry[4] += write1h
-          byModel[model] = entry
+          byModel[priceAs] = entry
           aggregate.dayModels[day] = byModel
         }
       }
@@ -380,8 +396,8 @@ export function measureStatsScale(
       })
     }
     for (const byModel of Object.values(aggregate.dayModels)) {
-      for (const [model, entry] of Object.entries(byModel)) {
-        addModelTokensTo(replies, normalizeModelId(model), {
+      for (const [key, entry] of Object.entries(byModel)) {
+        addModelTokensTo(replies, priceKeyModel(key), {
           input: entry[0],
           output: entry[1],
           cacheRead: entry[2],
@@ -806,26 +822,25 @@ export async function collectClaudeUsage(options: {
   const stats = readStatsCache(home)
   const tokens = emptyTokenBreakdown()
   tokens.reasoning = reasoning
+  // Tokens per model, and per `priceKey` for what they cost.
   const modelTokens = new Map<string, PricedTokens>()
+  const priceTallies = new Map<string, PricedTokens>()
+  const variantsByModel = new Map<string, Map<string, PricedTokens>>()
   const models = new Map<string, number>()
   let unsplitTokens = 0
+  /** `id` is a model ID from the stats cache or a transcript `priceKey`. */
   const addModel = (id: string, add: PricedTokens, includeInTotal = true) => {
     if (!tokenTotal(add)) return
     // A dated id (`claude-haiku-4-5-20251001`) is the same model as its alias.
-    const model = normalizeModelId(id)
-    const current = modelTokens.get(model) ?? {
-      input: 0,
-      output: 0,
-      cacheRead: 0,
-      cacheWrite5m: 0,
-      cacheWrite1h: 0,
-    }
-    current.input += add.input
-    current.output += add.output
-    current.cacheRead += add.cacheRead
-    current.cacheWrite5m += add.cacheWrite5m
-    current.cacheWrite1h += add.cacheWrite1h
-    modelTokens.set(model, current)
+    const [raw = "", ...flags] = id.split("|")
+    const model = normalizeModelId(raw)
+    const key = [model, ...flags].join("|")
+    addPricedTokens(modelTokens, model, add)
+    addPricedTokens(priceTallies, key, add)
+    const variants =
+      variantsByModel.get(model) ?? new Map<string, PricedTokens>()
+    addPricedTokens(variants, key, add)
+    variantsByModel.set(model, variants)
     if (includeInTotal) {
       addTokens(tokens, {
         input: add.input,
@@ -860,7 +875,7 @@ export async function collectClaudeUsage(options: {
       for (const [model, entry] of Object.entries(
         transcriptDayModels.get(date) ?? {}
       )) {
-        if (cachedDay && cachedModels.has(normalizeModelId(model))) continue
+        if (cachedDay && cachedModels.has(priceKeyModel(model))) continue
         addModel(
           model,
           {
@@ -957,13 +972,30 @@ export async function collectClaudeUsage(options: {
       addDayModel(
         daily,
         date,
-        model,
+        priceKeyModel(model),
         tokenTotal(usage),
         modelDetail(priceBook, model, usage)
       )
     }
   }
   const priceNotes: string[] = []
+  let fastTokens = 0
+  let usOnlyTokens = 0
+  for (const [key, usage] of priceTallies) {
+    const flags = key.split("|").slice(1)
+    if (flags.includes("fast")) fastTokens += tokenTotal(usage)
+    if (flags.includes("us")) usOnlyTokens += tokenTotal(usage)
+  }
+  if (fastTokens > 0) {
+    priceNotes.push(
+      "Replies Claude Code ran in fast mode are priced at Anthropic's fast-mode rates, twice the standard rate. Days only Claude's stats cache remembers are priced at standard rates, because it does not record the speed."
+    )
+  }
+  if (usOnlyTokens > 0) {
+    priceNotes.push(
+      "Replies with US-only inference are priced at 1.1x, as Anthropic bills them."
+    )
+  }
   if (stats && observed1h > 0) {
     priceNotes.push(
       `Cache writes older than the retained transcripts are split at the ratio measured on them (${percent(ratio1h)} at the 1-hour rate), because Claude's stats cache records one combined figure.`
@@ -971,7 +1003,7 @@ export async function collectClaudeUsage(options: {
   }
   const { pricing, costByModel } = priceModels(
     priceBook,
-    modelTokens,
+    priceTallies,
     priceNotes
   )
 
@@ -1067,7 +1099,7 @@ export async function collectClaudeUsage(options: {
   const modelEntries: UsageEntry[] = topEntries(models, 20).map((entry) => ({
     ...entry,
     label: modelLabel(entry.id),
-    ...modelDetail(priceBook, entry.id, modelTokens.get(entry.id)),
+    ...variantsDetail(priceBook, variantsByModel.get(entry.id)),
     ...(costByModel.has(entry.id) ? { cost: costByModel.get(entry.id) } : {}),
   }))
 

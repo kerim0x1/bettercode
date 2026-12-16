@@ -473,7 +473,9 @@ const statusCacheMemory = new Map<
   }
 >()
 
-async function readCachedStatusSnapshotMemoized(filePath: string): Promise<{
+export async function readCachedStatusSnapshotMemoized(
+  filePath: string
+): Promise<{
   readonly snapshot: ProviderInstanceSnapshot | undefined
   readonly signature: string | null
 }> {
@@ -526,7 +528,13 @@ export async function hydrateAndPersistInstanceSnapshot<
     !hydratedProvider.unavailableReason
   ) {
     const nextSignature = providerSnapshotCacheSignature(hydratedProvider)
-    if (!cachedProvider || cachedSignature !== nextSignature) {
+    // Renew an unchanged, healthy snapshot occasionally so an actively used
+    // CLI does not fall out of the one-day startup window.
+    const renewalDue =
+      cachedProvider &&
+      hydratedProvider.status === "ready" &&
+      Date.now() - Date.parse(cachedProvider.checkedAt) > 12 * 60 * 60 * 1000
+    if (!cachedProvider || cachedSignature !== nextSignature || renewalDue) {
       await writeProviderStatusCache({
         filePath,
         provider: hydratedProvider,

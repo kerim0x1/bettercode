@@ -8,7 +8,7 @@ import {
   teamModelChoices,
 } from "./orchestrator"
 import { useChatStore } from "./chat-store"
-import { workerChats, workerRows } from "./worker-chats"
+import { teamAnchorId, workerChats, workerRows } from "./worker-chats"
 import { usePreferencesStore } from "./preferences-store"
 import { resolveComposerPreferences } from "./composer-settings"
 import { selectComposerModel } from "./composer-preferences"
@@ -95,6 +95,41 @@ beforeEach(() => {
 })
 
 describe("orchestrator chat navigation", () => {
+  it("uses the last assignment as the anchor and never restores the automatic catalog as a saved selection", () => {
+    const automatic = {
+      ...session,
+      promptMessageId: "solo-follow-up",
+      allowedProviders: ["codex" as const],
+      mode: "chat" as const,
+      jobs: [
+        {
+          ...session.jobs[0]!,
+          promptMessageId: "delegated-turn",
+          reasoningEffort: "high",
+        },
+      ],
+    }
+    expect(teamAnchorId({ ...automatic, jobs: [] })).toBeUndefined()
+    expect(teamAnchorId(automatic)).toBe("delegated-turn")
+    expect(
+      teamAnchorId({
+        ...session,
+        promptMessageId: "legacy",
+        promptTaskCount: 1,
+      })
+    ).toBe("legacy")
+    adoptOrchestratorChat(automatic, providers)
+    restoreOrchestrationSelection(automatic)
+    expect(
+      useChatStore.getState().settingsByThread.main?.orchestration
+    ).toBeUndefined()
+    syncWorkerChats(automatic, providers)
+    expect(
+      useChatStore.getState().settingsByThread.worker
+        ?.modelSelectionByProvider?.["codex-ui"]?.thinkingMode
+    ).toBe("high")
+  })
+
   it("adds a live worker once without moving focus, resetting the chat or carrying over full access", () => {
     adoptOrchestratorChat(session, providers)
     useChatStore.setState({ activeThreadId: "main" })

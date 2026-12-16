@@ -14,6 +14,7 @@ import {
   listModels,
   listProviderInstanceModels,
   listProviderInstances,
+  listStartupCliModels,
   refreshProviderInstance,
   type ApiModel,
   type ProviderStatus,
@@ -27,6 +28,7 @@ vi.mock("@/services/backend/providersApi", () => ({
   getProviderStatus: vi.fn(),
   listModels: vi.fn(),
   listProviderInstances: vi.fn(),
+  listStartupCliModels: vi.fn(),
   listProviderInstanceModels: vi.fn(),
   refreshProviderInstance: vi.fn(),
 }))
@@ -65,6 +67,87 @@ const status = (provider: string, configured = true) =>
 describe("shared provider catalog", () => {
   beforeEach(() => vi.resetAllMocks())
   afterEach(() => resetProviderCatalogStoresForTests())
+
+  it("restores only safe CLI models for the same workspace before any backend response", async () => {
+    const store = new Map<string, string>()
+    vi.stubGlobal("window", {
+      electronAPI: { getRuntimeConfig: vi.fn() },
+      localStorage: {
+        getItem: (key: string) => store.get(key),
+        setItem: (key: string, value: string) => store.set(key, value),
+        removeItem: (key: string) => store.delete(key),
+      },
+    })
+    try {
+      const row: ProviderInstanceSnapshot = {
+        ...snapshot("codex", "gpt-6-luna"),
+        status: "ready",
+        availability: "available",
+        installed: true,
+        auth: { status: "authenticated", email: "private@example.org" },
+        config: { apiKey: "private-key" },
+        checkedAt: new Date().toISOString(),
+      }
+      vi.mocked(listStartupCliModels).mockResolvedValue([])
+      vi.mocked(listProviderInstances).mockResolvedValue([row])
+      await providerInstancesStore.refresh("/repo")
+      expect([...store.values()].join("")).not.toContain("private")
+      resetProviderCatalogStoresForTests()
+      vi.mocked(listProviderInstances).mockReturnValue(new Promise(() => {}))
+      void providerInstancesStore.refresh("/repo")
+      expect(
+        providerInstancesStore.getSnapshot("/repo")[0]?.models[0]?.slug
+      ).toBe("gpt-6-luna")
+      void providerInstancesStore.refresh("/other")
+      expect(providerInstancesStore.getSnapshot("/other")).toEqual([])
+      handleProviderSettingsUpdated()
+      expect(store.size).toBe(0)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("publishes cached CLI models while discovery is still pending and trusts the live result", async () => {
+    vi.stubGlobal("window", { electronAPI: { getRuntimeConfig: vi.fn() } })
+    try {
+      const cached = [snapshot("codex", "fast")]
+      vi.mocked(listStartupCliModels).mockResolvedValue(cached)
+      let finish!: (rows: ProviderInstanceSnapshot[]) => void
+      vi.mocked(listProviderInstances).mockReturnValue(
+        new Promise((resolve) => {
+          finish = resolve
+        })
+      )
+      const pending = providerInstancesStore.refresh("/repo")
+      await flush()
+      expect(providerInstancesStore.getSnapshot("/repo")).toEqual(cached)
+      finish([])
+      await pending
+      expect(providerInstancesStore.getSnapshot("/repo")).toEqual([])
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("never overwrites the live catalog with late startup data", async () => {
+    vi.stubGlobal("window", { electronAPI: { getRuntimeConfig: vi.fn() } })
+    try {
+      let finish!: (rows: ProviderInstanceSnapshot[]) => void
+      vi.mocked(listStartupCliModels).mockReturnValue(
+        new Promise((resolve) => {
+          finish = resolve
+        })
+      )
+      const live = [snapshot("codex", "new")]
+      vi.mocked(listProviderInstances).mockResolvedValue(live)
+      await providerInstancesStore.refresh("/repo")
+      finish([snapshot("codex", "old")])
+      await flush()
+      expect(providerInstancesStore.getSnapshot("/repo")).toEqual(live)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 
   it("serves every status subscriber from one request", async () => {
     vi.mocked(getProviderStatus).mockResolvedValue([status("anthropic")])

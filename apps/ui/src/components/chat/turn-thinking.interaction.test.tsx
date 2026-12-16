@@ -216,6 +216,45 @@ describe("Thinking in the redesigned transcript", () => {
     expect(host.textContent).toContain("Good morning.")
   })
 
+  it("keeps the footer grid active through output and replaces it with the saved clock", () => {
+    vi.useFakeTimers()
+    const turnStartedAt = Date.now()
+    const footer = () => host.querySelector('[data-slot="live-working-timer"]')
+    const grid = ".thought-grid[data-active]"
+    act(() =>
+      root.render(<StreamingMessage {...base} turnStartedAt={turnStartedAt} />)
+    )
+    expect(trail().querySelector(grid)).toBeTruthy()
+    expect(footer()).toBeNull()
+
+    const props = {
+      ...base,
+      turnStartedAt,
+      streamingText: "Checking the file.",
+    }
+    act(() => root.render(<StreamingMessage {...props} isReasoning />))
+    const icon = footer()?.querySelector(grid)
+    expect(icon?.querySelectorAll("rect")).toHaveLength(9)
+    expect(footer()?.querySelector('[role="status"]')?.textContent).toBe(
+      "Thinking"
+    )
+
+    act(() => root.render(<StreamingMessage {...props} showThinking={false} />))
+    act(() => vi.advanceTimersByTime(2500))
+    expect(footer()?.querySelector(grid)).toBe(icon)
+    expect(footer()?.querySelector('[role="status"]')?.textContent).toBe(
+      "Working"
+    )
+    expect(footer()?.textContent).toContain("2.5s")
+
+    act(() => root.render(saved({ usage: { durationMs: 2700 } })))
+    expect(footer()).toBeNull()
+    expect(host.querySelector(grid)).toBeNull()
+    expect(host.querySelector("[data-answer-toolbar]")?.textContent).toContain(
+      "Worked 2.7s"
+    )
+  })
+
   it("shows a real search before reasoning starts, then the current phase and the saved answer", () => {
     act(() =>
       root.render(

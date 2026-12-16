@@ -4338,6 +4338,59 @@ describe("ProviderHub", () => {
     expect(Date.parse(snapshot?.checkedAt ?? "")).not.toBeNaN()
   })
 
+  it("serves recent CLI picker models without probing and reapplies project restrictions", async () => {
+    const statusCacheDir = tempDir()
+    const models = vi.fn(async () => [
+      { slug: "allowed", name: "Allowed" },
+      { slug: "hidden", name: "Hidden" },
+    ])
+    const instances = [
+      {
+        instanceId: "codex",
+        driver: "codex",
+        provider: "codex" as const,
+        enabled: true,
+        adapter: makeAdapter(true, { availableModels: models }),
+      },
+    ]
+    const first = new ProviderHub({ statusCacheDir, instances })
+    expect(await first.startupInstances()).toEqual([])
+    await first.listInstances()
+    models.mockClear()
+    const hub = new ProviderHub({
+      statusCacheDir,
+      instances,
+      projectProviderPolicyLoader: async (cwd) => ({
+        enabledProviders: [],
+        disabledProviders: cwd === "/blocked" ? ["codex"] : [],
+        providers: [{ id: "codex", whitelist: ["allowed"] }],
+      }),
+    })
+    const cached = await hub.startupInstances("/repo")
+    expect(cached).toHaveLength(1)
+    expect(cached[0]?.models.map((model) => model.slug)).toEqual(["allowed"])
+    expect(cached[0]).toMatchObject({
+      auth: { status: "unknown" },
+      config: {},
+      environment: [],
+      skills: [],
+    })
+    expect(await hub.startupInstances("/blocked")).toEqual([])
+    expect(models).not.toHaveBeenCalled()
+    const disabled = new ProviderHub({
+      statusCacheDir,
+      instances: instances.map((instance) => ({ ...instance, enabled: false })),
+    })
+    expect(await disabled.startupInstances()).toEqual([])
+    vi.useFakeTimers()
+    try {
+      vi.advanceTimersByTime(25 * 3600000)
+      expect(await hub.startupInstances("/repo")).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("hydrates provider snapshots from disk cache when live metadata is unavailable", async () => {
     const statusCacheDir = tempDir()
     const firstHub = new ProviderHub({

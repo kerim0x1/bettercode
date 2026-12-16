@@ -172,8 +172,14 @@ export const isGitRepo = (cwd: string): Promise<boolean> =>
     (result) => result.is_repo
   )
 
-export const gitDiff = (cwd: string): Promise<NormalizedGitDiffResponse> =>
-  invokeContract("gitDiff", { body: { cwd } }).then(normalizeGitDiffResponse)
+export const gitDiff = (
+  cwd: string,
+  format: "patch" | "numstat" = "patch"
+): Promise<NormalizedGitDiffResponse> =>
+  invokeContract("gitDiff", {
+    body: { cwd },
+    query: format === "numstat" ? "?format=numstat" : undefined,
+  }).then(normalizeGitDiffResponse)
 
 export const gitDiffStaged = (
   cwd: string

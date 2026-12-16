@@ -61,7 +61,7 @@ export default function LiveFleetSidebar(props: LiveFleetSidebarProps) {
         <FleetChatButton
           chat={chat}
           className="fleet-chat-row"
-          draggable
+          draggable={!chat.nativeSubagent}
           aria-current={current ? "page" : undefined}
           onPointerDown={() => {
             if (chat.thread) useChatStore.getState().prefetchThread(chat.id)
@@ -91,7 +91,7 @@ export default function LiveFleetSidebar(props: LiveFleetSidebarProps) {
             </small>
           )}
         </FleetChatButton>
-        {active !== chat.id && (
+        {active !== chat.id && !chat.nativeSubagent && (
           <button
             title="Open to the right"
             aria-label={"Open " + chat.name + " to the right"}

@@ -137,6 +137,16 @@ export const listProviderInstances = (
 ): Promise<ProviderInstanceSnapshot[]> =>
   invokeContract("providerInstances", { query: cwdQuery(cwd) })
 
+/** Read only the last known CLI picker data. Full discovery is separate. */
+export const listStartupCliModels = (
+  cwd: string,
+  signal: AbortSignal
+): Promise<ProviderInstanceSnapshot[]> =>
+  invokeContract("providerInstances", {
+    query: `?startup=1${cwd ? "&cwd=" + encodeURIComponent(cwd) : ""}`,
+    signal,
+  })
+
 export type ConnectorSnapshot = HttpContractResponse<"providerConnectors">
 export const listProviderConnectors = (
   id: string,

@@ -170,6 +170,37 @@ describe("ACP adapter parity (Cursor vs Grok)", () => {
     vi.useRealTimers()
   })
 
+  it.each(PROFILES)(
+    "$name copies only the prompt preview into turn history",
+    async (profile) => {
+      const runtime = new FakeAcpRuntime()
+      const adapter = profile.make(() => runtime)
+      const threadId = "large-prompt" as ThreadId
+      const prefix = "字".repeat(2_000)
+      const prompt = prefix + "x".repeat(200_000)
+      const copy = vi.spyOn(globalThis, "structuredClone")
+      try {
+        await adapter.sendTurn({
+          threadId,
+          message: `  ${prompt}  `,
+          modelId: "default",
+          history: [],
+        })
+        expect(runtime.prompts[0]?.prompt).toEqual([
+          { type: "text", text: prompt },
+        ])
+        expect(copy).toHaveBeenCalledWith(prefix)
+        const [turn] = (await adapter.readThread(threadId)).turns
+        expect(turn?.items).toEqual([
+          { prompt: `${prefix}…`, stopReason: "end_turn" },
+        ])
+      } finally {
+        copy.mockRestore()
+        await adapter.stopAll()
+      }
+    }
+  )
+
   it("offers idle shutdown only for a successful disposable model probe, never a retry or chat session", async () => {
     const runtime: AcpRuntime = new FakeAcpRuntime()
     const close = vi.spyOn(runtime, "close")

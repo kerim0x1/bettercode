@@ -11,6 +11,7 @@ import {
   type FileDiffStats,
 } from "@/components/git-panel/git-panel-utils"
 import { countDiffTotals } from "@/lib/diff-totals"
+import { onBackendReady } from "@/services/backend/runtime"
 import { normalizeWorkspaceGitKey } from "@/lib/checkout-path"
 
 export { normalizeWorkspaceGitKey }
@@ -355,6 +356,41 @@ function scheduleDebouncedRefresh(entry: WorkspaceGitEntry): void {
   }, FILE_CHANGE_DEBOUNCE_MS)
 }
 
+function readWorkspaceDiffStats(
+  text: string,
+  truncated: boolean
+): WorkspaceDiffStats {
+  // An older sidecar ignores the requested format and returns a patch.
+  if (!text.includes("\0")) {
+    return { ...countDiffTotals(text), byFile: parseDiffStats(text), truncated }
+  }
+  const byFile: Record<string, FileDiffStats> = Object.create(null)
+  let additions = 0
+  let deletions = 0
+  const records = text.split("\0")
+  for (let i = 0; i < records.length - 1; i++) {
+    const row = records[i]
+    // Split only the numeric columns. A file name may contain tabs or LF.
+    const first = row.indexOf("\t")
+    const second = row.indexOf("\t", first + 1)
+    if (first < 1 || second <= first + 1) continue
+    let path = row.slice(second + 1)
+    if (!path) {
+      // -z emits a separate old and new name for a rename or copy.
+      i += 2
+      if (i >= records.length - 1) break
+      path = records[i]
+    }
+    // Git uses a pair of dashes for a binary file.
+    const added = Number(row.slice(0, first)) || 0
+    const removed = Number(row.slice(first + 1, second)) || 0
+    byFile[path] = { additions: added, deletions: removed }
+    additions += added
+    deletions += removed
+  }
+  return { additions, deletions, byFile, truncated }
+}
+
 function loadDiffStatsForEntry(
   entry: WorkspaceGitEntry,
   status: GitStatus | null,
@@ -367,19 +403,11 @@ function loadDiffStatsForEntry(
   }
   if (entry.diffInFlight && !force) return entry.diffInFlight
   const diffReq = ++entry.diffRevision
-  const run = gitDiff(entry.cwd)
+  const run = gitDiff(entry.cwd, "numstat")
     .then((result) => {
       if (diffReq !== entry.diffRevision) return
-      const text = result?.diffText ?? ""
-      const byFile = parseDiffStats(text)
-      const totals = countDiffTotals(text)
       updateSnapshot(entry, {
-        diffStats: {
-          additions: totals.additions,
-          deletions: totals.deletions,
-          byFile,
-          truncated: result?.truncated === true,
-        },
+        diffStats: readWorkspaceDiffStats(result.diffText, result.truncated),
       })
     })
     .catch(() => {
@@ -430,6 +458,7 @@ function refreshEntry(
           nextStatus = await gitStatus(entry.cwd)
           nextIsRepo = true
         } catch (statusErr) {
+          if (requestId !== entry.revision) return
           const stillRepo = await isGitRepo(entry.cwd).catch(() => null)
           if (requestId !== entry.revision) return
           if (stillRepo === false) {
@@ -506,7 +535,7 @@ function refreshEntry(
       entry.consecutiveErrors += 1
       const backoffMs = Math.min(
         MAX_ERROR_BACKOFF_MS,
-        POLL_INTERVAL_MS * 2 ** Math.min(entry.consecutiveErrors, 4)
+        POLL_INTERVAL_MS * 2 ** Math.min(entry.consecutiveErrors - 1, 4)
       )
       entry.nextPollAllowedAt = Date.now() + backoffMs
       updateSnapshot(entry, {
@@ -531,7 +560,10 @@ function handleVisibilityChange(): void {
     for (const entry of entries.values()) {
       if (entry.listeners.size === 0) continue
       startPolling(entry)
-      if (now - entry.snapshot.updatedAt >= STALE_ON_FOCUS_MS) {
+      if (
+        entry.snapshot.error ||
+        now - entry.snapshot.updatedAt >= STALE_ON_FOCUS_MS
+      ) {
         void refreshEntry(entry, {
           force: false,
           includeDiffStats: entry.diffStatsConsumers > 0,
@@ -550,7 +582,10 @@ function handleWindowFocus(): void {
   const now = Date.now()
   for (const entry of entries.values()) {
     if (entry.listeners.size === 0) continue
-    if (now - entry.snapshot.updatedAt >= STALE_ON_FOCUS_MS) {
+    if (
+      entry.snapshot.error ||
+      now - entry.snapshot.updatedAt >= STALE_ON_FOCUS_MS
+    ) {
       void refreshEntry(entry, {
         force: false,
         includeDiffStats: entry.diffStatsConsumers > 0,
@@ -633,6 +668,15 @@ function handleTurnFinishedEvent(event: Event): void {
 function ensureGlobalEvents(): void {
   if (globalEventsAttached || typeof window === "undefined") return
   globalEventsAttached = true
+  onBackendReady(() => {
+    // A restart invalidates requests from the old sidecar. A first "ready"
+    // can also arrive while initial requests are waiting for the port.
+    for (const entry of entries.values()) {
+      if (entry.snapshot.loading && entry.inFlight) continue
+      entry.consecutiveErrors = entry.nextPollAllowedAt = 0
+      invalidateWorkspaceGit(entry.cwd, { branches: true, recheckRepo: true })
+    }
+  })
   if (typeof document !== "undefined") {
     document.addEventListener("visibilitychange", handleVisibilityChange)
   }
@@ -708,7 +752,8 @@ export function prefetchWorkspaceGit(cwd: string | null | undefined): void {
   if (!entry) return
   if (
     entry.inFlight ||
-    (entry.snapshot.updatedAt > 0 &&
+    (entry.snapshot.error === null &&
+      entry.snapshot.updatedAt > 0 &&
       Date.now() - entry.snapshot.updatedAt < PREFETCH_FRESH_MS)
   ) {
     return
@@ -813,6 +858,7 @@ export function useWorkspaceGit(
       }
       // Load immediately if unseen or stale; otherwise reuse cached snapshot at 0ms.
       const isStale =
+        entry.snapshot.error !== null ||
         entry.snapshot.updatedAt === 0 ||
         Date.now() - entry.snapshot.updatedAt >= STALE_ON_FOCUS_MS
       if (isStale) {

@@ -1,5 +1,10 @@
 import { memo, useMemo } from "react"
-import { UserRoundIcon } from "lucide-react"
+import { ArrowUpRightIcon, UserRoundIcon } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { openChatFromList } from "@/lib/chat-list-nav"
+import { useChatStore } from "@/lib/chat-store"
+import { getModelInfo } from "@/lib/get-model-info"
+import type { TurnTeam, WorkerSpeaker } from "@/lib/team-activity"
 import {
   MessageResponse,
   type MessageResponseProps,
@@ -17,7 +22,57 @@ type ResponseProps = AnswerSource &
   Pick<
     MessageResponseProps,
     "concealCodeBlocks" | "workspaceRoot" | "streaming"
-  > & { children: string }
+  > & { children: string; team?: TurnTeam; leadId?: string | null }
+
+function WorkerHeading({
+  name,
+  worker,
+  leadId,
+}: {
+  name: string
+  worker: WorkerSpeaker
+  leadId?: string | null
+}) {
+  const { threadId, modelId, providerKind, modelName } = worker
+  const chatTitle = useChatStore((state) =>
+    leadId
+      ? state.threads.find(
+          (thread) => thread.id === threadId && thread.parentThreadId === leadId
+        )?.title
+      : undefined
+  )
+  const label =
+    modelName && modelName !== name ? modelName : getModelInfo(modelId)?.name
+  const identity = answerIdentity({ modelId: modelId ?? label, providerKind })
+  const content = (
+    <>
+      <AnswerMark logo={identity.logo} />
+      <span className="truncate">{name}</span>
+      {label && label !== name && <small className="truncate">{label}</small>}
+    </>
+  )
+  if (chatTitle === undefined)
+    return (
+      <div className="not-prose" data-dialogue-speaker="worker">
+        {content}
+      </div>
+    )
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="xs"
+      className="not-prose"
+      data-dialogue-speaker="worker"
+      aria-label={`Open chat with ${name}`}
+      title={`Open chat with ${name}`}
+      onClick={() => openChatFromList(threadId, chatTitle)}
+    >
+      {content}
+      <ArrowUpRightIcon aria-hidden="true" className="size-3" />
+    </Button>
+  )
+}
 
 function Speaker({
   turn,
@@ -69,11 +124,13 @@ export const AssistantResponse = memo(function AssistantResponse({
   children,
   modelId,
   providerKind,
+  team,
+  leadId,
   ...markdown
 }: ResponseProps) {
   const parts = useMemo(
-    () => (affectUI ? splitAssistantDialogue(children) : null),
-    [children]
+    () => (affectUI ? splitAssistantDialogue(children, team?.speakers) : null),
+    [children, team?.speakers]
   )
   if (!parts) return <MessageResponse {...markdown}>{children}</MessageResponse>
 
@@ -93,11 +150,19 @@ export const AssistantResponse = memo(function AssistantResponse({
           >
             {part.turns.map((turn, i) => (
               <li key={i}>
-                <Speaker
-                  turn={turn}
-                  author={author}
-                  claudeModel={part.claudeModel}
-                />
+                {turn.worker ? (
+                  <WorkerHeading
+                    name={turn.name}
+                    worker={turn.worker}
+                    leadId={leadId}
+                  />
+                ) : (
+                  <Speaker
+                    turn={turn}
+                    author={author}
+                    claudeModel={part.claudeModel}
+                  />
+                )}
                 <MessageResponse {...markdown}>{turn.text}</MessageResponse>
               </li>
             ))}

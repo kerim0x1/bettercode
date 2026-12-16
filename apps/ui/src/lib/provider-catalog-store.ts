@@ -1,7 +1,15 @@
+import { getElectronApi } from "@/services/ipc-facade"
+import { isRemoteRuntime } from "@/services/backend/runtime"
+import {
+  clearCliPicker,
+  readCliPicker,
+  saveCliPicker,
+} from "./cli-picker-cache"
 import type { ProviderInstanceSnapshot } from "@betterc0de/schema"
 import {
   getProviderStatus,
   listModels,
+  listStartupCliModels,
   refreshProviderInstance,
   type ApiModel,
   type ProviderStatus,
@@ -98,7 +106,31 @@ export const providerInstancesStore = createSharedResourceFamily<
   initial: NO_INSTANCES,
   create: (key) => ({
     intervalMs: PROVIDER_POLL_INTERVAL_MS,
-    load: (signal) => loadProviderInstanceCatalog(key || null, signal),
+    load: (signal): Promise<ProviderInstanceSnapshot[]> => {
+      const resource = providerInstancesStore.get(key)
+      const desktop = !!getElectronApi()?.getRuntimeConfig && !isRemoteRuntime()
+      // While the sidecar boots, make the last verified picker usable in
+      // the first frame. The backend still enforces all dispatch policies.
+      let pending = true
+      if (desktop && resource.getSnapshot() === NO_INSTANCES) {
+        const last = readCliPicker(key)
+        if (last.length) resource.set(last)
+        // Also works on the first launch after upgrading from an old build.
+        void listStartupCliModels(key, signal)
+          .then((rows) => {
+            if (pending && !signal.aborted && rows.length) resource.set(rows)
+          })
+          .catch(() => {}) // A cache miss never blocks discovery.
+      }
+      return loadProviderInstanceCatalog(key || null, signal)
+        .then((rows) => {
+          if (desktop && !signal.aborted) saveCliPicker(key, rows)
+          return rows
+        })
+        .finally(() => {
+          pending = false
+        })
+    },
     isEqual: providerInstancesEqual,
   }),
 })
@@ -142,6 +174,7 @@ export function refreshProviderInstances(cwd?: string | null): void {
  * accounts. Mounted resources refetch now; idle ones on their next mount.
  */
 export function handleProviderSettingsUpdated(): void {
+  clearCliPicker()
   providerStatusResource.invalidate()
   for (const [, resource] of providerInstancesStore.entries()) {
     resource.invalidate()

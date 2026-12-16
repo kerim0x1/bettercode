@@ -338,11 +338,20 @@ export class OrchestratorMcpHarness {
       (args) => run(() => this.service.shareContext(scope.threadId, args))
     )
     if (!this.service.isCoordinator(scope.threadId)) return server
+    // Discovery may wait on the provider hub. Recheck the signed scope before
+    // returning a catalog or accepting work, including on a reused connection.
+    const withCatalog = (operation: () => Record<string, unknown>) =>
+      run(async () => {
+        await this.service.ensureWorkerCatalog(scope.threadId)
+        signal.throwIfAborted()
+        if (!this.hasAccess(scope)) throw new Error("Team access revoked.")
+        return operation()
+      })
     server.registerTool(
       "available_models",
       {
         description:
-          "Models in the provider pool the user enabled for this chat. Choose the model suited to each task; multiple workers can use the same model. modelKey identifies the exact account and model.",
+          "List BetterC0de worker models across configured CLI accounts, including Gemini via Antigravity. Use the exact modelKey for spawn_agent. Multiple workers can use the same model. Missing accounts may require a custom selection in Orchestration.",
         inputSchema: z.object({}).strict(),
         outputSchema: z.object({
           models: z.array(
@@ -353,12 +362,13 @@ export class OrchestratorMcpHarness {
               providerInstanceId: z.string(),
               modelId: z.string(),
               reasoningEffort: z.string().nullable(),
+              reasoningOptions: z.array(z.string()).optional(),
             })
           ),
         }),
         annotations: { readOnlyHint: true },
       },
-      () => run(() => this.service.availableModels(scope.threadId))
+      () => withCatalog(() => this.service.availableModels(scope.threadId))
     )
     server.registerTool(
       "spawn_agent",
@@ -372,19 +382,32 @@ export class OrchestratorMcpHarness {
             name: z.string().trim().min(1).max(80),
             role: z.string().trim().min(1).max(2000),
             task: z.string().trim().min(1).max(24000),
+            reasoningEffort: z
+              .string()
+              .trim()
+              .min(1)
+              .max(128)
+              .optional()
+              .describe(
+                "Only when requested, an exact ID from this model's reasoningOptions. Omit otherwise."
+              ),
           })
           .strict(),
         outputSchema: orchestratorJobSchema,
         annotations: { readOnlyHint: false, idempotentHint: true },
       },
       (args) =>
-        run(() =>
+        withCatalog(() =>
           this.service.spawn(
             scope.threadId,
             args.modelKey,
             args.task,
             args.requestId,
-            { name: args.name, role: args.role }
+            {
+              name: args.name,
+              role: args.role,
+              reasoningEffort: args.reasoningEffort,
+            }
           )
         )
     )
@@ -400,7 +423,7 @@ export class OrchestratorMcpHarness {
         annotations: { readOnlyHint: true },
       },
       () =>
-        run(() => {
+        withCatalog(() => {
           const session = this.service.status(scope.threadId, false)
           // Inbox permissions apply to context metadata as well as its body.
           return { session: session ? { ...session, context: [] } : null }
@@ -422,7 +445,7 @@ export class OrchestratorMcpHarness {
         annotations: { readOnlyHint: false, idempotentHint: true },
       },
       (args) =>
-        run(() =>
+        withCatalog(() =>
           this.service.spawn(
             scope.threadId,
             args.memberId,

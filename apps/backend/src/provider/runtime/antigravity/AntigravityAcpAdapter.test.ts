@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
+import { ProviderHub } from "../ProviderHub"
+import { AcpRpcTimeoutError } from "../acp/AcpJsonRpcClient"
+import { ANTIGRAVITY_RUNTIME_PROFILE } from "./AntigravityAcpRuntime"
 import type {
   ApprovalRequestId,
   ProviderRuntimeEvent,
@@ -140,6 +143,80 @@ class FakeAntigravityRuntime implements AcpRuntime {
 }
 
 describe("AntigravityAcpAdapter", () => {
+  it("allows extra silence for an acknowledged worker until its result arrives", () => {
+    const limit = ANTIGRAVITY_RUNTIME_PROFILE.extendedIdleLimitMs!
+    const launch = {
+      toolCallId: "1",
+      status: "completed" as const,
+      data: { toolName: "invoke_subagent", rawInput: {} },
+    }
+    expect(limit([])).toBeUndefined()
+    expect(limit([launch])).toBe(1800000)
+    expect(limit([{ ...launch, status: "failed" }])).toBeUndefined()
+    expect(
+      limit([{ ...launch, data: { ...launch.data, rawOutput: "done" } }])
+    ).toBeUndefined()
+    expect(
+      limit([{ ...launch, data: { toolName: "view_file" } }])
+    ).toBeUndefined()
+  })
+
+  it("correlates a silent prompt failure once and retires the transport before retry", async () => {
+    const runtime = new FakeAntigravityRuntime()
+    vi.spyOn(runtime, "prompt").mockRejectedValueOnce(
+      new AcpRpcTimeoutError("session/prompt", 600000, true)
+    )
+    const factory = vi
+      .fn()
+      .mockReturnValueOnce(runtime)
+      .mockImplementation(() => new FakeAntigravityRuntime())
+    const adapter = new AntigravityAcpAdapter({
+      binaryPath: "agy",
+      modelAccountIdentity: null,
+      runtimeFactory: factory,
+    })
+    const hub = new ProviderHub({
+      instances: [
+        {
+          instanceId: "antigravity",
+          driver: "antigravity",
+          provider: "antigravity",
+          enabled: true,
+          adapter,
+        },
+      ],
+    })
+    const events: ProviderRuntimeEvent[] = []
+    hub.subscribe((event) => events.push(event))
+    const threadId = "agy-retry" as ThreadId
+    const input = {
+      threadId,
+      message: "hello",
+      modelId: "gemini-4-neon",
+      history: [],
+    }
+    try {
+      const turn = hub.startTurn("antigravity", input)
+      await expect(turn.completion).rejects.toBeInstanceOf(AcpRpcTimeoutError)
+      const ended = events.filter((event) => event.type === "turn.completed")
+      expect(ended).toHaveLength(1)
+      expect(ended[0]?.turnId).toBeTruthy()
+      expect(events.filter((event) => event.type === "runtime.error")).toEqual([
+        expect.objectContaining({
+          turnId: ended[0]?.turnId,
+          payload: expect.objectContaining({
+            message: expect.stringContaining("10 minutes"),
+          }),
+        }),
+      ])
+      expect(adapter.hasSession(threadId)).toBe(false)
+      await hub.startTurn("antigravity", input).completion
+      expect(factory).toHaveBeenCalledTimes(2)
+    } finally {
+      await adapter.stopAll()
+    }
+  })
+
   it("refreshes an existing Gemini session when delegation is switched on or off", async () => {
     const threadId = "neon-chat" as ThreadId
     const cwd = process.cwd()

@@ -1,5 +1,4 @@
 import {
-  DEFAULT_COMMIT_MESSAGE_MODELS,
   DEFAULT_GIT_TEXT_GENERATION_MODEL,
   DEFAULT_GIT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   modelSelectionSchema,
@@ -14,12 +13,10 @@ import type { ApiKeyPool } from "../auth/apiKeyPool"
 import { deriveProviderInstanceConfigs } from "../provider/runtime/ProviderInstanceManager"
 import {
   buildBranchNamePrompt,
-  buildCommitMessagePrompt,
   buildPrContentPrompt,
   buildThreadContextSummaryPrompt,
   buildThreadTitlePrompt,
   normalizeGeneratedBranchName,
-  normalizeGeneratedCommitMessage,
   normalizeGeneratedPrContent,
   normalizeGeneratedThreadContextSummary,
   normalizeGeneratedThreadTitle,
@@ -36,6 +33,8 @@ import {
   type ThreadContextSummaryGenerationResult,
   type ThreadContextSummaryPromptInput,
 } from "./text-generation"
+import { generateCommitMessageWithCli } from "./commit-message-generation"
+export { resolveCommitMessageModelSelections } from "./commit-message-generation"
 import type {
   NativeTextGenerationSchemaName,
   NativeTextGenerator,
@@ -73,9 +72,6 @@ const ANTHROPIC_HELPER_MODEL =
   DEFAULT_GIT_TEXT_GENERATION_MODEL_BY_PROVIDER.claude ??
   DEFAULT_GIT_TEXT_GENERATION_MODEL
 const OPENAI_HELPER_MODEL = DEFAULT_GIT_TEXT_GENERATION_MODEL
-
-const COMMIT_MESSAGE_TIMEOUT_MS = 180_000
-const COMMIT_MESSAGE_CLI_TIMEOUT_MS = 90_000
 
 const TEXT_GENERATION_SYSTEM_PROMPT =
   "Follow the prompt exactly. Return ONLY a valid JSON object with the requested keys. Do not include prose or code fences."
@@ -116,54 +112,11 @@ export class ChatLlmHelpers {
   async generateCommitMessage(
     input: CommitMessagePromptInput
   ): Promise<CommitMessageGenerationResult> {
-    const { prompt, schemaName } = buildCommitMessagePrompt(input)
-    const settings = this.deps.settings()
-    const candidates = resolveCommitMessageModelSelections(
-      settings,
-      input.modelSelection
-    )
-    if (candidates.length === 0) {
-      throw new HttpError(
-        422,
-        "Enable Codex CLI or Claude CLI in Providers to generate a commit summary. Your draft was kept.",
-        "commit_generation_unavailable"
-      )
-    }
-
-    const deadline = Date.now() + COMMIT_MESSAGE_TIMEOUT_MS
-    for (const modelSelection of candidates) {
-      const remaining = deadline - Date.now()
-      if (remaining <= 0) break
-      try {
-        const result = await this.deps.nativeTextGeneration.run({
-          settings,
-          cwd: input.cwd,
-          modelSelection,
-          prompt,
-          schemaName,
-          timeoutMs: Math.min(COMMIT_MESSAGE_CLI_TIMEOUT_MS, remaining),
-        })
-        // An empty or incomplete answer should try the next CLI as well.
-        return normalizeGeneratedCommitMessage(result, {
-          includeBranch: input.includeBranch,
-        })
-      } catch (err) {
-        logger.warn(
-          {
-            err: err instanceof Error ? err.message : String(err),
-            providerInstanceId: modelSelection.instanceId,
-            model: modelSelection.model,
-          },
-          "Commit summary CLI failed; trying next candidate"
-        )
-      }
-    }
-
-    throw new HttpError(
-      422,
-      "Could not generate a commit summary through Codex CLI or Claude CLI. Check the CLI connection in Providers and try again. Your draft was kept.",
-      "commit_generation_unavailable"
-    )
+    return generateCommitMessageWithCli({
+      settings: this.deps.settings(),
+      nativeTextGeneration: this.deps.nativeTextGeneration,
+      input,
+    })
   }
 
   async generatePrContent(
@@ -539,63 +492,6 @@ export class ChatLlmHelpers {
       maxTokens: args.maxTokens,
     })
   }
-}
-
-export function resolveCommitMessageModelSelections(
-  settings: Settings,
-  explicit?: ModelSelection | null
-): ModelSelection[] {
-  const configs = deriveProviderInstanceConfigs(settings)
-  // Keep the chosen provider/account, but do not inherit an expensive chat
-  // model, stale helper model, or workspace API provider for this small task.
-  const preferred =
-    explicit?.instanceId ??
-    readStoredTextGenerationModelSelection(settings)?.instanceId
-  const nativeConfigs = configs.filter(
-    (config) =>
-      config.enabled !== false &&
-      nativeCodexOrClaudeProviderForDriver(config.driver) !== null
-  )
-  nativeConfigs.sort(
-    (a, b) =>
-      Number(b.instanceId === preferred) - Number(a.instanceId === preferred)
-  )
-  return nativeConfigs.map((config) => {
-    const provider = nativeCodexOrClaudeProviderForDriver(config.driver)!
-    return {
-      instanceId: config.instanceId,
-      model: commitMessageCliModel(settings, provider),
-      options: [
-        {
-          id: provider === "codex" ? "reasoningEffort" : "effort",
-          value: "low",
-        },
-      ],
-    }
-  })
-}
-
-/**
- * The CLI model for commit messages: the configured one
- * (`commit_message_codex_model` / `commit_message_claude_model`), else the
- * built-in default. CLI model ids are deliberately separate from the API-key
- * helper models. A configured id that clearly belongs to the other CLI (a
- * Claude model in the Codex slot) would only fail the request, so the
- * default is used instead.
- */
-function commitMessageCliModel(
-  settings: Settings,
-  provider: "codex" | "claude"
-): string {
-  const configured = (
-    provider === "codex"
-      ? settings.commit_message_codex_model
-      : settings.commit_message_claude_model
-  )?.trim()
-  return configured &&
-    !looksClearlyIncompatibleWithNativeProvider(provider, configured)
-    ? configured
-    : DEFAULT_COMMIT_MESSAGE_MODELS[provider]
 }
 
 export function resolveThreadContextCompactionModelSelection(

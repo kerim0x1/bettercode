@@ -52,7 +52,7 @@ const PROVIDER_HUB_EXPORTS = [
 // 3 975 after moving binding recovery and runtime-mode resolution out;
 // 2 644 after moving status, sessions, capacity, approval routing, the
 // public types and the errors into their own modules (MOD-08).
-const PROVIDER_HUB_MAX_LINES = 2_650
+const PROVIDER_HUB_MAX_LINES = 2_644
 
 const EXTRACTED_MODULES = [
   "HubAuditLog.ts",

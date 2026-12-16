@@ -22,13 +22,14 @@ import { HttpError } from "../../errors"
 export async function orchestrationModelCatalog(
   hub: Pick<ProviderHub, "listInstances">,
   cwd: string,
-  allowed: readonly OrchestratorProvider[]
+  allowed: readonly OrchestratorProvider[],
+  discover = false
 ): Promise<OrchestratorMember[]> {
   const [instances, policy] = await Promise.all([
     hub.listInstances({ cwd }),
     listProjectProviders(cwd),
   ])
-  return selectOrchestrationModels(instances, policy, allowed)
+  return selectOrchestrationModels(instances, policy, allowed, discover)
 }
 
 type CatalogInstance = Pick<
@@ -45,7 +46,8 @@ type CatalogInstance = Pick<
 export function selectOrchestrationModels(
   instances: readonly CatalogInstance[],
   policy: ProjectProviderPolicy | null,
-  allowed: readonly OrchestratorProvider[]
+  allowed: readonly OrchestratorProvider[],
+  discover = false
 ): OrchestratorMember[] {
   const members: OrchestratorMember[] = []
   for (const instance of instances) {
@@ -80,6 +82,8 @@ export function selectOrchestrationModels(
       })
     }
   }
+  // Only an explicit provider selection requires every provider to be present.
+  if (discover) return members
   for (const provider of allowed)
     if (!members.some((member) => member.providerKind === provider))
       throw new HttpError(

@@ -1,4 +1,5 @@
 import { z } from "zod"
+import * as field from "./schema-fields"
 import {
   AUTOMATION_CRON_MAX_CHARS,
   AUTOMATION_MAX_INTERVAL_MINUTES,
@@ -96,7 +97,7 @@ export const automationTriggerSchema = z.discriminatedUnion("type", [
        * automation's secret, as GitHub sends it) and refuse a delivery
        * without a valid one.
        */
-      verifyGithubSignature: z.boolean(),
+      verifyGithubSignature: field.flag,
     })
     .strict(),
 ])
@@ -130,7 +131,7 @@ export const automationInputSchema = z
     permissionLevel: z.enum(PERMISSION_LEVEL_IDS),
     runLocation: z.enum(AUTOMATION_RUN_LOCATIONS),
     trigger: automationTriggerSchema,
-    enabled: z.boolean(),
+    enabled: field.flag,
     webhookSecret: z
       .string()
       .min(8, "Use a secret of at least 8 characters.")
@@ -187,16 +188,16 @@ export const automationRunSchema = z.object({
   trigger: z.enum(AUTOMATION_RUN_TRIGGERS),
   status: z.enum(AUTOMATION_RUN_STATUSES),
   /** The scheduled moment a schedule or catch-up run stands for. */
-  scheduledFor: z.string().nullable(),
+  scheduledFor: field.nullableText,
   startedAt: z.string().min(1),
-  finishedAt: z.string().nullable(),
+  finishedAt: field.nullableText,
   /** The run's chat, once it exists. */
-  threadId: z.string().nullable(),
-  threadTitle: z.string().nullable(),
+  threadId: field.nullableText,
+  threadTitle: field.nullableText,
   /** Why it failed or was skipped. */
-  error: z.string().nullable(),
+  error: field.nullableText,
   /** The webhook delivery that started it. */
-  deliveryId: z.string().nullable(),
+  deliveryId: field.nullableText,
 })
 export type AutomationRun = z.infer<typeof automationRunSchema>
 
@@ -210,11 +211,11 @@ export const automationDeliverySchema = z.object({
   receivedAt: z.string().min(1),
   status: z.number().int(),
   /** The response's message, such as "Run started." */
-  response: z.string(),
+  response: field.text,
   /** `X-GitHub-Event`, when the sender named one. */
-  event: z.string().nullable(),
-  bytes: z.number().int().nonnegative(),
-  runId: z.string().nullable(),
+  event: field.nullableText,
+  bytes: field.count,
+  runId: field.nullableText,
 })
 export type AutomationDelivery = z.infer<typeof automationDeliverySchema>
 
@@ -225,32 +226,32 @@ export const automationWebhookViewSchema = z.object({
    * the stored token cannot be read on this computer: Rotate URL makes a new
    * one.
    */
-  path: z.string().nullable(),
-  secretConfigured: z.boolean(),
+  path: field.nullableText,
+  secretConfigured: field.flag,
 })
 export type AutomationWebhookView = z.infer<typeof automationWebhookViewSchema>
 
 /** An automation as the routes answer it; secrets are never included. */
 export const automationViewSchema = z.object({
   id: z.string().min(1),
-  name: z.string(),
-  projectPath: z.string(),
-  prompt: z.string(),
-  providerKind: z.string(),
-  providerInstanceId: z.string().nullable(),
-  modelId: z.string(),
+  name: field.text,
+  projectPath: field.text,
+  prompt: field.text,
+  providerKind: field.text,
+  providerInstanceId: field.nullableText,
+  modelId: field.text,
   modelSelection: modelSelectionSchema.nullable(),
-  reasoningEffort: z.string().nullable(),
-  permissionLevel: z.string(),
+  reasoningEffort: field.nullableText,
+  permissionLevel: field.text,
   runLocation: z.enum(AUTOMATION_RUN_LOCATIONS),
   trigger: automationTriggerSchema,
-  enabled: z.boolean(),
-  createdAt: z.string(),
-  updatedAt: z.string(),
+  enabled: field.flag,
+  createdAt: field.text,
+  updatedAt: field.text,
   /** The next scheduled run; `null` for a webhook, a paused automation or a passed one-time run. */
-  nextRunAt: z.string().nullable(),
+  nextRunAt: field.nullableText,
   /** A run of this automation is going now. */
-  running: z.boolean(),
+  running: field.flag,
   lastRun: automationRunSchema.nullable(),
   /** Only for a webhook trigger. */
   webhook: automationWebhookViewSchema.nullable(),
@@ -259,11 +260,11 @@ export type AutomationView = z.infer<typeof automationViewSchema>
 
 /** A base address the webhook path can be appended to. */
 export const automationWebhookEndpointSchema = z.object({
-  id: z.string(),
-  label: z.string(),
-  baseUrl: z.string(),
+  id: field.text,
+  label: field.text,
+  baseUrl: field.text,
   reachability: z.enum(["loopback", "lan", "private-network", "public"]),
-  isDefault: z.boolean(),
+  isDefault: field.flag,
 })
 export type AutomationWebhookEndpoint = z.infer<
   typeof automationWebhookEndpointSchema
@@ -284,7 +285,7 @@ export type AutomationListResponse = z.infer<
  */
 export const automationWebhookEndpointsResponseSchema = z.object({
   endpoints: z.array(automationWebhookEndpointSchema),
-  remoteAccessEnabled: z.boolean(),
+  remoteAccessEnabled: field.flag,
 })
 export type AutomationWebhookEndpointsResponse = z.infer<
   typeof automationWebhookEndpointsResponseSchema
@@ -302,9 +303,9 @@ export type AutomationDetailResponse = z.infer<
 
 /** What a webhook sender reads back when its delivery was taken. */
 export const automationWebhookResponseSchema = z.object({
-  accepted: z.boolean(),
-  runId: z.string().nullable(),
-  message: z.string(),
+  accepted: field.flag,
+  runId: field.nullableText,
+  message: field.text,
 })
 export type AutomationWebhookResponse = z.infer<
   typeof automationWebhookResponseSchema

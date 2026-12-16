@@ -183,14 +183,21 @@ export function LiveChatDetails({
   parent?: LiveChat
 }) {
   const title = useRef<HTMLHeadingElement>(null)
-  const activities = useThreadActivities(chat.id)
-  const loaded = useChatStore((s) => s.activitiesLoadedByThread[chat.id])
+  const native = chat.nativeSubagent
+  const activities = useThreadActivities(native ? null : chat.id)
+  const loaded = useChatStore((s) =>
+    native ? true : s.activitiesLoadedByThread[chat.id]
+  )
   useEffect(() => {
+    if (native) return
     void useChatStore.getState().hydrateThreadActivities(chat.id)
-  }, [chat.id])
-  const recent = activities
-    .filter((activity) => activity.summary?.trim())
-    .slice(-6)
+  }, [chat.id, native])
+  const recent = native
+    ? native.nestedTools.slice(-6).map((step) => ({
+        id: step.id,
+        summary: `${step.name} · ${step.state}`,
+      }))
+    : activities.filter((activity) => activity.summary?.trim()).slice(-6)
   return (
     <Dialog
       open
@@ -259,15 +266,21 @@ export function LiveChatDetails({
         <footer>
           <Button size="sm" onClick={() => open(chat)}>
             <MessageSquare />
-            {chat.signal === "approval" ? "Review in chat" : "Open chat"}
+            {native
+              ? "Inspect in chat"
+              : chat.signal === "approval"
+                ? "Review in chat"
+                : "Open chat"}
           </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => open(chat, "right")}
-          >
-            <Columns2 /> Open to the right
-          </Button>
+          {!native && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => open(chat, "right")}
+            >
+              <Columns2 /> Open to the right
+            </Button>
+          )}
         </footer>
       </DialogContent>
     </Dialog>

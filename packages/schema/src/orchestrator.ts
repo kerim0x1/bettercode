@@ -292,7 +292,7 @@ export const orchestratorMemberSchema = orchestratorSelectedModelSchema.extend({
 const teamSchema = z
   .object({
     main: orchestratorMainModelSchema,
-    members: z.array(orchestratorMemberSchema).min(1).max(160),
+    members: z.array(orchestratorMemberSchema).max(160),
     maxConcurrent: z.number().int().min(1).max(4).default(2),
     maxTasks: z
       .number()
@@ -308,13 +308,15 @@ const teamSchema = z
       team.members.length,
     "Team member IDs must be unique"
   )
-// The higher per-request ceiling only applies to counted user prompts.
-export const orchestratorTeamSchema = teamSchema.refine(
-  (team) => team.maxTasks <= 32,
-  "Configure at most 32 tasks."
-)
+// An automatic chat may be waiting for the coordinator to discover models.
+// A saved team always needs at least one configured member.
+export const orchestratorTeamSchema = teamSchema
+  .refine((team) => team.members.length > 0, "Configure at least one worker.")
+  .refine((team) => team.maxTasks <= 32, "Configure at most 32 tasks.")
 export const orchestratorJobSchema = z.object({
   id: z.string(),
+  promptMessageId: z.string().optional(),
+  reasoningEffort: z.string().optional(),
   memberId: z.string(),
   threadId: z.string(),
   task: z.string(),
@@ -341,7 +343,8 @@ export const orchestratorSessionSchema = z
     threadId: z.string(),
     projectPath: z.string(),
     team: teamSchema,
-    promptMessageId: z.string().optional(),
+    promptMessageId: z.string().min(1).optional(),
+    // Read older snapshots of preassigned batches without replaying them.
     promptTaskCount: z
       .number()
       .int()
@@ -370,17 +373,28 @@ export const orchestratorSessionSchema = z
       .default([]),
     createdAt: z.string(),
   })
-  .refine(
-    (session) =>
-      session.promptTaskCount === undefined
-        ? session.team.maxTasks <= 32 &&
-          session.currentTaskCount <= 32 &&
-          session.jobs.length <= 32
-        : session.mode === "chat" &&
-          session.team.maxTasks === session.promptTaskCount &&
-          session.currentTaskCount <= session.promptTaskCount,
-    "Invalid orchestration task budget"
-  )
+  .refine((session) => {
+    if (session.promptTaskCount !== undefined)
+      return (
+        session.mode === "chat" &&
+        session.team.members.length > 0 &&
+        session.team.maxTasks === session.promptTaskCount &&
+        session.currentTaskCount <= session.promptTaskCount
+      )
+    if (session.promptMessageId)
+      return (
+        session.mode === "chat" &&
+        session.currentTaskCount <= session.team.maxTasks &&
+        (session.team.members.length > 0 ||
+          (!session.jobs.length && !session.availableMemberIds.length))
+      )
+    return (
+      session.team.members.length > 0 &&
+      session.team.maxTasks <= 32 &&
+      session.currentTaskCount <= 32 &&
+      session.jobs.length <= 32
+    )
+  }, "Invalid orchestration task budget")
 export const orchestratorStartSchema = z
   .object({ projectPath: z.string().trim().min(1).max(32768) })
   .strict()

@@ -202,6 +202,7 @@ export const ToolCallItem = memo(function ToolCallItem({
   tc: record,
   teamRow,
   defaultOpen = false,
+  forceOpenSeq,
   streaming = false,
   showGenericOutput = false,
   shellToolPartsExpanded = false,
@@ -212,6 +213,7 @@ export const ToolCallItem = memo(function ToolCallItem({
   tc: ToolCallData
   teamRow?: TeamActivity
   defaultOpen?: boolean
+  forceOpenSeq?: number
   streaming?: boolean
   showGenericOutput?: boolean
   shellToolPartsExpanded?: boolean
@@ -227,7 +229,11 @@ export const ToolCallItem = memo(function ToolCallItem({
     shellToolPartsExpanded,
     editToolPartsExpanded,
   })
-  const { expanded, toggleExpanded } = useToolDisclosure(tc.id, defaultExpanded)
+  const { expanded, toggleExpanded } = useToolDisclosure(
+    tc.id,
+    defaultExpanded,
+    forceOpenSeq
+  )
   const fullOutput = useToolFullOutput(tc.fullOutput)
   const inp = tc.input as Record<string, unknown> | null
   const description = describeTool(tc)
@@ -506,11 +512,20 @@ export const ToolCallItem = memo(function ToolCallItem({
   )
 })
 
-function useToolDisclosure(id: string, defaultExpanded: boolean) {
+function useToolDisclosure(
+  id: string,
+  defaultExpanded: boolean,
+  forceOpenSeq?: number
+) {
   const [expanded, setExpanded] = useState(defaultExpanded)
   useEffect(() => {
     setExpanded(defaultExpanded)
   }, [defaultExpanded])
+  useEffect(() => {
+    if (!forceOpenSeq) return
+    setExpanded(true)
+    useOpenToolStep.getState().setOpenId(id)
+  }, [forceOpenSeq, id])
 
   // One step open at a time: an open step closes when another one opens.
   // Only open steps listen, so opening one re-renders two rows, not all.

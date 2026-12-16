@@ -156,19 +156,21 @@ export interface DisplayDiffResult {
   readonly totalBytes: number
 }
 
-export function boundDisplayDiff(raw: string): DisplayDiffResult {
+export function boundDisplayDiff(
+  raw: string,
+  delimiter: "\n" | "\0" = "\n"
+): DisplayDiffResult {
   const totalBytes = Buffer.byteLength(raw, "utf8")
   if (totalBytes <= DISPLAY_DIFF_MAX_BYTES) {
     return { diff: raw, truncated: false, totalBytes }
   }
-  // Cut on a line boundary so the client never has to parse half a hunk
-  // header, and never split a multi-byte character.
+  // Keep complete records. Numstat uses NUL so paths can contain newlines.
   const head = Buffer.from(raw, "utf8")
     .subarray(0, DISPLAY_DIFF_MAX_BYTES)
     .toString("utf8")
-  const lastNewline = head.lastIndexOf("\n")
+  const end = head.lastIndexOf(delimiter)
   return {
-    diff: lastNewline > 0 ? head.slice(0, lastNewline + 1) : head,
+    diff: end >= 0 ? head.slice(0, end + 1) : delimiter === "\0" ? "" : head,
     truncated: true,
     totalBytes,
   }
@@ -177,12 +179,19 @@ export function boundDisplayDiff(raw: string): DisplayDiffResult {
 const inFlightDiff = new Map<string, Promise<DisplayDiffResult>>()
 const inFlightDiffStaged = new Map<string, Promise<DisplayDiffResult>>()
 
-export async function diff(cwd: string): Promise<DisplayDiffResult> {
-  const key = diffCacheKey(cwd)
+export async function diff(
+  cwd: string,
+  format: "patch" | "numstat" = "patch"
+): Promise<DisplayDiffResult> {
+  const key = format + ":" + diffCacheKey(cwd)
   const existing = inFlightDiff.get(key)
   if (existing) return existing
-  const promise = gitRun(cwd, ["diff", ...TEXT_DIFF_ARGS], READ_ONLY_GIT_OPTS)
-    .then(({ stdout }) => boundDisplayDiff(stdout))
+  // Polling for line counts must not generate binary patches or transfer
+  // source code. Review and commit generation still request full patches.
+  const stats = format === "numstat"
+  const args = stats ? ["diff", "--numstat", "-z"] : ["diff", ...TEXT_DIFF_ARGS]
+  const promise = gitRun(cwd, args, READ_ONLY_GIT_OPTS)
+    .then(({ stdout }) => boundDisplayDiff(stdout, stats ? "\0" : "\n"))
     .finally(() => {
       if (inFlightDiff.get(key) === promise) inFlightDiff.delete(key)
     })

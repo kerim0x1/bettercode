@@ -196,7 +196,7 @@ describe("chat submission ownership", () => {
     expect(confirm).toHaveBeenCalledWith(
       expect.objectContaining({
         description: expect.stringContaining(
-          "gpt-6-astra will coordinate 20 agents"
+          "gpt-6-astra can choose when to delegate"
         ),
       })
     )
@@ -219,6 +219,30 @@ describe("chat submission ownership", () => {
     ).not.toHaveProperty("orchestrationPrompt")
   })
 
+  it.each([
+    "spawn mal 5 neon 4 gemini sub agents die hallo sagen",
+    "Könnte Gemini meinen Entwurf unabhängig prüfen?",
+    "Bitte arbeite allein und starte keine Subagents.",
+    "Wie spät ist es?",
+    "spawn 65 agents",
+  ])(
+    "offers tools and preserves the message for the main agent: %s",
+    async (text) => {
+      useSettingsStore.setState({ orchestratorEnabled: true })
+      await handler()({ text, files: [] })
+      const request = vi.mocked(sendChatMessage).mock.calls[0]!
+      expect(request[0]).toBe("a")
+      expect(request[14]).toMatchObject({
+        content: text,
+        orchestrationPrompt: true,
+      })
+      expect(
+        useChatStore.getState().streamingByThread.a?.orchestrationPrompt
+      ).toBe(true)
+      expect(confirm).not.toHaveBeenCalled()
+    }
+  )
+
   it("keeps a declined or failed activation out of the transcript and preserves a new draft", async () => {
     useChatStore.setState({ activeThreadId: null })
     const request = { text: "spawn mal 20 agents", files: [] }
@@ -233,7 +257,7 @@ describe("chat submission ownership", () => {
     expect(sendChatMessage).not.toHaveBeenCalled()
   })
 
-  it("preserves the manual pool on a queued prompt and leaves the next turn ordinary", async () => {
+  it("preserves the manual pool on queued prompts and natural follow-ups", async () => {
     useSettingsStore.setState({ orchestratorEnabled: true })
     const selection = { enabled: true as const, providers: ["claude" as const] }
     useChatStore.getState().setThreadSetting("a", "orchestration", selection)
@@ -261,23 +285,35 @@ describe("chat submission ownership", () => {
     useChatStore.getState().clearStreaming("a")
     vi.mocked(buildBetterC0deDefaultAgentContext).mockResolvedValueOnce(text)
     await submit({ text: "Explain the result", files: [] })
-    expect(vi.mocked(sendChatMessage).mock.calls[1]![14]).not.toHaveProperty(
-      "orchestrationPrompt"
-    )
+    const followUp = vi.mocked(sendChatMessage).mock.calls[1]!
+    expect(followUp[14]).toMatchObject({
+      content: "Explain the result",
+      orchestrationPrompt: true,
+    })
+    expect(followUp[21]).toEqual(selection)
     expect(confirm).not.toHaveBeenCalled()
     expect(updateSettings).not.toHaveBeenCalled()
   })
 
-  it("keeps oversized requests and unsupported coordinators out of the provider", async () => {
-    expect(await handler()({ text: "spawn 65 agents", files: [] })).toBe(false)
-    expect(
-      await handler([{ ...codex, providerKind: "openai" }])({
-        text: "spawn 20 agents",
-        files: [],
-      })
-    ).toBe(false)
+  it("does not grant tools to unsupported providers or expand an empty custom pool", async () => {
+    useSettingsStore.setState({ orchestratorEnabled: true })
+    await handler([{ ...codex, providerKind: "openai" }])({
+      text: "spawn 20 agents",
+      files: [],
+    })
+    expect(vi.mocked(sendChatMessage).mock.calls[0]![14]).not.toHaveProperty(
+      "orchestrationPrompt"
+    )
+    useChatStore.getState().clearStreaming("a")
+    useChatStore.getState().setThreadSetting("a", "orchestration", {
+      enabled: true,
+      providers: ["codex"],
+    })
+    await handler()({ text: "Please review", files: [] })
+    expect(vi.mocked(sendChatMessage).mock.calls[1]![14]).not.toHaveProperty(
+      "orchestrationPrompt"
+    )
     expect(confirm).not.toHaveBeenCalled()
-    expect(sendChatMessage).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -288,6 +324,7 @@ describe("chat submission ownership", () => {
     "relay",
     "hidden",
   ] as const)("does not opt %s content into orchestration", async (source) => {
+    useSettingsStore.setState({ orchestratorEnabled: true })
     if (source === "remote") isRemoteRuntime.mockReturnValue(true)
     if (source === "worker")
       useChatStore.getState().setThreadSetting("a", "orchestrationWorker", true)

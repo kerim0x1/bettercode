@@ -20,6 +20,14 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 
 ### Fixed
 
+- **Codex and Claude cost estimates.** Usage now accounts for model changes, service tiers and prompt size when recorded. Older Codex requests with no recorded tier use Standard rates. The report shows how much usage relies on that assumption.
+- **Desktop connection.** Running a development build or a startup test alongside the installed app no longer diverts its chat and Git requests to the wrong backend on Windows.
+- **Lower memory and CPU usage.** Chat updates reuse unchanged tool results and skip inactive conversations. CLI discovery and agent history keep smaller previews, the desktop and backend share validation rules, and Git counters request line counts without downloading full patches.
+- **Faster CLI selection on desktop.** Recently verified models are available while BetterC0de checks installed CLIs in the background. Opening a chat no longer loads a closed terminal or probes unused local speech models.
+- **Long Antigravity tasks.** A delegated task can wait longer for its workers. A stalled session closes before retrying and repeated timeout messages collapse into one.
+- **Git and commit drafts.** Git refreshes recover after a backend restart and share slow status checks. Generate uses currently available CLI models and preserves your draft when generation fails.
+- **Sub-agents stay under their main chat in Folder list.** Workers no longer create separate projects named after temporary folders. The team panel shows the model, task, duration and status together. Select a named reply to open that worker’s chat.
+- **Agent chat supports natural requests for sub-agents.** With Orchestration set to Auto, the main model reads the message, checks available models including Gemini via Antigravity, and decides when to delegate. Only actual assignments appear in chat and Fleet. Custom selections still limit which models can work on a task.
 - **Codex cost history includes GPT-6.3 Astra, GPT-6.2 Astra and Sol, and GPT-6.1 Terra.** Usage recalculates estimates from retained token counts. Pricing coverage follows the selected date range, excludes empty sessions and lists any days still missing rates or token details.
 - **Codex images appear once.** The chat gallery now uses the saved app copy and skips the duplicate preview for the original CLI path. The generation card shows elapsed time, and failed previews can be retried without generating a new image.
 - **Sub-agent cards take up less space.** Compact list and Task cards keep the model, project, branch and token count together below the worker’s title when space allows.
@@ -180,6 +188,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 
 ### Changed
 
+- The live chat footer now shows the same animated grid as Thinking while the agent works. Finished replies keep the static Worked timer.
 - **Editor** gives the Repo Map more room and puts workspace tools in a labeled row. Diff shows branch tracking and recent commits for a clean working tree, and file paths, line counts and staging actions when changes are present.
 - **Agent overview** puts the working folder and Sub Agents above the run chart. Open a worker chat from its row or expand its earlier tasks. Provider logos, status and duration help distinguish agents at a glance.
 - **Git, agent lists and usage charts** now do less work during live updates. Failed automatic chat imports retry on the next scan. Closing the desktop app during startup cancels the pending launch, and mobile reconnects preserve newer replies.

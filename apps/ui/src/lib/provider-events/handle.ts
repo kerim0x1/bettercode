@@ -739,8 +739,14 @@ export function handleProviderEvent(
           interruption: "Turn failed before a tool result arrived",
         })
       }
+      // Replaying the same journal event after a renderer reload must not
+      // save another message. Older unscoped diagnostics still have event IDs.
+      const sourceId = turnId || readString(payload, "eventId", "event_id")
+      const errorId = sourceId
+        ? `provider-error:${encodeURIComponent(threadId)}:${turnId ? "turn" : "event"}:${encodeURIComponent(sourceId)}`
+        : crypto.randomUUID()
       store.addMessage(threadId, {
-        id: crypto.randomUUID(),
+        id: errorId,
         role: "assistant",
         content: `Error: ${errorMsg}`,
         createdAt: new Date().toISOString(),

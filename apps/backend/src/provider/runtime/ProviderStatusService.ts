@@ -25,13 +25,18 @@ import {
 import {
   ProviderMetadataCache,
   ProviderMetadataCapacityError,
+  readCachedStatusSnapshotMemoized,
   boundedProviderLimit,
   hydrateAndPersistInstanceSnapshot,
   normalizeProviderMetadataCwd,
   providerMetadataCwdKey,
   toSnapshotMetadata,
 } from "./ProviderMetadataCache"
-import { filterRuntimeModelsByProjectPolicy } from "./projectProviderPolicy"
+import { resolveProviderStatusCachePath } from "./ProviderStatusCache"
+import {
+  filterRuntimeModelsByProjectPolicy,
+  isRuntimeProviderAllowedByProjectPolicy,
+} from "./projectProviderPolicy"
 
 /** What the status service needs from the hub that owns the instances. */
 export interface ProviderStatusServiceHost {
@@ -111,6 +116,92 @@ export class ProviderStatusService {
       ...this.listInstancesInFlight.values(),
       ...this.metadataCache.inFlightPromises(),
     ]
+  }
+
+  // Picker bootstrap only. Never use a previous session as evidence of
+  // authorization or for dispatch. The live listing runs independently.
+  async startupInstances(
+    cwd?: string | null
+  ): Promise<ProviderRuntimeInstanceSnapshot[]> {
+    this.host.assertAcceptingWork("load cached CLI models")
+    const cacheDir = this.statusCacheDir
+    if (!cacheDir) return []
+    const policy = await this.catalogs.loadProjectPolicy(cwd ?? null)
+    const instances = Array.from(this.host.instances()).filter(
+      (instance) =>
+        instance.enabled &&
+        instance.installed !== false &&
+        !instance.unavailableReason &&
+        ["codex", "claude", "antigravity", "grok-cli", "cursor"].includes(
+          instance.driver
+        ) &&
+        isRuntimeProviderAllowedByProjectPolicy(instance, policy)
+    )
+    const entries = await Promise.all(
+      instances.map(
+        async (instance): Promise<ProviderRuntimeInstanceSnapshot | null> => {
+          const { instanceId, driver, adapter } = instance
+          const { snapshot } = await readCachedStatusSnapshotMemoized(
+            resolveProviderStatusCachePath({ cacheDir, instanceId })
+          )
+          if (
+            !snapshot ||
+            snapshot.instanceId !== instanceId ||
+            snapshot.driver !== driver ||
+            !snapshot.enabled ||
+            !snapshot.configured ||
+            !snapshot.installed ||
+            snapshot.status !== "ready" ||
+            snapshot.auth.status === "unauthenticated" ||
+            snapshot.availability !== "available" ||
+            this.host.getInstance(instanceId) !== instance ||
+            this.host.isQuarantined(adapter)
+          )
+            return null
+          const age = Date.now() - Date.parse(snapshot.checkedAt)
+          if (!Number.isFinite(age) || age < 0 || age > 24 * 60 * 60 * 1000)
+            return null
+          const models = filterRuntimeModelsByProjectPolicy(
+            instance,
+            snapshot.models,
+            policy
+          )
+          if (!models.length) return null
+          // Never restore account details, paths, tools or secrets from disk.
+          return {
+            instanceId,
+            driver,
+            displayName: instance.displayName ?? adapter.displayName,
+            enabled: true,
+            installed: true,
+            configured: true,
+            version: null,
+            status: "ready",
+            availability: "available",
+            auth: { status: "unknown" },
+            checkedAt: snapshot.checkedAt,
+            capabilities: adapter.capabilities,
+            continuationKey: instance.continuationKey,
+            environment: [],
+            config: {},
+            providerCatalog: [],
+            skills: [],
+            agents: [],
+            tools: [],
+            slashCommands: [],
+            models: models.map(({ slug, name, isCustom, capabilities }) => ({
+              slug,
+              name,
+              isCustom,
+              capabilities,
+            })),
+          }
+        }
+      )
+    )
+    return entries.filter(
+      (entry): entry is ProviderRuntimeInstanceSnapshot => entry !== null
+    )
   }
 
   // Concurrent listInstances calls with the same cwd share one in-flight

@@ -2,8 +2,16 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { dayCost, PriceBook, priceModels, type PricedTokens } from "./pricing"
-import { modelDetail } from "./shared"
+import {
+  dayCost,
+  openAiPriceTier,
+  PriceBook,
+  priceKey,
+  priceKeyModel,
+  priceModels,
+  type PricedTokens,
+} from "./pricing"
+import { modelDetail, variantsDetail } from "./shared"
 
 function tokens(partial: Partial<PricedTokens> = {}): PricedTokens {
   return {
@@ -58,7 +66,7 @@ describe("PriceBook", () => {
       output: 10,
       cacheRead: 0.1,
     })
-    // Billed by prompt size, which the aggregates do not keep.
+    // Billed by prompt size: without it, the tokens stay unpriced.
     expect(book.rateFor("claude-haiku-5-5")).toBeNull()
   })
 
@@ -124,6 +132,141 @@ describe("PriceBook", () => {
     expect(
       book.cost("some-unreleased-model", tokens({ input: 1_000_000 }))
     ).toBeNull()
+  })
+})
+
+describe("published rates", () => {
+  const book = new PriceBook(null)
+
+  it.each([
+    ["gpt-5.6-sol", 5, 30, 0.5],
+    ["gpt-6-cyber", 20, 100, 2],
+    ["gpt-5.1", 1.25, 10, 0.125],
+    ["gpt-5.5-cyber-preview", 12.5, 75, 1.25],
+    ["claude-mythos-5-2", 8, 40, 0.2],
+    ["claude-opus-4-1", 15, 75, 1.5],
+    ["claude-sonnet-4-20250514", 3, 15, 0.3],
+  ] as const)("prices %s at its list rate", (model, input, output, read) => {
+    const found = book.rateFor(model)
+    expect(found?.input).toBeCloseTo(input, 9)
+    expect(found?.output).toBeCloseTo(output, 9)
+    expect(found?.cacheRead).toBeCloseTo(read, 9)
+  })
+})
+
+describe("price variants", () => {
+  const book = new PriceBook(null)
+  const expectRate = (
+    key: string,
+    input: number,
+    output: number,
+    cacheRead: number
+  ) => {
+    const found = book.rateFor(key)
+    expect(found, key).not.toBeNull()
+    expect(found!.input).toBeCloseTo(input, 9)
+    expect(found!.output).toBeCloseTo(output, 9)
+    expect(found!.cacheRead).toBeCloseTo(cacheRead, 9)
+  }
+
+  it("prices OpenAI Fast, Ultrafast and Flex at their published rates", () => {
+    expectRate("gpt-6.3-astra|fast", 16, 80, 0.8)
+    expectRate("gpt-5.6-sol|fast", 10, 60, 1)
+    expectRate("gpt-5.5|fast", 12.5, 75, 1.25)
+    expectRate("gpt-6.2-sol|ultrafast", 6, 30, 0.3)
+    expectRate("gpt-6-astra|ultrafast", 60, 300, 6)
+    expectRate("gpt-6-sol|flex", 1, 5, 0.1)
+    // No Flex for GPT-6.3 Astra, and no published fast rate for nano.
+    expectRate("gpt-6.3-astra|flex", 8, 40, 0.4)
+    expectRate("gpt-5.4-nano|fast", 0.2, 1.25, 0.02)
+  })
+
+  it("prices an OpenAI request past 272K tokens at the Long rates", () => {
+    expectRate("gpt-6.3-astra|long", 16, 60, 0.8)
+    expectRate("gpt-6.3-astra|fast|long", 32, 120, 1.6)
+    expectRate("gpt-5.4|long", 5, 22.5, 0.5)
+  })
+
+  it("prices Claude fast mode and US-only inference", () => {
+    // Cache multipliers stack on the fast rate: 0.05x of $8 for Opus 5.5.
+    expectRate("claude-opus-5-5|fast", 8, 40, 0.4)
+    expectRate("claude-fable-5-2|fast", 16, 80, 0.4)
+    expectRate("claude-opus-5-5|us", 4.4, 22, 0.22)
+    expect(book.rateFor("claude-opus-5-5|fast")?.cacheWrite5m).toBeCloseTo(10)
+  })
+
+  it("prices Claude Haiku 5.5 by the prompt size of each request", () => {
+    expectRate("claude-haiku-5-5|short", 0.1, 0.5, 0.01)
+    expectRate("claude-haiku-5-5|long", 0.5, 2.5, 0.05)
+    expect(book.rateFor("claude-haiku-5-5|long")).toMatchObject({
+      cacheWrite5m: 0.625,
+      cacheWrite1h: 1,
+    })
+    expect(book.rateFor("claude-haiku-5-5|fast")).toBeNull()
+  })
+
+  it("keys a request only by what changes its rate", () => {
+    expect(priceKey("gpt-6.3-astra")).toBe("gpt-6.3-astra")
+    expect(priceKey("gpt-6.3-astra", { tier: "fast", longContext: true })).toBe(
+      "gpt-6.3-astra|fast|long"
+    )
+    // Claude 4.6 and later keep one rate across the full context.
+    expect(priceKey("claude-opus-5-5", { longContext: true })).toBe(
+      "claude-opus-5-5"
+    )
+    expect(priceKey("claude-haiku-5-5", { longContext: false })).toBe(
+      "claude-haiku-5-5|short"
+    )
+    expect(priceKey("claude-opus-4-5-20251101", { usOnly: true })).toBe(
+      "claude-opus-4-5|us"
+    )
+    expect(priceKeyModel("gpt-6.3-astra|fast|long")).toBe("gpt-6.3-astra")
+  })
+
+  it("reads the service tier Codex records", () => {
+    expect(openAiPriceTier("priority")).toBe("fast")
+    expect(openAiPriceTier("ultrafast")).toBe("ultrafast")
+    expect(openAiPriceTier("flex")).toBe("flex")
+    expect(openAiPriceTier("default")).toBeNull()
+    expect(openAiPriceTier(null)).toBeNull()
+  })
+
+  it("adds a model's variants into one cost and one breakdown", () => {
+    const million = tokens({ input: 1_000_000 })
+    const { pricing, costByModel } = priceModels(
+      book,
+      new Map([
+        ["gpt-6.3-astra", million],
+        ["gpt-6.3-astra|fast", million],
+        ["claude-haiku-5-5", million],
+      ])
+    )
+    expect(costByModel.get("gpt-6.3-astra")).toBe(24)
+    expect(pricing?.unpricedModels).toEqual(["claude-haiku-5-5"])
+    expect(
+      variantsDetail(book, [
+        ["gpt-6.3-astra", million],
+        ["gpt-6.3-astra|fast", million],
+      ])
+    ).toEqual({
+      breakdown: { input: 2_000_000, output: 0, cacheRead: 0, cacheWrite: 0 },
+      charges: { input: 24, output: 0, cacheRead: 0, cacheWrite: 0 },
+    })
+  })
+
+  it("applies the multipliers to a user's own rate", () => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "usage-prices-"))
+    try {
+      fs.writeFileSync(
+        path.join(dataDir, "model-prices.json"),
+        JSON.stringify({ "gpt-6.3-astra": { input: 1, output: 2 } })
+      )
+      expect(
+        new PriceBook(dataDir).rateFor("gpt-6.3-astra|fast")
+      ).toMatchObject({ input: 2, output: 4 })
+    } finally {
+      fs.rmSync(dataDir, { recursive: true, force: true })
+    }
   })
 })
 

@@ -176,6 +176,7 @@ export function createServerConfig(
 
 /** Candidate ports tried in order at bind time. `0` = OS-assigned. */
 export function candidatePorts(basePort: number): number[] {
+  if (basePort === 0) return [0]
   const ports = [basePort]
   for (let i = 1; i <= PORT_FALLBACK_COUNT; i++) ports.push(basePort + i)
   ports.push(0) // OS-assigned fallback

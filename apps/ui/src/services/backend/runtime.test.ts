@@ -11,6 +11,7 @@ import {
   onBackendReady,
   pickFolder,
   whenBackendReady,
+  waitForConfig,
 } from "./runtime"
 
 const storage = new Map<string, string>()
@@ -237,6 +238,37 @@ describe("remote backend security", () => {
 })
 
 describe("local sidecar runtime config", () => {
+  it("recovers parallel Git calls when a packaged app missed the new port", async () => {
+    vi.stubEnv("MODE", "production")
+    try {
+      const getRuntimeConfig = vi.fn(async () => ({
+        port: 4571,
+        mode: "local_sidecar",
+      }))
+      window.electronAPI = {
+        getRuntimeConfig,
+      } as unknown as Window["electronAPI"]
+      window.__BETTERC0DE__ = { port: 3773, mode: "local_sidecar" }
+      const fetchMock = vi.fn(async (url: string) =>
+        url.includes(":3773/")
+          ? new Response("", { status: 401 })
+          : new Response('{"ok":true}')
+      )
+      vi.stubGlobal("fetch", fetchMock)
+      const result = await Promise.all(
+        ["/git/status", "/git/is-repo"].map((path) =>
+          invoke(path, { method: "POST", body: {} })
+        )
+      )
+      expect(result).toEqual([{ ok: true }, { ok: true }])
+      expect(getRuntimeConfig).toHaveBeenCalledTimes(1)
+      expect(fetchMock).toHaveBeenCalledTimes(4)
+      expect(window.__BETTERC0DE__.port).toBe(4571)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it("stops fetching while the shell reports downtime and resumes on the new port", async () => {
     let report!: (event: unknown) => void
     window.electronAPI = {
@@ -390,6 +422,24 @@ describe("waiting for the local backend", () => {
     withStatusChannel()
     window.__BETTERC0DE__ = { port: 4100, mode: "local_sidecar" }
     await expect(whenBackendReady()).resolves.toBe(4100)
+  })
+
+  it("never sends desktop requests to the default port while waiting for a slow shell", async () => {
+    vi.useFakeTimers()
+    try {
+      const report = withStatusChannel()
+      const resolved = vi.fn()
+      const ready = waitForConfig().then(resolved)
+      await vi.advanceTimersByTimeAsync(6000)
+      expect(resolved).not.toHaveBeenCalled()
+      report({ status: "ready", port: 4332 })
+      await ready
+      expect(resolved).toHaveBeenCalledWith(
+        expect.objectContaining({ port: 4332 })
+      )
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("waits for the backend-ready event instead of polling", async () => {

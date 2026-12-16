@@ -35,6 +35,7 @@ vi.mock("@/lib/settings-store", () => {
 })
 vi.mock("@/lib/chat-store", () => {
   const getState = () => ({
+    threads: [],
     settingsByThread: state.threads,
     setThreadSetting: state.setThreadSetting,
   })
@@ -481,14 +482,87 @@ describe("orchestration panel", () => {
     ).toContain("after this turn finishes")
   })
 
+  it("explains Auto on hover and links to global settings without changing the pool", async () => {
+    await render()
+    const trigger = named("Orchestration: Auto")
+    await hover(trigger)
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(
+      "The main agent can start BetterC0de sub-agents"
+    )
+    await open()
+    expect(named("Use custom models").getAttribute("aria-checked")).toBe(
+      "false"
+    )
+    const openSettings = vi.fn()
+    window.addEventListener("betterc0de:open-settings", openSettings)
+    try {
+      const settings = Array.from(
+        document.querySelectorAll<HTMLElement>('[role="menuitem"]')
+      ).find((item) => item.textContent === "Orchestration settings")
+      expect(settings).toBeDefined()
+      await key(settings!, "Enter")
+      expect(openSettings).toHaveBeenCalledWith(
+        expect.objectContaining({ detail: { tab: "experimental" } })
+      )
+      expect(state.update).not.toHaveBeenCalled()
+      expect(useOrchestrationDraft.getState().selection).toEqual({
+        enabled: false,
+      })
+    } finally {
+      window.removeEventListener("betterc0de:open-settings", openSettings)
+    }
+  })
+
+  it("keeps Auto out of plans, workers, and remote chats", async () => {
+    await render({ chatMode: "plan" })
+    expect(named("Orchestration: Off")).toBeDefined()
+    await render({ planFollowUpActive: true })
+    expect(named("Orchestration: Off")).toBeDefined()
+    state.threads.child = { orchestrationWorker: true }
+    await render({ threadId: "child" })
+    expect(named("Orchestration: Off")).toBeDefined()
+    const key = "betterc0de.backend.mode"
+    localStorage.setItem(key, "remote_http")
+    try {
+      await render()
+      expect(named("Orchestration: Off")).toBeDefined()
+      await open()
+      expect(named("Use custom models").getAttribute("aria-disabled")).toBe(
+        "true"
+      )
+      expect(document.querySelector('[role="status"]')?.textContent).toContain(
+        "desktop app"
+      )
+    } finally {
+      localStorage.removeItem(key)
+    }
+  })
+
+  it("keeps a custom pool restricted until explicitly reset, even when filtered by the main provider", async () => {
+    useOrchestrationDraft
+      .getState()
+      .set({ enabled: true, providers: ["codex"] })
+    await render({ currentProvider: codex, currentModelName: "Codex model" })
+    expect(named("Orchestration: Custom")).toBeDefined()
+    await open()
+    const toggle = named("Use custom models")
+    expect(toggle.getAttribute("aria-checked")).toBe("true")
+    expect(document.querySelector('[role="status"]')?.textContent).toContain(
+      "Choose another provider"
+    )
+    await click(toggle)
+    expect(named("Orchestration: Auto")).toBeDefined()
+    expect(state.update).not.toHaveBeenCalled()
+  })
+
   it("edits model choices and thinking in one panel, then restores focus on Escape", async () => {
     await render()
-    const trigger = named("Orchestration: Off")
+    const trigger = named("Orchestration: Auto")
     expect(trigger.getAttribute("aria-haspopup")).toBe("menu")
     await open()
     const panel = document.querySelector('[data-slot="dropdown-menu-content"]')!
     expect(panel.textContent).toContain("Experimental")
-    expect(document.activeElement).toBe(named("Enable orchestration"))
+    expect(document.activeElement).toBe(named("Use custom models"))
     await click(named("OpenAI subagent models"))
     await click(named("Codex model"))
     expect(useOrchestrationDraft.getState().selection).toMatchObject({
@@ -533,14 +607,16 @@ describe("orchestration panel", () => {
     expect(document.body.textContent?.match(/Claude model/g)).toHaveLength(1)
     expect(
       document.querySelector(
-        '[data-slot="dropdown-menu-label"] [aria-live="polite"]'
+        '[aria-label="Use custom models"] [aria-live="polite"]'
       )?.textContent
     ).toBe("2 selected")
-    expect(document.querySelector('[role="status"]')?.textContent).toBe("")
+    expect(document.querySelector('[role="status"]')?.textContent).toContain(
+      "only to the models you select"
+    )
     expect(
       document.querySelectorAll('[data-slot="dropdown-menu-content"]')
     ).toHaveLength(1)
-    expect(named("Orchestration: On")).toBe(trigger)
+    expect(named("Orchestration: Custom")).toBe(trigger)
     await key(document.activeElement!, "Escape")
     expect(document.querySelector('[role="menu"]')).toBeNull()
     expect(document.activeElement).toBe(trigger)
@@ -587,7 +663,7 @@ describe("orchestration panel", () => {
     expect(document.querySelector('[role="menu"]')?.textContent).toContain(
       "Gemini 4 Neon"
     )
-    const toggle = named("Enable orchestration")
+    const toggle = named("Use custom models")
     await click(toggle)
     expect(toggle.getAttribute("aria-checked")).toBe("true")
     expect(useOrchestrationDraft.getState().selection).toMatchObject({
@@ -623,7 +699,7 @@ describe("orchestration panel", () => {
     expect(description.querySelector('[role="status"]')?.textContent).toBe(
       "This model can’t delegate here. Use Claude Code, Codex, Grok CLI or Antigravity."
     )
-    expect(named("Enable orchestration").getAttribute("aria-disabled")).toBe(
+    expect(named("Use custom models").getAttribute("aria-disabled")).toBe(
       "true"
     )
     const provider = named("OpenAI subagent models")
@@ -664,7 +740,7 @@ describe("orchestration panel", () => {
       "true"
     )
     expect(useOrchestrationDraft.getState().selection).toEqual(saved)
-    const toggle = named("Enable orchestration")
+    const toggle = named("Use custom models")
     await click(toggle)
     expect(useOrchestrationDraft.getState().selection).toEqual({
       enabled: false,
@@ -675,7 +751,7 @@ describe("orchestration panel", () => {
   it("keeps keyboard focus on the first and last selection and previews names only when collapsed", async () => {
     await render()
     await open()
-    await key(named("Enable orchestration"), "ArrowDown")
+    await key(named("Use custom models"), "ArrowDown")
     const provider = named("OpenAI subagent models")
     expect(document.activeElement).toBe(provider)
     await key(provider, "Enter")
@@ -700,16 +776,18 @@ describe("orchestration panel", () => {
   it("waits for model discovery before suggesting a new connection", async () => {
     await render({ providers: [claude, { ...codex, modelsReady: false }] })
     await open()
-    expect(document.querySelector('[role="status"]')?.textContent).toBe(
+    expect(document.querySelector('[role="menu"]')?.textContent).toContain(
       "Loading subagent models…"
     )
     expect(named("OpenAI subagent models").textContent).toContain("Loading…")
     await render()
-    expect(document.querySelector('[role="status"]')?.textContent).toBe("")
+    expect(document.querySelector('[role="status"]')?.textContent).toContain(
+      "can start BetterC0de sub-agents"
+    )
     expect(named("OpenAI subagent models").textContent).toContain("1 model")
-    expect(
-      named("Enable orchestration").getAttribute("aria-disabled")
-    ).not.toBe("true")
+    expect(named("Use custom models").getAttribute("aria-disabled")).not.toBe(
+      "true"
+    )
   })
 
   it("toggles off a ready thread session through the existing stop flow", async () => {
@@ -728,7 +806,7 @@ describe("orchestration panel", () => {
     }
     await render({ threadId: "chat" })
     await open()
-    await click(named("Enable orchestration"))
+    await click(named("Use custom models"))
     expect(state.status).toHaveBeenCalledWith("chat")
     expect(state.stop).toHaveBeenCalledWith("chat")
     expect(state.setThreadSetting).toHaveBeenCalledWith(
@@ -747,7 +825,7 @@ describe("orchestration panel", () => {
         isStreaming: lock === "streaming",
       })
       await open()
-      expect(named("Enable orchestration").getAttribute("aria-disabled")).toBe(
+      expect(named("Use custom models").getAttribute("aria-disabled")).toBe(
         "true"
       )
       await click(named("OpenAI subagent models"))
@@ -773,7 +851,7 @@ describe("orchestration panel", () => {
     }
     await render({ providers: [claude, many, grok] })
     await open()
-    await click(named("Enable orchestration"))
+    await click(named("Use custom models"))
     const selection = useOrchestrationDraft.getState().selection
     expect(selection).toMatchObject({ enabled: true, providers: ["codex"] })
     expect(selection.enabled && selection.models).toEqual([
@@ -794,7 +872,7 @@ describe("orchestration panel", () => {
   it("explains unavailable catalogs and prevents enabling an empty pool", async () => {
     await render({ providers: [claude] })
     await open()
-    expect(named("Enable orchestration").getAttribute("aria-disabled")).toBe(
+    expect(named("Use custom models").getAttribute("aria-disabled")).toBe(
       "true"
     )
     expect(document.body.textContent).toContain(
@@ -810,18 +888,23 @@ describe("orchestration panel", () => {
     state.settings.orchestratorEnabled = false
     state.update.mockRejectedValueOnce(new Error("Could not save settings"))
     await render()
+    expect(named("Orchestration: Off")).toBeDefined()
     await open()
-    await click(named("Enable orchestration"))
+    expect(document.querySelector('[role="menu"]')?.textContent).toContain(
+      "Enable Auto in Settings"
+    )
+    expect(state.update).not.toHaveBeenCalled()
+    await click(named("Use custom models"))
     expect(document.querySelector('[role="alert"]')?.textContent).toBe(
       "Could not save settings"
     )
     expect(useOrchestrationDraft.getState().selection).toEqual({
       enabled: false,
     })
-    expect(
-      named("Enable orchestration").getAttribute("aria-disabled")
-    ).not.toBe("true")
-    await click(named("Enable orchestration"))
+    expect(named("Use custom models").getAttribute("aria-disabled")).not.toBe(
+      "true"
+    )
+    await click(named("Use custom models"))
     expect(document.querySelector('[role="alert"]')).toBeNull()
     expect(useOrchestrationDraft.getState().selection).toMatchObject({
       enabled: true,

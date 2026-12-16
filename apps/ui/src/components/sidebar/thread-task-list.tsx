@@ -78,7 +78,9 @@ import {
   useSnoozeWakeTick,
 } from "@/components/sidebar/chat-row-behavior"
 import { ChatRowActions } from "./chat-row-actions"
+import { NativeSubagentRow } from "./native-subagent-row"
 import { SidebarChatRow, SidebarCheckouts } from "./sidebar-chat-row"
+import { useNativeSubagentsByThread } from "@/lib/native-subagents"
 import { ChatBulkBar } from "@/components/sidebar/chat-bulk-bar"
 import { PinnedChats } from "@/components/sidebar/pinned-chats"
 import { SnoozedSection } from "@/components/sidebar/snoozed-section"
@@ -229,6 +231,7 @@ export const SidebarTaskList = memo(function SidebarTaskList({
 }) {
   const { threads, shown, runningIds, waitingIds, now } =
     useVisibleTasks(search)
+  const nativeByThread = useNativeSubagentsByThread(shown)
   const settingsByThread = useChatStore((s) => s.settingsByThread)
   const pinnedThreadIds = useSettingsStore((s) => s.pinnedThreadIds)
   const snoozedThreads = useSettingsStore((s) => s.snoozedThreads)
@@ -311,6 +314,13 @@ export const SidebarTaskList = memo(function SidebarTaskList({
   for (const [childId, rootId] of tree.rootOf) {
     if (runningIds.has(childId)) runningIds.add(rootId)
     if (waitingIds.has(childId)) waitingIds.add(rootId)
+  }
+  for (const [threadId, subagents] of nativeByThread) {
+    if (subagents.some((sub) => sub.signal === "working")) {
+      runningIds.add(threadId)
+      const rootId = tree.rootOf.get(threadId)
+      if (rootId) runningIds.add(rootId)
+    }
   }
   const shownById = new Map(shown.map((thread) => [thread.id, thread]))
   const branches = tree.roots
@@ -409,17 +419,40 @@ export const SidebarTaskList = memo(function SidebarTaskList({
     childIndent: number
   ): ReactNode => {
     const children = tree.childrenOf.get(thread.id) ?? []
-    const open = children.length > 0 && isBranchOpen(thread.id)
+    const nativeChildren = nativeByThread.get(thread.id) ?? []
+    const totalChildren = children.length + nativeChildren.length
+    const open = totalChildren > 0 && isBranchOpen(thread.id)
+    const fallbackModelId =
+      lastRecordedModelId(thread) ||
+      settingsByThread[thread.id]?.selectedModel ||
+      thread.settings?.selectedModel
     const props: TaskCardProps = {
       ...taskProps(thread),
-      ...(children.length > 0
+      ...(totalChildren > 0
         ? {
-            childCount: children.length,
+            childCount: totalChildren,
             expanded: open,
             onToggle: () => setBranchExpanded(thread.id, !open),
           }
         : {}),
     }
+    const items = [
+      ...children.map((child) => ({
+        id: child.id,
+        node: renderBranch(child, childRow, childRow, childIndent, childIndent),
+      })),
+      ...nativeChildren.map((subagent) => ({
+        id: subagent.id,
+        node: (
+          <NativeSubagentRow
+            subagent={subagent}
+            variant="compact"
+            fallbackProviderKind={thread.session?.providerKind}
+            fallbackModelId={fallbackModelId}
+          />
+        ),
+      })),
+    ]
     return (
       <Fragment key={thread.id}>
         {row(props)}
@@ -427,16 +460,7 @@ export const SidebarTaskList = memo(function SidebarTaskList({
           <ChildChats
             indent={indent}
             label={`Chats under ${thread.title || "New Task"}`}
-            items={children.map((child) => ({
-              id: child.id,
-              node: renderBranch(
-                child,
-                childRow,
-                childRow,
-                childIndent,
-                childIndent
-              ),
-            }))}
+            items={items}
           />
         ) : null}
       </Fragment>

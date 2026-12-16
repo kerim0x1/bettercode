@@ -816,13 +816,19 @@ describe("durable chat dispatch HTTP lifecycle", () => {
     lease.release()
   })
 
-  it("binds a desktop batch to the durable send and never starts extra workers on HTTP replay", async () => {
+  it.each([
+    "spawn mal 5 neon 4 gemini sub agents die hallo sagen",
+    "Lass Gemini Neon als Subagent Hallo sagen",
+  ])("delegates only via tool calls and replays %s", async (message) => {
     // The service resolves with fs.promises.realpath, which expands Windows
     // 8.3 names (C:\Users\RUNNER~1\...). The JS realpathSync keeps them.
     const root = fs.realpathSync.native(tempDirs[0])
     const dispatch = vi.fn(async () => {})
     const orchestrator = new OrchestratorService({
-      settings: () => ({ orchestrator_enabled: true, orchestrator_team: null }),
+      settings: () => ({
+        orchestrator_enabled: true,
+        orchestrator_team: null,
+      }),
       allowed: (cwd) => cwd === root,
       load: () => null,
       persist: vi.fn(),
@@ -833,11 +839,11 @@ describe("durable chat dispatch HTTP lifecycle", () => {
       createThread: vi.fn(),
       modelCatalog: async () => [
         {
-          id: "opus",
-          providerKind: "claude",
-          providerInstanceId: "claude-main",
-          name: "Opus",
-          modelId: "claude-opus",
+          id: "neon",
+          providerKind: "antigravity",
+          providerInstanceId: "antigravity-main",
+          name: "Gemini 4 Neon",
+          modelId: "gemini-4-neon",
           role: "Task",
         },
       ],
@@ -847,7 +853,7 @@ describe("durable chat dispatch HTTP lifecycle", () => {
     })
     const startTurn = vi.fn(
       (_provider: string, _input: unknown, options: AcceptedOptions) => {
-        options.onAccepted?.("accepted-team", "claude-main")
+        options.onAccepted?.("accepted-team", "codex-main")
         return testTurnHandle("accepted-team", neverSettles())
       }
     )
@@ -866,7 +872,6 @@ describe("durable chat dispatch HTTP lifecycle", () => {
         orchestrator,
       })
     )
-    const message = "Spawn mal 20 agents"
     const submit = () =>
       app.request("/chat/send", {
         method: "POST",
@@ -876,6 +881,9 @@ describe("durable chat dispatch HTTP lifecycle", () => {
         },
         body: JSON.stringify({
           ...requestBody(),
+          providerKind: "codex",
+          providerInstanceId: "codex-main",
+          modelId: "gpt-6.3-astra",
           message,
           projectPath: root,
           chatMode: "agent",
@@ -887,6 +895,21 @@ describe("durable chat dispatch HTTP lifecycle", () => {
     try {
       const first = await submit()
       expect(first.status, await first.clone().text()).toBe(200)
+      const [provider, input] = startTurn.mock.calls[0]
+      expect(provider).toBe("codex")
+      expect(input).toMatchObject({
+        message: expect.stringContaining(message),
+        modelId: "gpt-6.3-astra",
+        chatMode: "agent",
+      })
+      expect(input).toHaveProperty(
+        "message",
+        expect.stringContaining("available_models")
+      )
+      expect(input).toHaveProperty(
+        "message",
+        expect.stringContaining("spawn_agent")
+      )
       expect(dispatch).not.toHaveBeenCalled()
       orchestrator.onEvent(
         providerRuntimeEventSchema.parse({
@@ -897,10 +920,33 @@ describe("durable chat dispatch HTTP lifecycle", () => {
           payload: { dispatchTurnId: "accepted-team" },
         })
       )
+      expect(orchestrator.canUseTools("thread-1", root)).toBe(true)
+      expect(orchestrator.status("thread-1")?.jobs).toHaveLength(0)
+      expect(dispatch).not.toHaveBeenCalled()
+
+      await orchestrator.ensureWorkerCatalog("thread-1")
+      const { models } = orchestrator.availableModels("thread-1")
+      expect(models).toMatchObject([{ modelKey: "neon" }])
+      const task = "Sag Hallo auf Deutsch"
+      const job = orchestrator.spawn(
+        "thread-1",
+        models[0].modelKey,
+        task,
+        "greeting"
+      )
       expect((await submit()).status).toBe(200)
       expect(startTurn).toHaveBeenCalledTimes(1)
-      expect(dispatch).toHaveBeenCalledTimes(4)
-      expect(orchestrator.status("thread-1")?.jobs).toHaveLength(20)
+      expect(dispatch).toHaveBeenCalledTimes(1)
+      expect(dispatch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          provider_kind: "antigravity",
+          model_id: "gemini-4-neon",
+          message: expect.stringContaining(task),
+        })
+      )
+      expect(orchestrator.status("thread-1")?.jobs).toMatchObject([
+        { id: job.id, task },
+      ])
       expect(threads.listMessages("thread-1")).toMatchObject([
         { content: message },
       ])

@@ -1,4 +1,5 @@
 import { z } from "zod"
+import * as field from "./schema-fields"
 
 /**
  * How a paired device (the phone app, apps/mobile) and the desktop find out
@@ -68,7 +69,7 @@ export const remoteCapabilitiesSchema = z
     /** Effective for this request or connection; an unknown value reads as read-only. */
     accessLevel: remoteAccessLevelSchema.catch("read_only"),
     /** The desktop allows this device a terminal ("Allow terminal from remote devices"). */
-    terminalGranted: z.boolean(),
+    terminalGranted: field.flag,
     /** Largest request body the API accepts, in bytes. */
     maxRequestBytes: z.number().int().positive(),
     features: z.array(z.string().min(1).max(64)).max(128),
@@ -118,9 +119,9 @@ export interface RemoteSessionClient {
 
 export const remoteSessionClientSchema: RecordSchema<RemoteSessionClient> = z
   .object({
-    name: z.string(),
-    version: z.string(),
-    platform: z.string().nullable(),
+    name: field.text,
+    version: field.text,
+    platform: field.nullableText,
   })
   .passthrough()
 
@@ -146,12 +147,12 @@ export interface RemoteSession {
 
 export const remoteSessionSchema: RecordSchema<RemoteSession> = z
   .object({
-    id: z.string(),
-    label: z.string(),
+    id: field.text,
+    label: field.text,
     accessLevel: remoteAccessLevelSchema.optional(),
-    createdAt: z.string(),
-    lastSeenAt: z.string(),
-    expiresAt: z.string(),
+    createdAt: field.text,
+    lastSeenAt: field.text,
+    expiresAt: field.text,
     client: remoteSessionClientSchema.nullable().optional(),
     terminals: z.number().optional(),
   })
@@ -172,11 +173,11 @@ export interface RemoteBootstrapResponse {
 export const remoteBootstrapResponseSchema: RecordSchema<RemoteBootstrapResponse> =
   z
     .object({
-      enabled: z.boolean(),
-      authenticated: z.boolean(),
+      enabled: field.flag,
+      authenticated: field.flag,
       authentication: remoteAuthenticationSchema,
       session: remoteSessionSchema.nullable(),
-      environmentId: z.string().nullable(),
+      environmentId: field.nullableText,
       protocol: remoteProtocolSchema.optional(),
     })
     .passthrough()
@@ -201,7 +202,7 @@ const remoteBrowserPairFields = {
   enabled: z.literal(true),
   authenticated: z.literal(true),
   authentication: z.literal("remote"),
-  environmentId: z.string(),
+  environmentId: field.text,
   session: remoteSessionSchema,
   protocol: remoteProtocolSchema.optional(),
 }
@@ -214,7 +215,7 @@ export const remoteMobilePairResponseSchema: RecordSchema<RemoteMobilePairRespon
     .object({
       ...remoteBrowserPairFields,
       tokenType: z.literal("Bearer"),
-      sessionToken: z.string(),
+      sessionToken: field.text,
     })
     .passthrough()
 
@@ -238,13 +239,13 @@ export interface RemoteEndpoint {
 
 export const remoteEndpointSchema: RecordSchema<RemoteEndpoint> = z
   .object({
-    id: z.string(),
-    label: z.string(),
-    httpBaseUrl: z.string(),
-    wsBaseUrl: z.string(),
+    id: field.text,
+    label: field.text,
+    httpBaseUrl: field.text,
+    wsBaseUrl: field.text,
     reachability: z.enum(["loopback", "lan", "private-network", "public"]),
-    hostedHttpsCompatible: z.boolean(),
-    isDefault: z.boolean(),
+    hostedHttpsCompatible: field.flag,
+    isDefault: field.flag,
   })
   .passthrough()
 
@@ -262,13 +263,13 @@ export interface RemoteStatus {
 
 export const remoteStatusSchema: RecordSchema<RemoteStatus> = z
   .object({
-    enabled: z.boolean(),
-    listeningOnNetwork: z.boolean(),
-    environmentId: z.string(),
-    host: z.string(),
+    enabled: field.flag,
+    listeningOnNetwork: field.flag,
+    environmentId: field.text,
+    host: field.text,
     port: z.number(),
     authentication: remoteAuthenticationSchema,
-    currentSessionId: z.string().nullable(),
+    currentSessionId: field.nullableText,
     endpoints: z.array(remoteEndpointSchema),
   })
   .passthrough()
@@ -281,7 +282,7 @@ export interface RemoteSessionList {
 
 export const remoteSessionListSchema: RecordSchema<RemoteSessionList> = z
   .object({
-    currentSessionId: z.string().nullable(),
+    currentSessionId: field.nullableText,
     sessions: z.array(remoteSessionSchema),
   })
   .passthrough()
@@ -306,18 +307,18 @@ export interface RemotePairingGrant {
 
 export const remotePairingGrantSchema: RecordSchema<RemotePairingGrant> = z
   .object({
-    id: z.string(),
-    credential: z.string(),
-    label: z.string(),
-    createdAt: z.string(),
-    expiresAt: z.string(),
+    id: field.text,
+    credential: field.text,
+    label: field.text,
+    createdAt: field.text,
+    expiresAt: field.text,
     links: z.array(
       z
         .object({
-          endpointId: z.string(),
-          label: z.string(),
-          url: z.string(),
-          isDefault: z.boolean(),
+          endpointId: field.text,
+          label: field.text,
+          url: field.text,
+          isDefault: field.flag,
         })
         .passthrough()
     ),
@@ -337,10 +338,10 @@ export type PendingRemotePairingLink = Pick<
 export const pendingRemotePairingLinkSchema: RecordSchema<PendingRemotePairingLink> =
   z
     .object({
-      id: z.string(),
-      label: z.string(),
-      createdAt: z.string(),
-      expiresAt: z.string(),
+      id: field.text,
+      label: field.text,
+      createdAt: field.text,
+      expiresAt: field.text,
     })
     .passthrough()
 
@@ -388,22 +389,22 @@ export interface TailscaleRemoteStatus {
 export const tailscaleRemoteStatusSchema: RecordSchema<TailscaleRemoteStatus> =
   z
     .object({
-      available: z.boolean(),
-      installed: z.boolean(),
+      available: field.flag,
+      installed: field.flag,
       state: z.enum(["running", "needs-login", "stopped", "unavailable"]),
-      magicDnsName: z.string().nullable(),
-      tailnetIpv4Addresses: z.array(z.string()),
-      selfAddresses: z.array(z.string()),
-      httpsCertificates: z.boolean(),
-      serveEnabled: z.boolean(),
-      serveActive: z.boolean(),
+      magicDnsName: field.nullableText,
+      tailnetIpv4Addresses: z.array(field.text),
+      selfAddresses: z.array(field.text),
+      httpsCertificates: field.flag,
+      serveEnabled: field.flag,
+      serveActive: field.flag,
       servePort: z.number(),
-      httpsBaseUrl: z.string().nullable(),
-      serviceRunning: z.boolean().optional(),
+      httpsBaseUrl: field.nullableText,
+      serviceRunning: field.optionalFlag,
       magicDnsEnabled: z.boolean().nullable().optional(),
       serveReachable: z.boolean().nullable().optional(),
-      serveError: z.string().nullable().optional(),
-      serveConsentUrl: z.string().nullable().optional(),
+      serveError: field.nullishText,
+      serveConsentUrl: field.nullishText,
     })
     .passthrough()
 

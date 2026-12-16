@@ -342,7 +342,8 @@ export function useAppShellBundles() {
   })
 
   useCliAutoSync(
-    activeThread?.worktreePath ?? activeThread?.projectPath ?? null
+    activeThread?.worktreePath ?? activeThread?.projectPath ?? null,
+    { enabled: threadsReady }
   )
 
   useGlobalShortcuts({

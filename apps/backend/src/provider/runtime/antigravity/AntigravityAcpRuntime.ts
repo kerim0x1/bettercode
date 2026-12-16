@@ -1,3 +1,4 @@
+import { TURN_IDLE_TIMEOUT_DEFAULT_MS } from "../../turnLimits"
 import {
   buildAntigravityAcpSpawnInput,
   type AntigravityAcpRuntimeSettings,
@@ -53,6 +54,21 @@ export const ANTIGRAVITY_RUNTIME_PROFILE: AcpRuntimeProfile<AntigravityAcpRuntim
     label: "Antigravity",
     buildSpawnInput: buildAntigravityAcpSpawnInput,
     clientCapabilities: ANTIGRAVITY_CLIENT_CAPABILITIES,
+    // agy can acknowledge a launch as "completed" with only rawInput, then
+    // wait silently for its native workers. Use the hub's bounded allowance
+    // until a result arrives. The runtime resets the tool map each turn.
+    extendedIdleLimitMs(tools) {
+      for (const { data, status } of tools) {
+        if (
+          data.toolName === "invoke_subagent" &&
+          status !== "failed" &&
+          status !== "cancelled" &&
+          data.rawOutput == null
+        )
+          return TURN_IDLE_TIMEOUT_DEFAULT_MS
+      }
+      return undefined
+    },
     // A signed-in `agy acp` serves sessions directly without an eager
     // `authenticate` round-trip. Only fall back when session setup asks for auth.
     auth: { strategy: "lazy", toAuthError: antigravityAuthError },

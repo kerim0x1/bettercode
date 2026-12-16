@@ -35,6 +35,7 @@ function observeLocalBackendStatus() {
   if (observedWindow === window) return
   unsubscribeBackendStatus?.()
   observedWindow = window
+  cachedConfig = null
   backendUnavailable = false
   unsubscribeBackendStatus = window.electronAPI?.onBackendStatus?.((value) => {
     if (!value || typeof value !== "object") return
@@ -427,14 +428,23 @@ export async function waitForConfig(): Promise<RuntimeConfig> {
   }
   if (cachedConfig) return cachedConfig
 
-  // Wait for the shell to publish the port (bounded, so a renderer without a
-  // shell still falls back to the default) instead of polling for it.
+  // A desktop renderer must only contact the port announced by its own
+  // shell. During a slow boot the default may belong to another instance.
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 5_000)
+  const timer = setTimeout(() => controller.abort(), 30_000)
   try {
     await whenBackendReady(controller.signal)
-  } catch {
-    // Timed out: fall through to the defaults below.
+  } catch (error) {
+    if (window.electronAPI?.onBackendStatus) {
+      throw new AppError(
+        "Local backend is still starting. Try again shortly.",
+        {
+          code: "BACKEND_UNAVAILABLE",
+          cause: error,
+        }
+      )
+    }
+    throw error
   } finally {
     clearTimeout(timer)
   }
@@ -615,6 +625,43 @@ function serializeBody(
   return json
 }
 
+// A renderer can miss the ready event during a sidecar restart. On 401,
+// ask the shell for its current port once for all concurrent requests.
+// Only the main process knows the bearer and attaches it to trusted requests.
+let refreshingPort: Promise<void> | null = null
+
+async function recheckSidecarPort(failedPort: number) {
+  const previous = window.__BETTERC0DE__
+  const api = window.electronAPI
+  if (
+    !api?.getRuntimeConfig ||
+    previous?.port !== failedPort ||
+    getBackendMode() === "remote_http"
+  )
+    return
+  if (!refreshingPort) {
+    refreshingPort = api
+      .getRuntimeConfig()
+      .then(({ port }) => {
+        if (
+          window.__BETTERC0DE__ === previous &&
+          !backendUnavailable &&
+          Number.isInteger(port) &&
+          port > 0 &&
+          port <= 65535 &&
+          port !== failedPort
+        ) {
+          window.__BETTERC0DE__ = { ...previous, port }
+        }
+      })
+      .catch(() => {}) // Keep the existing single retry on the known port.
+      .finally(() => {
+        refreshingPort = null
+      })
+  }
+  await refreshingPort
+}
+
 class LocalSidecarTransport implements BackendTransport {
   async request<T>(path: string, opts?: RequestOptions): Promise<T> {
     const config = await waitForConfig()
@@ -656,6 +703,7 @@ class LocalSidecarTransport implements BackendTransport {
 
       let response = await doFetch(config)
       if (response.status === 401 && isProdBuild()) {
+        await recheckSidecarPort(config.port)
         cachedConfig = null
         const refreshed = await waitForConfig()
         response = await doFetch(refreshed)

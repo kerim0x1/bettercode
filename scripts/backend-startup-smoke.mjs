@@ -12,7 +12,7 @@ const dataDir = await mkdtemp(path.join(os.tmpdir(), "betterc0de-smoke-"))
 const startedAt = performance.now()
 let stderr = ""
 
-const child = spawn(process.execPath, [entry], {
+const child = spawn(process.execPath, [entry, "--ephemeral-port"], {
   cwd: root,
   env: {
     ...process.env,

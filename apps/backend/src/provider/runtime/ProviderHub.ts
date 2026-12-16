@@ -72,6 +72,7 @@ import {
   ProviderTurnConflictError,
   ProviderTurnDispatchCancelledError,
   ProviderTurnDispatchInputError,
+  combineProviderTurnFailures,
   promiseWithDeadline,
   publicProviderDispatchErrorMessage,
 } from "./ProviderHubErrors"
@@ -741,6 +742,10 @@ export class ProviderHub {
     return this.get(provider) !== null
   }
 
+  startupInstances(cwd?: string | null) {
+    return this.status.startupInstances(cwd)
+  }
+
   listInstances(
     input: { readonly cwd?: string | null } = {}
   ): Promise<ProviderRuntimeInstanceSnapshot[]> {
@@ -1369,6 +1374,11 @@ export class ProviderHub {
           }
         } catch (err) {
           if (err instanceof ProviderTurnDispatchCancelledError) throw err
+          // A correlated terminal receipt already explained the error.
+          // Still reject the caller, but don't append an unscoped dispatch
+          // failure after a provider has finished its own turn.
+          if (admission?.settlementStarted || admission?.pendingTerminalEvent)
+            throw err
           logger.error(
             { err, threadId: input.threadId, providerInstanceId: instanceId },
             "provider turn dispatch failed"
@@ -2625,18 +2635,6 @@ function readTurnRequestChange(
     default:
       return null
   }
-}
-
-function combineProviderTurnFailures(
-  failures: ReadonlyArray<unknown>
-): unknown | undefined {
-  const defined = failures.filter((failure) => failure !== undefined)
-  if (defined.length === 0) return undefined
-  if (defined.length === 1) return defined[0]
-  return new AggregateError(
-    defined,
-    "Provider turn finalization encountered multiple failures"
-  )
 }
 
 export { toThreadId, toApprovalRequestId }

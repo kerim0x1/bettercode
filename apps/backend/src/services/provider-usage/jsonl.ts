@@ -158,6 +158,84 @@ export async function forEachMatchingLine(
   }
 }
 
+/** Calls `onLine` for each line of `region` that holds one of `needles`. */
+function eachLineMatchingAny(
+  region: Buffer,
+  needles: readonly Buffer[],
+  onLine: (line: string) => void
+): void {
+  // The next hit of each needle, refreshed once the scan has passed it, so
+  // every needle is searched through the region about once.
+  const next = needles.map((needle) => region.indexOf(needle))
+  let from = 0
+  for (;;) {
+    let hit = -1
+    for (let index = 0; index < needles.length; index += 1) {
+      let at = next[index]!
+      if (at >= 0 && at < from) {
+        at = region.indexOf(needles[index]!, from)
+        next[index] = at
+      }
+      if (at >= 0 && (hit < 0 || at < hit)) hit = at
+    }
+    if (hit < 0) return
+    const start = region.lastIndexOf(0x0a, hit) + 1
+    const newline = region.indexOf(0x0a, hit)
+    const stop = newline < 0 ? region.length : newline
+    onLine(region.toString("utf8", start, stop))
+    from = stop + 1
+  }
+}
+
+/**
+ * Each line of a stream of JSONL bytes that holds one of `markers`, in
+ * order. Markers must not contain a newline. Only matching lines are decoded.
+ *
+ * Returns the number of bytes up to and including the last newline, so an
+ * append-only reader can resume at a line boundary. A last line without a
+ * newline is still being written; it is passed on only with
+ * `includePartialLine`, and never counted.
+ */
+export async function forEachLineMatchingAny(
+  chunks: AsyncIterable<Buffer>,
+  markers: readonly string[],
+  onLine: (line: string) => void,
+  options: { includePartialLine?: boolean } = {}
+): Promise<number> {
+  const needles = markers.map((marker) => Buffer.from(marker, "utf8"))
+  const matches = (line: Buffer) =>
+    needles.some((needle) => line.indexOf(needle) >= 0)
+  // The start of a line that a later chunk completes. A line can span many
+  // chunks (inline images), so the parts are joined only once it ends.
+  let carried: Buffer[] = []
+  let consumed = 0
+  let chunksRead = 0
+  for await (const chunk of chunks) {
+    chunksRead += 1
+    if (chunksRead % YIELD_EVERY_CHUNKS === 0) await yieldToEventLoop()
+    const first = chunk.indexOf(0x0a)
+    if (first < 0) {
+      carried.push(chunk)
+      continue
+    }
+    const completed =
+      carried.length > 0
+        ? Buffer.concat([...carried, chunk.subarray(0, first)])
+        : chunk.subarray(0, first)
+    if (matches(completed)) onLine(completed.toString("utf8"))
+    const last = chunk.lastIndexOf(0x0a)
+    if (last > first)
+      eachLineMatchingAny(chunk.subarray(first + 1, last), needles, onLine)
+    consumed += completed.length + (last + 1 - first)
+    carried = last + 1 < chunk.length ? [chunk.subarray(last + 1)] : []
+  }
+  if (options.includePartialLine && carried.length > 0) {
+    const line = Buffer.concat(carried)
+    if (matches(line)) onLine(line.toString("utf8"))
+  }
+  return consumed
+}
+
 /**
  * The last line holding each marker in a stream of JSONL bytes, or null for
  * a marker that never occurs. Markers must not contain a newline.

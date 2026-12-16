@@ -87,8 +87,12 @@
     }
   }
   [data-slot="live-working-timer"] {
-    font-size: var(--transcript-meta);
-    color: var(--muted-foreground);
+    font-size: max(12px, var(--transcript-meta));
+    [role="status"] {
+      font-size: max(12px, var(--transcript-heading));
+      font-weight: 540;
+      color: color-mix(in srgb, var(--foreground) 18%, var(--muted-foreground));
+    }
   }
 
   :is([data-turn-tasks], [data-turn-panel]) {

@@ -19,7 +19,7 @@ import {
   type TurnId,
 } from "../contracts"
 import type { EventNdjsonLogger } from "../EventNdjsonLogger"
-import { acpTurnFailureMessage } from "./AcpJsonRpcClient"
+import { AcpRpcTimeoutError, acpTurnFailureMessage } from "./AcpJsonRpcClient"
 import {
   mergeAcpCustomModels,
   resolveAcpAdvertisedModelId,
@@ -55,6 +55,7 @@ import {
   StalePendingProviderRequestError,
 } from "../pendingRequestErrors"
 import { prependProviderHistoryForFreshSession } from "../ProviderHistoryPrompt"
+import { boundedRetainedText } from "../boundedRetainedText"
 import {
   attachmentNotice,
   splitAttachmentsForImageInput,
@@ -288,7 +289,6 @@ export interface AcpProviderProfile<
  * of turns, so a long session does not pin every prompt it ever sent.
  */
 const MAX_RETAINED_ACP_TURNS = 50
-const MAX_RETAINED_ACP_PROMPT_CHARS = 2_000
 
 interface SessionContext {
   permissionRuntimeMode: string | null
@@ -965,10 +965,7 @@ export class AcpAdapterBase<
         id: turnId,
         items: [
           {
-            prompt:
-              currentPrompt.length > MAX_RETAINED_ACP_PROMPT_CHARS
-                ? `${currentPrompt.slice(0, MAX_RETAINED_ACP_PROMPT_CHARS)}…`
-                : currentPrompt,
+            prompt: boundedRetainedText(currentPrompt),
             stopReason: readTrimmed(result, "stopReason") ?? null,
           },
         ],
@@ -1032,6 +1029,7 @@ export class AcpAdapterBase<
       context.activeDispatchTurnId = null
       this.emitEvent({
         ...this.eventBase(key),
+        turnId,
         type: "runtime.error",
         payload: {
           message: publicMessage,
@@ -1039,6 +1037,21 @@ export class AcpAdapterBase<
           ...(stderr ? { detail: { stderr } } : {}),
         },
       })
+      // Timing out the local RPC doesn't stop the peer's prompt. Retire the
+      // transport before a retry can receive updates from the old turn.
+      if (
+        error instanceof AcpRpcTimeoutError &&
+        error.method === "session/prompt"
+      ) {
+        await this.stopSession(input.threadId as ThreadId, turnId).catch(
+          (cleanupError) => {
+            logger.warn(
+              { err: cleanupError, thread: key },
+              "acp timed-out session cleanup failed"
+            )
+          }
+        )
+      }
       throw error
     }
   }
@@ -1110,7 +1123,7 @@ export class AcpAdapterBase<
     return { threadId, turns: context.turns }
   }
 
-  async stopSession(threadId: ThreadId): Promise<void> {
+  async stopSession(threadId: ThreadId, turnId?: TurnId): Promise<void> {
     const key = threadId as string
     const context = this.sessions.get(key)
     if (!context || context.stopComplete) return
@@ -1126,6 +1139,7 @@ export class AcpAdapterBase<
       this.emitEvent({
         ...this.eventBase(key),
         type: "session.exited",
+        ...(turnId ? { turnId } : {}),
         payload: { exitKind: "graceful" },
       })
     })()
@@ -1403,6 +1417,7 @@ export class AcpAdapterBase<
     }
     this.emitEvent({
       ...this.eventBase(threadId),
+      ...(turnId ? { turnId } : {}),
       type: "runtime.error",
       payload: {
         message,

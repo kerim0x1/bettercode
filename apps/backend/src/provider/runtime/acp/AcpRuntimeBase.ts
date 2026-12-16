@@ -140,6 +140,9 @@ export interface AcpRuntimeProfile<
   /** Sent verbatim as `clientCapabilities` in `initialize`. */
   readonly clientCapabilities: Record<string, unknown>
   readonly auth: AcpAuthStrategy
+  readonly extendedIdleLimitMs?: (
+    tools: Iterable<AcpToolCallState>
+  ) => number | undefined
 }
 
 export interface AcpMode {
@@ -725,7 +728,11 @@ export class AcpRuntimeImpl<
       "session/prompt",
       { sessionId: started.sessionId, prompt: input.prompt },
       ACP_PROMPT_IDLE_TIMEOUT_MS,
-      { resetTimeoutOnActivity: true }
+      {
+        resetTimeoutOnActivity: true,
+        extendedIdleLimitMs: () =>
+          this.profile.extendedIdleLimitMs?.(this.toolCalls.values()),
+      }
     )
     this.promptInFlight = pending
     let status: "completed" | "failed" | "cancelled" = "failed"
