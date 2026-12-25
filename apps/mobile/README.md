@@ -97,9 +97,9 @@ against sample chats and files (see [Demo mode](#demo-mode)).
 - Requests (approvals, questions, plan reviews) are tracked for every chat from
   the desktop's live `thread.activity` frames, so one answered on the desktop
   disappears on the phone too. Those frames are not replayed after a
-  reconnect, so the app then reloads the activities of the chats that run a
-  turn or had an open request (`refreshAttention`). The chat list, the
-  **Chats** tab and every other chat show which chats wait.
+  reconnect, so the app then reloads the chat list and the activities of the
+  chats that run a turn or had an open request (`refreshAttention`). The chat
+  list, the **Chats** tab and every other chat show which chats wait.
 - "Always allow", tool steps from activities, the provider-handoff notice and
   provider names come from `@betterc0de/schema` (`always-allow`,
   `activity-tools`, `provider-handoff`, `provider-label`), the desktop's own

@@ -83,8 +83,8 @@ export interface StreamState {
 /** Messages are loaded newest first, this many at a time. */
 export const MESSAGE_PAGE_SIZE = 200
 
-/** At most this many chats have their activities loaded to catch up on requests. */
-export const ATTENTION_REFRESH_LIMIT = 8
+/** Catching up on requests loads the activities of this many chats at a time. */
+export const ATTENTION_REFRESH_PARALLEL = 4
 
 /** Why a message is not sent: it is larger than one request to the desktop may be. */
 export const MESSAGE_TOO_LARGE =
@@ -185,10 +185,14 @@ interface AppStore {
   loadActivities: (api: RemoteApi, threadId: string) => Promise<void>
   /**
    * Loads the activities of the chats that may wait for the user: those a
-   * turn runs in, and those with an open request. Live activity frames are
-   * not replayed after a reconnect, so this catches up on what they missed.
+   * turn runs in, and those with an open request, except the ones the caller
+   * loads itself. Live activity frames are not replayed after a reconnect, so
+   * this catches up on what they missed.
    */
-  refreshAttention: (api: RemoteApi) => Promise<void>
+  refreshAttention: (
+    api: RemoteApi,
+    alreadyLoaded?: ReadonlySet<string>
+  ) => Promise<void>
   createThread: (api: RemoteApi, project: ProjectSummary) => Promise<ChatThread>
   /**
    * Starts a chat in its own git worktree, on a new branch from
@@ -301,6 +305,12 @@ const initialState = {
 
 // Reset retires all awaited writes owned by the previous session.
 let generation = 0
+
+/** Running activity loads, with what the desktop pushed meanwhile. */
+const activityLoads = new Set<{
+  threadId: string
+  arrived: ThreadActivity[]
+}>()
 
 export const useAppStore = create<AppStore>((set, get) => ({
   ...initialState,
@@ -528,34 +538,58 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   loadActivities: async (api, threadId) => {
     const owner = generation
-    const activities = await api.listActivities(threadId)
+    const load = { threadId, arrived: [] as ThreadActivity[] }
+    activityLoads.add(load)
+    let activities: ThreadActivity[]
+    try {
+      activities = await api.listActivities(threadId)
+    } finally {
+      activityLoads.delete(load)
+    }
     if (owner !== generation) return
-    set((state) => ({
-      activitiesByThread: {
-        ...state.activitiesByThread,
-        [threadId]: activities,
-      },
-      requestsByThread: {
-        ...state.requestsByThread,
-        [threadId]: pendingRequestsFromActivities(activities),
-      },
-    }))
+    set((state) => {
+      let next: AppStore = {
+        ...state,
+        activitiesByThread: {
+          ...state.activitiesByThread,
+          [threadId]: activities,
+        },
+        requestsByThread: {
+          ...state.requestsByThread,
+          [threadId]: pendingRequestsFromActivities(activities),
+        },
+      }
+      // The desktop may have read the list before these happened.
+      for (const activity of load.arrived) {
+        next = { ...next, ...applyActivity(next, activity) }
+      }
+      return next
+    })
   },
 
-  refreshAttention: async (api) => {
+  refreshAttention: async (api, alreadyLoaded) => {
+    const owner = generation
     const state = get()
     const ids = new Set([
-      ...state.threads
-        .filter((thread) => thread.session?.activeTurnId)
-        .map((thread) => thread.id),
+      // First what the phone shows as waiting: it may be answered by now.
       ...Object.entries(state.requestsByThread)
         .filter(([, requests]) => requests.length > 0)
         .map(([threadId]) => threadId),
+      ...state.threads
+        .filter((thread) => thread.session?.activeTurnId)
+        .map((thread) => thread.id),
     ])
-    await Promise.allSettled(
-      [...ids]
-        .slice(0, ATTENTION_REFRESH_LIMIT)
-        .map((threadId) => get().loadActivities(api, threadId))
+    const queue = [...ids].filter((id) => !alreadyLoaded?.has(id))
+    const loadNext = async (): Promise<void> => {
+      const threadId = queue.shift()
+      if (!threadId || owner !== generation) return
+      await get()
+        .loadActivities(api, threadId)
+        .catch(() => undefined)
+      return loadNext()
+    }
+    await Promise.all(
+      Array.from({ length: ATTENTION_REFRESH_PARALLEL }, loadNext)
     )
   },
 
@@ -936,6 +970,9 @@ export const useAppStore = create<AppStore>((set, get) => ({
   applyFrame: (frame) => {
     const activity = decodeActivityFrame(frame)
     if (activity) {
+      for (const load of activityLoads) {
+        if (load.threadId === activity.threadId) load.arrived.push(activity)
+      }
       set((state) => applyActivity(state, activity))
       return null
     }

@@ -73,12 +73,7 @@ export function AppRuntime() {
     const pendingRefreshes = new Set<ReturnType<typeof setTimeout>>()
     const app = useAppStore.getState()
     app.reset()
-    void Promise.allSettled([
-      app
-        .refreshThreads(api)
-        .then(() => useAppStore.getState().refreshAttention(api)),
-      app.refreshProjects(api),
-    ])
+    void Promise.allSettled([catchUpOnRequests(api), app.refreshProjects(api)])
     let connectedBefore = false
     const channel = transport.createChannel({
       onState: (state) => {
@@ -90,7 +85,7 @@ export function AppRuntime() {
         // Activity frames sent while the phone was away are not replayed:
         // an approval answered on the desktop meanwhile would stay open.
         if (state === "live") {
-          if (connectedBefore) void useAppStore.getState().refreshAttention(api)
+          if (connectedBefore) void catchUpOnRequests(api)
           connectedBefore = true
         }
       },
@@ -161,6 +156,30 @@ export function AppRuntime() {
   return null
 }
 
+let catchUps = 0
+
+/**
+ * Loads what running chats wait for. The chat list comes first: it names the
+ * turns that started while the phone was away. A newer call (a replay gap
+ * follows a reconnect at once, another desktop was paired) takes over.
+ */
+async function catchUpOnRequests(
+  api: RemoteApi,
+  options: {
+    reconcileStreams?: boolean
+    alreadyLoaded?: ReadonlySet<string>
+  } = {}
+): Promise<void> {
+  const { reconcileStreams = false, alreadyLoaded } = options
+  const current = ++catchUps
+  await useAppStore
+    .getState()
+    .refreshThreads(api, { reconcileStreams })
+    .catch(() => undefined)
+  if (current !== catchUps) return
+  await useAppStore.getState().refreshAttention(api, alreadyLoaded)
+}
+
 async function reconcileHydratedState(api: RemoteApi): Promise<void> {
   const store = useAppStore.getState()
   const hydratedThreadIds = new Set([
@@ -169,7 +188,10 @@ async function reconcileHydratedState(api: RemoteApi): Promise<void> {
     ...Object.keys(store.requestsByThread),
   ])
   await Promise.allSettled([
-    store.refreshThreads(api, { reconcileStreams: true }),
+    catchUpOnRequests(api, {
+      reconcileStreams: true,
+      alreadyLoaded: hydratedThreadIds,
+    }),
     store.refreshProjects(api),
     ...[...hydratedThreadIds].flatMap((threadId) => [
       store.loadMessages(api, threadId, true),
