@@ -18,6 +18,7 @@ import {
   type ApiKeyPoolView,
   type ApiKeyProvider,
 } from "@betterc0de/schema"
+import { settlesPendingRequest } from "@betterc0de/schema/pending-requests"
 import * as git from "../services/git"
 import { buildApp as buildAppUnfilled } from "./router"
 import { recoverPendingCheckpointReverts as recoverPendingCheckpointRevertsUnfilled } from "../services/checkpoint-revert-saga"
@@ -31,6 +32,7 @@ import {
   getSessionPermission,
   setSessionPermission,
 } from "../provider/permissions"
+import { StalePendingProviderRequestError } from "../provider/runtime/pendingRequestErrors"
 import { ThreadTurnCoordinator } from "../provider/threadTurnCoordinator"
 import { WorkspaceRecoveryGate } from "../services/workspace-recovery-gate"
 import { openDatabase } from "../persistence/db"
@@ -1461,6 +1463,46 @@ describe("buildApp HTTP metrics", () => {
         }),
       })
     )
+  })
+
+  it("settles a question the provider no longer knows", async () => {
+    const upsert = vi.fn()
+    const app = buildApp(makeConfig(), {
+      ...makeState(),
+      providerHub: {
+        has: vi.fn(() => true),
+        respondToRequest: vi.fn(async () => {
+          throw new StalePendingProviderRequestError("user-input", "question-1")
+        }),
+      },
+      providerSessionBindings: {
+        getLatestForThreadProvider: vi.fn(() => ({
+          providerInstanceId: "cursor",
+        })),
+      },
+      threadActivities: { upsert },
+    } as unknown as AppState)
+
+    const response = await app.request("/api/v1/chat/user-input/reject", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer secret",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        threadId: "thread-1",
+        providerKind: "cursor",
+        requestId: "question-1",
+      }),
+    })
+
+    expect(response.status).toBe(502)
+    expect(await response.json()).toMatchObject({
+      error: expect.stringContaining("Stale pending user-input request"),
+    })
+    // Clients keep a request open unless the failure says it is gone.
+    expect(upsert).toHaveBeenCalledOnce()
+    expect(settlesPendingRequest(upsert.mock.calls[0]![0])).toBe(true)
   })
 
   it("defers source proposed plan implementation until the provider turn starts", async () => {

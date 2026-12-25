@@ -25,6 +25,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 - **Two Cursor accounts work side by side.** A second account was shown as broken and without models whenever both were checked at the same time.
 - **Codex shows “Context compacted” again.** Current Codex versions report it in a new form that the chat ignored.
 - **Provider event traces hide more credentials.** The optional trace now removes GitHub and Google keys, passwords in URLs and `password=` or `token=` values, like the app log, and no longer leaves out repeated parts of an event.
+- **Outdated approval and question cards close.** A card left over from a restart or a stopped turn came back after every answer.
 - **Codex and Claude cost estimates.** Usage now accounts for model changes, service tiers and prompt size when recorded. Older Codex requests with no recorded tier use Standard rates. The report shows how much usage relies on that assumption.
 - **Desktop connection.** Running a development build or a startup test alongside the installed app no longer diverts its chat and Git requests to the wrong backend on Windows.
 - **Lower memory and CPU usage.** Chat updates reuse unchanged tool results and skip inactive conversations. CLI discovery and agent history keep smaller previews, the desktop and backend share validation rules, and Git counters request line counts without downloading full patches.
