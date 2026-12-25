@@ -13,6 +13,7 @@ import {
   modelThinkingOptions,
   resolvePromptInjectedEffort,
 } from "@betterc0de/schema"
+import { deferred } from "../../../testUtils/deferred"
 
 const queryMock = vi.hoisted(() => vi.fn())
 
@@ -812,6 +813,37 @@ describe("ClaudeAdapter plan mode", () => {
       await turn
       await adapter.stopAll()
       fs.rmSync(repoPath, { recursive: true, force: true })
+    }
+  })
+
+  it("does not start an SDK query after stop while the CLI is being located", async () => {
+    const adapter = new ClaudeAdapter()
+    const threadId = "stop-launch" as ThreadId
+    await adapter.startSession({ threadId })
+    const located = deferred<unknown>()
+    const locate = vi.fn(() => located.promise)
+    ;(
+      adapter as unknown as { claudeSdkLaunch(): Promise<unknown> }
+    ).claudeSdkLaunch = locate
+    queryMock.mockReturnValueOnce(
+      makeQuery([{ type: "result", subtype: "success" }])
+    )
+    const turn = adapter.sendTurn({
+      threadId,
+      message: "hello",
+      modelId: "claude-opus-4-7",
+      history: [],
+    })
+    try {
+      await vi.waitFor(() => expect(locate).toHaveBeenCalledOnce())
+      await adapter.stopSession(threadId)
+      located.resolve({ sdkOptions: {} })
+      await turn
+      expect(queryMock).not.toHaveBeenCalled()
+    } finally {
+      located.resolve({ sdkOptions: {} })
+      await turn
+      await adapter.stopAll()
     }
   })
 

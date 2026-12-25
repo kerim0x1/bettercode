@@ -318,6 +318,12 @@ interface ActiveClaudeTurn {
   capturedProposedPlanKeys: Set<string>
 }
 
+/** How the SDK starts the Claude Code CLI on this machine. */
+interface ClaudeSdkLaunch {
+  readonly sdkOptions: { pathToClaudeCodeExecutable?: string }
+  readonly nodeRuntime?: string
+}
+
 /**
  * What `sendTurn` resolves before it starts the SDK query
  * (`prepareClaudeTurn`) and the later steps read.
@@ -368,6 +374,7 @@ interface PreparedClaudeTurn {
   readonly fullPrompt: ReturnType<typeof prependProviderHistoryForFreshSession>
   readonly resumeSessionId: ProviderSession["providerThreadId"]
   readonly resumeSessionAt: string | undefined
+  readonly launch: ClaudeSdkLaunch
 }
 
 /** The SDK's permission callback, as `createClaudeCanUseTool` builds it. */
@@ -2597,11 +2604,17 @@ export class ClaudeAdapter implements ProviderAdapterShape {
         .planApprovalMode ?? "interactive"
     const interactivePlan = isPlanMode && planApprovalMode === "interactive"
     const [
+      launch,
       projectToolPolicy,
       codeSearchServer,
       orchestratorServer,
       chatBridgeServer,
     ] = await Promise.all([
+      // Path forwarded from the shell process — see
+      // `apps/shell/shared/claude-binary-path.cjs` for the resolution rationale.
+      // Resolved to the same launch the probes use (claudeLaunch.ts), so an npm
+      // `claude.cmd` shim no longer fails every turn with EINVAL on Windows.
+      this.claudeSdkLaunch(),
       loadBetterC0deProjectToolPolicy(cwd),
       cwd
         ? (this.options.resolveCodeSearchServer?.(cwd) ?? Promise.resolve(null))
@@ -2713,6 +2726,7 @@ export class ClaudeAdapter implements ProviderAdapterShape {
       fullPrompt,
       resumeSessionId,
       resumeSessionAt,
+      launch,
     }
   }
 
@@ -3125,12 +3139,8 @@ export class ClaudeAdapter implements ProviderAdapterShape {
       fullPrompt,
       resumeSessionId,
       resumeSessionAt,
+      launch,
     } = turn
-    // Path forwarded from the shell process — see
-    // `apps/shell/shared/claude-binary-path.cjs` for the resolution rationale.
-    // Resolved to the same launch the probes use (claudeLaunch.ts), so an npm
-    // `claude.cmd` shim no longer fails every turn with EINVAL on Windows.
-    const launch = await this.claudeSdkLaunch()
     ctx.claudeStderr = null
     ctx.rateLimitRejection = null
     // Per-turn controller passed to the SDK. `ctx.abort` only stops our loop;
@@ -4018,10 +4028,7 @@ export class ClaudeAdapter implements ProviderAdapterShape {
    * runtime *name* as `executable`, so a node.exe found next to an npm shim
    * is applied by our spawn hook instead.
    */
-  private async claudeSdkLaunch(): Promise<{
-    readonly sdkOptions: { pathToClaudeCodeExecutable?: string }
-    readonly nodeRuntime?: string
-  }> {
+  private async claudeSdkLaunch(): Promise<ClaudeSdkLaunch> {
     const binaryPath = this.claudeBinaryPath()
     if (!binaryPath) return { sdkOptions: {} }
     const resolved = await resolveClaudeSdkExecutable(binaryPath)
