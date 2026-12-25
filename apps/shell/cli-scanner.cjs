@@ -700,6 +700,18 @@ async function pathExists(target) {
   }
 }
 
+/**
+ * The server list of a Claude config file. Only `.mcp.json` may be a plain
+ * list; `~/.claude.json` and the settings files hold many other objects.
+ */
+function claudeMcpServersIn(file, parsed) {
+  return (
+    parsed.mcpServers ||
+    parsed.mcp_servers ||
+    (path.basename(file) === ".mcp.json" ? parsed : null)
+  )
+}
+
 async function scanClaude(options = {}) {
   const homeDir = options.homeDir || os.homedir()
   const claudeDir = resolveClaudeConfigDir(options)
@@ -757,7 +769,7 @@ async function scanClaude(options = {}) {
     configSources.push(file)
     mergeMcpObject(
       mcpByName,
-      parsed.mcpServers || parsed.mcp_servers || parsed,
+      claudeMcpServersIn(file, parsed),
       "claude",
       file,
       "user",
@@ -804,7 +816,7 @@ async function scanClaude(options = {}) {
       configSources.push(file)
       mergeMcpObject(
         mcpByName,
-        parsed.mcpServers || parsed.mcp_servers || parsed,
+        claudeMcpServersIn(file, parsed),
         "claude",
         file,
         "project",

@@ -27,6 +27,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 - **Provider event traces hide more credentials.** The optional trace now removes GitHub and Google keys, passwords in URLs and `password=` or `token=` values, like the app log, and no longer leaves out repeated parts of an event.
 - **Outdated approval and question cards close.** A card left over from a restart or a stopped turn came back after every answer.
 - **Closing a question lets the agent continue.** The X on a question card from Codex, Cursor or Claude only hid it, and the turn kept waiting. The agent is now told that there is no answer.
+- **Claude settings no longer show up as broken MCP servers.** Account, project and hook entries of the Claude configuration were listed as servers that could not be imported.
 - **MCP servers can be edited again after one changed from a web address to a command.** Leftover HTTP headers made every later change to the list fail.
 - **MCP commands on Windows keep their file extension.** A server set up as `npx.cmd` was not found, and a bare name could resolve to a shell script Windows cannot run.
 - **MCP servers and plugins from Codex are read completely.** Server arguments written over several lines and section headers followed by a comment were skipped or misread, and switching such a plugin on or off could write a second section that Codex refuses.

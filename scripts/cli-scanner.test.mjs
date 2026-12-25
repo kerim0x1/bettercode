@@ -864,3 +864,33 @@ test("Codex MCP lists may span lines and section headers may carry a comment", a
   assert.deepEqual(scan.skippedMcpServers.map(({ id }) => id), ["broken"])
 })
 
+test("ordinary Claude settings are not read as MCP servers", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "bc0de-claude-settings-"))
+  tempRoots.push(root)
+  const homeDir = path.join(root, "home")
+  const cwd = path.join(root, "repo")
+  await fs.mkdir(path.join(homeDir, ".claude"), { recursive: true })
+  await fs.mkdir(path.join(cwd, ".claude"), { recursive: true })
+  const write = (file, value) => fs.writeFile(file, JSON.stringify(value))
+  await write(path.join(homeDir, ".claude.json"), {
+    oauthAccount: { id: "invented" },
+    projects: { "/invented/project": { history: [] } },
+  })
+  await write(path.join(cwd, ".claude", "settings.json"), {
+    statusLine: { type: "command", command: "status.sh" },
+  })
+  await write(path.join(cwd, ".claude", "settings.local.json"), {
+    permissions: { allow: [] },
+    hooks: {},
+  })
+  await write(path.join(cwd, ".mcp.json"), { flat: { command: "node" } })
+  const scan = await scanClaude({
+    homeDir,
+    claudeDir: path.join(homeDir, ".claude"),
+    cwd,
+    workspaceTrusted: true,
+  })
+  assert.deepEqual(scan.mcpServers.map(({ id }) => id), ["flat"])
+  assert.deepEqual(scan.skippedMcpServers, [])
+})
+
