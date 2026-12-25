@@ -453,7 +453,8 @@ async function bootEmulator(android, avd, attached, env) {
   const port = freeEmulatorPort(attached)
   const serial = `emulator-${port}`
   fs.mkdirSync(E2E_OUTPUT_DIR, { recursive: true })
-  const log = fs.openSync(path.join(E2E_OUTPUT_DIR, "emulator.log"), "w")
+  const logFile = path.join(E2E_OUTPUT_DIR, "emulator.log")
+  const log = fs.openSync(logFile, "w")
   process.stdout.write(`Booting the emulator ${avd} as ${serial}\n`)
   const child = spawn(
     android.tools.emulator,
@@ -473,11 +474,58 @@ async function bootEmulator(android, avd, attached, env) {
   )
   child.unref()
   const adb = (args) => capture(android.tools.adb, args, { env, allowFailure: true })
-  await waitFor(`${avd} to appear in adb`, 240_000, () => parseAdbDevices(adb(["devices"])).includes(serial))
-  await waitFor(`${avd} to finish booting`, 300_000, () =>
-    adb(["-s", serial, "shell", "getprop", "sys.boot_completed"]).trim() === "1"
-  )
+  await waitForBoot(child, { avd, serial, logFile, adb })
   return serial
+}
+
+/**
+ * Waits until the emulator started as `child` has booted. One that does not
+ * is stopped: it has no window and outlives this script, so nobody would see
+ * it, and the next run would take it for one that was running already.
+ */
+export async function waitForBoot(
+  child,
+  { avd, serial, logFile, adb, appearMs = 240_000, bootMs = 300_000, quitMs = 10_000 }
+) {
+  const ended = () => child.exitCode !== null || child.signalCode !== null
+  const whileRunning = (check) => () => {
+    if (ended()) {
+      throw new Error(
+        `The emulator ended (${child.exitCode ?? child.signalCode}) before it had booted; see ${path.relative(root, logFile)}.`
+      )
+    }
+    return check()
+  }
+  try {
+    await waitFor(
+      `${avd} to appear in adb`,
+      appearMs,
+      whileRunning(() => parseAdbDevices(adb(["devices"])).includes(serial))
+    )
+    await waitFor(
+      `${avd} to finish booting`,
+      bootMs,
+      whileRunning(() => adb(["-s", serial, "shell", "getprop", "sys.boot_completed"]).trim() === "1")
+    )
+  } catch (error) {
+    if (!ended()) adb(["-s", serial, "emu", "kill"])
+    for (const deadline = Date.now() + quitMs; !ended() && Date.now() < deadline; ) await sleep(200)
+    if (!ended()) killTree(child.pid)
+    throw error
+  }
+}
+
+/** Ends a detached child and everything it started. */
+function killTree(pid) {
+  if (process.platform === "win32") {
+    spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore" })
+    return
+  }
+  try {
+    process.kill(-pid, "SIGKILL")
+  } catch {
+    // It ended by itself.
+  }
 }
 
 function saveDiagnostics(android, serial, env) {
