@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react"
 import { create } from "zustand"
 import {
   CheckIcon,
@@ -340,6 +340,7 @@ function ProjectCard({
         {/* Scripts run in the Agent mode terminal under the chats. */}
         {agent ? (
           <ScriptsRow
+            key={projectPath}
             projectPath={projectPath}
             threadId={threadId}
             expanded={section === "scripts"}
@@ -361,7 +362,9 @@ function ProjectCard({
               : "Git status unavailable"}
           </div>
         ) : (
-          <>
+          // The card stays open while the chat changes: drafts and lists of
+          // one project must not reach the next.
+          <Fragment key={projectPath}>
             <BranchRow
               projectPath={projectPath}
               status={repo.status}
@@ -388,7 +391,7 @@ function ProjectCard({
                   .setMultiple({ rightSidebarOpen: true, workspaceTab: "diff" })
               }}
             />
-          </>
+          </Fragment>
         )}
       </PopoverContent>
     </Popover>
