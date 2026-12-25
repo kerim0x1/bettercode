@@ -711,6 +711,54 @@ describe("shell route security boundaries", () => {
     await expect(download.text()).resolves.toBe("complete retained output")
   })
 
+  it("returns the start of a first line that is over the output limit", async () => {
+    const { app, workspace } = makeApp()
+    vi.mocked(runShellCommand).mockImplementationOnce(
+      async (input: RunShellInput) => ({
+        success: true,
+        // One byte, so that the limit falls into the middle of an "ä".
+        stdout: `x${"ä".repeat(30_000)}`,
+        stderr: "",
+        exitCode: 0,
+        combined: "",
+        sessionId: input.sessionId ?? "generated",
+        aborted: false,
+        timedOut: false,
+      })
+    )
+    const command = "cat bundle.min.js"
+    const grant = await post(
+      app,
+      "/shell/capability",
+      { operation: "run", command, cwd: workspace },
+      {
+        Authorization: "Bearer secret",
+        "X-BetterC0de-Human-Capability": "secret",
+      }
+    )
+    const { capability } = (await grant.json()) as { capability: string }
+    const response = await post(
+      app,
+      "/shell/run",
+      {
+        command,
+        cwd: workspace,
+        humanOrigin: true,
+        permissionLevel: "bypass",
+        humanCapability: capability,
+      },
+      { Authorization: "Bearer secret" }
+    )
+
+    const { stdout } = (await response.json()) as { stdout: string }
+    const [line, ...notes] = stdout.split("\n")
+    expect(line).toBe(`x${"ä".repeat(25_599)}`)
+    expect(notes.filter(Boolean)).toEqual([
+      "...8802 bytes truncated...",
+      "The full output archive could not be created.",
+    ])
+  })
+
   it("removes a partial archive when shell execution fails", async () => {
     const { app, workspace } = makeApp()
     vi.mocked(runShellCommand).mockImplementationOnce(

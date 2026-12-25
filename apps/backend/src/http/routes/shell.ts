@@ -915,6 +915,15 @@ function truncateToolOutputText(
     const nextBytes = Buffer.byteLength(lines[i], "utf8") + (i > 0 ? 1 : 0)
     if (usedBytes + nextBytes > limits.maxBytes) {
       hitBytes = true
+      // A line that alone is over the limit, such as minified code.
+      if (i === 0) {
+        const start = Buffer.from(lines[0], "utf8")
+          .subarray(0, limits.maxBytes)
+          .toString("utf8")
+          .replace(/\uFFFD$/, "")
+        preview.push(start)
+        usedBytes = Buffer.byteLength(start, "utf8")
+      }
       break
     }
     preview.push(lines[i])
@@ -947,7 +956,9 @@ function truncateToolOutputText(
       "",
       archiveNotice,
       archiveDownload,
-      "Use the authenticated archive instead of rerunning solely to recover truncated output.",
+      archiveDownload
+        ? "Use the authenticated archive instead of rerunning solely to recover truncated output."
+        : null,
     ]
       .filter((line): line is string => line !== null)
       .join("\n")
