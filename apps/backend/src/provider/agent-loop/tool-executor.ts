@@ -144,13 +144,17 @@ export async function executeTool(
       if (name === "Bash" || name === "Write" || name === "Edit") {
         const settled = await operation
         if (name === "Bash" && settled.kind === "failed") {
-          return normalizeFailure(settled.error)
+          return normalizeFailure(settled.error, name)
+        }
+        // The file is changed, whatever stopped the tool meanwhile.
+        if (settled.kind === "completed" && settled.result.mutation) {
+          return settled.result
         }
       }
       return terminated(outcome.status, ctx.limits)
     }
     return outcome.kind === "failed"
-      ? normalizeFailure(outcome.error)
+      ? normalizeFailure(outcome.error, name)
       : outcome.result
   } finally {
     scope.dispose()
@@ -229,7 +233,14 @@ function normalizeTimeoutMs(value: number | undefined): number {
   return Math.min(Math.max(Math.trunc(value), 1), DIRECT_TOOL_TIMEOUT_MS)
 }
 
-function normalizeFailure(err: unknown): ToolExecResult {
+/** Fixed texts only: an error message can hold private paths. */
+const FILE_TOOL_FAILURES: Readonly<Record<number, string>> = {
+  400: "The path is not a regular file.",
+  404: "File not found.",
+  413: "The file is too large for this tool (limit 10 MB).",
+}
+
+function normalizeFailure(err: unknown, name: string): ToolExecResult {
   const record =
     err && typeof err === "object"
       ? (err as { statusCode?: unknown; code?: unknown })
@@ -242,11 +253,12 @@ function normalizeFailure(err: unknown): ToolExecResult {
       "The file changed after it was read. Read the latest contents and retry the edit."
     )
   }
-  return fail(
-    record?.statusCode === 403
-      ? "Tool access was denied."
-      : "Tool execution failed."
-  )
+  if (record?.statusCode === 403) return fail("Tool access was denied.")
+  const fileFailure =
+    name === "Read" || name === "Write" || name === "Edit"
+      ? FILE_TOOL_FAILURES[Number(record?.statusCode)]
+      : undefined
+  return fail(fileFailure ?? "Tool execution failed.")
 }
 
 function normalizeLegacyToolInput(name: string, input: unknown): unknown {
@@ -294,11 +306,9 @@ async function execWrite(
   throwIfTerminated(ctx)
   const previous = await readOptionalTextFile(ctx.cwd, path)
   throwIfTerminated(ctx)
-  const preimageHash = previous === null ? null : contentHash(previous)
   await writeFile(ctx.cwd, path, content, {
-    expectedContentHash: preimageHash,
+    expectedContentHash: previous?.sha256 ?? null,
   })
-  throwIfTerminated(ctx)
   return ok(
     `Wrote ${content.length} characters to ${path}.`,
     buildMutationArtifact(path, "write", previous, content)
@@ -324,8 +334,14 @@ async function execEdit(
   const replaceAll = args.replace_all === true
 
   throwIfTerminated(ctx)
-  const { content } = await readFile({ cwd: ctx.cwd, relative_path: path })
+  const previous = await readFile({ cwd: ctx.cwd, relative_path: path })
   throwIfTerminated(ctx)
+  if (!previous.isUtf8) {
+    return fail(
+      "The file is not UTF-8 text and cannot be edited with this tool."
+    )
+  }
+  const { content } = previous
   // Models write \n; a file that uses \r\n throughout keeps doing so.
   const usesCrlf = content.includes("\r\n") && !/(^|[^\r])\n/.test(content)
   const inFileEndings = (text: string) =>
@@ -350,15 +366,13 @@ async function execEdit(
       content.slice(0, idx) + newString + content.slice(idx + oldString.length)
   }
   throwIfTerminated(ctx)
-  const preimageHash = contentHash(content)
   await writeFile(ctx.cwd, path, next, {
-    expectedContentHash: preimageHash,
+    expectedContentHash: previous.sha256,
   })
-  throwIfTerminated(ctx)
   const n = replaceAll ? count : 1
   return ok(
     `Edited ${path} (${n} replacement${n === 1 ? "" : "s"}).`,
-    buildMutationArtifact(path, "edit", content, next)
+    buildMutationArtifact(path, "edit", previous, next)
   )
 }
 
@@ -506,12 +520,18 @@ function countOccurrences(haystack: string, needle: string): number {
   return count
 }
 
+/** A file before a change; `sha256` is of its bytes, not of the decoded text. */
+interface FilePreimage {
+  readonly content: string
+  readonly sha256: string
+}
+
 async function readOptionalTextFile(
   cwd: string,
   relativePath: string
-): Promise<string | null> {
+): Promise<FilePreimage | null> {
   try {
-    return (await readFile({ cwd, relative_path: relativePath })).content
+    return await readFile({ cwd, relative_path: relativePath })
   } catch (error) {
     const record =
       error && typeof error === "object"
@@ -529,13 +549,14 @@ function contentHash(content: string): string {
 function buildMutationArtifact(
   path: string,
   operation: ToolMutationArtifact["operation"],
-  before: string | null,
+  previous: FilePreimage | null,
   after: string
 ): ToolMutationArtifact | undefined {
+  const before = previous?.content ?? null
   if (before === after) return undefined
   const beforeLines = patchLines(before ?? "")
   const afterLines = patchLines(after)
-  const preimageHash = before === null ? null : contentHash(before)
+  const preimageHash = previous?.sha256 ?? null
   const resultHash = contentHash(after)
 
   if ((before?.length ?? 0) + after.length > MAX_STRUCTURED_EDIT_CHARACTERS) {

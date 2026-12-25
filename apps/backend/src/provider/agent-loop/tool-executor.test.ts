@@ -84,6 +84,21 @@ describe("Read", () => {
     expect(JSON.stringify(r)).not.toContain(privateDiagnostic)
   })
 
+  it.each([
+    [404, "File not found."],
+    [413, "The file is too large for this tool (limit 10 MB)."],
+    [400, "The path is not a regular file."],
+  ])(
+    "names the reason of a %i without private details",
+    async (statusCode, reason) => {
+      vi.mocked(readFile).mockRejectedValue(
+        Object.assign(new Error("C:\\private\\project"), { statusCode })
+      )
+      const r = await executeTool("Read", { path: "a.txt" }, ctx)
+      expect(r).toEqual({ output: `Error: ${reason}`, error: reason })
+    }
+  )
+
   it("requires a path", async () => {
     const r = await executeTool("Read", {}, ctx)
     expect(r.error).toBeTruthy()
@@ -152,6 +167,23 @@ describe("Write", () => {
     })
   })
 
+  it("replaces a file by the hash of its bytes, not of the decoded text", async () => {
+    vi.mocked(readFile).mockResolvedValue({
+      ...readResult("caf\ufffd", "p"),
+      sha256: "a".repeat(64),
+      isUtf8: false,
+    })
+    const result = await executeTool(
+      "Write",
+      { path: "a.txt", content: "coffee" },
+      ctx
+    )
+    expect(writeFile).toHaveBeenCalledWith("/proj", "a.txt", "coffee", {
+      expectedContentHash: "a".repeat(64),
+    })
+    expect(result.mutation?.preimageHash).toBe("a".repeat(64))
+  })
+
   it("never empties a file when a truncated call arrives without content", async () => {
     // The Anthropic SDK drops an unterminated string and its key when a
     // tool_use is cut off at max_tokens, so only `path` survives.
@@ -183,6 +215,22 @@ describe("Edit", () => {
       isNew: false,
       patchComplete: true,
     })
+  })
+
+  it("refuses a file that is not UTF-8 text", async () => {
+    vi.mocked(readFile).mockResolvedValue({
+      ...readResult("caf\ufffd bar", "p"),
+      isUtf8: false,
+    })
+    const r = await executeTool(
+      "Edit",
+      { path: "a.txt", old_string: "bar", new_string: "qux" },
+      ctx
+    )
+    expect(r.error).toBe(
+      "The file is not UTF-8 text and cannot be edited with this tool."
+    )
+    expect(writeFile).not.toHaveBeenCalled()
   })
 
   it("never deletes old_string when new_string is missing", async () => {
@@ -570,7 +618,7 @@ describe("central execution lifecycle", () => {
     }
   })
 
-  it("waits for a mutating workspace primitive to quiesce before timing out", async () => {
+  it("reports a file change that finished after the tool was stopped", async () => {
     vi.useFakeTimers()
     let finishWrite!: () => void
     try {
@@ -597,10 +645,10 @@ describe("central execution lifecycle", () => {
       expect(published).toBe(false)
       finishWrite()
 
-      await expect(pending).resolves.toMatchObject({
-        error: "Tool execution timed out.",
-        status: "timed_out",
-      })
+      const result = await pending
+      expect(result.error).toBeUndefined()
+      expect(result.output).toBe("Wrote 4 characters to a.txt.")
+      expect(result.mutation).toMatchObject({ path: "a.txt", isNew: true })
     } finally {
       vi.useRealTimers()
     }
