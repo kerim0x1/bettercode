@@ -1660,10 +1660,11 @@ export function DesignCanvas({
               event.stopPropagation()
             }}
             onKeyDown={(event) => {
+              // Menus are portalled, but their events still bubble to here.
               if (
                 event.nativeEvent.isComposing ||
                 (event.target as Element).closest(
-                  "input,textarea,select,[contenteditable]:not([contenteditable=false]),[role=textbox],[role=dialog]"
+                  "input,textarea,select,[contenteditable]:not([contenteditable=false]),[role=textbox],[role=dialog],[role=menu]"
                 )
               )
                 return
@@ -1726,6 +1727,7 @@ export function DesignCanvas({
                   setSelection([])
                   setEditingObject(null)
                 } else if (key === "enter") {
+                  if ((event.target as Element).closest("button,a")) return
                   const target = objectsRef.current.find(
                     (item) => item.id === selectedObject
                   )
