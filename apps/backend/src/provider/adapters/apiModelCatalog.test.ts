@@ -2,7 +2,11 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { ApiKeyPool } from "../../auth/apiKeyPool"
+import { defaultSettings } from "../../settings/schema"
 import { ApiModelCatalog, isOpenAiChatModel } from "./apiModelCatalog"
+import { ClaudeApiAdapter } from "./claudeApi"
+import { makeOpenAiAdapter } from "./factories"
 
 const directories: string[] = []
 afterEach(() => {
@@ -153,6 +157,70 @@ describe("API model catalogs", () => {
     expect(persisted).not.toContain("first")
     expect(persisted).not.toContain("second")
   })
+
+  describe.each(["openai", "anthropic"] as const)(
+    "%s adapter with a key pool",
+    (provider) => {
+      const id = provider === "openai" ? "gpt-7" : "claude-opus-5-5"
+
+      function setup() {
+        const settings = defaultSettings()
+        const key = {
+          id: "primary",
+          label: "Primary",
+          enabled: true,
+          api_key: "synthetic-primary",
+        }
+        settings.providers[provider] = {
+          enabled: true,
+          custom_models: [],
+          hidden_models: [],
+          api_keys: [key],
+        }
+        const directory = temporaryDirectory()
+        // A new pool and catalog, like after a restart of the app.
+        const start = (answer: () => Promise<Response>) => {
+          const pool = new ApiKeyPool({
+            get: () => settings,
+            getPublic: () => ({}),
+            update: () => settings,
+          })
+          const catalog = new ApiModelCatalog(
+            directory,
+            vi.fn(answer) as unknown as typeof fetch
+          )
+          const adapter =
+            provider === "openai"
+              ? makeOpenAiAdapter(null, {}, catalog, pool)
+              : new ClaudeApiAdapter(null, {}, catalog, pool)
+          return async () =>
+            (await adapter.discoverModels!(true)).map((model) => model.slug)
+        }
+        return { key, start }
+      }
+      const online = async () => response({ data: [{ id }], has_more: false })
+
+      it("offers the saved models while the provider cannot be reached", async () => {
+        const { start } = setup()
+        expect(await start(online)()).toEqual([id])
+        const offline = start(async () => {
+          throw new TypeError("fetch failed")
+        })
+        expect(await offline()).toEqual([id])
+        // The key is in its pause now.
+        expect(await offline()).toEqual([id])
+      })
+
+      it("offers no saved models for a refused or disabled key", async () => {
+        const { key, start } = setup()
+        expect(await start(online)()).toEqual([id])
+        const refused = start(async () => new Response("{}", { status: 401 }))
+        expect(await refused()).toEqual([])
+        key.enabled = false
+        expect(await start(online)()).toEqual([])
+      })
+    }
+  )
 
   it("uses the full xAI language catalog and exposes its reasoning ladder", async () => {
     const fetchMock = vi.fn(async (_url: string) =>

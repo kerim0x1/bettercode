@@ -249,11 +249,7 @@ export class OpenAiCompatAdapter extends BaseProviderAdapter {
     const refresh = force || this.forceCatalogRefresh
     this.forceCatalogRefresh = false
     if (this.apiKeyPool) {
-      if (!this.apiKeyPool.isReady(kind)) return []
-      return this.apiKeyPool
-        .snapshot(kind)
-        .run((key) => this.modelCatalog.list(kind, key.key, refresh, true))
-        .catch(() => [])
+      return this.modelCatalog.discover(kind, this.apiKeyPool, refresh)
     }
     return this.modelCatalog.list(kind, this.apiKey, refresh)
   }

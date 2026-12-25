@@ -209,13 +209,7 @@ export class ClaudeApiAdapter extends BaseProviderAdapter {
     const refresh = force || this.forceCatalogRefresh
     this.forceCatalogRefresh = false
     if (this.apiKeyPool) {
-      if (!this.apiKeyPool.isReady("anthropic")) return []
-      return this.apiKeyPool
-        .snapshot("anthropic")
-        .run((key) =>
-          this.modelCatalog.list("anthropic", key.key, refresh, true)
-        )
-        .catch(() => [])
+      return this.modelCatalog.discover("anthropic", this.apiKeyPool, refresh)
     }
     return this.modelCatalog.list("anthropic", this.apiKey, refresh)
   }

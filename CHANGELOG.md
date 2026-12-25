@@ -76,6 +76,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 - On Windows, closing an idle Codex chat or refreshing its model list gives short-lived helpers time to exit cleanly.
 - **Show full output** on a tool step in an older chat also works after its event record has expired, as long as the chat itself still holds the whole output.
 - **Agents and providers.**
+  - The models of Claude API, OpenAI and Grok stay in the model picker while the provider cannot be reached or a key waits out a rate limit.
   - On macOS and Linux, a file that BetterC0de saves keeps its permissions, for example group write access.
   - When Claude declines a request over the API, the chat says so instead of showing an empty reply.
   - OpenAI-compatible models that support neither a reasoning setting nor tools now answer. The request was repeated without only one of the two.
