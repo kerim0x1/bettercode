@@ -406,6 +406,49 @@ describe("chat-store", () => {
       )
     })
 
+    it("keeps who wrote each reply and drops the original's delivery state", async () => {
+      const store = useChatStore.getState()
+      const sourceId = store.createThread("Source", "proj", "/repo")
+      const tool = {
+        name: "Read",
+        input: {},
+        state: "output-available" as const,
+      }
+      const reply = makeMessage({
+        id: "reply",
+        role: "assistant",
+        content: "done",
+        modelId: "gpt-5.5",
+        providerKind: "codex",
+        transcriptTruncated: true,
+        systemInstructionCharacters: 1200,
+      })
+      store.addMessage(sourceId, {
+        ...reply,
+        turnId: "turn-1",
+        sequence: 7,
+        dispatchStatus: "completed",
+        dispatchFailed: false,
+        toolCalls: [{ ...tool, id: "tool", turnId: "turn-1" }],
+      })
+
+      const forkId = await store.forkThread(sourceId)
+
+      const [copy] = useChatStore
+        .getState()
+        .threads.find((thread) => thread.id === forkId)!.messages
+      expect(copy).toEqual({
+        ...reply,
+        id: expect.any(String),
+        turnId: null,
+        toolCalls: [{ ...tool, id: expect.any(String) }],
+      })
+      expect(copy!.id).not.toBe("reply")
+      expect(copy!.toolCalls![0]!.id).not.toBe("tool")
+      expect(Object.keys(copy!)).not.toContain("dispatchStatus")
+      expect(Object.keys(copy!)).not.toContain("sequence")
+    })
+
     it("does not expose a fork until its full snapshot is durably saved", async () => {
       let resolveSave: (() => void) | undefined
       vi.mocked(saveThreadDb).mockImplementationOnce(

@@ -104,6 +104,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
   - **Goal** in the composer's add menu keeps the first word of a draft such as “Edit the README” or “Set the timeout”.
   - Phone plan approvals show the plan text, also when it arrives after the card opened.
   - The phone app says so when the desktop stops answering halfway through a download, instead of showing an empty list or “Invalid backend response”.
+  - A forked chat keeps which provider wrote each reply and the note on a shortened one, also after a restart.
   - Desktop and phone derive open approvals and questions from one shared rule. A question or plan approval closed by a resolution of another kind (for example a question the provider cancelled) no longer stays open on the desktop, a question request without questions offers a free-text answer on both, and the phone lists requests in the desktop's order.
   - Memory stays bounded: the least recently used chats free their messages and activity, checkpoints, closed editor tabs, terminal output and canvas logs are capped, closed tabs release their Monaco models, off-screen canvas previews pause, and the right-panel browser releases its page after 5 minutes hidden.
   - A new install returns the space of deleted chats to the disk when `BETTERC0DE_VACUUM_INTERVAL_MS` is set. The setting had no effect before; existing databases stay as they are.

@@ -616,46 +616,23 @@ function modelSettingsForNewThread(
   return Object.keys(inherited).length > 0 ? inherited : undefined
 }
 
+/** Everything but the message's place and delivery state in its own chat. */
 function cloneMessageForFork(message: ChatMessage): ChatMessage {
-  const cloned: ChatMessage = {
-    id: generateId(),
-    role: message.role,
-    content: message.content,
-    createdAt: message.createdAt,
-    turnId: null,
-  }
-
-  if (message.turnStatus !== undefined) cloned.turnStatus = message.turnStatus
-  if (message.reasoning !== undefined) cloned.reasoning = message.reasoning
-  if (message.reasoningDurationMs !== undefined) {
-    cloned.reasoningDurationMs = message.reasoningDurationMs
-  }
-  if (message.toolCalls !== undefined) {
-    cloned.toolCalls = clonePlain(message.toolCalls).map((tool) => ({
+  const {
+    sequence: _sequence,
+    dispatchStatus: _dispatchStatus,
+    dispatchFailed: _dispatchFailed,
+    ...cloned
+  } = clonePlain(message)
+  cloned.id = generateId()
+  cloned.turnId = null
+  if (cloned.toolCalls) {
+    cloned.toolCalls = cloned.toolCalls.map((tool) => ({
       ...tool,
       id: generateId(),
       turnId: undefined,
     }))
   }
-  if (message.questions !== undefined) {
-    cloned.questions = clonePlain(message.questions)
-  }
-  if (message.answeredQuestions !== undefined) {
-    cloned.answeredQuestions = clonePlain(message.answeredQuestions)
-  }
-  if (message.diffs !== undefined) cloned.diffs = clonePlain(message.diffs)
-  if (message.attachments !== undefined) {
-    cloned.attachments = clonePlain(message.attachments)
-  }
-  if (message.usage !== undefined) cloned.usage = clonePlain(message.usage)
-  if (message.modelId !== undefined) cloned.modelId = message.modelId
-  if (message.compactedContext === true) cloned.compactedContext = true
-  if (message.internalContext === "provider-handoff")
-    cloned.internalContext = "provider-handoff"
-  if (message.compactionGeneration !== undefined) {
-    cloned.compactionGeneration = message.compactionGeneration
-  }
-
   return cloned
 }
 

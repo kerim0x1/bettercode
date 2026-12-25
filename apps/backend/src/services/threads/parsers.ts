@@ -75,6 +75,15 @@ export function parseThreadSaveMessage(input: unknown): ThreadSaveMessage {
         typeof message.compactionGeneration === "number"
           ? message.compactionGeneration
           : null,
+      // The backend writes these itself; a client sends them for a fork's copy.
+      ...(message.providerKind ? { providerKind: message.providerKind } : {}),
+      ...(typeof message.systemInstructionCharacters === "number"
+        ? { systemInstructionCharacters: message.systemInstructionCharacters }
+        : {}),
+      ...(message.automatic ? { automatic: message.automatic } : {}),
+      ...(message.transcriptTruncated === true
+        ? { transcriptTruncated: true }
+        : {}),
     },
   }
 }
