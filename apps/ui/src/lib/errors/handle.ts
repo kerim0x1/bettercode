@@ -15,12 +15,12 @@ export interface HandleErrorContext {
  */
 export function handleError(err: unknown, ctx: HandleErrorContext): AppError {
   const normalized = toAppError(err)
-  log.error(ctx.source, {
-    name: normalized.name,
-    message: normalized.message,
-    code: normalized.code,
-    cause: normalized.cause,
-  })
+  // The error itself, so that the log keeps the stack of its origin.
+  log.error(
+    ctx.source,
+    err instanceof Error ? err : normalized,
+    ...(normalized.code ? [normalized.code] : [])
+  )
   if (!ctx.silent) {
     surfaceToast(normalized, ctx.source)
   }
@@ -39,7 +39,9 @@ function toAppError(err: unknown): AppError {
 }
 
 function surfaceToast(err: AppError, source: string) {
-  const scope = globalThis as unknown as { __BETTERC0DE_TOAST__?: (msg: string, source: string) => void }
+  const scope = globalThis as unknown as {
+    __BETTERC0DE_TOAST__?: (msg: string, source: string) => void
+  }
   const bus = scope.__BETTERC0DE_TOAST__
   if (typeof bus === "function") {
     bus(err.message, source)
