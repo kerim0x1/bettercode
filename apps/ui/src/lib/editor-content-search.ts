@@ -29,7 +29,10 @@ export function buildOpenEditorContentSearch(input: {
   const results: WorkspaceContentSearchResult[] = []
   let totalMatches = 0
   for (const tab of input.tabs) {
-    if (tab.diff) continue
+    // Only these buffers hold the file's text; the disk result stands for
+    // the others.
+    if (tab.diff || tab.isLoading || (tab.fileKind ?? "text") !== "text")
+      continue
     if (totalMatches >= limit) break
     const path = relativeEditorPath(input.projectPath, tab.filePath)
     if (!pathFilter(path, tab.fileName)) continue
