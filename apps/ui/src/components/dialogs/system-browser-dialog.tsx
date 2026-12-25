@@ -37,6 +37,14 @@ import "./workspace-dialogs.css"
 
 const SEARCH_DEBOUNCE_MS = 200
 const LISTBOX_ID = "system-browser-listbox"
+/** Keys that edit a text field; the list uses them only outside of one. */
+const TEXT_KEYS = new Set([
+  "ArrowLeft",
+  "ArrowRight",
+  "Home",
+  "End",
+  "Backspace",
+])
 
 interface SystemBrowserDialogProps {
   open: boolean
@@ -107,6 +115,7 @@ export function SystemBrowserDialog(props: SystemBrowserDialogProps) {
 
   const [drives, setDrives] = useState<DriveEntry[]>([])
   const [editMode, setEditMode] = useState(false)
+  const [reload, setReload] = useState(0)
 
   const listAbortRef = useRef<AbortController | null>(null)
   const searchAbortRef = useRef<AbortController | null>(null)
@@ -162,13 +171,12 @@ export function SystemBrowserDialog(props: SystemBrowserDialogProps) {
         if (ctl.signal.aborted) return
         setEntries(r.entries, r.truncated)
         setLoadState("ready")
+        // "Open folder" takes the selected row, so nothing is selected until
+        // the user does it; then it takes the folder on screen.
         const remembered = state.lastSelectedByDir[currentPath]
-        if (remembered) {
-          const idx = r.entries.findIndex((e) => e.name === remembered)
-          setSelectedIndex(idx >= 0 ? idx : 0)
-        } else {
-          setSelectedIndex(0)
-        }
+        setSelectedIndex(
+          r.entries.findIndex((entry) => entry.name === remembered)
+        )
       })
       .catch((err: Error) => {
         if (ctl.signal.aborted) return
@@ -183,6 +191,7 @@ export function SystemBrowserDialog(props: SystemBrowserDialogProps) {
     currentPath,
     inSearchMode,
     showHidden,
+    reload,
     setEntries,
     setLoadState,
     setSelectedIndex,
@@ -229,6 +238,7 @@ export function SystemBrowserDialog(props: SystemBrowserDialogProps) {
       if (searchDebounceRef.current !== null) {
         window.clearTimeout(searchDebounceRef.current)
       }
+      searchAbortRef.current?.abort()
     }
     // searchResults.length / searchLoadState in the cleanup branch are
     // observed through closure; we only re-debounce on the "real" inputs.
@@ -243,11 +253,10 @@ export function SystemBrowserDialog(props: SystemBrowserDialogProps) {
     setSelectedIndex,
   ])
 
-  // Reset state when dialog closes.
+  // The state outlives the dialog, and its hosts close it by unmounting.
   useEffect(() => {
-    if (!open) {
-      listAbortRef.current?.abort()
-      searchAbortRef.current?.abort()
+    if (!open) return
+    return () => {
       reset()
       setEditMode(false)
       setLocationsOpen(false)
@@ -290,9 +299,10 @@ export function SystemBrowserDialog(props: SystemBrowserDialogProps) {
     (p: string) => {
       setLocationsOpen(false)
       setSearchQuery("")
+      setSelectedIndex(-1)
       setCurrentPath(p)
     },
-    [setSearchQuery, setCurrentPath]
+    [setSearchQuery, setSelectedIndex, setCurrentPath]
   )
 
   const enterSelection = useCallback(() => {
@@ -307,11 +317,9 @@ export function SystemBrowserDialog(props: SystemBrowserDialogProps) {
 
   const goUp = useCallback(() => {
     if (!currentPath) return
-    const sepMatch = /^([A-Za-z]:\\)/.exec(currentPath)
-    if (sepMatch && currentPath === sepMatch[1]) return
-    if (currentPath === "/") return
-    const parent =
-      currentPath.replace(/[\\/][^\\/]*$/, "") || (sepMatch ? sepMatch[1] : "/")
+    const cut = currentPath.replace(/[\\/]+[^\\/]*$/, "")
+    // "C:" alone is not a folder; the drive's root keeps its separator.
+    const parent = /^[A-Za-z]:$/.test(cut) ? `${cut}\\` : cut || "/"
     if (parent === currentPath) return
     navigateTo(parent)
   }, [currentPath, navigateTo])
@@ -332,6 +340,12 @@ export function SystemBrowserDialog(props: SystemBrowserDialogProps) {
       if (
         e.defaultPrevented ||
         (editMode && e.target instanceof HTMLInputElement)
+      )
+        return
+      if (
+        e.target instanceof HTMLInputElement &&
+        e.target.value &&
+        TEXT_KEYS.has(e.key)
       )
         return
       const ctrl = e.ctrlKey || e.metaKey
@@ -399,8 +413,7 @@ export function SystemBrowserDialog(props: SystemBrowserDialogProps) {
         return
       }
       if (e.key === "Backspace") {
-        // Backspace exits search mode if active; otherwise nav up. The path
-        // input still owns Backspace inside it via stopPropagation below.
+        // Backspace exits search mode if active; otherwise nav up.
         e.preventDefault()
         if (inSearchMode) {
           setSearchQuery("")
@@ -596,11 +609,6 @@ export function SystemBrowserDialog(props: SystemBrowserDialogProps) {
               "placeholder:text-muted-foreground/40"
             )}
             aria-label="Recursive search within current path"
-            onKeyDown={(e) => {
-              if (e.key === "Backspace" && searchQuery.length > 0) {
-                e.stopPropagation()
-              }
-            }}
           />
           {searchQuery && (
             <button
@@ -675,7 +683,7 @@ export function SystemBrowserDialog(props: SystemBrowserDialogProps) {
                   type="button"
                   size="sm"
                   variant="outline"
-                  onClick={() => navigateTo(currentPath ?? "")}
+                  onClick={() => setReload((count) => count + 1)}
                 >
                   Retry
                 </Button>
