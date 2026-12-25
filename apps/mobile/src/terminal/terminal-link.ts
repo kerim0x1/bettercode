@@ -40,9 +40,7 @@ export function rememberTerminal(
   else leftRunning.delete(root)
 }
 
-export async function rememberedTerminal(
-  root: string
-): Promise<string | null> {
+export async function rememberedTerminal(root: string): Promise<string | null> {
   return (await leftRunning.get(root)) ?? null
 }
 

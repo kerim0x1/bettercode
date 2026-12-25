@@ -206,9 +206,7 @@ describe("the terminal", () => {
         await fireEvent.press(screen.getByLabelText("Back"))
         await show()
         await act(async () => answers.forEach((answer) => answer()))
-        await waitFor(() =>
-          expect(mockPage.shown).toMatch(/weather-app.* % $/)
-        )
+        await waitFor(() => expect(mockPage.shown).toMatch(/weather-app.* % $/))
         expect(answers).toHaveLength(1)
       } finally {
         desktop.mockRestore()
