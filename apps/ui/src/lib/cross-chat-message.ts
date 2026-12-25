@@ -14,10 +14,12 @@ export interface CrossChatMessageData {
 
 const STRUCTURED_RE =
   /^\s*<!--\s*betterc0de-cross-chat:v1\s+(\{[\s\S]*?\})\s*-->\s*(?:\r?\n)?/
+// The title is written as it is: it can contain `]` and line breaks, so the
+// header ends at the first `]` that is followed by the end of its line.
 const HEADER_LINE_RE =
-  /^(?:\*\*)?\[(Reply from chat|From chat):\s*([^\]]+)\](?:\*\*)?\s*(?:\r?\n)+/i
+  /^(?:\*\*)?\[(Reply from chat|From chat):\s*([\s\S]+?)\](?:\*\*)?\s*(?:\r?\n)+/i
 const LEGACY_RE =
-  /^\s*(?:\*\*)?\[(Reply from chat|From chat):\s*([^\]]+)\](?:\*\*)?\s*(?:\r?\n)+([\s\S]*)$/i
+  /^\s*(?:\*\*)?\[(Reply from chat|From chat):\s*([\s\S]+?)\](?:\*\*)?\s*(?:\r?\n)+([\s\S]*)$/i
 
 function cleanString(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null

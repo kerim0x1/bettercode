@@ -58,6 +58,26 @@ describe("parseCrossChatMessage & CrossChatMessageCard", () => {
     })
   })
 
+  it.each([
+    ["brackets", "[Bug] Fix login"],
+    ["a bracket at the end", "Fix login [urgent]"],
+    ["a line break", "Fix login\nand logout"],
+  ])("reads the header of a chat with %s in its title", (_name, title) => {
+    const header = `**[From chat: ${title} · Codex CLI · gpt-6.2-sol]**\n\n`
+    const envelope = JSON.stringify({ fromTitle: title })
+    expect(
+      parseCrossChatMessage(
+        `<!-- betterc0de-cross-chat:v1 ${envelope} -->\n${header}Check [a]\nand b`
+      )
+    ).toMatchObject({ fromTitle: title, body: "Check [a]\nand b" })
+    expect(parseCrossChatMessage(`${header}Check [a]\nand b`)).toMatchObject({
+      fromTitle: title,
+      fromProviderLabel: "Codex CLI",
+      fromModelId: "gpt-6.2-sol",
+      body: "Check [a]\nand b",
+    })
+  })
+
   it("returns null for ordinary user messages", () => {
     expect(parseCrossChatMessage("Just a normal prompt")).toBeNull()
   })
