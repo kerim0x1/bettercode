@@ -79,6 +79,22 @@ export function ThreadPullRequestChip({
   if (!thread || !threadId || !cwd || !thread.branch) return null
   const waking = watch?.enabled === true
 
+  // Second child in both states: the dialog shows its result after the new
+  // pull request has already replaced the create button.
+  const createDialog = dialog ? (
+    <Suspense fallback={null}>
+      <CreatePullRequestDialog
+        open
+        onOpenChange={(open) => {
+          if (!open) setDialog(null)
+        }}
+        cwd={cwd}
+        threadId={threadId}
+        commitFirst={dialog.commitFirst}
+      />
+    </Suspense>
+  ) : null
+
   if (!pullRequest) {
     return (
       <>
@@ -113,94 +129,85 @@ export function ThreadPullRequestChip({
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-        {dialog ? (
-          <Suspense fallback={null}>
-            <CreatePullRequestDialog
-              open
-              onOpenChange={(open) => {
-                if (!open) setDialog(null)
-              }}
-              cwd={cwd}
-              threadId={threadId}
-              commitFirst={dialog.commitFirst}
-            />
-          </Suspense>
-        ) : null}
+        {createDialog}
       </>
     )
   }
 
   const state = pullRequestState(pullRequest)
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          aria-label={`Pull request #${pullRequest.number}${waking ? ", wake-ups on" : ""}`}
-          title={pullRequest.title}
-          className={cn(
-            "flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-muted-foreground tabular-nums transition-colors hover:bg-muted/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none aria-expanded:bg-muted/50",
-            className
-          )}
-        >
-          <PullRequestStateIcon state={state} className="size-3" />
-          {`#${pullRequest.number}`}
-          {waking ? (
-            <BellRingIcon
-              aria-hidden="true"
-              className="size-3 text-primary"
-              strokeWidth={2}
-            />
-          ) : null}
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-72">
-        <div className="px-2.5 pt-1.5 pb-1">
-          <p className="line-clamp-2 text-[12px] leading-snug font-medium">
-            {pullRequest.title || pullRequest.branch}
-          </p>
-          <p className="mt-0.5 truncate font-mono text-[10.5px] text-muted-foreground">
-            #{pullRequest.number} · {pullRequest.branch}
-          </p>
-        </div>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          onSelect={() =>
-            openPullRequestsPage({ cwd, number: pullRequest.number })
-          }
-        >
-          <PanelTopIcon />
-          View pull request
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          onSelect={() => void openSourceReference(pullRequest.url)}
-        >
-          <ExternalLinkIcon />
-          Open on GitHub
-        </DropdownMenuItem>
-        {!remote && (state === "open" || state === "draft" || waking) ? (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuCheckboxItem
-              checked={waking}
-              onCheckedChange={(checked) =>
-                void setPullRequestWake(threadId, checked === true)
-              }
-            >
-              <BellRingIcon />
-              {WAKE_LABEL}
-            </DropdownMenuCheckboxItem>
-            {watch?.message ? (
-              <p
-                role="status"
-                className="px-2.5 pt-0.5 pb-1.5 text-[11px] leading-snug text-muted-foreground"
-              >
-                {watch.message}
-              </p>
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={`Pull request #${pullRequest.number}${waking ? ", wake-ups on" : ""}`}
+            title={pullRequest.title}
+            className={cn(
+              "flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-muted-foreground tabular-nums transition-colors hover:bg-muted/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none aria-expanded:bg-muted/50",
+              className
+            )}
+          >
+            <PullRequestStateIcon state={state} className="size-3" />
+            {`#${pullRequest.number}`}
+            {waking ? (
+              <BellRingIcon
+                aria-hidden="true"
+                className="size-3 text-primary"
+                strokeWidth={2}
+              />
             ) : null}
-          </>
-        ) : null}
-      </DropdownMenuContent>
-    </DropdownMenu>
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-72">
+          <div className="px-2.5 pt-1.5 pb-1">
+            <p className="line-clamp-2 text-[12px] leading-snug font-medium">
+              {pullRequest.title || pullRequest.branch}
+            </p>
+            <p className="mt-0.5 truncate font-mono text-[10.5px] text-muted-foreground">
+              #{pullRequest.number} · {pullRequest.branch}
+            </p>
+          </div>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            onSelect={() =>
+              openPullRequestsPage({ cwd, number: pullRequest.number })
+            }
+          >
+            <PanelTopIcon />
+            View pull request
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            onSelect={() => void openSourceReference(pullRequest.url)}
+          >
+            <ExternalLinkIcon />
+            Open on GitHub
+          </DropdownMenuItem>
+          {!remote && (state === "open" || state === "draft" || waking) ? (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuCheckboxItem
+                checked={waking}
+                onCheckedChange={(checked) =>
+                  void setPullRequestWake(threadId, checked === true)
+                }
+              >
+                <BellRingIcon />
+                {WAKE_LABEL}
+              </DropdownMenuCheckboxItem>
+              {watch?.message ? (
+                <p
+                  role="status"
+                  className="px-2.5 pt-0.5 pb-1.5 text-[11px] leading-snug text-muted-foreground"
+                >
+                  {watch.message}
+                </p>
+              ) : null}
+            </>
+          ) : null}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {createDialog}
+    </>
   )
 }
