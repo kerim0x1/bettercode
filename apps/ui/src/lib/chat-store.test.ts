@@ -803,6 +803,28 @@ describe("chat-store", () => {
       expect(deleteThreadDb).toHaveBeenCalledWith(id)
     })
 
+    it("does not store the chat again when a save was still queued", async () => {
+      const id = useChatStore.getState().createThread("T", "p")
+      let finishFirstSave!: () => void
+      vi.mocked(_saveThreadMessageDb).mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finishFirstSave = resolve
+          })
+      )
+      useChatStore.getState().addMessage(id, makeMessage())
+      useChatStore.getState().addMessage(id, makeMessage())
+      await vi.waitFor(() => expect(finishFirstSave).toBeDefined())
+      expect(await useChatStore.getState().deleteThread(id)).toBe(true)
+
+      // Saving a chat's metadata creates the chat when it does not exist.
+      vi.mocked(upsertThreadMetaDb).mockClear()
+      finishFirstSave()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(upsertThreadMetaDb).not.toHaveBeenCalled()
+      expect(_saveThreadMessageDb).toHaveBeenCalledTimes(1)
+    })
+
     it("clears activeThreadId when deleting the active thread", async () => {
       const id = useChatStore.getState().createThread("T", "p")
       expect(useChatStore.getState().activeThreadId).toBe(id)

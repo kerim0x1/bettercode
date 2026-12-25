@@ -95,6 +95,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 - **Chats, memory and performance.**
   - Opening a chat no longer downloads every diff and inline attachment; diffs load when expanded and attachments when shown. Very large tool output keeps its first and last part with the original size, and **Show full output** loads the rest while the backend still keeps it.
   - Long chats offer **Show earlier messages** and load older history while you scroll up, so messages before the last turns can be read again and chats over 1,000 messages show their full history. Opening a chat reads the newest 100 messages.
+  - Deleting a chat right after sending several messages no longer brings it back with the last one.
   - A message sent during a reconnect refresh no longer disappears.
   - A chat keeps its title when you send a message after its history failed to load.
   - **Autonomous Work runs in the backend.** A run keeps going after a window reload or with no window open, comes back paused after a backend restart, and its controls and state are shared across windows and paired devices with full access. Resume sends the next turn as soon as the chat is idle. A run needs conversation auto-save and a provider BetterC0de runs itself, and it can't start while a goal is active in the same chat (or the other way round). Follow-up turns use the model chosen at start or resume.

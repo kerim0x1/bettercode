@@ -554,12 +554,16 @@ function persistMessage(threadId: string, message: ChatMessage) {
   // Saves for one thread are queued behind each other, so two quick
   // messages reach the server (and its sequence order) in the order they
   // were added. An empty queue starts the save synchronously.
-  const save = () =>
-    upsertThreadMetaDb(
-      useChatStore.getState().threads.find((t) => t.id === threadId) ?? thread
-    )
+  const save = () => {
+    const current = useChatStore
+      .getState()
+      .threads.find((t) => t.id === threadId)
+    // Deleted while this save was queued; the upsert would create it again.
+    if (!current) return Promise.resolve()
+    return upsertThreadMetaDb(current)
       .then(() => withPersistablePayloads(threadId, message))
       .then((persistable) => saveThreadMessageDb(threadId, persistable))
+  }
   const previous = persistQueues.get(threadId)
   const saved = previous ? previous.then(save, save) : save()
   const settled: Promise<void> = saved.then(
