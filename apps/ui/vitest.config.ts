@@ -15,6 +15,10 @@ export default defineConfig({
     // leave room for another run. VITEST_MAX_WORKERS overrides this. CI has
     // the machine to itself and keeps the default.
     maxWorkers: process.env.CI ? undefined : "50%",
+    // A test that takes 0.3 s alone has hit the default of 5 s on a machine at
+    // full load. A real hang still fails, only later.
+    testTimeout: 15_000,
+    hookTimeout: 15_000,
     globals: true,
     // Opt-in: `npm run test:coverage` (needs @vitest/coverage-v8). No
     // thresholds yet; the report establishes the baseline to ratchet from.
