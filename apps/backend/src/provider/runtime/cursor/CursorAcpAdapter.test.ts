@@ -621,10 +621,13 @@ describe("CursorAcpAdapter", () => {
     await adapter.respondToRequest(
       "thread-2" as ThreadId,
       questionRequest?.requestId as ApprovalRequestId,
-      { kind: "user_input", answers: { scope: "workspace" } }
+      { kind: "user_input", answers: { scope: "Workspace" } }
     )
     await expect(questionPromise).resolves.toEqual({
-      answers: { scope: "workspace" },
+      outcome: {
+        outcome: "answered",
+        answers: [{ questionId: "scope", selectedOptionIds: ["workspace"] }],
+      },
     })
   })
 
@@ -802,7 +805,9 @@ describe("CursorAcpAdapter", () => {
       await expect(approval).resolves.toMatchObject({
         outcome: { outcome: "selected", optionId: "reject-once" },
       })
-      await expect(question).resolves.toEqual({ answers: {} })
+      await expect(question).resolves.toEqual({
+        outcome: { outcome: "cancelled" },
+      })
     } finally {
       vi.useRealTimers()
     }

@@ -940,7 +940,13 @@ describe("ACP adapter parity (Cursor vs Grok)", () => {
     expect(grokRuntime.extRequestHandlers.size).toBe(0)
 
     const question = cursorRuntime.triggerExtRequest("cursor/ask_question", {
-      questions: [{ id: "scope", prompt: "Which scope?" }],
+      questions: [
+        {
+          id: "scope",
+          prompt: "Which scope?",
+          options: [{ id: "opt-1", label: "Workspace" }],
+        },
+      ],
     })
     await flushAsync()
     const requested = cursorEvents.find(
@@ -953,15 +959,18 @@ describe("ACP adapter parity (Cursor vs Grok)", () => {
     await cursor.respondToRequest(
       "cursor-ui" as ThreadId,
       requested?.requestId as ApprovalRequestId,
-      { kind: "user_input", answers: { scope: "workspace" } }
+      { kind: "user_input", answers: { scope: "Workspace" } }
     )
     await expect(question).resolves.toEqual({
-      answers: { scope: "workspace" },
+      outcome: {
+        outcome: "answered",
+        answers: [{ questionId: "scope", selectedOptionIds: ["opt-1"] }],
+      },
     })
     expect(
       cursorEvents.find((event) => event.type === "user-input.resolved")
         ?.payload
-    ).toEqual({ answers: { scope: "workspace" } })
+    ).toEqual({ answers: { scope: "Workspace" } })
 
     await expect(
       grok.respondToRequest(
