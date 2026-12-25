@@ -33,6 +33,8 @@ export type QueuedMessage = SharedQueuedMessage<QueuedMessagePayload>
 export interface QueueStorage {
   read(): string | null
   write(value: string): void
+  /** Another window wrote the queue. */
+  subscribe?(listener: () => void): void
 }
 const key = "betterc0de-message-queue"
 const browserStorage: QueueStorage = {
@@ -40,6 +42,12 @@ const browserStorage: QueueStorage = {
     typeof localStorage === "undefined" ? null : localStorage.getItem(key),
   write: (value) => {
     if (typeof localStorage !== "undefined") localStorage.setItem(key, value)
+  },
+  subscribe: (listener) => {
+    if (typeof window === "undefined") return
+    window.addEventListener("storage", (event) => {
+      if (event.key === key) listener()
+    })
   },
 }
 
@@ -86,16 +94,33 @@ function restore(storage: QueueStorage): QueuedMessage[] {
   }
 }
 
+/** The stored rows as they are; `null` when they cannot be read. */
+function storedRows(storage: QueueStorage): QueuedMessage[] | null {
+  try {
+    const rows: unknown = JSON.parse(storage.read() ?? "[]")
+    return Array.isArray(rows) ? rows : null
+  } catch {
+    return null
+  }
+}
+
 /** Unsubmitted drafts, like browser selections, live in the renderer's local
  * storage. Provider messages still use the existing durable dispatch lane. */
 export function createMessageQueueStore(
   storage: QueueStorage = browserStorage
 ) {
-  return create<MessageQueueState>((set, get) => {
+  const restored = restore(storage)
+  /** Every draft this window has had. All windows share one stored list. */
+  const ownIds = new Set(restored.map((message) => message.id))
+  const store = create<MessageQueueState>((set, get) => {
     const commit = (messages: QueuedMessage[]) => {
+      for (const message of messages) ownIds.add(message.id)
+      const otherWindows = (storedRows(storage) ?? []).filter(
+        (row) => typeof row?.id === "string" && !ownIds.has(row.id)
+      )
       // Persist before acknowledging enqueue or starting delivery. A quota
       // failure leaves the composer draft and the previous queue untouched.
-      storage.write(JSON.stringify(messages))
+      storage.write(JSON.stringify([...messages, ...otherWindows]))
       set({ messages })
     }
     // Stop, fail and discard must still take effect in memory when browser
@@ -124,7 +149,7 @@ export function createMessageQueueStore(
       if (messages) commit(messages)
     }
     return {
-      messages: restore(storage),
+      messages: restored,
       enqueue(threadId, payload) {
         const message = newMessage(threadId, payload)
         commit(enqueueMessage(get().messages, message))
@@ -181,6 +206,18 @@ export function createMessageQueueStore(
       },
     }
   })
+  // A draft that another window has sent or removed must not be sent again.
+  storage.subscribe?.(() => {
+    const rows = storedRows(storage)
+    if (!rows) return
+    const storedIds = new Set(rows.map((row) => row?.id))
+    const { messages } = store.getState()
+    const left = messages.filter(
+      (message) => message.status === "sending" || storedIds.has(message.id)
+    )
+    if (left.length < messages.length) store.setState({ messages: left })
+  })
+  return store
 }
 
 export const useMessageQueueStore = createMessageQueueStore()

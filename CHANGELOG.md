@@ -152,6 +152,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
   - Deleting a chat right after sending several messages no longer brings it back with the last one.
   - A message sent during a reconnect refresh no longer disappears.
   - A chat keeps its title when you send a message after its history failed to load.
+  - Queued messages survive when two windows are open. One window could overwrite the drafts queued in the other, and still offered drafts that the other had already sent.
   - **Autonomous Work runs in the backend.** A run keeps going after a window reload or with no window open, comes back paused after a backend restart, and its controls and state are shared across windows and paired devices with full access. Resume sends the next turn as soon as the chat is idle. A run needs conversation auto-save and a provider BetterC0de runs itself, and it can't start while a goal is active in the same chat (or the other way round). Follow-up turns use the model chosen at start or resume.
   - A message relayed from a chat with `]` in its title shows its card and title instead of the raw header line.
   - A chat's permission level, model selection and orchestration are stored with the chat in the backend, so they survive restarts, appear on other devices and update other open windows right away. The remote web UI's turns now include your skills, MCP servers, subagents and rules, prepared by the backend exactly like desktop turns.
