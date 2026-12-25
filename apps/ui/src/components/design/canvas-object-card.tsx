@@ -548,7 +548,18 @@ function TaskBody({
   const ref = useEditFocus(editing)
   const initial = object.assignee.trim().slice(0, 1).toUpperCase()
   return (
-    <div className="flex size-full flex-col gap-2 overflow-hidden rounded-xl bg-card p-4 ring-1 ring-border/70">
+    <div
+      // Editing ends when the focus leaves the card, not one of its fields.
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) onEdit(null)
+      }}
+      onKeyDown={(event) => {
+        if (!editing || event.key !== "Escape") return
+        event.stopPropagation()
+        onEdit(null)
+      }}
+      className="flex size-full flex-col gap-2 overflow-hidden rounded-xl bg-card p-4 ring-1 ring-border/70"
+    >
       <input
         value={object.breadcrumb}
         readOnly={!editing}
@@ -557,7 +568,6 @@ function TaskBody({
         onChange={(event) =>
           onChange({ ...object, breadcrumb: event.target.value })
         }
-        onBlur={() => onEdit(null)}
         style={{ pointerEvents: editing ? "auto" : "none" }}
         className="w-full truncate bg-transparent text-[12px] text-muted-foreground outline-none placeholder:text-muted-foreground/50"
       />
@@ -569,13 +579,6 @@ function TaskBody({
         placeholder="Task name"
         aria-label="Task name"
         onChange={(event) => onChange({ ...object, title: event.target.value })}
-        onBlur={() => onEdit(null)}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            event.stopPropagation()
-            onEdit(null)
-          }
-        }}
         style={{ pointerEvents: editing ? "auto" : "none" }}
         className="min-h-0 flex-1 resize-none bg-transparent text-[19px] leading-tight font-semibold text-foreground outline-none placeholder:text-foreground/30"
       />
