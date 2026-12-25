@@ -195,7 +195,9 @@ function createAppWindows({
       }
     })
 
-    if (isDev) {
+    // Not by default: open DevTools make React's development build several times
+    // slower, so the app lags in a way no user sees. F12 opens them.
+    if (isDev && process.env.BETTERC0DE_ENABLE_DEVTOOLS === "1") {
       mainWindow.webContents.openDevTools({ mode: "right" })
     }
 

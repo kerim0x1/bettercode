@@ -135,7 +135,7 @@ Manual **Send Report** remains available. The [product guide](../../PRODUCT_GUID
 
 The app keeps a redacted, rotating log in `<data dir>/logs/app.log` (`~/.betterc0de-dev/userdata/logs` during development); **Open logs folder** in the same settings section opens it.
 
-Packaged builds keep DevTools closed. Start the app with `BETTERC0DE_ENABLE_DEVTOOLS=1` to allow them (F12 or Ctrl/Cmd+Shift+I); development runs always allow them.
+Packaged builds keep DevTools closed. Start the app with `BETTERC0DE_ENABLE_DEVTOOLS=1` to allow them (F12 or Ctrl/Cmd+Shift+I). Development runs always allow them and open them at the start only with that variable: open DevTools make React's development build several times slower, so close them before you judge how fast the app feels.
 
 ## Mobile and optional demos
 
