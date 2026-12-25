@@ -8,6 +8,7 @@ import { HttpError } from "../errors"
 import { registerThreadRewindRoutes } from "../http/routes/thread-rewind"
 import type { Db } from "../persistence/db"
 import { withInertAppState } from "../testUtils/inert-app-state"
+import type { revertThreadCheckpoint } from "./checkpoint-revert-saga"
 import { ThreadService } from "./threads"
 import type { ThreadSaveMessage } from "./threads/types"
 import {
@@ -18,6 +19,23 @@ import {
   readThreadRewindAnchor,
 } from "./thread-rewind"
 import { openMigratedDatabase } from "../testUtils/migrated-db"
+
+// The saga's own tests cover the files; here it only cuts the chat.
+vi.mock("./checkpoint-revert-saga", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./checkpoint-revert-saga")>()),
+  revertThreadCheckpoint: async (
+    input: Parameters<typeof revertThreadCheckpoint>[0]
+  ) => ({
+    reverted: true,
+    rolledBackTurns: 1,
+    ...input.state.threads.truncateAfterTurnCount({
+      thread_id: input.threadId,
+      turn_count: input.turnCount,
+      updated_at: input.updatedAt,
+      stale_checkpoint_refs: [],
+    }),
+  }),
+}))
 
 function diffFor(...files: string[]): string {
   return files
@@ -180,6 +198,17 @@ describe("rewind reads and truncation", () => {
     ).sequence
   }
 
+  function messageIds(): string[] {
+    return (
+      db
+        .prepare(
+          `SELECT message_id FROM projection_messages
+           WHERE thread_id = 'thread-1' ORDER BY sequence`
+        )
+        .all() as Array<{ message_id: string }>
+    ).map((row) => row.message_id)
+  }
+
   function insertTurn(turnIndex: number, boundaryMessageId: string): void {
     db.prepare(
       `INSERT INTO turn_diffs(
@@ -203,6 +232,10 @@ describe("rewind reads and truncation", () => {
     const state = withInertAppState({
       db,
       threads,
+      checkpointDiffs: {
+        listCheckpointRefsByThread: () => [],
+        latestTurnIndex: () => 4,
+      },
       settings: { get: () => ({ auto_save_conversations: autoSave }) },
       providerHub: { rollbackConversation, stopSession },
       providerSessionBindings: {
@@ -453,19 +486,78 @@ describe("rewind reads and truncation", () => {
       updated_at: createdAt(20),
     })
     expect(result.deletedMessages).toBe(5)
-    const remaining = (
-      db
-        .prepare(
-          `SELECT message_id FROM projection_messages
-           WHERE thread_id = 'thread-1' ORDER BY sequence`
-        )
-        .all() as Array<{ message_id: string }>
-    ).map((row) => row.message_id)
-    expect(remaining).toEqual(["user-1", "answer-1"])
+    expect(messageIds()).toEqual(["user-1", "answer-1"])
     // Only the checkpoint of the kept turn is left.
     expect(
       readRewindTurns(db, "thread-1").map((turn) => turn.turnIndex)
     ).toEqual([1])
+  })
+
+  it.each([
+    {
+      name: "a message sent into a running turn",
+      added: [
+        message("request-4", "user", 8),
+        message("steer-4", "user", 9),
+        message("answer-4", "assistant", 10, { turn_id: "turn-4" }),
+      ],
+      checkpoint: "answer-4",
+      edited: "steer-4",
+    },
+    {
+      name: "a message after a turn without a checkpoint",
+      added: [
+        message("request-4", "user", 8),
+        message("answer-4", "assistant", 9, { turn_id: "turn-4" }),
+        message("request-5", "user", 10),
+        message("answer-5", "assistant", 11, { turn_id: "turn-5" }),
+      ],
+      checkpoint: "answer-5",
+      edited: "request-5",
+    },
+  ])(
+    "does not delete earlier messages with the files of $name",
+    async ({ added, checkpoint, edited }) => {
+      for (const row of added) {
+        threads.upsertMessage({ thread_id: "thread-1", message: row })
+      }
+      insertTurn(4, checkpoint)
+      const before = messageIds()
+      const { post, rollbackConversation, stopSession } = rewindApi()
+
+      const response = await post(edited, {
+        anchor: undefined,
+        revertFiles: true,
+      })
+
+      expect(messageIds()).toEqual(before)
+      expect(await response.json()).toMatchObject({
+        rewound: false,
+        revertedFiles: false,
+        deletedMessages: 0,
+        reason: "There is no checkpoint for this point in the chat.",
+      })
+      expect(rollbackConversation).not.toHaveBeenCalled()
+      expect(stopSession).not.toHaveBeenCalled()
+
+      // Without the files only the edited message and what follows goes.
+      await post(edited, { anchor: undefined })
+      expect(messageIds()).toEqual(before.slice(0, before.indexOf(edited)))
+    }
+  )
+
+  it("still reverts the files of the turn that a message started", async () => {
+    const { post } = rewindApi()
+    const response = await post("user-2", {
+      anchor: undefined,
+      revertFiles: true,
+    })
+    expect(await response.json()).toMatchObject({
+      rewound: true,
+      revertedFiles: true,
+      deletedMessages: 5,
+    })
+    expect(messageIds()).toEqual(["user-1", "answer-1"])
   })
 
   it("can remove the whole chat from its first message", () => {
