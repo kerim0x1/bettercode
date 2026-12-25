@@ -1655,19 +1655,13 @@ async function restoreSnapshotWorktree(
         ".",
       ],
       gitOptions
-    )
-    if (await hasHeadCommit(cwd)) {
-      await gitRun(cwd, ["reset", "--quiet", "--", "."])
-    } else {
-      await gitRun(cwd, [
-        "restore",
-        "--source",
-        targetCommit,
-        "--staged",
-        "--",
-        ".",
-      ])
-    }
+    ).catch((error: unknown) => {
+      // Git refuses "." when neither side has a file: nothing to restore.
+      if (!/pathspec '\.' did not match any file/.test(String(error))) {
+        throw error
+      }
+    })
+    await gitRun(cwd, ["reset", "--quiet", "--", "."])
   } catch (error) {
     keepTemporaryIndex = isSurvivorError(error)
     throw error

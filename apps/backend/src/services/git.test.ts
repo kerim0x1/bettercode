@@ -268,6 +268,35 @@ describe("git checkpoint refs", () => {
     )
   })
 
+  it("restores an empty checkpoint before the first commit and undoes it", async () => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "betterc0de-unborn-"))
+    tempDirs.push(cwd)
+    runGit(cwd, ["init", "--initial-branch=main"])
+    const ref = checkpointRefForThreadTurn("thread-unborn", 0)
+    await captureCheckpoint({ cwd, checkpointRef: ref })
+    // A turn that created nothing leaves both sides empty.
+    expect(await restoreCheckpoint({ cwd, checkpointRef: ref })).toMatchObject({
+      restored: true,
+      preview: { modified: [], removed: [] },
+    })
+    fs.writeFileSync(path.join(cwd, "created.txt"), "by the turn\n", "utf8")
+
+    const result = await restoreCheckpoint({ cwd, checkpointRef: ref })
+    expect(result).toMatchObject({
+      restored: true,
+      preview: { modified: [], removed: ["created.txt"] },
+    })
+    expect(fs.existsSync(path.join(cwd, "created.txt"))).toBe(false)
+    expect(runGit(cwd, ["status", "--porcelain"])).toBe("")
+
+    await expect(
+      undoCheckpointRestore({ cwd, safetyRef: result.safetyRef! })
+    ).resolves.toBe(true)
+    expect(fs.readFileSync(path.join(cwd, "created.txt"), "utf8")).toBe(
+      "by the turn\n"
+    )
+  })
+
   it("deletes checkpoint refs best-effort", async () => {
     const cwd = createRepo()
     const ref = checkpointRefForThreadTurn("thread-delete", 0)
