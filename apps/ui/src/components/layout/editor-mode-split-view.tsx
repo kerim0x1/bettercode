@@ -5,6 +5,7 @@ import type { UiProvider } from "@/lib/provider-types"
 import type { InlineEditRequest } from "@/components/monaco-editor-wrapper"
 import { resolveProviderModelSwitchSelection } from "@/lib/provider-model-selection"
 import { clampEditorChatPanelWidth } from "@/lib/editor-layout"
+import { ignoreEmbeddedPages } from "@/lib/embedded-pages"
 import { useConfirmModelChange } from "@/hooks/use-confirm-model-change"
 import { useChatStore } from "@/lib/chat-store"
 
@@ -156,6 +157,7 @@ function ChatResizeHandle({
       className="mx-0.5 w-1 shrink-0 cursor-col-resize rounded-full transition-colors hover:bg-border focus-visible:bg-border focus-visible:outline-none active:bg-muted-foreground/50"
       onMouseDown={(e) => {
         e.preventDefault()
+        const restorePages = ignoreEmbeddedPages()
         const startX = e.clientX
         const startW =
           e.currentTarget.nextElementSibling?.getBoundingClientRect().width ??
@@ -165,6 +167,7 @@ function ChatResizeHandle({
             clampEditorChatPanelWidth(startW - (ev.clientX - startX))
           )
         const onUp = () => {
+          restorePages()
           document.removeEventListener("mousemove", onMove)
           document.removeEventListener("mouseup", onUp)
         }
