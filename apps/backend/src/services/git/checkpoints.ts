@@ -78,6 +78,8 @@ interface MetaFileStat {
 interface WorktreeTreeSnapshot {
   readonly worktreeRoot: string
   readonly commonDir: string
+  /** The folder it was taken for: files outside it may be missing. */
+  readonly cwd: string
   readonly treeOid: string
   readonly capturedAtMs: number
   readonly watcher: WorktreeDirtyWatcher
@@ -279,7 +281,10 @@ async function captureWorktreeSnapshotToRef(
   const commonDir = located?.commonDir ?? (await resolveGitCommonDir(input.cwd))
 
   if (ownsIndex && !options.restoreTargetCommit && located) {
-    const reusedTreeOid = await tryReuseUnchangedWorktreeTree(located)
+    const reusedTreeOid = await tryReuseUnchangedWorktreeTree(
+      located,
+      input.cwd
+    )
     if (reusedTreeOid) {
       const fastCommitOid = await writeCheckpointCommitAndRefFast(
         commonDir,
@@ -379,6 +384,7 @@ async function captureWorktreeSnapshotToRef(
     // overflow the OS watch buffer.
     await recordWorktreeTreeSnapshot({
       located,
+      cwd: input.cwd,
       treeOid: snapshotCandidate.treeOid,
       entries: snapshotCandidate.parsedEntries,
     }).catch(() => undefined)
@@ -1002,10 +1008,11 @@ async function statMetaFile(absPath: string): Promise<MetaFileStat> {
 
 async function recordWorktreeTreeSnapshot(input: {
   readonly located: LocatedGitWorktree
+  readonly cwd: string
   readonly treeOid: string
   readonly entries: readonly ParsedDircEntry[]
 }): Promise<void> {
-  const { located, treeOid, entries } = input
+  const { located, cwd, treeOid, entries } = input
   if (
     (process.platform !== "win32" && process.platform !== "darwin") ||
     entries.length > WORKTREE_SNAPSHOT_MAX_FILES
@@ -1093,6 +1100,7 @@ async function recordWorktreeTreeSnapshot(input: {
   worktreeSnapshots.set(key, {
     worktreeRoot: located.worktreeRoot,
     commonDir: located.commonDir,
+    cwd: path.resolve(cwd),
     treeOid,
     capturedAtMs,
     watcher,
@@ -1104,7 +1112,8 @@ async function recordWorktreeTreeSnapshot(input: {
 }
 
 async function tryReuseUnchangedWorktreeTree(
-  located: LocatedGitWorktree
+  located: LocatedGitWorktree,
+  cwd: string
 ): Promise<string | null> {
   const key = worktreeCacheKey(located.worktreeRoot)
   const snapshot = worktreeSnapshots.get(key)
@@ -1112,6 +1121,7 @@ async function tryReuseUnchangedWorktreeTree(
   if (
     snapshot.worktreeRoot !== located.worktreeRoot ||
     snapshot.commonDir !== located.commonDir ||
+    snapshot.cwd !== path.resolve(cwd) ||
     Date.now() - snapshot.capturedAtMs > WORKTREE_SNAPSHOT_TTL_MS ||
     snapshot.watcher.errored ||
     snapshot.watcher.generation !== snapshot.watcherGenerationAtStart
