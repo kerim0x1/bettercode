@@ -167,6 +167,10 @@ export class ToolOutputArchiveStore {
         this.cleanupTimer.unref?.()
       }
     })()
+    // A folder that cannot be used now may be usable at the next command.
+    this.startPromise.catch(() => {
+      this.startPromise = null
+    })
     return this.startPromise
   }
 
@@ -413,6 +417,21 @@ export class ToolOutputArchiveStore {
     } = {}
   ): Promise<CleanupResult> {
     await ensurePrivateDirectory(this.directory, true)
+    let retainedFiles = 0
+    let retainedBytes = 0
+    // An old file that another program holds open must not refuse the command
+    // that is about to run. It takes its place in the quota until a later
+    // cleanup can delete it.
+    const removeOrRetain = async (filePath: string): Promise<void> => {
+      try {
+        await safeUnlink(filePath)
+      } catch (error) {
+        logger.warn({ err: error }, "tool output archive could not be deleted")
+        const stat = await fsp.lstat(filePath).catch(() => null)
+        retainedFiles += 1
+        retainedBytes += stat?.size ?? 0
+      }
+    }
     const entries = await fsp.readdir(this.directory, { withFileTypes: true })
     const records = new Map<
       string,
@@ -435,20 +454,20 @@ export class ToolOutputArchiveStore {
 
       if (record.pendingMetadata) {
         if (record.metadata) {
-          await safeUnlink(record.pendingMetadata)
+          await removeOrRetain(record.pendingMetadata)
         } else {
-          await safeUnlink(record.pendingMetadata)
-          if (record.output) await safeUnlink(record.output)
+          await removeOrRetain(record.pendingMetadata)
+          if (record.output) await removeOrRetain(record.output)
           continue
         }
       }
 
       if (!record.metadata) {
-        if (record.output) await safeUnlink(record.output)
+        if (record.output) await removeOrRetain(record.output)
         continue
       }
       if (!record.output) {
-        await safeUnlink(record.metadata)
+        await removeOrRetain(record.metadata)
         continue
       }
 
@@ -463,8 +482,8 @@ export class ToolOutputArchiveStore {
         outputStat.size > this.maxArchiveBytes
       ) {
         await Promise.all([
-          safeUnlink(record.metadata),
-          safeUnlink(record.output),
+          removeOrRetain(record.metadata),
+          removeOrRetain(record.output),
         ])
         continue
       }
@@ -495,8 +514,8 @@ export class ToolOutputArchiveStore {
           ]
         : []),
     ]
-    let retainedFiles = reservationOwners.length
-    let retainedBytes = reservationOwners.length * this.maxArchiveBytes
+    retainedFiles += reservationOwners.length
+    retainedBytes += reservationOwners.length * this.maxArchiveBytes
     const ownerUsage = new Map<string, OwnerUsage>()
     for (const reservation of reservationOwners) {
       const usage = ownerUsage.get(reservation.ownerId) ?? {
@@ -523,8 +542,8 @@ export class ToolOutputArchiveStore {
 
       if (!protectedArchive && (expired || exceedsQuota)) {
         await Promise.all([
-          safeUnlink(candidate.metadataPath),
-          safeUnlink(candidate.outputPath),
+          removeOrRetain(candidate.metadataPath),
+          removeOrRetain(candidate.outputPath),
         ])
         continue
       }
