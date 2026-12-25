@@ -145,6 +145,7 @@ function createFixture() {
       if (instanceId === "claude" || instanceId.startsWith("claude-"))
         return "claude"
       if (instanceId === "antigravity") return "antigravity"
+      if (instanceId === "work-account") return "claude"
       return null
     },
     persistVisibleMessage: ({ threadId, content, modelId }) => {
@@ -278,6 +279,29 @@ describe("ChatBridgeService & ChatBridgeMcpHarness", () => {
     expect(read.messages).toHaveLength(2)
     expect(read.messages[0]?.role).toBe("user")
     expect(read.messages[1]?.text).toContain("98/100 Slash-Befehle")
+  })
+
+  it("names the same provider in list_chats and read_chat for a custom instance", () => {
+    const f = createFixture()
+    f.seedThread({
+      id: "thread-work",
+      title: "Work account chat",
+      projectPath: f.repoB,
+    })
+    f.db
+      .prepare(
+        `UPDATE projection_threads SET settings_json = ? WHERE thread_id = ?`
+      )
+      .run(
+        JSON.stringify({ selectedProviderId: "work-account" }),
+        "thread-work"
+      )
+    const [listed] = f.service.listChats("thread-codex", {
+      query: "Work account",
+    }).chats
+    const read = f.service.readChat("thread-codex", { threadId: "thread-work" })
+    expect(listed?.providerKind).toBe("claude")
+    expect(read.providerKind).toBe("claude")
   })
 
   it("wakes an idle target chat agent, broadcasts live activity, supports waitForReply, and prevents infinite hop loops", async () => {

@@ -1038,7 +1038,10 @@ export class ChatBridgeService {
       }
     }
 
-    const target = resolveThreadProviderTarget(row)
+    const target = resolveThreadProviderTarget(
+      row,
+      this.deps.resolveProviderKind
+    )
     return {
       threadId: row.thread_id,
       title: row.title || "Untitled chat",
