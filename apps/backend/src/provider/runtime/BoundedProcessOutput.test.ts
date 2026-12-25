@@ -9,10 +9,12 @@ describe("bounded provider process output", () => {
   it("enforces one combined byte cap across stdout and stderr", () => {
     const output = createBoundedProcessOutput(8)
 
-    expect(appendBoundedProcessOutput(output, "stdout", Buffer.from("12345")))
-      .toBe(true)
-    expect(appendBoundedProcessOutput(output, "stderr", Buffer.from("6789")))
-      .toBe(false)
+    expect(
+      appendBoundedProcessOutput(output, "stdout", Buffer.from("12345"))
+    ).toBe(true)
+    expect(
+      appendBoundedProcessOutput(output, "stderr", Buffer.from("6789"))
+    ).toBe(false)
 
     expect(output).toMatchObject({
       stdout: "12345",

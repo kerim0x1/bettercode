@@ -46,10 +46,7 @@ export function appendBoundedProcessOutput(
   return false
 }
 
-export function processOutputLimitError(
-  label: string,
-  byteCap: number
-): Error {
+export function processOutputLimitError(label: string, byteCap: number): Error {
   return Object.assign(
     new Error(`${label} exceeded the combined ${byteCap}-byte output limit.`),
     {
