@@ -161,15 +161,12 @@ const writeTokensCache = (key: string, value: TokenizedCode): void => {
 // Subscribers for async token updates
 const subscribers = new Map<string, Set<(result: TokenizedCode) => void>>()
 
+// The tokens carry the text that is shown, so the key must be the whole text.
 const getTokensCacheKey = (
   code: string,
   language: BundledLanguage,
   themeName: string
-) => {
-  const start = code.slice(0, 100)
-  const end = code.length > 100 ? code.slice(-100) : ""
-  return `${themeName}:${language}:${code.length}:${start}:${end}`
-}
+) => `${themeName}:${language}:${code}`
 
 // Create raw tokens for immediate display while highlighting loads
 const createRawTokens = (code: string): TokenizedCode => {
@@ -447,7 +444,7 @@ export const CodeBlockContent = ({
     getCustomTheme(customThemeIdOf(appearanceTemplate))?.shiki.name ?? "github"
   )
 
-  // Synchronous cache lookup â€” avoids setState in effect for cached results
+  // Synchronous cache lookup — avoids setState in effect for cached results
   const syncTokens = useMemo(
     () => highlightCode(code, language) ?? rawTokens,
     // eslint-disable-next-line react-hooks/exhaustive-deps -- asyncKey carries the theme
