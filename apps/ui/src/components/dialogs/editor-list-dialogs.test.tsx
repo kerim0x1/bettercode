@@ -2,6 +2,7 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { useEditorStore } from "@/lib/editor-store"
 import { EditorCommandPaletteDialog } from "./editor-command-palette-dialog"
 import { EditorQuickOpenDialog } from "./editor-quick-open-dialog"
 
@@ -14,6 +15,7 @@ vi.mock("@/services/backend/workspaceApi", () => ({
   ),
 }))
 
+const editorState = useEditorStore.getState()
 let host: HTMLElement
 let root: Root
 const scrolled: string[] = []
@@ -29,6 +31,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   host.remove()
+  useEditorStore.setState(editorState, true)
   vi.unstubAllGlobals()
 })
 
@@ -97,4 +100,36 @@ it("scrolls to the file that the keys highlight", async () => {
   await press("ArrowDown")
   expect(selected()).toBe(options()[2])
   expect(scrolled.at(-1)).toBe(selected().textContent)
+})
+
+const option = (label: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(
+    (item) => item.textContent?.startsWith(label)
+  )!
+const openTab = () =>
+  useEditorStore.setState({
+    tabs: [{ id: "a", filePath: "/work/app/a.ts", fileName: "a.ts" }],
+    activeTabId: "a",
+  } as unknown as Partial<typeof editorState>)
+
+it("offers the editor's own commands only while the editor is on screen", async () => {
+  openTab()
+  const own = [
+    "Go to Symbol in File",
+    "Split Editor Right",
+    "Close Split Editor",
+    "Edit with AI",
+    "Go to Line",
+    "Go to Definition",
+    "Find References",
+    "Rename Symbol in Open Files",
+    "Format Document",
+    "Open Browser Preview",
+  ]
+  await palette({ appMode: "agent" })
+  expect(own.filter((label) => !option(label).disabled)).toEqual([])
+  expect(option("Copy Path").disabled).toBe(false)
+
+  await palette({ appMode: "editor" })
+  expect(own.filter((label) => option(label).disabled)).toEqual([])
 })
