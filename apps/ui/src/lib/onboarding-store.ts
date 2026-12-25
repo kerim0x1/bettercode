@@ -107,6 +107,8 @@ interface OnboardingState {
   selectedAgents: Set<string>
   selectedPlugins: Set<string>
   scanning: boolean
+  /** The CLI probe runs on its own and may end without a result. */
+  cliScanning: boolean
   importing: boolean
   done: boolean
   checked: boolean
@@ -151,6 +153,7 @@ export const useOnboardingStore = create<OnboardingState>((set, get) => ({
   selectedAgents: new Set(),
   selectedPlugins: new Set(),
   scanning: false,
+  cliScanning: false,
   importing: false,
   done: false,
   checked: false,
@@ -170,7 +173,7 @@ export const useOnboardingStore = create<OnboardingState>((set, get) => ({
   },
 
   startScan: async () => {
-    set({ scanning: true })
+    set({ scanning: true, cliScanning: true })
     // CLI binary detection (backend spawns `claude --version` etc.) is the
     // slow half of this scan — it used to run BEFORE the config scan, so
     // the "Import from CLI" list sat on a spinner for the full probe
@@ -178,7 +181,12 @@ export const useOnboardingStore = create<OnboardingState>((set, get) => ({
     // resolve on its own; `scanning` now gates the config scan alone.
     void getCliStatus()
       .catch(() => null)
-      .then((res) => set({ cliStatus: res ? toCliStatusMap(res) : null }))
+      .then((res) =>
+        set({
+          cliStatus: res ? toCliStatusMap(res) : null,
+          cliScanning: false,
+        })
+      )
     try {
       // Config file scanning via Electron IPC (MCP servers, plugins, skills)
       const bridge = api()
