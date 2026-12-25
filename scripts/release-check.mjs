@@ -37,6 +37,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { findAndroidSdk, findJdk, resolveIos } from "./mobile-toolchain.mjs"
+import { DEFAULT_BACKEND_PORTS, findHealthyBackend } from "./packaged-smoke-helpers.mjs"
 
 const root = path.resolve(import.meta.dirname, "..")
 const require = createRequire(import.meta.url)
@@ -385,7 +386,24 @@ function readJson(relativePath) {
   return JSON.parse(fs.readFileSync(path.join(root, relativePath), "utf8"))
 }
 
-function preflight(plan, options, toolchains) {
+/**
+ * Why a running BetterC0de stops this plan, or null. The smoke steps refuse to
+ * start next to one, because its backend would answer for the new package, but
+ * they come after the whole build. Never stop that app from here: it may be
+ * doing the user's work.
+ */
+export async function runningAppProblem(plan, findBackend = findHealthyBackend) {
+  if (!plan.some((step) => step.run && (step.id === "smoke" || step.id === "installer-smoke"))) return null
+  const running = await findBackend(DEFAULT_BACKEND_PORTS)
+  if (!running) return null
+  return (
+    `BetterC0de is running (port ${running.port}) and would answer the smoke test in place of the new package. ` +
+    "Quit the app or stop `npm run dev`, then start again from a terminal outside BetterC0de. " +
+    "To keep it running, add `--until package`; that leaves out the smoke test and the installers."
+  )
+}
+
+async function preflight(plan, options, toolchains) {
   const ci = process.env.CI === "true" || process.env.CI === "1"
   const manifest = readJson("package.json")
   const pinned = fs.readFileSync(path.join(root, ".nvmrc"), "utf8").trim()
@@ -429,6 +447,9 @@ function preflight(plan, options, toolchains) {
       note("ok", `${name} toolchain found for the phone app.`)
     }
   }
+
+  const runningApp = await runningAppProblem(plan)
+  if (runningApp) note("error", runningApp)
 
   if (options.arch !== process.arch) {
     note(
@@ -636,7 +657,7 @@ export async function main(argv = process.argv.slice(2)) {
       process.stdout.write(`\n${"=".repeat(72)}\n▶ ${step.id}\n${"=".repeat(72)}\n`)
       const stepStart = Date.now()
       try {
-        if (step.id === "preflight") preflight(plan, options, toolchains)
+        if (step.id === "preflight") await preflight(plan, options, toolchains)
         else steps[step.id]()
         results.push({ id: step.id, status: "passed", ms: Date.now() - stepStart })
       } catch (error) {

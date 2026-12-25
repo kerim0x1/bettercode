@@ -123,6 +123,29 @@ export async function removeDirectoryWithRetries(
   }
 }
 
+/** The ports a BetterC0de backend listens on, in the order it tries them. */
+export const DEFAULT_BACKEND_PORTS = [3773, 3774, 3775, 3776]
+
+/** The first of `ports` on which a healthy BetterC0de backend answers, or null. */
+export async function findHealthyBackend(ports, request = fetch) {
+  const answers = await Promise.all(
+    ports.map(async (port) => {
+      try {
+        const response = await request(`http://127.0.0.1:${port}/health`, {
+          signal: AbortSignal.timeout(750),
+        })
+        if (!response.ok) return null
+        const body = await response.json()
+        return body?.status === "ok" && body?.db === "ok" ? { port, body } : null
+      } catch {
+        // Nothing listens on this port, or not yet.
+        return null
+      }
+    })
+  )
+  return answers.find(Boolean) ?? null
+}
+
 /** How much of a command line the log shows. */
 const LOGGED_ARGS = 200
 

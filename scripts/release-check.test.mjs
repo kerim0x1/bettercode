@@ -15,6 +15,7 @@ import {
   parseOptions,
   parseVersion,
   planSteps,
+  runningAppProblem,
   satisfiesRange,
 } from "./release-check.mjs"
 
@@ -224,6 +225,19 @@ test("the tests use a backend compiled in the same run, and compile it once", ()
     const commands = npmCommands("--from", from, "--until", "test", "--mobile", "none")
     assert.deepEqual(builds(commands), ["build:backend"], `--from ${from}`)
     assert.ok(commands.indexOf("build:backend") < commands.indexOf("test:packaging"), `--from ${from}`)
+  }
+})
+
+test("preflight reports a running BetterC0de only when the packaged app will be started", async () => {
+  const plan = (...argv) => planSteps(parseOptions(argv, {}))
+  const running = async () => ({ port: 3774 })
+  assert.match(await runningAppProblem(plan(), running), /running \(port 3774\).*--until package/)
+  assert.match(await runningAppProblem(plan("--from", "installer-smoke", "--installer-smoke"), running), /port 3774/)
+  assert.equal(await runningAppProblem(plan(), async () => null), null)
+
+  const unexpected = () => assert.fail("no step starts the packaged app, so nothing may be probed")
+  for (const argv of [["--until", "package"], ["--scope", "tests"]]) {
+    assert.equal(await runningAppProblem(plan(...argv), unexpected), null)
   }
 })
 

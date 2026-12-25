@@ -5,6 +5,8 @@ import { constants as fsConstants } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import {
+  DEFAULT_BACKEND_PORTS,
+  findHealthyBackend,
   findPackagedExecutableFiles,
   packagedProcesses,
   parseDevToolsWebSocketUrl,
@@ -35,7 +37,6 @@ const gracefulExitTimeoutMs = 10_000
 // On CI's macOS x64 the app was still there 15 s after SIGKILL, twice.
 const killedExitTimeoutMs = 30_000
 const taskkillTimeoutMs = 5_000
-const defaultBackendPorts = [3773, 3774, 3775, 3776]
 const packaged = explicitExecutable
   ? await describePackagedExecutable(explicitExecutable)
   : await findPackagedApplication(releaseDir)
@@ -45,7 +46,7 @@ let successMessage = null
 
 if (packaged.resourcesDir) await validatePackageStructure(packaged)
 
-const preexistingBackend = await findHealthyBackend(defaultBackendPorts)
+const preexistingBackend = await findHealthyBackend(DEFAULT_BACKEND_PORTS)
 if (preexistingBackend) {
   throw new Error(
     `Refusing a false-positive package smoke: BetterC0de health already responds on port ${preexistingBackend.port}.`
@@ -263,8 +264,8 @@ async function waitForPackagedReady(processHandle, diagnostics) {
     assertProcessHealthy(processHandle, diagnostics())
     const readyPort = parseReadyPort(diagnostics())
     const candidates = readyPort
-      ? [readyPort, ...defaultBackendPorts.filter((port) => port !== readyPort)]
-      : defaultBackendPorts
+      ? [readyPort, ...DEFAULT_BACKEND_PORTS.filter((port) => port !== readyPort)]
+      : DEFAULT_BACKEND_PORTS
     const health = await findHealthyBackend(candidates)
     if (health) return health
     await delay(250)
@@ -446,22 +447,6 @@ function parseReadyPort({ stdout: out, stderr: err }) {
     } catch {
       // Structured log lines can contain non-JSON prefixes. Health polling
       // remains the authoritative fallback for packaged Electron startup.
-    }
-  }
-  return null
-}
-
-async function findHealthyBackend(ports) {
-  for (const port of ports) {
-    try {
-      const response = await fetch(`http://127.0.0.1:${port}/health`, {
-        signal: AbortSignal.timeout(750),
-      })
-      if (!response.ok) continue
-      const body = await response.json()
-      if (body?.status === "ok" && body?.db === "ok") return { port, body }
-    } catch {
-      // Not ready on this candidate port yet.
     }
   }
   return null

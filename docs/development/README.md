@@ -58,7 +58,7 @@ The source gate checks workspace versions, builds the backend and shared schema,
 
 | Step | What it runs |
 | --- | --- |
-| preflight | Node version against `.nvmrc`/`engines`, npm, git, and platform packaging tools |
+| preflight | Node version against `.nvmrc`/`engines`, npm, git, platform packaging tools, and that no BetterC0de is running when the packaged app will be started |
 | install | `npm ci` from the lockfile |
 | versions, format, lint | `check:versions`, `format:check`, `lint` |
 | typecheck | schema/backend build, then UI, backend, shell, mobile and demo type-checks |

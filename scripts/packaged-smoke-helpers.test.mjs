@@ -1,6 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import {
+  findHealthyBackend,
   findPackagedExecutableFiles,
   packagedProcesses,
   parseDevToolsWebSocketUrl,
@@ -243,4 +244,21 @@ test("taskkill's exit code says whether the app's process tree is gone", () => {
   assert.equal(taskkillOutcome(255, 2), "failed")
   assert.equal(taskkillOutcome(1, 1), "failed")
   assert.equal(taskkillOutcome(null, 1), "failed")
+})
+
+test("a healthy backend is one that says so, on the first port of the list", async () => {
+  const answers = {
+    1: () => { throw new TypeError("fetch failed") },
+    2: () => Response.json({ status: "ok", db: "ok" }, { status: 503 }),
+    3: () => new Response("<html>another server</html>"),
+    4: () => Response.json({ status: "ok", db: "error" }),
+    5: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      return Response.json({ status: "ok", db: "ok" })
+    },
+    6: () => Response.json({ status: "ok", db: "ok" }),
+  }
+  const request = async (url) => answers[url.match(/^http:\/\/127\.0\.0\.1:(\d)\/health$/)[1]]()
+  assert.equal(await findHealthyBackend([1, 2, 3, 4], request), null)
+  assert.equal((await findHealthyBackend([1, 2, 3, 4, 5, 6], request)).port, 5)
 })

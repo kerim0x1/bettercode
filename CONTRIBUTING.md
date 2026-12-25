@@ -34,7 +34,7 @@ Check [license status](docs/open-source-readiness.md) before contributing or red
    npm run release:check
    ```
 
-   It reinstalls from the lockfile, builds, packages, launches the packaged app and builds the installers. Stop `npm run dev` first, because it replaces `node_modules`.
+   It reinstalls from the lockfile, builds, packages, launches the packaged app and builds the installers. Stop `npm run dev` first, because it replaces `node_modules`, and quit BetterC0de: the check starts the packaged app and stops at once when another one is running.
 6. Open a pull request. CI runs the steps of `npm run release:check`, split over jobs, on Linux, Windows, macOS arm64 and macOS x64, and the tests and build on Node 24. All jobs must pass before merging.
 
 Use npm only, and commit intentional dependency changes together with `package-lock.json`. Do not upgrade a dependency's major version as a side effect of another change. Do not commit dependency folders, generated bundles, signing certificates, `.env` files, local settings, database files, or real provider credentials.
