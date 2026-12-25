@@ -1,4 +1,5 @@
 import { HttpError } from "../../http/errors"
+import { logger } from "../../observability/logger"
 import { sanitizedChildEnvironment } from "../../security/childEnvironment"
 import type { ProviderAdapterShape } from "./contracts"
 import type {
@@ -161,7 +162,28 @@ export class ProviderMaintenanceCoordinator {
               )
             }
 
-            await this.port.refreshAndDrain(instance.instanceId)
+            try {
+              await this.port.refreshAndDrain(instance.instanceId)
+            } catch (error) {
+              // The new version is installed. Only the switch to it has to
+              // wait, usually for a chat that is still running.
+              logger.warn(
+                { err: error, instanceId: instance.instanceId },
+                "provider updated; replacing its running backend is deferred"
+              )
+              this.setUpdateState(instance.instanceId, {
+                status: "succeeded",
+                startedAt,
+                finishedAt,
+                message:
+                  "Provider updated. The new version is used once running chats and processes have stopped.",
+                output: null,
+              })
+              return await this.listUpdatedInstances(
+                instance.instanceId,
+                input.cwd
+              )
+            }
             const providers = await this.port.listInstances({ cwd: input.cwd })
             const refreshed = providers.find(
               (provider) => provider.instanceId === instance.instanceId
@@ -184,7 +206,11 @@ export class ProviderMaintenanceCoordinator {
               instance.instanceId,
               input.cwd
             )
-          } catch {
+          } catch (error) {
+            logger.error(
+              { err: error, instanceId: instance.instanceId },
+              "provider update failed"
+            )
             this.setUpdateState(instance.instanceId, {
               status: "failed",
               startedAt,

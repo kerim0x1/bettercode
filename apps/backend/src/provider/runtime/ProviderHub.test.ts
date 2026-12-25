@@ -4183,6 +4183,65 @@ describe("ProviderHub", () => {
     })
   })
 
+  it("reports an installed update as succeeded while another chat is running", async () => {
+    let emit!: (event: ProviderRuntimeEvent) => void
+    const oldAdapter = makeAdapter(true, {
+      onSubscribe: (value) => {
+        emit = value
+      },
+    })
+    const newAdapter = makeAdapter(true)
+    const instance = (version: string, adapter: ProviderAdapterShape) => ({
+      instanceId: "codex",
+      driver: "codex",
+      provider: "codex" as const,
+      enabled: true,
+      version,
+      config: { binaryPath: "/opt/homebrew/bin/codex" },
+      adapter,
+    })
+    const hub = new ProviderHub({
+      instances: [instance("1.0.0", oldAdapter)],
+      latestProviderVersionResolver: async () => "2.0.0",
+      providerMaintenanceCommandRunner: async () => ({
+        stdout: "",
+        stderr: "",
+        exitCode: 0,
+        timedOut: false,
+        stdoutTruncated: false,
+        stderrTruncated: false,
+      }),
+      refreshInstances: () => [instance("2.0.0", newAdapter)],
+    })
+    const turn = hub.startTurn("codex", {
+      threadId: "thread-during-update",
+      message: "keep going",
+      modelId: "gpt-live",
+      history: [],
+    })
+
+    const result = await hub.updateProviderInstance("codex")
+    expect(result.instance?.updateState).toMatchObject({
+      status: "succeeded",
+      message:
+        "Provider updated. The new version is used once running chats and processes have stopped.",
+    })
+    expect(hub.getInstance("codex")?.adapter).toBe(oldAdapter)
+
+    await turn.completion
+    emit({
+      type: "turn.completed",
+      threadId: "thread-during-update",
+      turnId: "provider-turn",
+      eventId: "turn-completed",
+      at: 1,
+    })
+    await turn.settled
+    await vi.waitFor(() =>
+      expect(hub.getInstance("codex")?.adapter).toBe(newAdapter)
+    )
+  })
+
   it("records provider update command failures in updateState", async () => {
     const hub = new ProviderHub({
       instances: [
