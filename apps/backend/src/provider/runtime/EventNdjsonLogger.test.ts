@@ -172,6 +172,71 @@ describe("EventNdjsonLogger", () => {
     }
   })
 
+  it("redacts the same credential formats as the app log", async () => {
+    const dir = tempDir()
+    try {
+      const eventLogger = makeEventNdjsonLogger(
+        path.join(dir, "provider-native.ndjson"),
+        { stream: "native" }
+      )
+      const secret = "x1Y2z3".repeat(8)
+      eventLogger?.write(
+        {
+          output: [
+            `ghp_${secret}`,
+            `AIza${secret}`,
+            `https://someone:${secret}@example.com/repo.git`,
+            `password=${secret}`,
+            `"token": "${secret}"`,
+          ],
+        },
+        "thread-formats"
+      )
+      await eventLogger?.flush()
+      eventLogger?.close()
+
+      const content = fs.readFileSync(
+        findThreadLog(dir, "thread-formats"),
+        "utf8"
+      )
+      expect(content).not.toContain(secret)
+      expect(content).toContain("@example.com/repo.git")
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("writes an object every time it is referenced and cuts only real cycles", async () => {
+    const dir = tempDir()
+    try {
+      const eventLogger = makeEventNdjsonLogger(
+        path.join(dir, "provider-native.ndjson"),
+        { stream: "native" }
+      )
+      const item = { id: "call-1", input: { path: "a.ts" } }
+      const loop: Record<string, unknown> = { id: "loop" }
+      loop.self = loop
+      eventLogger?.write(
+        { item, data: { item }, list: [item, item], loop },
+        "thread-shared"
+      )
+      await eventLogger?.flush()
+      eventLogger?.close()
+
+      const line = parseLogLine(
+        fs.readFileSync(findThreadLog(dir, "thread-shared"), "utf8").trim()
+      )
+      expect(JSON.parse(line.payload)).toEqual({
+        item,
+        data: { item },
+        list: [item, item],
+        loop: { id: "loop", self: "[Circular]" },
+      })
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("uses the global segment only when the thread id is missing", async () => {
     const dir = tempDir()
     try {

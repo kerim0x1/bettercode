@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import { logger } from "../../observability/logger"
+import { redactSensitiveText } from "../../observability/redact"
 
 const DEFAULT_MAX_BYTES = 10 * 1024 * 1024
 const DEFAULT_MAX_FILES = 10
@@ -224,13 +225,16 @@ export function makeEventNdjsonLogger(
 }
 
 function sensitiveLogReplacer(): (key: string, value: unknown) => unknown {
-  const seen = new WeakSet<object>()
-  return (key, value) => {
+  // JSON.stringify calls the replacer with the parent as `this`, so the path
+  // to the current value is known: only an ancestor is a cycle.
+  const ancestors: object[] = []
+  return function (this: unknown, key, value) {
     if (key && isSensitiveLogField(key)) return "[REDACTED]"
-    if (typeof value === "string") return redactSensitiveLogString(value)
+    if (typeof value === "string") return redactSensitiveText(value)
     if (value && typeof value === "object") {
-      if (seen.has(value)) return "[Circular]"
-      seen.add(value)
+      while (ancestors.length > 0 && ancestors.at(-1) !== this) ancestors.pop()
+      if (ancestors.includes(value)) return "[Circular]"
+      ancestors.push(value)
     }
     return value
   }
@@ -253,17 +257,6 @@ function isSensitiveLogField(key: string): boolean {
     normalized === "token" ||
     (normalized.endsWith("token") && !normalized.endsWith("tokens"))
   )
-}
-
-function redactSensitiveLogString(value: string): string {
-  return value
-    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [REDACTED]")
-    .replace(/\bsk-[A-Za-z0-9_-]{12,}\b/g, "sk-[REDACTED]")
-    .replace(/\bxox[a-z]-[A-Za-z0-9-]{12,}\b/gi, "xox-[REDACTED]")
-    .replace(
-      /\b([A-Z][A-Z0-9_]*(?:API_KEY|TOKEN|PASSWORD|SECRET))=([^\s]+)/g,
-      "$1=[REDACTED]"
-    )
 }
 
 function positiveLimit(value: number | undefined, fallback: number): number {
