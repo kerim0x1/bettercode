@@ -13,6 +13,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 import { ChevronDown, File } from "lucide-react-native"
 import type { ChatMessage } from "@/types/remote"
 import { colors, font, radius, spacing, type } from "@/design/theme"
+import { linesOf } from "@/lib/line-diff"
 
 type MessageDiff = NonNullable<ChatMessage["diffs"]>[number]
 
@@ -169,24 +170,8 @@ function FileChangeRow({ diff, last }: { diff: MessageDiff; last: boolean }) {
           style={styles.diffLines}
         >
           <View>
-            {splitLines(diff.oldText).map((line, i) => (
-              <View
-                key={`del-${i}`}
-                style={[styles.diffLine, styles.diffLineDel]}
-              >
-                <Text style={[styles.diffSign, styles.diffDel]}>−</Text>
-                <Text style={styles.diffLineText}>{line}</Text>
-              </View>
-            ))}
-            {splitLines(diff.newText).map((line, i) => (
-              <View
-                key={`add-${i}`}
-                style={[styles.diffLine, styles.diffLineAdd]}
-              >
-                <Text style={[styles.diffSign, styles.diffAdd]}>+</Text>
-                <Text style={styles.diffLineText}>{line}</Text>
-              </View>
-            ))}
+            <ChangedLines text={diff.oldText} kind="remove" />
+            <ChangedLines text={diff.newText} kind="add" />
           </View>
         </ScrollView>
       ) : null}
@@ -194,12 +179,46 @@ function FileChangeRow({ diff, last }: { diff: MessageDiff; last: boolean }) {
   )
 }
 
-function splitLines(text: string | undefined): string[] {
-  if (!text) return []
-  return text
-    .split("\n")
-    .filter((line) => line.length > 0)
-    .slice(0, 80)
+/** Lines shown of each side of a change. */
+const MAX_CHANGED_LINES = 80
+
+function ChangedLines({
+  text,
+  kind,
+}: {
+  text: string | undefined
+  kind: "add" | "remove"
+}) {
+  const added = kind === "add"
+  const lines = linesOf(text ?? "")
+  const hidden = lines.length - MAX_CHANGED_LINES
+  return (
+    <>
+      {lines.slice(0, MAX_CHANGED_LINES).map((line, index) => (
+        <View
+          key={index}
+          style={[
+            styles.diffLine,
+            added ? styles.diffLineAdd : styles.diffLineDel,
+          ]}
+        >
+          <Text
+            style={[styles.diffSign, added ? styles.diffAdd : styles.diffDel]}
+          >
+            {added ? "+" : "−"}
+          </Text>
+          <Text style={styles.diffLineText}>{line}</Text>
+        </View>
+      ))}
+      {hidden > 0 ? (
+        <View style={styles.diffLine}>
+          <Text style={styles.diffDisclosureText}>
+            {hidden === 1 ? "1 more line" : `${hidden} more lines`}
+          </Text>
+        </View>
+      ) : null}
+    </>
+  )
 }
 
 const styles = StyleSheet.create({
