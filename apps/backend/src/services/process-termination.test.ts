@@ -37,7 +37,7 @@ describe("runWindowsTaskkill", () => {
       expect.stringMatching(/^[a-z]:\\.*\\System32\\taskkill\.exe$/i),
       ["/pid", "4242", "/T", "/F"],
       expect.objectContaining({
-        stdio: "ignore",
+        stdio: ["ignore", "ignore", "pipe"],
         windowsHide: true,
         shell: false,
       })
@@ -94,6 +94,26 @@ describe("runWindowsTaskkill", () => {
     await expect(termination).rejects.toMatchObject({
       code: "TASKKILL_FAILED",
       exitCode: 128,
+    })
+  })
+
+  it("reports which processes taskkill could not end", async () => {
+    const killer = Object.assign(fakeKiller(), { stderr: new EventEmitter() })
+    const termination = runWindowsTaskkillDetailed(10, true, {
+      spawnProcess: () => killer as never,
+    })
+    // German Windows; a chunk may end inside a number.
+    killer.stderr.emit("data", Buffer.from("FEHLER: Prozess (PID 52"))
+    killer.stderr.emit(
+      "data",
+      Buffer.from("12, untergeordnet zu PID 10) nicht beendet.\r\n")
+    )
+    killer.emit("close", 255, null)
+    await expect(termination).resolves.toEqual({
+      status: "closed",
+      code: 255,
+      signal: null,
+      errorPids: [5212, 10],
     })
   })
 

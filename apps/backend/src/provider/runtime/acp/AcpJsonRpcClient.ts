@@ -7,11 +7,16 @@ import {
   resolveComSpec,
 } from "../../../security/windowsCommandLine"
 import { trackChildProcessTree } from "../../../services/child-process-registry"
-import { windowsPowerShellPath } from "../../../services/process-termination"
+import {
+  TASKKILL_NO_SUCH_PROCESS_EXIT_CODE,
+  windowsPowerShellPath,
+} from "../../../services/process-termination"
 import { logger } from "../../../observability/logger"
 import {
   listWindowsChildProcesses,
+  listWindowsTreeRemains,
   runProviderWindowsTaskkill,
+  taskkillOwnedWindowsTree,
   windowsProcessStillMatches,
   type WindowsProcessRecord,
 } from "../ChildProcessTermination"
@@ -264,6 +269,8 @@ export interface AcpChildTerminationDeps {
   readonly runTaskkill?: (pid: number) => Promise<void>
   /** Test seam for the descendant snapshot taken before the root is killed. */
   readonly listDescendants?: (pid: number) => Promise<WindowsProcessRecord[]>
+  /** Test seam for the check that nothing is left after a partial taskkill. */
+  readonly listTreeRemains?: typeof listWindowsTreeRemains
   /** Test seam: is the recorded process still the one we snapshotted? */
   readonly probeDescendant?: (record: WindowsProcessRecord) => Promise<boolean>
   readonly taskkillExitGraceMs?: number
@@ -342,42 +349,32 @@ export async function terminateAcpChildProcess(
     // (sanitized env, timeout) and then verify the root actually exited.
     let taskkillFailure: unknown = null
     try {
-      await (deps.runTaskkill ?? runProviderWindowsTaskkill)(pid)
+      await taskkillOwnedWindowsTree(child, pid, {
+        runTaskkill: async (target) => {
+          try {
+            await (deps.runTaskkill ?? runProviderWindowsTaskkill)(target)
+          } catch (error) {
+            // Exit code 128 ("process not found") while our root already
+            // exited on its own means the process vanished right before
+            // taskkill ran; avoid spawning PowerShell CIM or falsely
+            // quarantining an already-exited child.
+            const failure = error as { code?: string; exitCode?: number } | null
+            if (
+              failure?.code === "PROVIDER_TASKKILL_FAILED" &&
+              failure.exitCode === TASKKILL_NO_SUCH_PROCESS_EXIT_CODE &&
+              rootExited() &&
+              !record?.killAttempted
+            ) {
+              return
+            }
+            throw error
+          }
+        },
+        listRemains: deps.listTreeRemains,
+        exitGraceMs: deps.taskkillExitGraceMs,
+      })
     } catch (error) {
-      // Match ChildProcessTermination: retry once on partial-traversal exit 255
-      // while we still own the live root.
-      const failure = error as { code?: string; exitCode?: number } | null
-      if (
-        failure?.code === "PROVIDER_TASKKILL_FAILED" &&
-        failure.exitCode === 255 &&
-        !rootExited()
-      ) {
-        try {
-          await (deps.runTaskkill ?? runProviderWindowsTaskkill)(pid)
-        } catch (retryError) {
-          taskkillFailure = retryError
-        }
-      } else {
-        taskkillFailure = error
-      }
-    }
-    if (taskkillFailure !== null) {
-      // Exit code 128 ("process not found") while our root already exited on
-      // its own means the process vanished right before taskkill ran; avoid
-      // spawning PowerShell CIM or falsely quarantining an already-exited child.
-      const failure = taskkillFailure as {
-        code?: string
-        exitCode?: number
-      } | null
-      if (
-        failure?.code === "PROVIDER_TASKKILL_FAILED" &&
-        failure.exitCode === 128 &&
-        rootExited() &&
-        !record?.killAttempted
-      ) {
-        windowsKillRecords.delete(child)
-        return
-      }
+      taskkillFailure = error
       logger.warn(
         { err: taskkillFailure, pid },
         "acp taskkill failed; the agent process tree may survive"

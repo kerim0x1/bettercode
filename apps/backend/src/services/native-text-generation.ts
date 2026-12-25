@@ -52,15 +52,13 @@ import {
   resolveAcpConfigUpdates,
 } from "../provider/runtime/acp/AcpSessionConfig"
 import { createBetterC0deCompatHttpClient } from "../provider/runtime/BetterC0deCompatHttpClient"
+import { taskkillOwnedWindowsTree } from "../provider/runtime/ChildProcessTermination"
 import { parseBetterC0deModelSlug } from "../provider/runtime/betterc0deCompat/BetterC0deCompatRuntimeSupport"
 import { extractJsonObject } from "./text-generation"
 import { automationDraftOutputSchema } from "./automations/draft"
 import { trackChildProcessTree } from "./child-process-registry"
 import { logger } from "../observability/logger"
-import {
-  isNoSuchProcessError,
-  runWindowsTaskkillDetailed,
-} from "./process-termination"
+import { isNoSuchProcessError } from "./process-termination"
 import { sanitizedChildEnvironment } from "../security/childEnvironment"
 import { resolveExecutableOnPath } from "../security/executablePath"
 
@@ -130,10 +128,6 @@ const BETTERC0DE_TEXT_GENERATION_IDLE_TTL_MS = 30_000
 const NATIVE_PROCESS_MAX_OUTPUT_BYTES = 2 * 1024 * 1024
 const NATIVE_PROCESS_TERMINATE_GRACE_MS = 1_000
 const NATIVE_PROCESS_FINALIZE_GRACE_MS = 2_000
-// Process-tree enumeration can take longer than the root's exit grace under
-// load. Give the Windows helper its own budget instead of aborting a healthy
-// traversal and permanently quarantining the request's private files.
-const NATIVE_TASKKILL_TIMEOUT_MS = 5_000
 const BETTERC0DE_EMPTY_CONFIG_CONTENT = "{}"
 const BETTERC0DE_SERVER_READY_PREFIXES = [
   "betterc0de server listening",
@@ -2374,7 +2368,10 @@ async function terminateChildProcessTree(
     // Windows has no stable process-group identifier in Node. Use taskkill's
     // tree traversal with /F while the root PID is still owned by this child;
     // falling back after the root exits would risk PID-reuse collateral damage.
-    const killed = await runWindowsTaskkill(pid)
+    const killed = await taskkillOwnedWindowsTree(child, pid).then(
+      () => true,
+      () => false
+    )
     if (!killed) {
       try {
         child.kill("SIGKILL")
@@ -2412,13 +2409,6 @@ async function stopChildProcess(child: ChildProcess): Promise<void> {
   if (!exited) {
     throw new Error("Child process tree did not exit after forced termination.")
   }
-}
-
-async function runWindowsTaskkill(pid: number): Promise<boolean> {
-  const result = await runWindowsTaskkillDetailed(pid, true, {
-    timeoutMs: NATIVE_TASKKILL_TIMEOUT_MS,
-  })
-  return result.status === "closed" && result.code === 0
 }
 
 function waitForChildProcessExit(

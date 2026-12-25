@@ -93,7 +93,10 @@ describe("native PTY process-tree termination", () => {
     expect(spawnProcess).toHaveBeenCalledWith(
       expect.stringMatching(/^[a-z]:\\.*\\System32\\taskkill\.exe$/i),
       ["/pid", "5151", "/T", "/F"],
-      expect.objectContaining({ stdio: "ignore", windowsHide: true })
+      expect.objectContaining({
+        stdio: ["ignore", "ignore", "pipe"],
+        windowsHide: true,
+      })
     )
 
     killer.emit("close", 0, null)

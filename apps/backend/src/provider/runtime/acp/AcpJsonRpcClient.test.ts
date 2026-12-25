@@ -915,6 +915,58 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       expect(child.kill).not.toHaveBeenCalled()
     })
 
+    it.each([
+      { exitCode: 128, remains: [], confirmed: true },
+      { exitCode: 255, remains: [], confirmed: true },
+      {
+        exitCode: 255,
+        remains: [{ pid: 5_353, createdAt: "t0" }],
+        confirmed: false,
+      },
+    ])(
+      "judges a tree that ended while taskkill worked by what is left ($exitCode, confirmed: $confirmed)",
+      async ({ exitCode, remains, confirmed }) => {
+        const warn = vi.spyOn(logger, "warn").mockImplementation(() => {})
+        try {
+          const runTaskkill = vi.fn(async () => {
+            throw Object.assign(new Error("taskkill failed"), {
+              code: "PROVIDER_TASKKILL_FAILED",
+              exitCode,
+              errorPids: [5_353],
+            })
+          })
+          const listTreeRemains = vi.fn(async () => remains)
+          const child = fakeChild({ killExits: false })
+          const outcome = terminateAcpChildProcess(
+            child as unknown as ChildProcessWithoutNullStreams,
+            {
+              platform: "win32",
+              runTaskkill,
+              listTreeRemains,
+              listDescendants: async () => remains,
+            }
+          ).then(
+            () => "confirmed",
+            (error: { code?: string }) => error.code
+          )
+          // Node reports the root's exit only after taskkill answered.
+          await new Promise((resolve) => setTimeout(resolve, 20))
+          child.exitCode = 1
+          child.emit("exit", 1, null)
+          await expect(outcome).resolves.toBe(
+            confirmed ? "confirmed" : "ACP_PROCESS_TREE_UNCONFIRMED"
+          )
+          expect(listTreeRemains).toHaveBeenCalledExactlyOnceWith(
+            4_242,
+            [5_353]
+          )
+          expect(runTaskkill).toHaveBeenCalledOnce()
+        } finally {
+          warn.mockRestore()
+        }
+      }
+    )
+
     it("still fails when neither taskkill nor SIGKILL produces an exit", async () => {
       const runTaskkill = vi.fn(async () => {})
       const child = fakeChild({ killExits: false })

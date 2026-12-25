@@ -121,6 +121,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
   - The backend restarts itself after a crash; after repeated crashes a banner offers **Restart backend**. A crashed window reloads, and a hung window offers **Wait** or **Reload** instead of a blocking error box.
   - Closing the window while the app starts no longer shows a failure dialog, and launching again while the app shuts down relaunches it.
   - On Windows, a CLI check, Git command or formatter that hangs is ended in one step instead of two. A CLI check that Windows could not end that way is now killed directly.
+  - On Windows, an agent whose processes end by themselves while it is being stopped no longer counts as still running, which blocked Codex, ACP agents and generated titles until a restart.
   - Terminals and dev servers a window started end when that window crashes, reloads or closes, and windows reconnect to the backend right after the computer wakes from sleep.
   - The first window appears sooner: plugin loading, the settings key and CLI scans no longer block it, and the CLI scanner no longer reads files synchronously on the main thread.
   - Plugins load after the window appears. A plugin that throws from a timer or listener is disabled instead of quitting the app, and plugin calls time out after 120 seconds.

@@ -7,6 +7,7 @@ import {
   isPosixProcessGroupAlive,
   runWindowsTaskkillDetailed,
   signalPosixProcessGroup,
+  TASKKILL_NO_SUCH_PROCESS_EXIT_CODE,
   waitForPosixProcessGroupExit,
   windowsPowerShellPath,
   type TaskkillSpawn,
@@ -14,15 +15,19 @@ import {
 
 const DEFAULT_TERM_GRACE_MS = 500
 const DEFAULT_KILL_GRACE_MS = 2_000
-const DEFAULT_TASKKILL_TIMEOUT_MS = 3_000
+// Walking the tree can take seconds under load. Cutting off a healthy taskkill
+// would leave its caller with a tree nobody can confirm.
+const DEFAULT_TASKKILL_TIMEOUT_MS = 5_000
 const DEFAULT_TASKKILL_CLOSE_GRACE_MS = 1_000
+/** taskkill's exit code when a process of the tree could not be ended. */
+const TASKKILL_PARTIAL_TRAVERSAL_EXIT_CODE = 255
 
 type TaskkillSpawner = (
   command: string,
   args: string[],
   options: {
     readonly env: NodeJS.ProcessEnv
-    readonly stdio: "ignore"
+    readonly stdio: ["ignore", "ignore", "pipe"]
     readonly windowsHide: boolean
   }
 ) => ChildProcess
@@ -34,6 +39,7 @@ export interface ProviderChildProcessTerminationOptions {
   readonly taskkillTimeoutMs?: number
   readonly taskkillCloseGraceMs?: number
   readonly spawnTaskkill?: TaskkillSpawner
+  readonly listRemains?: typeof listWindowsTreeRemains
   readonly killProcess?: typeof process.kill
 }
 
@@ -63,6 +69,7 @@ export async function terminateProviderChildProcessTree(
         DEFAULT_TASKKILL_CLOSE_GRACE_MS
       ),
       spawnTaskkill: options.spawnTaskkill,
+      listRemains: options.listRemains,
     })
     return
   }
@@ -81,6 +88,7 @@ async function terminateWindowsProviderProcessTree(
     readonly taskkillTimeoutMs: number
     readonly taskkillCloseGraceMs: number
     readonly spawnTaskkill?: TaskkillSpawner
+    readonly listRemains?: typeof listWindowsTreeRemains
   }
 ): Promise<void> {
   if (childHasExited(child)) {
@@ -95,30 +103,16 @@ async function terminateWindowsProviderProcessTree(
     return
   }
 
-  try {
-    await runProviderWindowsTaskkill(pid, {
-      spawnTaskkill: options.spawnTaskkill,
-      timeoutMs: options.taskkillTimeoutMs,
-      closeGraceMs: options.taskkillCloseGraceMs,
-    })
-  } catch (error) {
-    // taskkill can report a partial traversal when a descendant exits while
-    // it enumerates the tree. Retry once while we still own the live root;
-    // after its exit the PID may be reused and must never be targeted again.
-    const failure = error as { code?: string; exitCode?: number } | null
-    if (
-      failure?.code !== "PROVIDER_TASKKILL_FAILED" ||
-      failure.exitCode !== 255 ||
-      childHasExited(child)
-    ) {
-      throw error
-    }
-    await runProviderWindowsTaskkill(pid, {
-      spawnTaskkill: options.spawnTaskkill,
-      timeoutMs: options.taskkillTimeoutMs,
-      closeGraceMs: options.taskkillCloseGraceMs,
-    })
-  }
+  await taskkillOwnedWindowsTree(child, pid, {
+    runTaskkill: (target) =>
+      runProviderWindowsTaskkill(target, {
+        spawnTaskkill: options.spawnTaskkill,
+        timeoutMs: options.taskkillTimeoutMs,
+        closeGraceMs: options.taskkillCloseGraceMs,
+      }),
+    listRemains: options.listRemains,
+    exitGraceMs: options.killGraceMs,
+  })
 
   if (await waitForChildExit(child, options.killGraceMs)) return
   throw codedError(
@@ -126,6 +120,65 @@ async function terminateWindowsProviderProcessTree(
     "PROVIDER_PROCESS_TREE_ROOT_SURVIVED",
     { pid }
   )
+}
+
+/**
+ * taskkill for the tree of a root that has not reported its exit. Rejects with
+ * taskkill's error unless the tree is known to be gone.
+ *
+ * taskkill answers 128 (no such process) or 255 (partial traversal) when
+ * members of the tree end by themselves while it works, usually with nothing
+ * left. That is confirmed when the root has exited and neither a process that
+ * taskkill could not end nor a child of one, or of the root, is left. What is
+ * left is only reported: a PID may have a new owner by now, so nothing may be
+ * killed by it.
+ */
+export async function taskkillOwnedWindowsTree(
+  child: ChildProcess,
+  pid: number,
+  options: {
+    readonly runTaskkill?: (pid: number) => Promise<void>
+    readonly listRemains?: typeof listWindowsTreeRemains
+    readonly exitGraceMs?: number
+  } = {}
+): Promise<void> {
+  const runTaskkill = options.runTaskkill ?? runProviderWindowsTaskkill
+  const listRemains = options.listRemains ?? listWindowsTreeRemains
+  for (const lastPass of [false, true]) {
+    try {
+      await runTaskkill(pid)
+      return
+    } catch (error) {
+      const failure = error as {
+        code?: string
+        exitCode?: number
+        errorPids?: readonly number[]
+      } | null
+      if (
+        failure?.code !== "PROVIDER_TASKKILL_FAILED" ||
+        (failure.exitCode !== TASKKILL_NO_SUCH_PROCESS_EXIT_CODE &&
+          failure.exitCode !== TASKKILL_PARTIAL_TRAVERSAL_EXIT_CODE)
+      ) {
+        throw error
+      }
+      // Node reports the exit a moment after the process is gone.
+      if (
+        await waitForChildExit(
+          child,
+          options.exitGraceMs ?? DEFAULT_KILL_GRACE_MS
+        )
+      ) {
+        if (!failure.errorPids) throw error
+        const remains = await listRemains(pid, failure.errorPids).catch(
+          () => null
+        )
+        if (remains?.length === 0) return
+        throw error
+      }
+      // The root still runs, so its PID is still ours for one more pass.
+      if (lastPass) throw error
+    }
+  }
 }
 
 async function terminatePosixProviderProcessTree(
@@ -226,7 +279,12 @@ export async function runProviderWindowsTaskkill(
           result.code
         )}${result.signal ? ` (${result.signal})` : ""}.`,
         "PROVIDER_TASKKILL_FAILED",
-        { pid, exitCode: result.code, signal: result.signal }
+        {
+          pid,
+          exitCode: result.code,
+          signal: result.signal,
+          ...(result.errorPids ? { errorPids: result.errorPids } : {}),
+        }
       )
     case "timeout":
       throw codedError(
@@ -288,6 +346,29 @@ export async function listWindowsChildProcesses(
     options
   )
   return rows
+}
+
+/**
+ * What is left of the tree of an exited root: the processes taskkill named in
+ * its errors, and children of those or of the root.
+ */
+export async function listWindowsTreeRemains(
+  rootPid: number,
+  errorPids: readonly number[],
+  options: WindowsProcessQueryOptions = {}
+): Promise<WindowsProcessRecord[]> {
+  // taskkill names the root with its parent, which is this process.
+  const named = errorPids.filter(
+    (pid) => pid !== rootPid && pid !== process.pid
+  )
+  const filter = [
+    ...named.map((pid) => `ProcessId=${Math.floor(pid)}`),
+    ...[rootPid, ...named].map((pid) => `ParentProcessId=${Math.floor(pid)}`),
+  ].join(" OR ")
+  return await runWindowsProcessQuery(
+    `Get-CimInstance Win32_Process -Filter '${filter}'`,
+    options
+  )
 }
 
 /**

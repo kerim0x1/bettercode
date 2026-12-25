@@ -191,4 +191,90 @@ describe("native text process quarantine", () => {
       }
     }
   )
+
+  it.skipIf(process.platform !== "win32").each([
+    ["nothing is left of it", "[]", "timed out", 0],
+    [
+      "a process of it still runs",
+      '[{"pid":12348,"created":null}]',
+      "cleanup could not be confirmed",
+      2,
+    ],
+  ])(
+    "judges a tree that ended while taskkill worked by what is left: %s",
+    async (_case, processes, message, activeResources) => {
+      const child = Object.assign(new EventEmitter(), {
+        pid: 12347,
+        exitCode: null as number | null,
+        signalCode: null,
+        stdin: new PassThrough(),
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        kill: vi.fn(() => false),
+      })
+      vi.mocked(spawn)
+        .mockReset()
+        .mockImplementation((command) => {
+          if (command === process.execPath)
+            return child as unknown as ChildProcess
+          const query = Object.assign(new EventEmitter(), {
+            stdout: new EventEmitter(),
+            kill: vi.fn(),
+          })
+          queueMicrotask(() => {
+            query.stdout.emit("data", processes)
+            query.emit("close", 0, null)
+          })
+          return query as unknown as ChildProcess
+        })
+      vi.mocked(runWindowsTaskkillDetailed)
+        .mockReset()
+        .mockImplementation(async () => {
+          setImmediate(() => {
+            child.exitCode = 1
+            child.emit("exit", 1, null)
+            child.emit("close", 1, null)
+          })
+          return {
+            status: "closed",
+            code: 128,
+            signal: null,
+            errorPids: [12348],
+          }
+        })
+      let directory = ""
+      try {
+        const running = nativeText.run({
+          settings: {
+            ...defaultSettings(),
+            provider_instances: {
+              test: {
+                instanceId: "test",
+                driver: "codex",
+                enabled: true,
+                config: { binaryPath: process.execPath },
+                environment: [],
+              },
+            },
+          },
+          modelSelection: { instanceId: "test", model: "gpt-5.4" },
+          prompt: "private context",
+          schemaName: "threadTitle",
+          timeoutMs: 100,
+        })
+        await expect(running).rejects.toThrow(message)
+        directory = String(
+          vi
+            .mocked(spawn)
+            .mock.calls.find(([command]) => command === process.execPath)![2]!
+            .cwd
+        )
+        expect(nativeText.activeResourceCount()).toBe(activeResources)
+        expect(runWindowsTaskkillDetailed).toHaveBeenCalledOnce()
+      } finally {
+        vi.restoreAllMocks()
+        if (directory) await fs.rm(directory, { recursive: true, force: true })
+      }
+    }
+  )
 })
