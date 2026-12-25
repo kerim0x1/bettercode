@@ -152,23 +152,6 @@ export function createBetterC0deCompatHttpClient<TClient = unknown>(
           signal: options?.signal,
         })
       },
-      messages: (parameters: Record<string, unknown>) => {
-        const { query, body } = splitRouting(parameters)
-        return request({
-          method: "GET",
-          path: sessionPath(parameters.sessionID, "/message"),
-          query: { ...query, ...omit(body, ["sessionID"]) },
-        })
-      },
-      revert: (parameters: Record<string, unknown>) => {
-        const { query, body } = splitRouting(parameters)
-        return request({
-          method: "POST",
-          path: sessionPath(parameters.sessionID, "/revert"),
-          query,
-          body: omit(body, ["sessionID"]),
-        })
-      },
     },
     event: {
       subscribe: async (

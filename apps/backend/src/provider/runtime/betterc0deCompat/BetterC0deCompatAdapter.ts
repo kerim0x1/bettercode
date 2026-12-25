@@ -28,7 +28,6 @@ import {
   type ProviderSkill,
   type ProviderSlashCommand,
   type ProviderTool,
-  type ProviderThreadSnapshot,
   type ThreadId,
   type TurnId,
 } from "../contracts"
@@ -263,15 +262,6 @@ interface BetterC0deClient {
       input: { sessionID: string },
       options?: { readonly signal?: AbortSignal }
     ): Promise<unknown>
-    messages(input: { sessionID: string }): Promise<
-      BetterC0deResult<
-        Array<{
-          info: { id: string; role: string }
-          parts: unknown[]
-        }>
-      >
-    >
-    revert(input: Record<string, unknown>): Promise<unknown>
   }
   readonly event: {
     subscribe(
@@ -2163,48 +2153,6 @@ export class BetterC0deCompatAdapter implements ProviderAdapterShape {
       requestID: key,
       answers: toBetterC0deQuestionAnswers(request, decision.answers) as never,
     })
-  }
-
-  async readThread(threadId: ThreadId): Promise<ProviderThreadSnapshot> {
-    const context = this.ensureContext(threadId as string)
-    const messages = await context.client.session.messages({
-      sessionID: context.betterC0deSessionId,
-    })
-    const data = (messages.data ?? []) as Array<{
-      info: { id: string; role: string }
-      parts: unknown[]
-    }>
-    return {
-      threadId,
-      turns: data
-        .filter((entry) => entry.info.role === "assistant")
-        .map((entry) => ({
-          id: entry.info.id as TurnId,
-          items: [entry.info, ...entry.parts],
-        })),
-    }
-  }
-
-  async rollbackThread(
-    threadId: ThreadId,
-    numTurns: number
-  ): Promise<ProviderThreadSnapshot> {
-    const context = this.ensureContext(threadId as string)
-    const messages = await context.client.session.messages({
-      sessionID: context.betterC0deSessionId,
-    })
-    const assistantMessages = (
-      (messages.data ?? []) as Array<{
-        info: { id: string; role: string }
-      }>
-    ).filter((entry) => entry.info.role === "assistant")
-    const targetIndex = assistantMessages.length - numTurns - 1
-    const target = targetIndex >= 0 ? assistantMessages[targetIndex] : null
-    await context.client.session.revert({
-      sessionID: context.betterC0deSessionId,
-      ...(target ? { messageID: target.info.id } : {}),
-    })
-    return this.readThread(threadId)
   }
 
   async stopSession(threadId: ThreadId): Promise<void> {
