@@ -42,6 +42,14 @@ const BASE_ENV_KEYS = [
   "HTTP_PROXY",
   "HTTPS_PROXY",
   "NO_PROXY",
+  "http_proxy",
+  "https_proxy",
+  "no_proxy",
+  "NODE_EXTRA_CA_CERTS",
+  // The app reads plugins and skills from these folders, so a CLI it starts
+  // has to change the same ones.
+  "CLAUDE_CONFIG_DIR",
+  "CODEX_HOME",
 ]
 const UNSAFE_ENV_KEYS = new Set([
   "BETTERC0DE_SETTINGS_KEY",

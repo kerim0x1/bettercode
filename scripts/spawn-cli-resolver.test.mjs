@@ -111,3 +111,20 @@ test("runCli refuses what cmd would hand to a file association, and runs Node sc
   const withoutNode = loadWindows({ env: { PATH: "C:\\empty" }, files: [] })
   await assert.rejects(withoutNode.cli.runCli("C:\\tools\\server.js", []), /node\.exe was not found/)
 })
+test("started CLIs use the same config folders and proxy as the app", () => {
+  const env = {
+    PATH: "C:\\tools",
+    CLAUDE_CONFIG_DIR: "D:\\claude",
+    CODEX_HOME: "D:\\codex",
+    https_proxy: "http://proxy.example.test:8080",
+    NODE_OPTIONS: "--require x",
+    SOME_API_KEY: "secret",
+  }
+  const { cli } = loadWindows({ env, files: [] })
+  assert.deepEqual({ ...cli.sanitizedCliEnvironment() }, {
+    PATH: env.PATH,
+    CLAUDE_CONFIG_DIR: env.CLAUDE_CONFIG_DIR,
+    CODEX_HOME: env.CODEX_HOME,
+    https_proxy: env.https_proxy,
+  })
+})
