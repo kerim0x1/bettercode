@@ -6060,6 +6060,22 @@ describe("workspace content search", () => {
     ])
   })
 
+  it("marks the word itself after a letter that grows in lower case", async () => {
+    const root = await makeWorkspace()
+    // "\u0130".toLowerCase() has two characters.
+    await fs.writeFile(
+      path.join(root, "a.ts"),
+      "\u0130\u0130 const Foo",
+      "utf8"
+    )
+
+    const [result] = await searchContent(root, "foo")
+
+    expect(result?.matches).toEqual([
+      expect.objectContaining({ column: 10, length: 3, previewColumn: 10 }),
+    ])
+  })
+
   it("supports case-sensitive search", async () => {
     const root = await makeWorkspace()
     await fs.writeFile(path.join(root, "case.ts"), "Needle\nneedle", "utf8")

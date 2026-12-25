@@ -5,7 +5,10 @@ import type {
   WorkspaceMapFileKind,
   WorkspaceMapOverview,
 } from "@betterc0de/schema/http-contracts"
-import { isWholeWordMatch } from "@betterc0de/schema/search-text"
+import {
+  findLineMatches,
+  literalSearchRegex,
+} from "@betterc0de/schema/search-text"
 import ignore, { type Ignore } from "ignore"
 import { isUtf8 } from "node:buffer"
 import fs from "node:fs/promises"
@@ -716,7 +719,10 @@ async function searchContentWithinBudget(
   if (!needle) return { results: [], truncated: false }
 
   const limit = Math.min(Math.max(options.limit ?? 200, 1), 500)
-  const searchNeedle = options.caseSensitive ? needle : needle.toLowerCase()
+  const literalRegex = literalSearchRegex(
+    needle,
+    options.caseSensitive === true
+  )
   const regex = options.regex
     ? compileContentSearchRegex(needle, options.caseSensitive === true)
     : null
@@ -791,10 +797,9 @@ async function searchContentWithinBudget(
       const abs = path.join(dir, entry.name)
       const fileMatches = await searchFileContent(
         abs,
-        searchNeedle,
+        literalRegex,
         limit - totalMatches,
         {
-          caseSensitive: options.caseSensitive === true,
           wholeWord: options.wholeWord === true,
           regex,
           regexSearch,
@@ -1285,10 +1290,9 @@ function fuzzyPathScore(pathLower: string, query: string): number | null {
 
 async function searchFileContent(
   absPath: string,
-  searchNeedle: string,
+  literalRegex: RegExp,
   remainingLimit: number,
   options: {
-    caseSensitive: boolean
     wholeWord: boolean
     regex: RegExp | null
     regexSearch: RegexSearch | null
@@ -1371,19 +1375,17 @@ async function searchFileContent(
   for (let index = 0; index < lines.length; index += 1) {
     if (Date.now() >= budget.deadline) break
     const line = lines[index] ?? ""
-    const searchLine = options.caseSensitive ? line : line.toLowerCase()
-    const lineMatches = findContentMatches(searchLine, searchNeedle, {
-      originalLine: line,
+    const lineMatches = findLineMatches(line, literalRegex, {
       wholeWord: options.wholeWord,
-      regex: null,
       limit: maxMatches - matches.length,
     })
     for (const match of lineMatches) {
-      const preview = makeSearchPreview(line, match.index, match.length)
+      const length = match[0].length
+      const preview = makeSearchPreview(line, match.index, length)
       matches.push({
         line: index + 1,
         column: match.index + 1,
-        length: match.length,
+        length,
         previewColumn: preview.matchColumn,
         previewLength: preview.matchLength,
         preview: preview.text,
@@ -1393,63 +1395,6 @@ async function searchFileContent(
     if (matches.length >= maxMatches) break
   }
 
-  return matches
-}
-
-function findContentMatches(
-  searchLine: string,
-  searchNeedle: string,
-  options: {
-    originalLine: string
-    wholeWord: boolean
-    regex: RegExp | null
-    limit: number
-  }
-): Array<{ index: number; length: number }> {
-  if (options.limit <= 0) return []
-  if (options.regex) {
-    return findRegexContentMatches(options.originalLine, options.regex, {
-      wholeWord: options.wholeWord,
-      limit: options.limit,
-    })
-  }
-
-  const matches: Array<{ index: number; length: number }> = []
-  let cursor = 0
-  while (cursor <= searchLine.length) {
-    const index = searchLine.indexOf(searchNeedle, cursor)
-    if (index < 0) break
-    if (
-      !options.wholeWord ||
-      isWholeWordMatch(options.originalLine, index, searchNeedle.length)
-    ) {
-      matches.push({ index, length: searchNeedle.length })
-      if (matches.length >= options.limit) break
-    }
-    cursor = index + Math.max(searchNeedle.length, 1)
-  }
-  return matches
-}
-
-function findRegexContentMatches(
-  line: string,
-  regex: RegExp,
-  options: { wholeWord: boolean; limit: number }
-): Array<{ index: number; length: number }> {
-  const matches: Array<{ index: number; length: number }> = []
-  regex.lastIndex = 0
-  let match: RegExpExecArray | null
-  while ((match = regex.exec(line)) !== null) {
-    const text = match[0] ?? ""
-    if (
-      !options.wholeWord ||
-      isWholeWordMatch(line, match.index, text.length)
-    ) {
-      matches.push({ index: match.index, length: Math.max(text.length, 1) })
-      if (matches.length >= options.limit) break
-    }
-    if (text.length === 0) regex.lastIndex = match.index + 1
-  }
   return matches
 }
 

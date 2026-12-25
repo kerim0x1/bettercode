@@ -90,6 +90,20 @@ describe("replaceLiteralInContent", () => {
     })
   })
 
+  it("replaces at the right place after a letter that grows in lower case", () => {
+    // "\u0130".toLowerCase() has two characters.
+    expect(
+      replaceLiteralInContent(
+        "// \u0130stanbul \u0130zmir, const Foo\r\nfoo = 1",
+        "foo",
+        "bar"
+      )
+    ).toEqual({
+      content: "// \u0130stanbul \u0130zmir, const bar\r\nbar = 1",
+      count: 2,
+    })
+  })
+
   it("supports regex replace with capture expansion", () => {
     const result = replaceLiteralInContent(
       "foo:12 bar:34",

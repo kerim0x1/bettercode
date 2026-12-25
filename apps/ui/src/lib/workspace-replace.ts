@@ -1,4 +1,8 @@
-import { isWholeWordMatch } from "@betterc0de/schema/search-text"
+import {
+  findLineMatches,
+  isWholeWordMatch,
+  literalSearchRegex,
+} from "@betterc0de/schema/search-text"
 
 export interface WorkspaceReplaceTextResult {
   content: string
@@ -26,37 +30,28 @@ export function replaceLiteralInContent(
     })
   }
 
-  const haystack = options.caseSensitive ? content : content.toLowerCase()
-  const searchNeedle = options.caseSensitive ? needle : needle.toLowerCase()
+  const regex = literalSearchRegex(needle, options.caseSensitive === true)
   let count = 0
-  let searchCursor = 0
-  let outputCursor = 0
-  let next = ""
-
-  while (searchCursor < content.length) {
-    const index = haystack.indexOf(searchNeedle, searchCursor)
-    if (index < 0) break
-    if (
-      options.wholeWord === true &&
-      !isWholeWordMatch(content, index, needle.length)
-    ) {
-      searchCursor = index + needle.length
-      continue
+  // Line by line and with the matches of the search, so that a replace
+  // changes what the result list shows. Every second part is a line break.
+  const parts = content.split(/(\r\n|\r|\n)/)
+  for (let part = 0; part < parts.length; part += 2) {
+    const line = parts[part]!
+    let next = ""
+    let end = 0
+    for (const match of findLineMatches(line, regex, options)) {
+      next += line.slice(end, match.index)
+      next += replacementForMatch(
+        replacement,
+        match[0],
+        options.preserveCase === true
+      )
+      end = match.index + match[0].length
+      count += 1
     }
-    next += content.slice(outputCursor, index)
-    next += replacementForMatch(
-      replacement,
-      content.slice(index, index + needle.length),
-      options.preserveCase === true
-    )
-    searchCursor = index + needle.length
-    outputCursor = searchCursor
-    count += 1
+    parts[part] = next + line.slice(end)
   }
-
-  if (count === 0) return { content, count }
-  next += content.slice(outputCursor)
-  return { content: next, count }
+  return { content: parts.join(""), count }
 }
 
 function replaceRegexInContent(

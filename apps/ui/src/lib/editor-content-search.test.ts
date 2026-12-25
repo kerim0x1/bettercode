@@ -26,6 +26,15 @@ describe("editor content search", () => {
     ])
   })
 
+  it("marks the word itself after a letter that grows in lower case", () => {
+    // "\u0130".toLowerCase() has two characters.
+    expect(
+      findOpenEditorContentMatches("\u0130\u0130 const Foo", "foo")
+    ).toEqual([
+      expect.objectContaining({ column: 10, length: 3, previewColumn: 10 }),
+    ])
+  })
+
   it("finds regex matches and reports invalid regex input", () => {
     expect(
       findOpenEditorContentMatches(

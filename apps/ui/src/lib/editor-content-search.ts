@@ -1,4 +1,7 @@
-import { isWholeWordMatch } from "@betterc0de/schema/search-text"
+import {
+  findLineMatches,
+  literalSearchRegex,
+} from "@betterc0de/schema/search-text"
 import { normalizeEditorPath, relativeEditorPath } from "@/lib/editor-path"
 import type { EditorTab } from "@/lib/editor-store"
 import type {
@@ -109,32 +112,21 @@ export function findOpenEditorContentMatches(
   const caseSensitive = options.caseSensitive === true
   const regex = options.regex
     ? compileOpenEditorSearchRegex(needle, caseSensitive)
-    : null
-  const searchNeedle = caseSensitive ? needle : needle.toLowerCase()
+    : literalSearchRegex(needle, caseSensitive)
   const matches: WorkspaceContentSearchMatch[] = []
   const lines = content.split(/\r\n|\r|\n/g)
 
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index] ?? ""
-    const searchLine = caseSensitive ? line : line.toLowerCase()
-    const lineMatches = regex
-      ? findRegexContentMatches(line, regex, {
-          wholeWord: options.wholeWord === true,
-        })
-      : findLiteralContentMatches(searchLine, searchNeedle, {
-          originalLine: line,
-          wholeWord: options.wholeWord === true,
-        })
-    for (const match of lineMatches) {
-      const preview = makeOpenEditorSearchPreview(
-        line,
-        match.index,
-        match.length
-      )
+    for (const match of findLineMatches(line, regex, {
+      wholeWord: options.wholeWord,
+    })) {
+      const length = Math.max(match[0].length, 1)
+      const preview = makeOpenEditorSearchPreview(line, match.index, length)
       matches.push({
         line: index + 1,
         column: match.index + 1,
-        length: match.length,
+        length,
         previewColumn: preview.matchColumn,
         previewLength: preview.matchLength,
         preview: preview.text,
@@ -143,48 +135,6 @@ export function findOpenEditorContentMatches(
     }
   }
 
-  return matches
-}
-
-function findLiteralContentMatches(
-  searchLine: string,
-  searchNeedle: string,
-  options: { originalLine: string; wholeWord: boolean }
-): Array<{ index: number; length: number }> {
-  const matches: Array<{ index: number; length: number }> = []
-  let cursor = 0
-  while (cursor <= searchLine.length) {
-    const index = searchLine.indexOf(searchNeedle, cursor)
-    if (index < 0) break
-    if (
-      !options.wholeWord ||
-      isWholeWordMatch(options.originalLine, index, searchNeedle.length)
-    ) {
-      matches.push({ index, length: searchNeedle.length })
-    }
-    cursor = index + Math.max(searchNeedle.length, 1)
-  }
-  return matches
-}
-
-function findRegexContentMatches(
-  line: string,
-  regex: RegExp,
-  options: { wholeWord: boolean }
-): Array<{ index: number; length: number }> {
-  const matches: Array<{ index: number; length: number }> = []
-  regex.lastIndex = 0
-  let match: RegExpExecArray | null
-  while ((match = regex.exec(line)) !== null) {
-    const text = match[0] ?? ""
-    if (
-      !options.wholeWord ||
-      isWholeWordMatch(line, match.index, text.length)
-    ) {
-      matches.push({ index: match.index, length: Math.max(text.length, 1) })
-    }
-    if (text.length === 0) regex.lastIndex = match.index + 1
-  }
   return matches
 }
 
