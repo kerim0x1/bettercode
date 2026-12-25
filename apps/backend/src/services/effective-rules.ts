@@ -27,6 +27,11 @@ const MAX_PROVENANCE_RULE_SOURCE_BYTES = 8 * 1024
 const MAX_RULE_DIRECTORY_DEPTH = 4
 const MAX_TARGET_RULE_FILES = 96
 const MAX_SYSTEM_INSTRUCTION_CHARS = 256 * 1024
+/** What `workspaceEffectiveRulesResultSchema` accepts; more fails the turn's rules. */
+const MAX_RESULT_SOURCES = 256
+const MAX_SOURCE_REASON_CHARS = 2_048
+const MAX_SOURCE_GLOBS = 64
+const MAX_SOURCE_GLOB_CHARS = 1_024
 const TRUNCATION_MARKER = "\n\n...[truncated]"
 
 const PROJECT_RULE_FILES = [
@@ -300,8 +305,10 @@ export async function resolveEffectiveRules(
   suppressDuplicateRules(ordered, decisions)
   applyContextBudget(ordered, decisions)
 
-  const sources = ordered.map((candidate, index) =>
-    candidateToSource(candidate, decisions[index]!, index)
+  const sources = limitSources(
+    ordered.map((candidate, index) =>
+      candidateToSource(candidate, decisions[index]!, index)
+    )
   )
   const content = renderEffectiveRuleSources(
     sources.filter((source) => source.applied)
@@ -999,13 +1006,31 @@ function candidateToSource(
     sourceKind: candidate.sourceKind,
     scope: candidate.scope,
     scopePath: candidate.scopePath,
-    targetGlobs: candidate.targetGlobs,
+    targetGlobs: candidate.targetGlobs
+      .filter((glob) => glob.length <= MAX_SOURCE_GLOB_CHARS)
+      .slice(0, MAX_SOURCE_GLOBS),
     precedence,
     applied: decision.applied,
-    reason: decision.reason,
+    reason:
+      decision.reason.length > MAX_SOURCE_REASON_CHARS
+        ? `${decision.reason.slice(0, MAX_SOURCE_REASON_CHARS - 1)}…`
+        : decision.reason,
     content: visibleContent.value,
     truncated: decision.truncated || visibleContent.truncated,
   }
+}
+
+/** Leaves out skipped sources first, then those with the lowest precedence. */
+function limitSources(
+  sources: WorkspaceEffectiveRuleSource[]
+): WorkspaceEffectiveRuleSource[] {
+  const excess = Math.max(0, sources.length - MAX_RESULT_SOURCES)
+  const dropped = new Set(
+    sources.filter((source) => !source.applied).slice(0, excess)
+  )
+  return sources
+    .filter((source) => !dropped.has(source))
+    .slice(-MAX_RESULT_SOURCES)
 }
 
 function renderEffectiveRuleSources(
