@@ -243,7 +243,9 @@ export default defineConfig([
     'Another_Example/**',
     'vscode-main/**',
     'BetterC0de-dev/**',
-    // Tool-managed git worktrees (Kilo) are copies of this repo, not part of it.
+    // Tool-managed git worktrees are copies of this repo, not part of it.
+    '.agents/**',
+    '.claude/**',
     '.kilo/**',
   ]),
   {
