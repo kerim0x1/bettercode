@@ -145,7 +145,10 @@ export function packagedProcesses(listing, markers, ownPid) {
     if (!markers.some((marker) => args.includes(marker))) continue
     processes.push({
       pid: Number(pid),
-      main: args.includes("--remote-debugging-port") && !args.includes("--type="),
+      // An AppImage's runtime has the same arguments and waits for the app.
+      // Ending it ends xvfb-run, and the display, while the app still quits.
+      main:
+        args.includes("--remote-debugging-port") && !args.includes("--type=") && !/\.AppImage\s/i.test(args),
       args: args.slice(0, LOGGED_ARGS),
     })
   }

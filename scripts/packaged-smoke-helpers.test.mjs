@@ -210,6 +210,27 @@ test("the app's main process is found behind macOS's long paths, and its helpers
   assert.ok(!found[0].args.includes("--remote-debugging-port"), "the shortened line would not say so")
 })
 
+test("an AppImage's runtime is not asked to quit in place of the app it started", () => {
+  const appImage = "/home/runner/work/bettercode/bettercode/release/BetterC0de-0.1.0-beta.13.AppImage"
+  const extracted = "/tmp/appimage_extracted_428ceb12f8b58da6266e76d4f364ad69"
+  const flags = "--user-data-dir=/tmp/betterc0de-package-smoke-abcdef --remote-debugging-port=0"
+  const listing = [
+    `  600 /bin/sh /usr/bin/xvfb-run -a ${appImage} ${flags}`,
+    `  601 ${appImage} ${flags}`,
+    `  602 ${extracted}/betterc0de --no-sandbox ${flags}`,
+    `  603 ${extracted}/betterc0de --type=zygote --no-sandbox`,
+  ].join("\n")
+  const markers = ["/home/runner/work/bettercode/bettercode/release", appImage, "/tmp/appimage_extracted_"]
+  assert.deepEqual(
+    packagedProcesses(listing, markers, 1).map(({ pid, main }) => [pid, main]),
+    [
+      [601, false],
+      [602, true],
+      [603, false],
+    ]
+  )
+})
+
 test("taskkill's exit code says whether the app's process tree is gone", () => {
   assert.equal(taskkillOutcome(0, 1), "ended")
   // The app had ended on its own; the smoke reports that.
