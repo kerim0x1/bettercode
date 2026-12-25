@@ -42,6 +42,12 @@ export default defineConfig({
         find: /^@hugeicons\/core-free-icons$/,
         replacement: "@hugeicons/core-free-icons/dist/esm/index.min",
       },
+      // monaco-editor names only a `module` entry, which Vitest does not read:
+      // `vitest related` and `--changed` load every file and stop there.
+      {
+        find: /^monaco-editor$/,
+        replacement: "monaco-editor/esm/vs/editor/editor.main.js",
+      },
     ],
   },
 })
