@@ -53,6 +53,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
   - An Autonomous Work run with several tasks no longer ends when a reply says that one of them is completed, or that not all of them are.
   - A single 429 or 529 from an API key is retried with backoff before the turn fails. A rate-limited key is set aside for at most 5 minutes, and **Retry now** in the key settings clears the wait.
   - Claude Code installed through npm on Windows works again: turns no longer fail with `EINVAL` while the provider status looks healthy.
+  - An Autonomous Work run pauses when the provider's usage or rate limit ends one of its turns, instead of sending its remaining follow-ups into the limit. Resume it after the reset.
   - Image attachments reach Claude Code and Grok or Cursor agents that accept images; other attachments show a notice instead of being dropped silently.
   - **Stop** works reliably on Grok and Cursor and right after sending on Codex, and one very large protocol message no longer ends a Codex, Grok or Cursor session.
   - Agent CLIs keep your non-secret environment (SSH agent, locale, proxy and Windows system variables) while credentials of other tools are removed. On Windows the agent's Bash tool uses Git Bash when it is installed and rejects multi-line commands under `cmd.exe` instead of running only the first line. Stop and timeouts end the whole process tree.

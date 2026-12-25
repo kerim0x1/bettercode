@@ -6,6 +6,7 @@ import type {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   AUTONOMY_FOLLOW_UP_DELAY_MS,
+  AUTONOMY_LIMIT_REASON,
   AUTONOMY_RESTART_REASON,
   AutonomyCommandError,
   ThreadAutonomyRuns,
@@ -44,6 +45,7 @@ function setup() {
     releaseIdle: null as (() => void) | null,
     refuseNext: null as unknown,
     duringDispatch: null as (() => void) | null,
+    limitedAt: null as number | null,
   }
   const ports: AutonomyPorts<Context> = {
     read: (threadId) => saved.get(threadId),
@@ -59,6 +61,7 @@ function setup() {
         })
     ),
     lastReply: () => state.lastReply,
+    limitedAt: () => state.limitedAt,
     dispatch: vi.fn(async (_threadId, prompt, context, guard, started) => {
       state.duringDispatch?.()
       guard()
@@ -297,6 +300,32 @@ describe("Autonomous Work scheduler", () => {
     })
     await f.idleDelay()
     expect(f.turns).toHaveLength(0)
+  })
+
+  it("pauses once its last turn hit the provider's limit and resumes from there", async () => {
+    const f = setup()
+    await f.start("Plan.")
+    f.state.duringDispatch = () => {
+      f.state.limitedAt = f.state.clock
+    }
+    await vi.advanceTimersByTimeAsync(10 * AUTONOMY_FOLLOW_UP_DELAY_MS)
+    expect(f.turns).toHaveLength(1)
+    expect(f.current()).toMatchObject({
+      status: "paused",
+      stopReason: "error",
+      iterations: 1,
+      lastReason: AUTONOMY_LIMIT_REASON,
+    })
+
+    // The limit stays on record until the chat's next turn is sent.
+    f.state.duringDispatch = () => {
+      f.state.limitedAt = null
+    }
+    f.state.clock += 60_000
+    f.runs.resume("thread", { model: "m" })
+    await f.idleDelay()
+    expect(f.turns).toHaveLength(2)
+    expect(f.current()).toMatchObject({ status: "working", iterations: 2 })
   })
 
   it("pauses without interrupting and resumes with the new context and a fresh clock", async () => {

@@ -24,11 +24,14 @@ import { withInertStateArgument } from "../../testUtils/inert-app-state"
 import { ThreadService } from "../threads/service"
 import {
   AUTONOMY_FOLLOW_UP_DELAY_MS,
+  AUTONOMY_LIMIT_REASON,
   AUTONOMY_RESTART_REASON,
 } from "./autonomy"
 import { threadAutonomyRuns } from "./autonomy-registry"
 import { initializeThreadAutonomy } from "./autonomy-runtime"
 import { dispatchChatTurn } from "./dispatch"
+import { chatResumes } from "./resume-registry"
+import { initializeChatResume } from "./resume-runtime"
 
 // Doubles name only what a test exercises; the rest is filled in inert.
 const registerChatRoutes = withInertStateArgument(registerChatRoutesUnfilled, 1)
@@ -279,6 +282,46 @@ describe("Autonomous Work HTTP, journal and dispatch wiring", () => {
       permission_level: "ask-on-edit",
     })
     expect(dispatched(1)!.message).toContain("Iteration 1/3.")
+  })
+
+  it("pauses when the provider's usage limit ends a turn and resumes after it", async () => {
+    const stopResume = initializeChatResume(state, providerEventBus)
+    try {
+      expect((await start()).status).toBe(200)
+      providerEventBus.emitCanonical({
+        eventId: "limit",
+        threadId: "thread",
+        providerKind: "codex",
+        type: "turn.completed",
+        at: Date.now(),
+        turnId: "turn-1",
+        payload: {
+          state: "failed",
+          errorMessage: "You've hit your usage limit.",
+        },
+      })
+      expect(chatResumes.get(state)?.get("thread")).toMatchObject({
+        reason: "usage_limit",
+      })
+      await vi.advanceTimersByTimeAsync(10 * AUTONOMY_FOLLOW_UP_DELAY_MS)
+      expect(dispatchChatTurn).toHaveBeenCalledTimes(1)
+      expect(threads.getThreadAutonomy("thread")).toMatchObject({
+        status: "paused",
+        iterations: 0,
+        lastReason: AUTONOMY_LIMIT_REASON,
+      })
+
+      const resumed = await post("resume", {
+        threadId: "thread",
+        modelId: "codex-model",
+        providerKind: "codex",
+      })
+      expect(resumed.status).toBe(200)
+      await idleDelay()
+      expect(dispatchChatTurn).toHaveBeenCalledTimes(2)
+    } finally {
+      stopResume()
+    }
   })
 
   it("pauses, changes a task and stops through HTTP", async () => {

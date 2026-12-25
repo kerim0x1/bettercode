@@ -172,7 +172,8 @@ HTTP and WebSocket handlers delegate into shared TypeScript services:
   chat's `thread.metadata.updated` event and projected into
   `projection_threads.autonomy_json` (migration 55), so it survives a window
   reload and a backend restart; a run left working by an earlier process
-  comes back paused. Routes are `POST /chat/autonomy/{start,resume,pause,stop,task}`
+  comes back paused, and a run whose turn ended on a provider limit pauses
+  itself. Routes are `POST /chat/autonomy/{start,resume,pause,stop,task}`
   (`http/routes/chat-autonomy.ts`). A run needs conversation auto-save and a
   provider the backend runs itself, and cannot start while a goal is active
   in the same chat.

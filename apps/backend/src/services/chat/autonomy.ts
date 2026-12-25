@@ -28,12 +28,16 @@ import { HttpError } from "../../errors"
  *  - otherwise send the next follow-up, refreshing the plan every fourth
  *    iteration or when the reply stops changing;
  *  - a turn that fails after it started does not stop the run (the cap
- *    bounds it); a turn the backend refuses pauses it (`error`). Pausing or
- *    stopping never interrupts a turn already running.
+ *    bounds it), unless the provider's usage or rate limit ended it: that
+ *    and a turn the backend refuses pause it (`error`). Pausing or stopping
+ *    never interrupts a turn already running.
  */
 
 /** Idle time after a turn before the run sends its next one. */
 export const AUTONOMY_FOLLOW_UP_DELAY_MS = 1_200
+
+export const AUTONOMY_LIMIT_REASON =
+  "The provider's limit was reached. Resume after it resets."
 
 export const AUTONOMY_RESTART_REASON =
   "Backend restarted. Resume to continue with current permissions."
@@ -92,6 +96,11 @@ export interface AutonomyPorts<Context> {
   waitForIdle(threadId: string): Promise<void>
   /** The chat's last message when the assistant wrote it, otherwise "". */
   lastReply(threadId: string): string
+  /**
+   * When a provider limit ended the chat's last turn; `null`: none did. Kept
+   * until the chat's next turn is sent.
+   */
+  limitedAt(threadId: string): number | null
   /**
    * Admits `prompt` as an ordinary chat turn. `guard` throws once the run
    * no longer wants the turn; `started` runs synchronously once the
@@ -553,6 +562,12 @@ export class ThreadAutonomyRuns<Context> {
           updatedAt: this.now(),
         }
         this.commit(threadId, entry, run)
+      }
+      // A limit from before the user resumed must not pause the run again.
+      const limitedAt = this.ports.limitedAt(threadId)
+      if (limitedAt !== null && limitedAt >= run.startedAt) {
+        this.fail(threadId, entry, generation, new Error(AUTONOMY_LIMIT_REASON))
+        return
       }
       const reason = autonomyStopReason(run, reply, this.now())
       if (reason) {

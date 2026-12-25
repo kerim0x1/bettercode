@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto"
-import type {
-  ChatAutonomyStartBody,
-  ChatSendBody,
-  ThreadAutonomy,
+import {
+  isThreadResumeLimit,
+  type ChatAutonomyStartBody,
+  type ChatSendBody,
+  type ThreadAutonomy,
 } from "@betterc0de/schema"
 import type { ChatSendResponse } from "@betterc0de/schema/http-contracts"
 import type { AppState } from "../../appState"
@@ -19,6 +20,7 @@ import {
 } from "./dispatch"
 import { threadGoals } from "./goal-registry"
 import type { GoalEventBus } from "./goal-runtime"
+import { chatResumes } from "./resume-registry"
 import { currentThreadPermissionLevel } from "./thread-settings"
 import { runMessageSendHooks } from "./turn-preparation"
 
@@ -109,6 +111,10 @@ export function initializeThreadAutonomy(
       await state.providerHub.waitForThreadIdle(threadId)
     },
     lastReply: (threadId) => lastAssistantReply(state, threadId),
+    limitedAt: (threadId) => {
+      const resume = chatResumes.get(state)?.get(threadId)
+      return resume && isThreadResumeLimit(resume) ? resume.stoppedAt : null
+    },
     dispatch: async (threadId, prompt, context, guard, started) => {
       const available = () => {
         if (state.taintedRef() || state.drainingRef())
