@@ -918,6 +918,70 @@ describe("native provider text generation", () => {
     expect(calls[0].cwd).not.toBe(process.cwd())
   })
 
+  it.skipIf(process.platform !== "win32")(
+    "runs Claude installed with npm through the script behind its .cmd shim",
+    async () => {
+      const root = await fs.realpath(
+        await fs.mkdtemp(path.join(os.tmpdir(), "betterc0de-native-claude-"))
+      )
+      try {
+        await fs.mkdir(path.join(root, "node_modules", "claude"), {
+          recursive: true,
+        })
+        await fs.writeFile(
+          path.join(root, "node_modules", "claude", "cli.js"),
+          [
+            "const args = process.argv.slice(2)",
+            'const schema = JSON.parse(args[args.indexOf("--json-schema") + 1])',
+            'const title = schema.required.join() + args[args.indexOf("--tools") + 1]',
+            "process.stdin.resume()",
+            'process.stdin.on("end", () => console.log(JSON.stringify({ structured_output: { title } })))',
+          ].join("\n")
+        )
+        const binaryPath = path.join(root, "claude.cmd")
+        await fs.writeFile(
+          binaryPath,
+          [
+            "@ECHO off",
+            "GOTO start",
+            ":find_dp0",
+            "SET dp0=%~dp0",
+            "EXIT /b",
+            ":start",
+            "SETLOCAL",
+            "CALL :find_dp0",
+            'IF EXIST "%dp0%\\node.exe" (',
+            '  SET "_prog=%dp0%\\node.exe"',
+            ") ELSE (",
+            '  SET "_prog=node"',
+            ")",
+            'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\claude\\cli.js" %*',
+            "",
+          ].join("\r\n")
+        )
+
+        await expect(
+          nativeText.run({
+            settings: settingsWithInstance({
+              instanceId: "claude-npm",
+              driver: "claude",
+              binaryPath,
+            }),
+            modelSelection: {
+              instanceId: "claude-npm",
+              model: "claude-sonnet-5",
+            },
+            prompt: "Generate title",
+            schemaName: "threadTitle",
+          })
+        ).resolves.toBe('{"title":"title"}')
+      } finally {
+        await fs.rm(root, { recursive: true, force: true })
+      }
+    },
+    15_000
+  )
+
   it("uses the packaged app's resolved Claude binary for a handoff", async () => {
     const installedClaude = path.join(os.tmpdir(), "installed-claude")
     vi.stubEnv("BETTERC0DE_CLAUDE_CODE_PATH", installedClaude)

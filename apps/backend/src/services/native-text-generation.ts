@@ -21,6 +21,10 @@ import {
   codexProcessEnvironment,
 } from "../provider/runtime/codex/CodexBinaryPath"
 import {
+  isClaudeSdkScriptPath,
+  resolveClaudeSdkExecutable,
+} from "../provider/runtime/claude/claudeLaunch"
+import {
   createGrokAcpRuntime,
   type GrokAcpRuntimeOptions,
 } from "../provider/runtime/grok-cli/GrokAcpRuntime"
@@ -56,6 +60,7 @@ import {
   runWindowsTaskkillDetailed,
 } from "./process-termination"
 import { sanitizedChildEnvironment } from "../security/childEnvironment"
+import { resolveExecutableOnPath } from "../security/executablePath"
 
 import {
   buildWindowsCmdArgs,
@@ -784,11 +789,22 @@ export class NativeTextGenerationService {
       const binaryPath =
         configString(config.config, "binaryPath") ??
         (process.env.BETTERC0DE_CLAUDE_CODE_PATH?.trim() || "claude")
+      // The JSON schema argument has quotes, which no `.cmd` shim can take.
+      const cli = await resolveClaudeSdkExecutable(binaryPath)
+      const [command, scriptArgs] = isClaudeSdkScriptPath(
+        cli.pathToClaudeCodeExecutable
+      )
+        ? [
+            cli.executable ?? resolveExecutableOnPath("node") ?? "node",
+            [cli.pathToClaudeCodeExecutable],
+          ]
+        : [cli.pathToClaudeCodeExecutable, []]
       const effort = normalizeClaudeCliEffort(
         getModelSelectionStringOptionValue(modelSelection, "effort") ??
           getModelSelectionStringOptionValue(modelSelection, "reasoningEffort")
       )
       const args = [
+        ...scriptArgs,
         "-p",
         "--output-format",
         "json",
@@ -803,7 +819,7 @@ export class NativeTextGenerationService {
         "Bash,Edit,Write,NotebookEdit,Agent,Task,WebFetch,WebSearch",
       ]
 
-      const result = await runner.run(binaryPath, args, {
+      const result = await runner.run(command, args, {
         cwd: tempDir,
         env: claudeEnvironment(config),
         stdin: input.prompt,
