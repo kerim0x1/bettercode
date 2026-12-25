@@ -13,10 +13,14 @@ import {
 
 describe("editor path helpers", () => {
   it("preserves platform paths as file URIs without interpreting filename punctuation", () => {
-    expect(editorModelUri("C:\\repo\\a b#c?.ts")).toBe("file:///C:/repo/a%20b%23c%3F.ts")
+    expect(editorModelUri("C:\\repo\\a b#c?.ts")).toBe(
+      "file:///C:/repo/a%20b%23c%3F.ts"
+    )
     expect(editorModelUri("/repo/a.ts")).toBe("file:///repo/a.ts")
     expect(editorModelUri("/repo/a%20b.ts")).toBe("file:///repo/a%2520b.ts")
-    expect(editorModelUri("\\\\server\\share\\a.ts")).toBe("file://server/share/a.ts")
+    expect(editorModelUri("\\\\server\\share\\a.ts")).toBe(
+      "file://server/share/a.ts"
+    )
   })
   it("normalizes Windows separators for display and matching", () => {
     expect(normalizeEditorPath("C:\\repo\\src\\main.ts")).toBe(
@@ -93,6 +97,12 @@ describe("editor path helpers", () => {
     )
   })
 
+  it("keeps the separators of a moved Windows path", () => {
+    expect(
+      rebaseEditorPath("C:\\repo\\src\\a.ts", "C:\\repo\\src", "C:\\repo\\app")
+    ).toBe("C:\\repo\\app\\a.ts")
+  })
+
   it("rebases paths under a moved file or folder", () => {
     expect(
       rebaseEditorPath(
@@ -101,8 +111,9 @@ describe("editor path helpers", () => {
         "/repo/app"
       )
     ).toBe("/repo/app/components/button.tsx")
-    expect(rebaseEditorPath("/repo/src/a.ts", "/repo/src/a.ts", "/repo/b.ts"))
-      .toBe("/repo/b.ts")
+    expect(
+      rebaseEditorPath("/repo/src/a.ts", "/repo/src/a.ts", "/repo/b.ts")
+    ).toBe("/repo/b.ts")
     expect(rebaseEditorPath("/repo/other.ts", "/repo/src", "/repo/app")).toBe(
       null
     )
