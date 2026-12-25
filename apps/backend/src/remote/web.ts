@@ -133,6 +133,9 @@ export function registerRemoteWebRoutes(
   if (!isFile(indexPath)) return
 
   app.get("*", async (c, next) => {
+    // Read before any await: the server only reports a disconnect to a signal
+    // that was asked for by then.
+    const { signal } = c.req.raw
     const requestPath = c.req.path
     if (
       requestPath === "/health" ||
@@ -193,7 +196,13 @@ export function registerRemoteWebRoutes(
       CONTENT_TYPES[extension] ?? "application/octet-stream"
     )
     c.header("Content-Length", String(opened.size))
-    const stream = opened.handle.createReadStream({ autoClose: true })
+    // Hono answers HEAD through this route and drops the body, and nobody
+    // reads one for a client that is gone: an unread stream never closes.
+    if (c.req.method === "HEAD" || signal.aborted) {
+      await opened.handle.close()
+      return c.body(null)
+    }
+    const stream = opened.handle.createReadStream({ autoClose: true, signal })
     return c.body(Readable.toWeb(stream) as ReadableStream)
   })
 }
