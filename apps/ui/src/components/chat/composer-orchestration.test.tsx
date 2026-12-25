@@ -212,6 +212,11 @@ describe("orchestration panel", () => {
       )
       await new Promise((resolve) => setTimeout(resolve, 20))
     })
+    // A closing menu gives the focus back in a timer that starts once the menu
+    // is gone, which takes more than the wait above on a busy machine.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    })
   }
   async function open() {
     await click(host.querySelector("button")!)
