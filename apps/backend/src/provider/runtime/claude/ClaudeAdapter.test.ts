@@ -694,6 +694,43 @@ describe("ClaudeAdapter plan mode", () => {
     }
   )
 
+  it("tells Claude that a dismissed question was not answered", async () => {
+    queryMock.mockReturnValueOnce(
+      makeQuery([{ type: "result", subtype: "success" }])
+    )
+    const adapter = new ClaudeAdapter()
+    const threadId = "dismissed-question" as ThreadId
+    const events: ProviderRuntimeEvent[] = []
+    adapter.subscribe((event) => {
+      events.push(event)
+      if (event.type !== "request.opened") return
+      void adapter.respondToRequest(threadId, event.requestId as never, {
+        kind: "user_input_reject",
+      })
+    })
+    await adapter.sendTurn({
+      threadId,
+      message: "hello",
+      modelId: "claude-opus-4-7",
+      history: [],
+    })
+    try {
+      await expect(
+        queryMock.mock.calls[0]?.[0]?.options.canUseTool("AskUserQuestion", {
+          questions: [{ id: "scope", question: "Scope?" }],
+        })
+      ).resolves.toEqual({
+        behavior: "deny",
+        message: "The user dismissed the question without answering it.",
+      })
+      expect(
+        events.filter((event) => event.type === "request.resolved")
+      ).toHaveLength(1)
+    } finally {
+      await adapter.stopAll()
+    }
+  })
+
   it("does not start an SDK query after stop during asynchronous turn preparation", async () => {
     const repoPath = makeTempDir("betterc0de-claude-stop-startup-")
     let release!: () => void

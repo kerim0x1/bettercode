@@ -251,12 +251,15 @@ interface SessionPermissionState {
   sdkMode: SdkPermissionMode | null
 }
 
+/** The user's answers, or null when they dismissed the question. */
+type UserInputAnswers = Record<string, unknown> | null
+
 interface SessionContext {
   query: SdkQuery | null
   /** Cancels the current read loop, not the resumable conversation. */
   abort: AbortController
   pendingApprovals: Map<string, (resolution: ToolApprovalResolution) => void>
-  pendingUserInputs: Map<string, (answers: Record<string, unknown>) => void>
+  pendingUserInputs: Map<string, (answers: UserInputAnswers) => void>
   pendingPlanApprovals: Map<
     string,
     (resolution: PlanApprovalResolution) => void
@@ -2742,7 +2745,7 @@ export class ClaudeAdapter implements ProviderAdapterShape {
       if (toolName === "AskUserQuestion") {
         const requestId = randomUUID()
         const questions = normalizeClaudeUserInputQuestions(toolInput)
-        const answers = await awaitPendingClaudeRequest(
+        const answers = await awaitPendingClaudeRequest<UserInputAnswers>(
           ctx.pendingUserInputs,
           requestId,
           loopAbort.signal,
@@ -2758,12 +2761,20 @@ export class ClaudeAdapter implements ProviderAdapterShape {
             })
         )
         if (cancelled()) return interrupted
+        // "answer" is what marks the request as a question for the clients;
+        // any other decision would show up as a denied tool approval.
         this.emitEvent({
           ...eventBase(key),
           type: "request.resolved",
           requestId,
           decision: "answer",
         })
+        if (!answers) {
+          return {
+            behavior: "deny" as const,
+            message: "The user dismissed the question without answering it.",
+          }
+        }
         return {
           behavior: "allow" as const,
           input: { ...asRecord(toolInput), answers },
@@ -3760,7 +3771,7 @@ export class ClaudeAdapter implements ProviderAdapterShape {
         throw new StalePendingProviderRequestError("user-input", requestId)
       }
       ctx.pendingUserInputs.delete(requestId as string)
-      resolver(decision.kind === "user_input" ? decision.answers : {})
+      resolver(decision.kind === "user_input" ? decision.answers : null)
       return
     }
     if (decision.kind === "plan_approval") {
