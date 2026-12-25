@@ -156,13 +156,16 @@ export async function buildWorkspaceContextArtifact(
   }
 
   const usage = latestUsage(messages)
+  // A compaction's summary carries no usage, and what an older message
+  // reported no longer fills the context.
+  const activeUsage = latestUsage(activeMessages)
   const estimatedTokens = sources
     .filter((source) => source.parentId === null && source.included)
     .reduce((total, source) => total + source.estimatedTokens, 0)
   const maxTokens = positiveInteger(usage?.maxTokens)
   const usedTokens =
-    nonnegativeInteger(usage?.usedTokens) ??
-    nonnegativeInteger(usage?.totalTokens) ??
+    nonnegativeInteger(activeUsage?.usedTokens) ??
+    nonnegativeInteger(activeUsage?.totalTokens) ??
     estimatedTokens
 
   return workspaceContextArtifactResultSchema.parse({
@@ -199,8 +202,7 @@ function appendPendingComposerSources(
     }[]
   }
 ): void {
-  const included =
-    input.messageCharacters > 0 || input.attachments.length > 0
+  const included = input.messageCharacters > 0 || input.attachments.length > 0
   sources.push({
     id: "context:pending",
     parentId: null,
