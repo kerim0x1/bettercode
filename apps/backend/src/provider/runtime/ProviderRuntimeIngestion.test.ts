@@ -6,7 +6,10 @@ import { describe, expect, it, vi } from "vitest"
 import { openDatabase } from "../../persistence/db"
 import { EventStore } from "../../persistence/eventStore"
 import { runMigrations } from "../../persistence/migrations"
-import type { ThreadActivityProjection } from "../../persistence/projections"
+import {
+  ThreadActivityProjectionQuery,
+  type ThreadActivityProjection,
+} from "../../persistence/projections"
 import { ProviderRuntimeJournalReplayer } from "./ProviderRuntimeJournalReplayer"
 import { ProviderRuntimeJournalRecoveryStore } from "./ProviderRuntimeJournalRecoveryStore"
 import { ProviderRuntimeProjectionReceiptStore } from "./ProviderRuntimeProjectionReceiptStore"
@@ -2692,6 +2695,57 @@ describe("ProviderRuntimeIngestion", () => {
       projected.find((activity) => activity.kind === "turn.proposed.completed")
         ?.payload
     ).toMatchObject({ planMarkdown: "# Plan\n- recovered step" })
+  })
+
+  it("leaves a finished plan alone although its deltas stay stored", () => {
+    const db = openDatabase(":memory:")
+    runMigrations(db)
+    const store = new ThreadActivityProjectionQuery(db)
+    const completions: unknown[] = []
+    const build = () =>
+      new ProviderRuntimeIngestion({
+        eventBus: new EventEmitter(),
+        activityStore: {
+          upsert: (activity) => {
+            store.upsert(activity)
+            if (activity.kind === "turn.proposed.completed")
+              completions.push(activity.payload)
+          },
+          listByThread: (threadId) => store.listByThread(threadId),
+          latestByThreadKind: (threadId, kind) =>
+            store.latestByThreadKind(threadId, kind),
+        },
+        broadcaster: makeBroadcaster(),
+        logger: makeLogger(),
+        sequenceStart:
+          (store.listByThread("thread-1").at(-1)?.sequence ?? 0) + 1,
+      })
+    let ingestion = build()
+    const emit = (event_type: string, payload = {}) =>
+      ingestion.ingest({
+        event_type,
+        thread_id: "thread-1",
+        payload: { turn_id: "turn-1", ...payload },
+      })
+    const stored = () =>
+      store.latestByThreadKind("thread-1", "turn.proposed.completed")?.payload
+
+    const plan = Array.from(
+      { length: 1_500 },
+      (_, index) => `- step ${index}\n`
+    )
+    for (const delta of plan) emit("turn.proposed.delta", { delta })
+    emit("turn.proposed.completed", { planMarkdown: plan.join("") })
+    ingestion = build()
+    emit("turn_completed")
+    expect(stored()).toMatchObject({ planMarkdown: plan.join("").trim() })
+    expect(completions).toHaveLength(1)
+
+    // A revised plan in the same turn starts empty.
+    emit("turn.proposed.delta", { delta: "# Revised" })
+    emit("turn_completed")
+    expect(stored()).toMatchObject({ planMarkdown: "# Revised" })
+    db.close()
   })
 
   it("bounds proposed plans by per-entry and global UTF-8 bytes", () => {

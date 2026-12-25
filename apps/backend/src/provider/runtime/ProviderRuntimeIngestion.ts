@@ -82,6 +82,10 @@ export interface ProviderRuntimeEventBusLike {
 
 export interface ProviderRuntimeActivityStore {
   upsert(activity: ThreadActivityProjection): void
+  latestByThreadKind?(
+    threadId: string,
+    kind: string
+  ): ThreadActivityProjection | null
   listByThread?(threadId: string): ThreadActivityProjection[]
 }
 
@@ -3298,10 +3302,23 @@ export class ProviderRuntimeIngestion {
           (right.sequence ?? Number.NEGATIVE_INFINITY)
       )
 
+    // The deltas of a finished plan stay stored. Restoring them would replace
+    // that plan with whatever part of them is still listed.
+    const finished =
+      activities.length > 0
+        ? this.options.activityStore.latestByThreadKind?.(
+            event.thread_id,
+            "turn.proposed.completed"
+          )?.sequence
+        : undefined
+    const finishedSequence =
+      typeof finished === "number" && finished < beforeSequence ? finished : -1
+
     let text = ""
     let restoredPayload: Record<string, unknown> = {}
     let truncated = false
     for (const activity of activities) {
+      if ((activity.sequence ?? -1) <= finishedSequence) continue
       const activityPayload = asRecord(activity.payload)
       if (
         proposedPlanBufferKey(

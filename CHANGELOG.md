@@ -103,6 +103,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
   - Names with accents or other special characters no longer break now and then in what the app reads from Claude Code, Cursor and Antigravity, such as connector names.
   - Claude Terminal finds its transcript on Windows and for project paths with special characters, and trims history so the command line stays within OS limits.
   - “On message send” hooks no longer run for a message that is refused because its chat is still busy. A queued message ran them again on every try.
+  - A long Codex plan keeps its beginning. When the turn ended, a plan streamed in more than 1,000 parts was replaced by its last part.
   - Long answers stay complete when many chats or sub-agents with large tool results run at the same time. Before, the rest of the oldest answer could be missing after a reload.
   - Idle agent processes are released after 10 minutes, with at most 4 kept warm per provider instance. The provider status warns about an outdated Codex CLI.
 - **App lifecycle.**
