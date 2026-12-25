@@ -70,7 +70,9 @@ export function FilePreview({
   const [previewRevision, setPreviewRevision] = useState(0)
 
   useEffect(() => {
-    return getElectronApi()?.onBackendStatus?.(() => {
+    // A restart also reports "restarting" while nothing can answer a read.
+    return getElectronApi()?.onBackendStatus?.((event) => {
+      if ((event as { status?: string } | null)?.status !== "ready") return
       setPreviewRevision((current) => current + 1)
     })
   }, [])
@@ -93,7 +95,7 @@ export function FilePreview({
         if (!disposed) {
           setError(
             reason instanceof HttpError && reason.status === 404
-              ? "The development backend is older than the editor. Restart BetterC0de once to enable previews."
+              ? "This file no longer exists. It may have been moved, renamed or deleted."
               : reason instanceof Error
                 ? reason.message
                 : "Preview could not be loaded"
