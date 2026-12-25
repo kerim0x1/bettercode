@@ -8,6 +8,8 @@ const targets = new Map([
   ["schema", { directory: path.join("packages", "schema"), name: "@betterc0de/schema" }],
 ])
 const sourceExtensions = [".ts", ".tsx", ".js", ".jsx"]
+/** `tsBuildInfoFile` of both targets, relative to dist/. */
+const BUILD_INFO = ".tsbuildinfo"
 
 function containedPath(root, relative) {
   const absolute = path.resolve(root, relative)
@@ -120,6 +122,12 @@ export function pruneBuildOutput(target, root = repositoryRoot) {
   visit("") // Validate the complete output tree before any deletion.
 
   const removed = []
+  // tsc records what it has written and does not look whether it is still
+  // there. Delete the record before the first output: if the build then stops
+  // and the source comes back, the next one writes every file again.
+  if (candidates.length > 0 && inspectPath(absoluteRoot, path.join(outputRelative, BUILD_INFO))?.isFile()) {
+    fs.unlinkSync(containedPath(absoluteRoot, path.join(outputRelative, BUILD_INFO)))
+  }
   for (const relative of candidates) {
     // Recheck roots, ancestors and source immediately before each individual unlink.
     validateRoot(absoluteRoot)

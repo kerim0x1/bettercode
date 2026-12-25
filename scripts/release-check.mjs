@@ -502,6 +502,13 @@ function makeSteps(options) {
   const archFlag = `--${options.arch}`
   let nativeModulesRebuiltForElectron = false
   let backendBuilt = false
+  let buildInfoRemoved = false
+  // The first build of a run writes every file. tsc skips what its record in
+  // dist/ calls done, also when somebody has edited or deleted that output.
+  const removeBuildInfo = () => {
+    if (!buildInfoRemoved) npm(["run", "clean:buildinfo"])
+    buildInfoRemoved = true
+  }
 
   return {
     state: () => ({ nativeModulesRebuiltForElectron }),
@@ -511,6 +518,7 @@ function makeSteps(options) {
       format: () => npm(["run", "format:check"]),
       lint: () => npm(["run", "lint"]),
       typecheck: () => {
+        removeBuildInfo()
         // The shared schema's declarations are an input to the UI and mobile
         // type-checks, so the schema and backend are compiled first.
         npm(["run", "build:backend"])
@@ -522,7 +530,10 @@ function makeSteps(options) {
       test: () => {
         // The tests use the compiled schema and backend. The type-check step
         // compiles them, unless --from or --scope left it out.
-        if (!backendBuilt) npm(["run", "build:backend"])
+        if (!backendBuilt) {
+          removeBuildInfo()
+          npm(["run", "build:backend"])
+        }
         for (const script of STEP_SCRIPTS.test) {
           if (!inScope(options.scope, script)) continue
           // test:e2e:remote would compile the backend once more.
@@ -535,6 +546,7 @@ function makeSteps(options) {
         // rendering the Monaco worker chunks on hosted macOS runners.
         const nodeOptions = [process.env.NODE_OPTIONS, "--max-old-space-size=4096"].filter(Boolean).join(" ")
         if (inScope(options.scope, "build")) {
+          removeBuildInfo()
           npm(["run", "build"], { env: { NODE_OPTIONS: nodeOptions } })
           npm(["run", "perf:backend"])
         }

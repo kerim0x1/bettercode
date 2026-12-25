@@ -138,6 +138,20 @@ test("schema target removes only its orphan JS/maps and preserves current schema
   for (const file of [valid, map, unrelated, backendOutput]) assert.ok(fs.existsSync(file), file)
 })
 
+test("removing an output also removes tsc's record of it; otherwise the record stays", (t) => {
+  for (const target of ["backend", "schema"]) {
+    const { root, write } = workspace(t, target)
+    write("src/current.ts")
+    write("dist/current.js")
+    const record = write("dist/.tsbuildinfo", "{}")
+    assert.deepEqual(pruneBuildOutput(target, root), [])
+    assert.ok(fs.existsSync(record), target)
+    write("dist/removed.js")
+    assert.deepEqual(pruneBuildOutput(target, root), ["removed.js"])
+    assert.equal(fs.existsSync(record), false, target)
+  }
+})
+
 test("only the two fixed workspace targets are accepted", () => {
   for (const target of ["../backend", "apps/backend", "toString", "constructor", "__proto__", "ui", undefined]) {
     assert.throws(() => pruneBuildOutput(target), /target must be backend or schema/)

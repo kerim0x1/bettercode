@@ -28,6 +28,8 @@ Use `npm run check:contributor-contract` for a quick check of the guidance and t
 
 `npm run typecheck` and `npm run typecheck:backend` keep their last result under `node_modules/.tmp` and check again only what a change can affect. They compare file contents, so an error in `packages/schema` or in a dependency's types is found too. Do not use `tsc -b` for them: it looks only at the project's own files and would call such a change up to date. `npm ci` deletes the stored results, so CI and `release:check` start from nothing.
 
+`npm run build:backend` works the same way for the shared schema and the backend. Its records are `dist/.tsbuildinfo` in both folders; they are not packaged, and `release:check` deletes them before its first build. tsc does not notice an output that was edited or deleted by hand. If `dist/` looks wrong, run `npm run clean:buildinfo` and build again.
+
 ## Lint rules and ratchets
 
 `npm run lint` runs in `verify:source` and `release:check` and fails only on errors. These rule sets are warnings, so the existing findings show in the output without failing CI. Avoid adding to them, and raise a rule to `"error"` in [eslint.config.js](../../eslint.config.js) once `npm run lint` reports none for it.

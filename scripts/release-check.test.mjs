@@ -215,6 +215,7 @@ test("the tests use a backend compiled in the same run, and compile it once", ()
   const tests = npmCommands("--scope", "tests", "--mobile", "none")
   assert.deepEqual(tests, [
     "ci --no-audit --no-fund",
+    "clean:buildinfo",
     "build:backend",
     "test:packaging",
     "test",
@@ -226,6 +227,33 @@ test("the tests use a backend compiled in the same run, and compile it once", ()
     assert.deepEqual(builds(commands), ["build:backend"], `--from ${from}`)
     assert.ok(commands.indexOf("build:backend") < commands.indexOf("test:packaging"), `--from ${from}`)
   }
+})
+
+test("the first build of a run starts without tsc's records, and only the first", () => {
+  for (const [args, build] of [
+    [["--from", "typecheck", "--until", "build"], "build:backend"],
+    [["--from", "build", "--until", "build"], "build"],
+  ]) {
+    const commands = npmCommands(...args, "--mobile", "none")
+    const cleaned = commands.filter((command) => command === "clean:buildinfo")
+    assert.equal(cleaned.length, 1, args.join(" "))
+    assert.equal(commands.indexOf(build), commands.indexOf("clean:buildinfo") + 1, args.join(" "))
+  }
+})
+
+test("clean:buildinfo deletes the files that the two tsconfigs name", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "release-check-buildinfo-"))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const files = ["packages/schema/tsconfig.json", "apps/backend/tsconfig.build.json"].map((config) => {
+    const [, name] = fs.readFileSync(path.join(root, config), "utf8").match(/"tsBuildInfoFile": "([^"]+)"/)
+    const file = path.join(dir, path.dirname(config), name)
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, "{}")
+    return file
+  })
+  const result = spawnSync(manifest.scripts["clean:buildinfo"], { cwd: dir, shell: true, encoding: "utf8" })
+  assert.equal(result.status, 0, result.stderr)
+  for (const file of files) assert.equal(fs.existsSync(file), false, file)
 })
 
 test("preflight reports a running BetterC0de only when the packaged app will be started", async () => {

@@ -42,6 +42,7 @@
     "build:linux": "npm run package -- --platform linux",
     "release:check": "node scripts/release-check.mjs",
     "release:assemble": "node scripts/assemble-release.mjs",
+    "clean:buildinfo": "node -e \"for(const p of ['packages/schema','apps/backend'])require('fs').rmSync(p+'/dist/.tsbuildinfo',{force:true})\"",
     "clean:release": "node -e \"require('fs').rmSync('release',{recursive:true,force:true})\"",
     "lint": "eslint . --cache --cache-strategy content --cache-location node_modules/.cache/eslint/",
     "format": "prettier --write \"**/*.{ts,tsx}\"",
@@ -244,6 +245,7 @@
       "apps/backend/package.json",
       "apps/backend/node_modules/**/*",
       "!**/*.map",
+      "!**/*.tsbuildinfo",
       "!**/*.md",
       {
         "from": "packages/schema",
@@ -251,7 +253,8 @@
         "filter": [
           "package.json",
           "dist/**/*",
-          "!dist/**/*.map"
+          "!dist/**/*.map",
+          "!dist/**/*.tsbuildinfo"
         ]
       },
       "THIRD_PARTY_NOTICES.md",
