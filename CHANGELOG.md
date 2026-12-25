@@ -27,6 +27,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 - **Provider event traces hide more credentials.** The optional trace now removes GitHub and Google keys, passwords in URLs and `password=` or `token=` values, like the app log, and no longer leaves out repeated parts of an event.
 - **Outdated approval and question cards close.** A card left over from a restart or a stopped turn came back after every answer.
 - **Closing a question lets the agent continue.** The X on a question card from Codex, Cursor or Claude only hid it, and the turn kept waiting. The agent is now told that there is no answer.
+- **Files the agent edits again after you accepted them come back for review.** They stayed hidden for the rest of the turn.
 - **One unsuitable MCP server no longer stops the import from Claude and Codex.** It is named with the reason; all other servers, skills and agents are imported.
 - **The microphone settings open on pages without https.** They crashed there and now say what is missing. Plugging in a device no longer turns the microphone on for a moment.
 - **The folder picker opens on the window you used.** With several windows it always opened on the first one.
