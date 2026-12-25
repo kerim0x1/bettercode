@@ -207,7 +207,16 @@ export function FilePreview({
           </Button>
         </div>
         <div className="min-h-0 flex-1 overflow-auto p-8">
-          <div className="flex min-h-full min-w-full items-center justify-center">
+          {/* A percentage max-height needs a parent with a height. A zoomed image
+              is centred by its margins: `justify-center` would push its left
+              part out of the scrollable area. */}
+          <div
+            className={
+              zoom === "fit"
+                ? "flex h-full items-center justify-center"
+                : "flex min-h-full min-w-full"
+            }
+          >
             <img
               src={preview.url}
               alt={tab.fileName}
@@ -215,7 +224,7 @@ export function FilePreview({
               className={
                 zoom === "fit"
                   ? "max-h-full max-w-full object-contain shadow-2xl shadow-black/25"
-                  : "max-w-none object-contain shadow-2xl shadow-black/25"
+                  : "m-auto max-w-none shrink-0 object-contain shadow-2xl shadow-black/25"
               }
               style={zoom === "fit" ? undefined : { width: `${zoom}%` }}
             />

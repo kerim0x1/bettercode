@@ -290,6 +290,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 - The warning about unavailable secure storage comes back when the keyring fails again after it had worked, even if you dismissed an earlier warning.
 - Marketplace: an icon that could not be loaded no longer replaces the icon of the next item you open.
 - Setup: when Claude and Codex both have an MCP server with the same name, you can now import only one of them.
+- Editor image preview: Fit now also fits tall images, zooming in works for small images, and you can scroll to the left edge of a zoomed image.
 - **Cursor CLI detection and models.** Native Windows installs are found without adding the CLI to `PATH`. Cursor's available models and options come from its signed-in ACP session, with account-specific cached results; provider refresh rechecks them. Model selection uses the exact ACP value, and stable CLI channels are no longer rejected by a fixed gate.
 - **Slow Cursor ACP starts no longer immediately disable the provider.** Cursor and Grok ACP session starts and stops use longer bounded deadlines, and stopping a provider cancels a session that is still starting before it can leave a late process behind.
 - With a tag or a single commit checked out, new worktrees and automations start from it instead of failing with "thread worktree create failed", and the branch list no longer shows "(HEAD detached at …)" as a branch.

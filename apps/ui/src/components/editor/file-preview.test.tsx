@@ -67,3 +67,18 @@ it("says that a file is gone", async () => {
   await render()
   expect(host.textContent).toContain("This file no longer exists")
 })
+
+// jsdom has no layout. These are the classes that a real browser needs to fit
+// a tall image and to reach the left edge of a wide one.
+it("fits a tall image and keeps a zoomed one reachable", async () => {
+  api.readBinaryFile.mockResolvedValue({ base64: "AAAA", size: 3 })
+  await render()
+  const image = () => host.querySelector("img")!
+  const box = () => image().parentElement!.classList
+  expect(box().contains("h-full")).toBe(true)
+  act(() => host.querySelector<HTMLElement>('[aria-label="Zoom in"]')!.click())
+  expect(image().style.width).toBe("125%")
+  expect(box().contains("justify-center")).toBe(false)
+  expect(image().classList.contains("m-auto")).toBe(true)
+  expect(image().classList.contains("shrink-0")).toBe(true)
+})
