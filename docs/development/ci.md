@@ -55,6 +55,27 @@ Two tests hold contracts in place:
 
 Name a new backend test that checks source files or contracts `<area>.structure.test.ts`. `npm run test:gates` then runs it without another change; its file filters in `package.json` are the only list, and `apps/backend/src/test-gates.structure.test.ts` fails when a test that reads source files or a contract snapshot is missing from it. A line limit is a ratchet: move code out of the file, never raise the limit.
 
+## Tests that read the source
+
+These fail on a rename, a new import, a file name or a line count, not on behavior. The ones in the backend run with `npm run test:gates`. `npm run check:changed` runs all of them that a change reaches.
+
+| Test | Fails when |
+| --- | --- |
+| `apps/backend/src/bootstrap/bootstrap.structure.test.ts` | `inProcess.ts` passes its line limit or imports more than the phases; a `bootstrap/` phase imports another |
+| `apps/backend/src/provider/runtime/providerHub.structure.test.ts` | `ProviderHub.ts` passes its line limit or its exports change; an extracted module imports it back |
+| `apps/backend/src/provider/runtime/acp/AcpStructure.test.ts` | a Cursor, Grok or Antigravity adapter stops building on the shared base or reaches 250 lines; a shared `acp/` module imports from a provider folder |
+| `apps/backend/src/http/remote-contract-snapshot.test.ts` | a response the phone app reads changes shape: decide about `REMOTE_API_VERSION`, then update the snapshot |
+| `apps/ui/src/types/ipc-contract.parity.test.ts`, `electron-trust-boundary.test.ts` | an IPC channel is missing from the registry or the preload, or is registered twice; the bridge exposes something the renderer may not have |
+| `apps/ui/src/components/layout/startup-lazy-boundaries.test.tsx` | the shell imports the demo workspace statically, or loads the terminal at startup |
+| `apps/ui/src/hooks/use-app-shell-bundles.streaming.test.ts` | the shell subscribes to streaming text, the transcript or dialog state |
+| `scripts/filename-case.test.mjs` | a new file or folder in `apps/ui/src` is not kebab-case |
+| `scripts/trusted-ipc.test.mjs` | a shell module registers a handler on `ipcMain` directly |
+| `scripts/packaging-pipeline.test.mjs` | a new shell file is missing from `build.files` in `package.json` |
+| `scripts/remote-docs-alignment.test.mjs` | `docs/remote-access.md` and the limits in the backend's `remote/` disagree |
+| `apps/mobile/src/app-directory.test.ts`, `lib/ui-language.test.ts` | `src/app` holds a file that is not a route; the phone app contains German text |
+
+The production build adds size limits (`scripts/audit-bundle-size.cjs`). The entry chunk is close to its limit: load a new page or dialog with `import()`.
+
 ## Editing workflows and Dependabot
 
 Every `actions/checkout` step in `ci.yml` and `release.yml` sets `persist-credentials: false`. No job there pushes with git, and the token should not sit in `.git/config` while npm runs dependency lifecycle scripts. `scripts/ci-workflows.test.mjs` (part of `npm run test:packaging`) fails when a checkout leaves it out. Third-party actions are pinned by commit SHA, also inside the composite actions in `.github/actions/`.
