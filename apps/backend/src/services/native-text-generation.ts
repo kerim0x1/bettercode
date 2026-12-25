@@ -1006,12 +1006,18 @@ export class NativeTextGenerationService {
         try {
           await this.cleanupPendingBetterC0deSession(cleanup)
         } catch (error) {
-          failure = failure
-            ? new AggregateError(
-                [failure, error],
-                "BetterC0de request and session cleanup both failed."
-              )
-            : error
+          if (failure) {
+            failure = new AggregateError(
+              [failure, error],
+              "BetterC0de request and session cleanup both failed."
+            )
+          } else {
+            // The answer is complete; shutdown tries the deletion again.
+            logger.warn(
+              { err: error instanceof Error ? error.message : String(error) },
+              "text-generation session could not be deleted"
+            )
+          }
         }
       }
       if (scratchDirectory) {
@@ -1307,16 +1313,7 @@ export class NativeTextGenerationService {
         }
       }
       if (cleanupSafe)
-        await fs
-          .rm(tempDir, { recursive: true, force: true })
-          .catch((error) => {
-            failure = failure
-              ? new AggregateError(
-                  [failure, error],
-                  `${label} request and temporary-directory cleanup both failed.`
-                )
-              : error
-          })
+        await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {})
     }
     if (failure) throw failure
     return result!

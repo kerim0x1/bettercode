@@ -1222,7 +1222,7 @@ describe("native provider text generation", () => {
         },
         runner
       )
-    ).rejects.toThrow("external session delete failed")
+    ).resolves.toBe('{"title":"safe"}')
     expect(nativeText.activeResourceCount()).toBe(1)
     expect(sessionDelete).toHaveBeenCalledTimes(1)
 
@@ -1282,8 +1282,8 @@ describe("native provider text generation", () => {
       schemaName: "threadTitle" as const,
     }
 
-    await expect(nativeText.run(input, runner)).rejects.toThrow(
-      "delete unavailable"
+    await expect(nativeText.run(input, runner)).resolves.toBe(
+      '{"title":"safe"}'
     )
     await expect(nativeText.run(input, runner)).rejects.toMatchObject({
       code: "NATIVE_TEXT_GENERATION_CLEANUP_BACKLOG_FULL",
@@ -1945,6 +1945,64 @@ describe("native provider text generation", () => {
     ])
     expect(runtime.onPermissionRequest).toHaveBeenCalledTimes(1)
     expect(runtime.close).toHaveBeenCalled()
+  })
+
+  it("keeps an ACP answer when its temporary folder is still in use", async () => {
+    let onEvent: (event: AcpEvent) => void = () => {}
+    let directory = ""
+    const runtime = {
+      start: vi.fn(async () => {}),
+      getModeState: () => null,
+      getConfigOptions: () => [],
+      setModel: vi.fn(async () => {}),
+      prompt: vi.fn(async () => {
+        onEvent({ type: "content.delta", text: '{"title":"safe"}' } as AcpEvent)
+        return { stopReason: "completed" }
+      }),
+      cancel: vi.fn(async () => {}),
+      close: vi.fn(async () => {}),
+      onEvent: (listener: (event: AcpEvent) => void) => {
+        onEvent = listener
+        return () => {}
+      },
+      onPermissionRequest: vi.fn(),
+    } as unknown as AcpRuntime
+    // What Windows answers while a process still runs in the folder.
+    const remove = vi
+      .spyOn(fs, "rm")
+      .mockRejectedValueOnce(
+        Object.assign(new Error("resource busy or locked"), { code: "EBUSY" })
+      )
+    try {
+      await expect(
+        nativeText.run(
+          {
+            settings: settingsWithInstance({
+              instanceId: "grok-busy-folder",
+              driver: "grok-cli",
+              binaryPath: "test-grok",
+            }),
+            modelSelection: {
+              instanceId: "grok-busy-folder",
+              model: "grok-4.6",
+            },
+            prompt: "Generate title",
+            schemaName: "threadTitle",
+          },
+          {
+            run: vi.fn(),
+            createGrokRuntime: (options) => {
+              directory = options.cwd
+              return runtime
+            },
+          }
+        )
+      ).resolves.toBe('{"title":"safe"}')
+      expect(remove).toHaveBeenCalledOnce()
+    } finally {
+      remove.mockRestore()
+      if (directory) await fs.rm(directory, { recursive: true, force: true })
+    }
   })
 
   it("fails closed when Cursor does not advertise ask mode", async () => {
