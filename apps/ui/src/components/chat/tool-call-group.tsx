@@ -76,6 +76,10 @@ export type ToolCallGroupWorkEntry = {
   parentToolId?: string
 }
 
+/** The last focus request that was shown. The store keeps its target for the
+ * highlight in the sidebar, but it opens and scrolls to the row only once. */
+let handledFocusSeq = 0
+
 type GroupItem =
   | { type: "tool"; sortKey: string; order: number; tool: ToolCallData }
   | {
@@ -157,7 +161,8 @@ export const ToolCallGroup = memo(function ToolCallGroup({
   )
 
   useEffect(() => {
-    if (!focusTarget || !focusMatch) return
+    if (!focusTarget || !focusMatch || focusTarget.seq === handledFocusSeq)
+      return
     setOpen(true)
     if (focusMatch.ancestors.length > 0) {
       setCollapsedNodeIds((current) => {
@@ -186,6 +191,7 @@ export const ToolCallGroup = memo(function ToolCallGroup({
       if (!selector) return
       const targetEl = root.querySelector<HTMLElement>(selector)
       if (!targetEl) return
+      handledFocusSeq = focusTarget.seq
       const reduced =
         typeof window.matchMedia === "function" &&
         window.matchMedia("(prefers-reduced-motion: reduce)").matches
