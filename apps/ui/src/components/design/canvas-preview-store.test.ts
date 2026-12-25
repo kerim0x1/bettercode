@@ -172,6 +172,17 @@ describe("canvas preview store", () => {
     expect(state.takeCssChanges()).toEqual([])
   })
 
+  it("keeps the picked element when its own device is focused again", () => {
+    const store = useCanvasPreviewStore.getState()
+    store.focusViewport("a", "desktop", "http://localhost:5173/")
+    store.reportNavigation("a", "desktop", "http://localhost:5173/login")
+    store.reportElement("a", "desktop", "http://localhost:5173/login", element)
+    store.focusViewport("a", "desktop", "http://localhost:5173/")
+    const state = useCanvasPreviewStore.getState()
+    expect(state.inspector.selected).not.toBeNull()
+    expect(state.focus?.pageUrl).toBe("http://localhost:5173/login")
+  })
+
   it("drops a page's tree on navigation and its focus when the viewport unmounts", () => {
     const store = useCanvasPreviewStore.getState()
     store.reportElement("a", "desktop", "http://localhost:5173/", element)

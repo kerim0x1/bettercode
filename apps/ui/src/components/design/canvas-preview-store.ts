@@ -137,8 +137,9 @@ export const useCanvasPreviewStore = create<CanvasPreviewStore>((set, get) => ({
   focusViewport: (threadId, deviceId, pageUrl) =>
     set((state) => {
       const key = canvasViewportKey(threadId, deviceId)
-      if (state.focus?.key === key && state.focus.pageUrl === pageUrl)
-        return state
+      // `pageUrl` is where the preview started. The page may have moved on;
+      // reportNavigation says so, and a click on its caption changes nothing.
+      if (state.focus?.key === key) return state
       const tree = state.treesByViewport[key] ?? null
       const focus = { key, threadId, deviceId, pageUrl }
       return {
