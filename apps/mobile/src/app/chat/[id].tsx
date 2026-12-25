@@ -182,7 +182,6 @@ export default function ChatScreen() {
   const [options, setOptions] = useState<ModelOption[]>([])
   const [pickerOpen, setPickerOpen] = useState(false)
   const [modelError, setModelError] = useState<string | null>(null)
-  const [busyRequest, setBusyRequest] = useState<string | null>(null)
   /** Looking up a chat that is not in the loaded pages: idle, loading, missing, or an error text. */
   const [lookup, setLookup] = useState<string>("idle")
   const [loadingEarlier, setLoadingEarlier] = useState(false)
@@ -702,20 +701,17 @@ export default function ChatScreen() {
                 <PendingRequestCard
                   key={request.id}
                   request={request}
-                  busy={busyRequest === request.id}
                   readOnly={readOnly}
                   alwaysAllow={composerSettings.permissionLevel !== "read-only"}
-                  onRespond={(response) => {
+                  onRespond={async (response) => {
                     if (!api) return
-                    setBusyRequest(request.id)
-                    void resolveRequest(api, request, response)
-                      .catch((error) =>
+                    await resolveRequest(api, request, response).catch(
+                      (error) =>
                         Alert.alert(
                           "Response failed",
                           remoteErrorMessage(error)
                         )
-                      )
-                      .finally(() => setBusyRequest(null))
+                    )
                   }}
                 />
               ))}

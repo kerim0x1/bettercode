@@ -328,6 +328,51 @@ describe("chats that wait for an answer", () => {
   )
 })
 
+describe("two open requests", () => {
+  it("are each answered once, however slow the first answer is", async () => {
+    const answers: Array<() => void> = []
+    pairWithTestDesktop({
+      api: {
+        respondApproval: () =>
+          new Promise((resolve) =>
+            answers.push(() => resolve({ status: "acknowledged" }))
+          ),
+      },
+    })
+    await renderRouter(
+      { "chat/[id]": ChatScreen },
+      { initialUrl: `/chat/${THREAD}` }
+    )
+    await waitFor(() =>
+      expect(useAppStore.getState().activitiesByThread[THREAD]).toBeDefined()
+    )
+    const request = (id: string) => ({
+      id,
+      threadId: THREAD,
+      kind: "approval" as const,
+      providerKind: "demo",
+      providerInstanceId: "demo-agent",
+      title: `Run ${id}`,
+    })
+    await act(async () =>
+      useAppStore.setState({
+        requestsByThread: { [THREAD]: [request("first"), request("second")] },
+      })
+    )
+    const [first, second] = screen.getAllByTestId("request-approve")
+    await fireEvent.press(first!)
+    await fireEvent.press(second!)
+    expect(answers).toHaveLength(2)
+    for (const button of screen.getAllByTestId("request-approve"))
+      expect(button).toBeDisabled()
+
+    await act(async () => answers[0]!())
+    expect(screen.getByText("Run second")).toBeTruthy()
+    expect(screen.queryByText("Run first")).toBeNull()
+    expect(screen.getByTestId("request-approve")).toBeDisabled()
+  })
+})
+
 describe("a reply in progress", () => {
   it("shows the tool steps of its turn as the desktop records them", async () => {
     pairWithTestDesktop()
