@@ -5,8 +5,8 @@
 //
 //   node scripts/eas-ios-release.mjs <tag>
 //
-// It starts at most one build per commit: a build of this commit that is
-// queued, running or finished is left alone (EAS submits it when it
+// It starts at most one build per commit: a production build of this commit
+// that is queued, running or finished is left alone (EAS submits it when it
 // finishes), so re-running the job does not spend another build of the
 // monthly quota. Otherwise it starts `eas build --platform ios --profile
 // production --auto-submit` with the phone app's release notes as
@@ -47,17 +47,22 @@ export function configurationProblems({ appConfigSource, easJson, env }) {
   return problems
 }
 
-const ACTIVE = new Set(["NEW", "IN_QUEUE", "IN_PROGRESS", "PENDING_CANCEL"])
+const ACTIVE = new Set(["NEW", "IN_QUEUE", "IN_PROGRESS"])
 
 /** What to do, given the EAS builds of this commit (`eas build:list --json`). */
 export function planTestFlight(builds, commit) {
-  const ofCommit = builds.filter((build) => build.gitCommitHash === commit)
+  const ofCommit = builds.filter((build) => build.gitCommitHash === commit && build.buildProfile === "production")
   const status = (build) => String(build.status ?? "").toUpperCase()
   const active = ofCommit.find((build) => ACTIVE.has(status(build)))
   if (active) return { action: "running", build: active }
   const finished = ofCommit.find((build) => status(build) === "FINISHED")
   if (finished) return { action: "done", build: finished }
   return { action: "build" }
+}
+
+/** EAS does not list submissions, so a finished build may still be missing from TestFlight. */
+export function alreadyBuiltMessage(commit, build) {
+  return `EAS already built ${commit} (${build.id}). If it is not in TestFlight, submit it: npx ${EAS_CLI} submit --platform ios --id ${build.id}`
 }
 
 /** Markdown to the plain text TestFlight shows. */
@@ -132,7 +137,7 @@ export async function main([tag] = process.argv.slice(2), env = process.env) {
     return
   }
   if (plan.action === "done") {
-    process.stdout.write(`EAS built ${commit} before (${plan.build.id}) and submitted it; nothing to do.\n`)
+    process.stdout.write(`${alreadyBuiltMessage(commit, plan.build)}\n`)
     return
   }
   const started = eas([

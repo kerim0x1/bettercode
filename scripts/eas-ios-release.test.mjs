@@ -3,7 +3,7 @@ import fs from "node:fs"
 import path from "node:path"
 import test from "node:test"
 
-import { EAS_CLI, WHAT_TO_TEST_LIMIT, configurationProblems, planTestFlight, whatToTest } from "./eas-ios-release.mjs"
+import { EAS_CLI, WHAT_TO_TEST_LIMIT, alreadyBuiltMessage, configurationProblems, planTestFlight, whatToTest } from "./eas-ios-release.mjs"
 
 const root = path.resolve(import.meta.dirname, "..")
 const PROJECT_ID = "0d9bd8a4-6a39-4a2c-9f3f-0a8a1e1f2b3c"
@@ -50,19 +50,34 @@ test("builds each commit at most once", () => {
   const commit = "a".repeat(40)
   const other = "b".repeat(40)
   assert.deepEqual(planTestFlight([], commit), { action: "build" })
-  assert.deepEqual(planTestFlight([{ id: "1", status: "ERRORED", gitCommitHash: commit }], commit), { action: "build" })
-  assert.equal(planTestFlight([{ id: "2", status: "in_queue", gitCommitHash: commit }], commit).action, "running")
+  assert.deepEqual(planTestFlight([{ id: "1", status: "ERRORED", gitCommitHash: commit, buildProfile: "production" }], commit), { action: "build" })
+  assert.equal(planTestFlight([{ id: "2", status: "in_queue", gitCommitHash: commit, buildProfile: "production" }], commit).action, "running")
   assert.equal(
     planTestFlight(
       [
-        { id: "3", status: "ERRORED", gitCommitHash: commit },
-        { id: "4", status: "FINISHED", gitCommitHash: commit },
+        { id: "3", status: "ERRORED", gitCommitHash: commit, buildProfile: "production" },
+        { id: "4", status: "FINISHED", gitCommitHash: commit, buildProfile: "production" },
       ],
       commit
     ).build.id,
     "4"
   )
-  assert.deepEqual(planTestFlight([{ id: "5", status: "FINISHED", gitCommitHash: other }], commit), { action: "build" })
+  assert.deepEqual(planTestFlight([{ id: "5", status: "FINISHED", gitCommitHash: other, buildProfile: "production" }], commit), { action: "build" })
+})
+
+test("only a production build that will finish stands for the release", () => {
+  const commit = "a".repeat(40)
+  const build = { id: "6", gitCommitHash: commit, buildProfile: "production" }
+  assert.equal(planTestFlight([{ ...build, status: "FINISHED" }], commit).action, "done")
+  assert.deepEqual(planTestFlight([{ ...build, status: "PENDING_CANCEL" }], commit), { action: "build" })
+  assert.deepEqual(planTestFlight([{ ...build, status: "FINISHED", buildProfile: "preview" }], commit), { action: "build" })
+  assert.deepEqual(planTestFlight([{ ...build, status: "IN_PROGRESS", buildProfile: "development" }], commit), { action: "build" })
+})
+
+test("says how to submit a finished build instead of claiming that it was submitted", () => {
+  const message = alreadyBuiltMessage("a".repeat(40), { id: "7" })
+  assert.ok(message.includes(`npx ${EAS_CLI} submit --platform ios --id 7`), message)
+  assert.doesNotMatch(message, /submitted/)
 })
 
 test("tells testers what changed in the app, in plain text", () => {
