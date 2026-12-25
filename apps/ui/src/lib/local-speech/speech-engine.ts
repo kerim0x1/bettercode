@@ -181,6 +181,7 @@ function loadModel(
 
 let initialized: Promise<SpeechRuntime> | null = null
 const cancelled = new Set<string>()
+const DOWNLOAD_CANCELLED = "Download cancelled"
 
 function without<T>(record: Record<string, T>, key: string): Record<string, T> {
   const next = { ...record }
@@ -234,25 +235,33 @@ export const useLocalSpeechStore = create<LocalSpeechState>((set, get) => ({
       },
       errors: without(state.errors, modelId),
     }))
-    try {
-      await loadModel(model, runtime, (file, loadedBytes, total) => {
-        files.set(file, { loaded: loadedBytes, total })
-        const now = performance.now()
-        if (now - reportedAt < PROGRESS_INTERVAL_MS) return
-        reportedAt = now
-        let sum = 0
-        let sumTotal = 0
-        for (const entry of files.values()) {
-          sum += entry.loaded
-          sumTotal += entry.total
-        }
-        set((state) => ({
-          downloads: {
-            ...state.downloads,
-            [modelId]: { loaded: sum, total: Math.max(expected, sumTotal) },
-          },
-        }))
+    const onProgress: Pending["onProgress"] = (file, loadedBytes, total) => {
+      files.set(file, { loaded: loadedBytes, total })
+      const now = performance.now()
+      if (now - reportedAt < PROGRESS_INTERVAL_MS) return
+      reportedAt = now
+      let sum = 0
+      let sumTotal = 0
+      for (const entry of files.values()) {
+        sum += entry.loaded
+        sumTotal += entry.total
+      }
+      set((state) => ({
+        downloads: {
+          ...state.downloads,
+          [modelId]: { loaded: sum, total: Math.max(expected, sumTotal) },
+        },
+      }))
+    }
+    // Cancelling another download stops the shared worker, so go on then.
+    const load = (): Promise<void> =>
+      loadModel(model, runtime, onProgress).catch((error: unknown) => {
+        if (cancelled.has(modelId) || errorText(error) !== DOWNLOAD_CANCELLED)
+          throw error
+        return load()
       })
+    try {
+      await load()
       const manifest: SpeechModelManifest = {
         model: modelId,
         variant: variant.key,
@@ -281,7 +290,7 @@ export const useLocalSpeechStore = create<LocalSpeechState>((set, get) => ({
     cancelled.add(modelId)
     // transformers.js has no abort; stopping the worker ends the fetches.
     // Files that finished stay stored and are reused next time.
-    stopWorker("Download cancelled")
+    stopWorker(DOWNLOAD_CANCELLED)
   },
 
   async remove(modelId) {

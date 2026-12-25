@@ -3,6 +3,7 @@ import { LOCAL_SPEECH_MODELS, modelVariant } from "./catalog"
 import { LocalDictationSession } from "./local-dictation-session"
 import { startMicCapture } from "./mic-capture"
 import { listManifests } from "./model-db"
+import { useLocalSpeechStore } from "./speech-engine"
 import type { SpeechWorkerRequest } from "./worker-protocol"
 
 vi.mock("./mic-capture", () => ({ startMicCapture: vi.fn() }))
@@ -13,10 +14,13 @@ vi.mock("./model-db", () => ({
   storedModelBytes: vi.fn().mockResolvedValue(1),
 }))
 
-const [first] = LOCAL_SPEECH_MODELS
+const [first, second] = LOCAL_SPEECH_MODELS
+const downloads = () => useLocalSpeechStore.getState().downloads
 
-/** Like speech.worker.ts: one loaded model. */
+/** Like speech.worker.ts: one loaded model, and downloads that can wait. */
 class FakeWorker {
+  static holdLoads = false
+  static held: Array<() => void> = []
   onmessage: ((event: { data: unknown }) => void) | null = null
   private model: string | null = null
   private stopped = false
@@ -28,8 +32,12 @@ class FakeWorker {
           this.onmessage?.({ data: { ...data, id: request.id } })
       })
     if (request.type === "load") {
-      this.model = request.model
-      answer({ type: "loaded" })
+      const finish = () => {
+        this.model = request.model
+        answer({ type: "loaded" })
+      }
+      if (FakeWorker.holdLoads) FakeWorker.held.push(finish)
+      else finish()
     } else if (this.model === request.model) {
       answer({ type: "result", text: "Hello there" })
     } else {
@@ -55,6 +63,8 @@ beforeEach(() => {
   ])
 })
 afterEach(() => {
+  FakeWorker.holdLoads = false
+  FakeWorker.held = []
   vi.useRealTimers()
   vi.unstubAllGlobals()
 })
@@ -85,4 +95,20 @@ it("transcribes after a silence that unloaded the model", async () => {
   expect(onError).not.toHaveBeenCalled()
   expect(onFinal).toHaveBeenCalledExactlyOnceWith("Hello there")
   session.cancel()
+})
+
+it("goes on with a download when another one is cancelled", async () => {
+  FakeWorker.holdLoads = true
+  const store = useLocalSpeechStore.getState()
+  const kept = store.download(first!.id)
+  const cancelled = store.download(second!.id)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(Object.keys(downloads())).toHaveLength(2)
+
+  store.cancelDownload(second!.id)
+  expect(await cancelled).toBe(false)
+  FakeWorker.held.at(-1)!()
+
+  expect(await kept).toBe(true)
+  expect(useLocalSpeechStore.getState().errors).toEqual({})
 })
