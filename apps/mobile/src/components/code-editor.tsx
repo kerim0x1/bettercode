@@ -43,6 +43,8 @@ export const CodeEditor = forwardRef<
   const waiting = useRef(new Map<string, Waiter>())
   /** A new WebView, when the system ended the last one's page. */
   const [generation, setGeneration] = useState(0)
+  /** The page holds a text and takes input; it reports once it does. */
+  const [loaded, setLoaded] = useState(false)
 
   useImperativeHandle(
     ref,
@@ -85,6 +87,7 @@ export const CodeEditor = forwardRef<
         } else waiter?.resolve(event.text)
         return
       }
+      if (event.type === "changed") setLoaded(true)
       onEvent(event)
     },
     [onEvent]
@@ -98,11 +101,17 @@ export const CodeEditor = forwardRef<
       waiter.reject(new Error("The editor started over."))
     }
     waiting.current.clear()
+    setLoaded(false)
     setGeneration((value) => value + 1)
   }, [])
 
   return (
-    <View style={styles.wrap} testID="code-editor">
+    // The device test waits for this id: a tap before the page has its text
+    // is lost, and the page can take half a minute on a busy simulator.
+    <View
+      style={styles.wrap}
+      testID={loaded ? "code-editor" : "editor-loading"}
+    >
       <WebView
         key={generation}
         ref={webview}

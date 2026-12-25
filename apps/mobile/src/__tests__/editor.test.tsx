@@ -144,6 +144,30 @@ async function openTheme() {
 
 describe("the editor", () => {
   it(
+    "has the device test's id only while its page holds a text",
+    async () => {
+      await openTheme()
+      expect(screen.getByTestId("code-editor")).toBeTruthy()
+
+      // The next page starts, but has not reported its text yet.
+      const receive = mockEditor.receive.bind(mockEditor)
+      mockEditor.receive = () => undefined
+      try {
+        await act(async () => mockEditor.endProcess())
+        expect(screen.getByTestId("editor-loading")).toBeTruthy()
+        expect(screen.queryByTestId("code-editor")).toBeNull()
+      } finally {
+        mockEditor.receive = receive
+      }
+      await act(async () =>
+        mockEditor.receive(JSON.stringify({ type: "load", text: "x" }))
+      )
+      expect(await screen.findByTestId("code-editor")).toBeTruthy()
+    },
+    FLOW_TIMEOUT_MS
+  )
+
+  it(
     "saves an edit over the version it was made on, and the viewer shows it",
     async () => {
       await openTheme()
