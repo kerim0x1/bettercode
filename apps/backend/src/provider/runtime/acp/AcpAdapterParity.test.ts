@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { CursorAcpAdapter } from "../cursor/CursorAcpAdapter"
 import { GrokAcpAdapter } from "../grok-cli/GrokAcpAdapter"
 import { HubApprovalRequests } from "../HubApprovalRequests"
+import { ProviderHub } from "../ProviderHub"
 import { canonicalToLegacy } from "../legacyBridge"
 import {
   AgentPermissionRuntime,
@@ -197,6 +198,60 @@ describe("ACP adapter parity (Cursor vs Grok)", () => {
       } finally {
         copy.mockRestore()
         await adapter.stopAll()
+      }
+    }
+  )
+
+  it.each(PROFILES)(
+    "$name reports no rollback, so a rewind replaces the ACP session that still holds the removed turns",
+    async (profile) => {
+      const runtimes: FakeAcpRuntime[] = []
+      const adapter = profile.make(() => {
+        const runtime = new FakeAcpRuntime()
+        runtimes.push(runtime)
+        return runtime
+      })
+      const hub = new ProviderHub({
+        instances: [
+          {
+            instanceId: profile.instanceId,
+            driver: profile.kind,
+            provider: profile.kind,
+            enabled: true,
+            adapter,
+          },
+        ],
+      })
+      const threadId = "rewound-thread"
+      const send = (
+        message: string,
+        history: Array<{ role: "user" | "assistant"; content: string }>
+      ) =>
+        hub.startTurn(profile.kind, {
+          threadId,
+          message,
+          modelId: "default",
+          history,
+        }).completion
+      try {
+        await send("A", [])
+        await send("B", [])
+
+        await expect(
+          hub.rollbackConversation(profile.kind, threadId as ThreadId, 1)
+        ).resolves.toBe(false)
+
+        await hub.stopSession(profile.kind, threadId as ThreadId)
+        await send("B edited", [
+          { role: "user", content: "A" },
+          { role: "assistant", content: "Answer A" },
+        ])
+        expect(runtimes).toHaveLength(2)
+        const [prompt] = runtimes[1]?.prompts[0]?.prompt ?? []
+        expect(prompt?.text).toContain("Answer A")
+        expect(prompt?.text).toContain("B edited")
+      } finally {
+        await hub.stopAll()
       }
     }
   )

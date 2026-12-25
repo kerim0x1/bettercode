@@ -284,9 +284,11 @@ export interface AcpProviderProfile<
 }
 
 /**
- * Turn snapshots only back `readThread`/`rollbackThread`. They keep the
+ * Turn snapshots only back `readThread`. They keep the
  * user's own prompt (never the replayed history prefix) and a bounded number
  * of turns, so a long session does not pin every prompt it ever sent.
+ * There is no `rollbackThread`: an ACP agent cannot take turns back, so a
+ * rewind has to replace the session.
  */
 const MAX_RETAINED_ACP_TURNS = 50
 
@@ -1107,19 +1109,6 @@ export class AcpAdapterBase<
 
   async readThread(threadId: ThreadId): Promise<ProviderThreadSnapshot> {
     const context = this.ensureContext(threadId)
-    return { threadId, turns: context.turns }
-  }
-
-  async rollbackThread(
-    threadId: ThreadId,
-    numTurns: number
-  ): Promise<ProviderThreadSnapshot> {
-    const context = this.ensureContext(threadId)
-    if (!Number.isInteger(numTurns) || numTurns < 1) {
-      throw new Error("numTurns must be an integer >= 1")
-    }
-    const nextLength = Math.max(0, context.turns.length - numTurns)
-    context.turns.splice(nextLength)
     return { threadId, turns: context.turns }
   }
 
