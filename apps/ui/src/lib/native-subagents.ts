@@ -503,9 +503,10 @@ export function extractNativeSubagents(input: {
     const singleReceiver =
       readString(outputRec, "agent_id", "agentId", "thread_id", "threadId") ??
       receivers[0]
-    const linkedTask =
-      taskByParentToolId.get(tool.id) ??
-      (singleReceiver ? taskByAgentId.get(singleReceiver) : undefined)
+    const agentTask = singleReceiver
+      ? taskByAgentId.get(singleReceiver)
+      : undefined
+    const linkedTask = taskByParentToolId.get(tool.id) ?? agentTask
     if (linkedTask) consumedTasks.add(linkedTask)
 
     const nested =
@@ -530,10 +531,16 @@ export function extractNativeSubagents(input: {
       `Subagent ${++unnamedIndex}`
     const role = rawRole ? formatRoleLabel(rawRole) : "Sub Agent"
     const state = toolStepState(tool)
+    // Codex's spawn call and a background launch end at once; the task then
+    // says when the agent is done.
+    const taskOpen =
+      parentTurnRunning !== false &&
+      Boolean(linkedTask && !linkedTask.finishedAtIso) &&
+      (linkedTask === agentTask || inputRec?.run_in_background === true)
     const normalizedToolState =
       state === "failed"
         ? "output-error"
-        : state === "complete"
+        : state === "complete" && !taskOpen
           ? "output-available"
           : "input-available"
     const { signal, label } = statusFromToolAndTask({
@@ -568,12 +575,14 @@ export function extractNativeSubagents(input: {
       linkedTask?.startedAtIso ??
       fallbackCreatedAt ??
       new Date().toISOString()
-    const finishedAtIso = tool.completedAt ?? linkedTask?.finishedAtIso
+    const finishedAtIso = taskOpen
+      ? undefined
+      : (tool.completedAt ?? linkedTask?.finishedAtIso)
     const updatedAt = finishedAtIso ?? linkedTask?.updatedAtIso ?? createdAt
     const startedAt = parseTimestamp(createdAt)
     const finishedAt = parseTimestamp(finishedAtIso)
     const durationMs =
-      tool.durationMs ??
+      (taskOpen ? undefined : tool.durationMs) ??
       (startedAt !== undefined &&
       finishedAt !== undefined &&
       finishedAt >= startedAt
