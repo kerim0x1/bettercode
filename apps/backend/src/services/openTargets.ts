@@ -765,11 +765,33 @@ function sameFileEntry(left: fs.Stats, right: fs.Stats): boolean {
   return left.dev === right.dev && left.ino === right.ino
 }
 
+/**
+ * Store apps such as Windows Terminal put an app execution alias on PATH.
+ * CreateProcess starts it, but its target cannot be opened, so stat and
+ * realpath answer EACCES for a file that works.
+ */
+async function isAppExecutionAlias(
+  executable: string,
+  statError: unknown
+): Promise<boolean> {
+  return (
+    process.platform === "win32" &&
+    (statError as NodeJS.ErrnoException).code === "EACCES" &&
+    (await fs.promises.lstat(executable)).isSymbolicLink()
+  )
+}
+
 async function canonicalExecutable(executable: string): Promise<string> {
   if (!path.isAbsolute(executable) || executable.includes("\u0000")) {
     throw new Error("launcher executable must be an absolute path")
   }
-  const initial = await fs.promises.stat(executable)
+  let initial: fs.Stats
+  try {
+    initial = await fs.promises.stat(executable)
+  } catch (error) {
+    if (await isAppExecutionAlias(executable, error)) return executable
+    throw error
+  }
   const canonical = await fs.promises.realpath(executable)
   const opened = await fs.promises.stat(canonical)
   if (
