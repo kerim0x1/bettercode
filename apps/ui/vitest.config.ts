@@ -22,10 +22,17 @@ export default defineConfig({
     },
   },
   resolve: {
-    alias: {
+    alias: [
       // `@betterc0de/schema` resolves through npm workspaces — no explicit
       // alias needed. `@/*` stays for renderer-internal imports.
-      "@": path.resolve(__dirname, "./src"),
-    },
+      { find: "@", replacement: path.resolve(__dirname, "./src") },
+      // Vitest resolves packages with the `development` condition, and for that
+      // one the icon package loads about 5,100 files, about 2 s in every test
+      // file that reaches it. This is the one-file build that `vite build` uses.
+      {
+        find: /^@hugeicons\/core-free-icons$/,
+        replacement: "@hugeicons/core-free-icons/dist/esm/index.min",
+      },
+    ],
   },
 })
