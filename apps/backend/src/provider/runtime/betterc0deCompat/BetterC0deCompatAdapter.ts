@@ -81,6 +81,7 @@ const BETTERC0DE_SERVER_READY_PREFIXES = [
 ] as const
 const DEFAULT_HOSTNAME = "127.0.0.1"
 const DEFAULT_SERVER_TIMEOUT_MS = 5_000
+const UNCONFIRMED_ABORT_TIMEOUT_MS = 1_000
 const METADATA_CACHE_TTL_MS = 5 * 60 * 1000
 const METADATA_ERROR_CACHE_TTL_MS = 10 * 1000
 const BETTERC0DE_EMPTY_CONFIG_CONTENT = "{}"
@@ -258,7 +259,10 @@ interface BetterC0deClient {
       input: Record<string, unknown>
     ): Promise<BetterC0deResult<{ id: string }>>
     promptAsync(input: Record<string, unknown>): Promise<unknown>
-    abort(input: { sessionID: string }): Promise<unknown>
+    abort(
+      input: { sessionID: string },
+      options?: { readonly signal?: AbortSignal }
+    ): Promise<unknown>
     messages(input: { sessionID: string }): Promise<
       BetterC0deResult<
         Array<{
@@ -4162,9 +4166,15 @@ export class BetterC0deCompatAdapter implements ProviderAdapterShape {
           ? context.promptSubmission
           : null
       if (remoteSubmission) await remoteSubmission.catch(() => {})
-      const abort = context.client.session.abort({
-        sessionID: context.betterC0deSessionId,
-      })
+      // Unless it has to be confirmed, a server that no longer answers must
+      // not use up the hub's stop deadline: missing that ends every chat of
+      // the provider.
+      const abort = context.client.session.abort(
+        { sessionID: context.betterC0deSessionId },
+        remoteSubmission
+          ? undefined
+          : { signal: AbortSignal.timeout(UNCONFIRMED_ABORT_TIMEOUT_MS) }
+      )
       // Closing an external connection cannot stop a running server turn.
       if (remoteSubmission) await abort
       else await abort.catch(() => {})

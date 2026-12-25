@@ -143,12 +143,13 @@ export function createBetterC0deCompatHttpClient<TClient = unknown>(
           signal: options?.signal,
         })
       },
-      abort: (parameters: Record<string, unknown>) => {
+      abort: (parameters: Record<string, unknown>, options?: CallOptions) => {
         const { query } = splitRouting(parameters)
         return request({
           method: "POST",
           path: sessionPath(parameters.sessionID, "/abort"),
           query,
+          signal: options?.signal,
         })
       },
       messages: (parameters: Record<string, unknown>) => {

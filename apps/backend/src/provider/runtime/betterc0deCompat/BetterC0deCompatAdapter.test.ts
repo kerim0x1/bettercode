@@ -947,6 +947,51 @@ describe("BetterC0deCompatAdapter", () => {
     }
   )
 
+  it("closes its own server when that server no longer answers the abort", async () => {
+    const hang = (init?: RequestInit) =>
+      new Promise<Response>((_, reject) => {
+        const signal = init?.signal
+        if (signal?.aborted) reject(signal.reason)
+        signal?.addEventListener("abort", () => reject(signal.reason))
+      })
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const { pathname } = new URL(url)
+        if (pathname === "/session") return Response.json({ id: "oc-session" })
+        if (pathname.endsWith("/prompt_async")) return Response.json({})
+        return hang(init)
+      })
+    )
+    const timeout = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockImplementation(() => AbortSignal.abort(new Error("no answer")))
+    const close = vi.fn(async () => {})
+    const adapter = new BetterC0deCompatAdapter({
+      serverConnector: async () => ({
+        url: "http://127.0.0.1:4096",
+        external: false,
+        close,
+      }),
+    })
+    const threadId = "hung-server" as ThreadId
+    try {
+      await adapter.startSession({ threadId })
+      await adapter.sendTurn({
+        threadId,
+        message: "Build this",
+        modelId: "openai/gpt-5",
+        history: [],
+      })
+      void adapter.stopSession(threadId)
+      await vi.waitFor(() => expect(close).toHaveBeenCalledOnce())
+      await vi.waitFor(() => expect(adapter.hasSession(threadId)).toBe(false))
+    } finally {
+      timeout.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it("retains a remote session when its active turn could not be aborted", async () => {
     const stream = createPushStream<unknown>()
     const client = createFakeClient({ stream: stream.stream })

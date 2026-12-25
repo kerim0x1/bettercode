@@ -71,6 +71,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
   - **Stop** works reliably on Grok and Cursor and right after sending on Codex, and one very large protocol message no longer ends a Codex, Grok or Cursor session.
   - A note that an agent in another chat left stays unread when the message that would deliver it cannot start, and goes out with the next one.
   - After **Edit and resend** or a revert, Cursor, Grok and Antigravity no longer remember the messages you removed. The next message starts a new session with the chat as it is now.
+  - Stopping a BetterC0de compatibility chat whose local server hangs takes about a second and no longer ends the other chats of that provider.
   - Agent CLIs keep your non-secret environment (SSH agent, locale, proxy and Windows system variables) while credentials of other tools are removed. On Windows the agent's Bash tool uses Git Bash when it is installed and rejects multi-line commands under `cmd.exe` instead of running only the first line. Stop and timeouts end the whole process tree.
   - On macOS, apps launched from Finder or the Dock find tools installed with Homebrew, nvm or volta.
   - Claude Terminal finds its transcript on Windows and for project paths with special characters, and trims history so the command line stays within OS limits.
