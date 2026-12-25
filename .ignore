@@ -1,0 +1,5 @@
+# For ripgrep and the searches built on it, not for git. These generated files
+# hold one line of up to 650,000 characters, and every search that hits it
+# prints it. `rg pattern <file>` still searches them.
+apps/mobile/src/editor/editor-html.ts
+apps/mobile/src/terminal/terminal-html.ts
