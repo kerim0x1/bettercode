@@ -17,7 +17,7 @@ const {
   resolveCliScanContext,
   scanCliAssets,
 } = require("../apps/shell/onboarding-ipc.cjs")
-const { parseMarkdownAgent } = require("../apps/shell/subagents-ipc.cjs")
+const { parseCodexAgentToml, parseMarkdownAgent } = require("../apps/shell/subagents-ipc.cjs")
 const tempRoots = []
 
 afterEach(async () => {
@@ -894,3 +894,30 @@ test("ordinary Claude settings are not read as MCP servers", async () => {
   assert.deepEqual(scan.skippedMcpServers, [])
 })
 
+test("Codex agents keep a prompt written in any TOML string form", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "bc0de-codex-agent-"))
+  tempRoots.push(root)
+  const file = path.join(root, "helper.toml")
+  const read = async (...lines) => {
+    await fs.writeFile(file, lines.join("\r\n"))
+    const { name, description, prompt } = parseCodexAgentToml(file)
+    return [name, description, prompt]
+  }
+  assert.deepEqual(
+    await read(
+      "name = 'reviewer' # short",
+      'description = "Reads \\"diffs\\""',
+      'developer_instructions = "Work\\nslowly"'
+    ),
+    ["reviewer", 'Reads "diffs"', "Work\nslowly"]
+  )
+  assert.deepEqual(
+    await read("developer_instructions = '''", "First", 'name = "inner"', "'''", 'name = "outer"').then(([, , prompt]) => prompt),
+    'First\r\nname = "inner"'
+  )
+  assert.deepEqual(
+    await read('name = "writer"', 'developer_instructions = """', 'Say "hi"', '"""'),
+    ["writer", "", 'Say "hi"']
+  )
+  assert.deepEqual(await read('name = "empty"'), ["empty", "", ""])
+})

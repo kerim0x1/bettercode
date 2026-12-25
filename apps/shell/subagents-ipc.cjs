@@ -14,6 +14,7 @@ const { IpcChannel } = require("./shared/ipc-contract.cjs")
 const { safeHandle, rawHandle } = require("./shared/ipc-handlers-factory.cjs")
 const { readText } = require("./shared/json-fs.cjs")
 const { slugify } = require("./shared/runtime-paths.cjs")
+const { parseTomlValue } = require("./cli-scanner.cjs")
 const {
   getDirectoryEntry,
   listDirectory,
@@ -31,21 +32,24 @@ function parseCodexAgentToml(agentPath) {
   const content = readText(agentPath, "", { warn: "subagents-ipc" })
   if (!content) return null
 
-  const matchValue = (pattern) => {
-    const match = content.match(pattern)
-    return match ? match[1].trim() : ""
+  const readString = (key) => {
+    const multiline = content.match(
+      new RegExp(`^[ \\t]*${key}\\s*=\\s*("""|''')([\\s\\S]*?)\\1`, "m")
+    )
+    if (multiline) return multiline[2].trim()
+    const line = content.match(new RegExp(`^[ \\t]*${key}\\s*=\\s*(.+)$`, "m"))
+    const value = line ? parseTomlValue(line[1]) : ""
+    return typeof value === "string" ? value.trim() : ""
   }
 
-  const promptMatch = content.match(
-    /developer_instructions\s*=\s*"""([\s\S]*?)"""/m
-  )
+  const name = readString("name")
   const fallbackId = path.basename(agentPath, path.extname(agentPath))
 
   return {
-    id: slugify(matchValue(/^name\s*=\s*"([^"]+)"/m) || fallbackId),
-    name: matchValue(/^name\s*=\s*"([^"]+)"/m) || fallbackId,
-    description: matchValue(/^description\s*=\s*"([^"]+)"/m),
-    prompt: promptMatch ? promptMatch[1].trim() : "",
+    id: slugify(name || fallbackId),
+    name: name || fallbackId,
+    description: readString("description"),
+    prompt: readString("developer_instructions"),
     sourcePath: agentPath,
     source: "codex",
   }

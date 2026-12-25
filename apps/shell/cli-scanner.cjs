@@ -1102,6 +1102,7 @@ module.exports = {
   scanCodex,
   parseTomlMcpServers,
   parseTomlConfig,
+  parseTomlValue,
   stripTomlComment,
   resolveClaudeConfigDir,
   resolveCodexHome,
