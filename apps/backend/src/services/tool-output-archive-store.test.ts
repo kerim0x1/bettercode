@@ -66,10 +66,7 @@ describe("ToolOutputArchiveStore", () => {
       store.openForRead(committed.id, "remote:owner-b")
     ).resolves.toBeNull()
 
-    const opened = await store.openForRead(
-      committed.id,
-      "remote:owner-a"
-    )
+    const opened = await store.openForRead(committed.id, "remote:owner-a")
     expect(opened).not.toBeNull()
     expect(opened?.size).toBe(Buffer.byteLength("complete retained output"))
     await expect(readStream(opened!.stream)).resolves.toBe(

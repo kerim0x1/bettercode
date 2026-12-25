@@ -1,8 +1,5 @@
 import { randomBytes } from "node:crypto"
-import {
-  constants as fsConstants,
-  type Stats,
-} from "node:fs"
+import { constants as fsConstants, type Stats } from "node:fs"
 import fsp, { type FileHandle } from "node:fs/promises"
 import path from "node:path"
 import { Readable } from "node:stream"
@@ -94,7 +91,10 @@ export class ToolOutputArchiveStore {
   readonly cleanupIntervalMs: number
 
   private readonly now: () => number
-  private readonly reservations = new Map<string, ToolOutputArchiveReservation>()
+  private readonly reservations = new Map<
+    string,
+    ToolOutputArchiveReservation
+  >()
   private readonly activeReads = new Map<string, number>()
   private mutationTail: Promise<void> = Promise.resolve()
   private startPromise: Promise<void> | null = null
@@ -140,8 +140,8 @@ export class ToolOutputArchiveStore {
       "cleanupIntervalMs"
     )
     if (
-      this.maxArchiveBytes > this.maxTotalBytes
-      || this.maxArchiveBytes > this.maxBytesPerOwner
+      this.maxArchiveBytes > this.maxTotalBytes ||
+      this.maxArchiveBytes > this.maxBytesPerOwner
     ) {
       throw new Error(
         "maxArchiveBytes must fit within both global and per-owner byte quotas"
@@ -186,7 +186,11 @@ export class ToolOutputArchiveStore {
         )
       }
 
-      for (let attempt = 0; attempt < MAX_ID_ALLOCATION_ATTEMPTS; attempt += 1) {
+      for (
+        let attempt = 0;
+        attempt < MAX_ID_ALLOCATION_ATTEMPTS;
+        attempt += 1
+      ) {
         const id = randomBytes(24).toString("base64url")
         const createdAt = this.now()
         const reservation: ToolOutputArchiveReservation = Object.freeze({
@@ -242,10 +246,10 @@ export class ToolOutputArchiveStore {
         const pendingPath = this.pendingMetadataPath(reservation.id)
         const metadata = await readMetadataFile(pendingPath)
         if (
-          !metadata
-          || metadata.id !== reservation.id
-          || metadata.ownerId !== reservation.ownerId
-          || metadata.createdAt !== reservation.createdAt
+          !metadata ||
+          metadata.id !== reservation.id ||
+          metadata.ownerId !== reservation.ownerId ||
+          metadata.createdAt !== reservation.createdAt
         ) {
           throw archiveStoreError(
             500,
@@ -383,12 +387,10 @@ export class ToolOutputArchiveStore {
     }
   }
 
-  private assertReservation(
-    reservation: ToolOutputArchiveReservation
-  ): void {
+  private assertReservation(reservation: ToolOutputArchiveReservation): void {
     if (
-      !TOOL_OUTPUT_ARCHIVE_ID_PATTERN.test(reservation.id)
-      || this.reservations.get(reservation.id) !== reservation
+      !TOOL_OUTPUT_ARCHIVE_ID_PATTERN.test(reservation.id) ||
+      this.reservations.get(reservation.id) !== reservation
     ) {
       throw archiveStoreError(
         409,
@@ -454,11 +456,11 @@ export class ToolOutputArchiveStore {
       const outputStat = await safeRegularFileStat(record.output)
       const metadataStat = await safeRegularFileStat(record.metadata)
       if (
-        !metadata
-        || metadata.id !== id
-        || !outputStat
-        || !metadataStat
-        || outputStat.size > this.maxArchiveBytes
+        !metadata ||
+        metadata.id !== id ||
+        !outputStat ||
+        !metadataStat ||
+        outputStat.size > this.maxArchiveBytes
       ) {
         await Promise.all([
           safeUnlink(record.metadata),
@@ -467,9 +469,9 @@ export class ToolOutputArchiveStore {
         continue
       }
       const createdAt =
-        Number.isFinite(metadata.createdAt)
-        && metadata.createdAt >= 0
-        && metadata.createdAt <= this.now() + 5 * 60 * 1_000
+        Number.isFinite(metadata.createdAt) &&
+        metadata.createdAt >= 0 &&
+        metadata.createdAt <= this.now() + 5 * 60 * 1_000
           ? metadata.createdAt
           : Math.min(metadataStat.mtimeMs, outputStat.mtimeMs)
       candidates.push({
@@ -486,16 +488,21 @@ export class ToolOutputArchiveStore {
     const reservationOwners = [
       ...this.reservations.values(),
       ...(options.additionalReservationOwnerId
-        ? [{
-            ownerId: options.additionalReservationOwnerId,
-          } as Pick<ToolOutputArchiveReservation, "ownerId">]
+        ? [
+            {
+              ownerId: options.additionalReservationOwnerId,
+            } as Pick<ToolOutputArchiveReservation, "ownerId">,
+          ]
         : []),
     ]
     let retainedFiles = reservationOwners.length
     let retainedBytes = reservationOwners.length * this.maxArchiveBytes
     const ownerUsage = new Map<string, OwnerUsage>()
     for (const reservation of reservationOwners) {
-      const usage = ownerUsage.get(reservation.ownerId) ?? { files: 0, bytes: 0 }
+      const usage = ownerUsage.get(reservation.ownerId) ?? {
+        files: 0,
+        bytes: 0,
+      }
       usage.files += 1
       usage.bytes += this.maxArchiveBytes
       ownerUsage.set(reservation.ownerId, usage)
@@ -505,14 +512,14 @@ export class ToolOutputArchiveStore {
     for (const candidate of candidates) {
       const usage = ownerUsage.get(candidate.ownerId) ?? { files: 0, bytes: 0 }
       const protectedArchive =
-        options.protectedIds?.has(candidate.id) === true
-        || this.activeReads.has(candidate.id)
+        options.protectedIds?.has(candidate.id) === true ||
+        this.activeReads.has(candidate.id)
       const expired = now - candidate.createdAt > this.retentionMs
       const exceedsQuota =
-        retainedFiles >= this.maxFiles
-        || retainedBytes + candidate.size > this.maxTotalBytes
-        || usage.files >= this.maxFilesPerOwner
-        || usage.bytes + candidate.size > this.maxBytesPerOwner
+        retainedFiles >= this.maxFiles ||
+        retainedBytes + candidate.size > this.maxTotalBytes ||
+        usage.files >= this.maxFilesPerOwner ||
+        usage.bytes + candidate.size > this.maxBytesPerOwner
 
       if (!protectedArchive && (expired || exceedsQuota)) {
         await Promise.all([
@@ -530,14 +537,14 @@ export class ToolOutputArchiveStore {
 
     const ownerWithinQuota = [...ownerUsage.values()].every(
       (usage) =>
-        usage.files <= this.maxFilesPerOwner
-        && usage.bytes <= this.maxBytesPerOwner
+        usage.files <= this.maxFilesPerOwner &&
+        usage.bytes <= this.maxBytesPerOwner
     )
     return {
       withinQuota:
-        retainedFiles <= this.maxFiles
-        && retainedBytes <= this.maxTotalBytes
-        && ownerWithinQuota,
+        retainedFiles <= this.maxFiles &&
+        retainedBytes <= this.maxTotalBytes &&
+        ownerWithinQuota,
       retainedFiles,
       retainedBytes,
     }
@@ -571,9 +578,9 @@ export class ToolOutputArchiveStore {
     const candidate = path.join(this.directory, `${id}${suffix}`)
     const relative = path.relative(this.directory, candidate)
     if (
-      relative.startsWith(`..${path.sep}`)
-      || relative === ".."
-      || path.isAbsolute(relative)
+      relative.startsWith(`..${path.sep}`) ||
+      relative === ".." ||
+      path.isAbsolute(relative)
     ) {
       throw new Error("Tool output archive path escaped its managed directory")
     }
@@ -585,8 +592,8 @@ export async function stopAllToolOutputArchiveStores(): Promise<void> {
   const stores = [...registeredStores]
   const results = await Promise.allSettled(stores.map((store) => store.stop()))
   const failures = results
-    .filter((result): result is PromiseRejectedResult =>
-      result.status === "rejected"
+    .filter(
+      (result): result is PromiseRejectedResult => result.status === "rejected"
     )
     .map((result) => result.reason)
   if (failures.length > 0) {
@@ -623,9 +630,9 @@ function nonNegativeInteger(
 
 function validateOwnerId(ownerId: string): void {
   if (
-    typeof ownerId !== "string"
-    || ownerId.length === 0
-    || ownerId.length > OWNER_ID_MAX_CHARS
+    typeof ownerId !== "string" ||
+    ownerId.length === 0 ||
+    ownerId.length > OWNER_ID_MAX_CHARS
   ) {
     throw archiveStoreError(
       400,
@@ -653,12 +660,15 @@ function parseManagedFilename(
   }
 }
 
-async function writeExclusiveFile(filePath: string, value: string): Promise<void> {
+async function writeExclusiveFile(
+  filePath: string,
+  value: string
+): Promise<void> {
   const flags =
-    fsConstants.O_CREAT
-    | fsConstants.O_EXCL
-    | fsConstants.O_WRONLY
-    | noFollowFlag()
+    fsConstants.O_CREAT |
+    fsConstants.O_EXCL |
+    fsConstants.O_WRONLY |
+    noFollowFlag()
   const handle = await fsp.open(filePath, flags, 0o600)
   try {
     await handle.writeFile(value, "utf8")
@@ -677,14 +687,14 @@ async function readMetadataFile(
     const raw = await opened.handle.readFile("utf8")
     const parsed = JSON.parse(raw) as Partial<ArchiveMetadata>
     if (
-      parsed.version !== 1
-      || typeof parsed.id !== "string"
-      || !TOOL_OUTPUT_ARCHIVE_ID_PATTERN.test(parsed.id)
-      || typeof parsed.ownerId !== "string"
-      || parsed.ownerId.length === 0
-      || parsed.ownerId.length > OWNER_ID_MAX_CHARS
-      || typeof parsed.createdAt !== "number"
-      || !Number.isFinite(parsed.createdAt)
+      parsed.version !== 1 ||
+      typeof parsed.id !== "string" ||
+      !TOOL_OUTPUT_ARCHIVE_ID_PATTERN.test(parsed.id) ||
+      typeof parsed.ownerId !== "string" ||
+      parsed.ownerId.length === 0 ||
+      parsed.ownerId.length > OWNER_ID_MAX_CHARS ||
+      typeof parsed.createdAt !== "number" ||
+      !Number.isFinite(parsed.createdAt)
     ) {
       return null
     }
@@ -707,17 +717,14 @@ async function openRegularFileForRead(
   if (!before || before.size > maxBytes) return null
   let handle: FileHandle | null = null
   try {
-    handle = await fsp.open(
-      filePath,
-      fsConstants.O_RDONLY | noFollowFlag()
-    )
+    handle = await fsp.open(filePath, fsConstants.O_RDONLY | noFollowFlag())
     const after = await handle.stat()
     if (
-      !after.isFile()
-      || after.isSymbolicLink()
-      || after.nlink !== 1
-      || after.size > maxBytes
-      || !sameFileIdentity(before, after)
+      !after.isFile() ||
+      after.isSymbolicLink() ||
+      after.nlink !== 1 ||
+      after.size > maxBytes ||
+      !sameFileIdentity(before, after)
     ) {
       await handle.close()
       return null
@@ -758,18 +765,18 @@ async function ensurePrivateDirectory(
 function sameFileIdentity(before: Stats, after: Stats): boolean {
   if (before.ino !== 0 || after.ino !== 0) {
     return (
-      before.ino === after.ino
+      before.ino === after.ino &&
       // Node reports lstat().dev as zero but fstat().dev as the volume serial
       // on Windows. The file index (`ino`) remains stable across both calls.
-      && (process.platform === "win32" || before.dev === after.dev)
+      (process.platform === "win32" || before.dev === after.dev)
     )
   }
   // Some filesystems do not expose inode numbers. Refuse a changed timestamp
   // or size across lstat/open/fstat rather than silently following a swap.
   return (
-    before.size === after.size
-    && before.birthtimeMs === after.birthtimeMs
-    && before.mtimeMs === after.mtimeMs
+    before.size === after.size &&
+    before.birthtimeMs === after.birthtimeMs &&
+    before.mtimeMs === after.mtimeMs
   )
 }
 
@@ -780,9 +787,7 @@ async function safeUnlink(filePath: string): Promise<void> {
 }
 
 function noFollowFlag(): number {
-  return process.platform === "win32"
-    ? 0
-    : (fsConstants.O_NOFOLLOW ?? 0)
+  return process.platform === "win32" ? 0 : (fsConstants.O_NOFOLLOW ?? 0)
 }
 
 function archiveStoreError(
@@ -795,9 +800,9 @@ function archiveStoreError(
 
 function isErrorCode(error: unknown, code: string): boolean {
   return (
-    typeof error === "object"
-    && error !== null
-    && "code" in error
-    && (error as { code?: unknown }).code === code
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error as { code?: unknown }).code === code
   )
 }
