@@ -396,12 +396,34 @@ export async function revertThreadCheckpoint(input: {
       // for wire compatibility, but rollback now always retires the future.
       preserveFuture: false,
     }
+    const resumed = state.checkpointReverts.get(threadId) !== null
     const operation = state.checkpointReverts.begin(operationInput)
-    return executeCheckpointRevertOperation(
-      state,
-      operation,
-      state.checkpointReverts
-    )
+    try {
+      return await executeCheckpointRevertOperation(
+        state,
+        operation,
+        state.checkpointReverts
+      )
+    } catch (error) {
+      // The restore refuses this before it changes a file, so a revert that
+      // began here has nothing to recover. A resumed one may have stopped
+      // halfway earlier.
+      if (
+        resumed ||
+        !(error instanceof HttpError) ||
+        error.code !== "checkpoint_restore_unprotected_path"
+      ) {
+        throw error
+      }
+      state.checkpointReverts.delete(threadId)
+      return failRevert(state, {
+        threadId,
+        turnCount,
+        detail: error.message,
+        providerKind: binding.providerKind,
+        providerInstanceId: binding.providerInstanceId,
+      })
+    }
   } finally {
     exclusiveLease.release()
   }

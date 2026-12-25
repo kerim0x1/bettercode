@@ -1637,7 +1637,7 @@ async function restoreSnapshotWorktree(
         if (collision) {
           throw new HttpError(
             409,
-            "Checkpoint restore would overwrite a file absent from its deletion manifest. Move it out of the way before retrying.",
+            `Checkpoint restore would overwrite '${file}', which is absent from its deletion manifest. Move it out of the way before retrying.`,
             "checkpoint_restore_unprotected_path"
           )
         }

@@ -104,10 +104,16 @@ function fixture() {
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     })
+  const saveMessage = (id: string) =>
+    app.request(base + "/messages", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id, role: "user", content: id, createdAt }),
+    })
   const lookup = (id: string) =>
     app.request(base + "/messages/" + id + "/restore-point")
   const changes = () => db.prepare("SELECT total_changes()").pluck().get()
-  return { cwd, state, post, lookup, changes }
+  return { cwd, state, post, saveMessage, lookup, changes }
 }
 
 describe("message checkpoint restores", () => {
@@ -308,5 +314,64 @@ describe("message checkpoint restores", () => {
     expect(await hasCheckpointRef({ cwd, checkpointRef: newerRef })).toBe(false)
     expect(state.providerHub.rollbackConversation).toHaveBeenCalledOnce()
     expect(state.checkpointReverts.list()).toEqual([])
+  })
+
+  it("keeps the chat usable after a revert was refused because of an ignored file", async () => {
+    const { cwd, state, post, saveMessage } = test
+    const read = (name: string) => fs.readFileSync(path.join(cwd, name), "utf8")
+    fs.writeFileSync(path.join(cwd, "main.txt"), "turn 2")
+    fs.writeFileSync(path.join(cwd, "Local.env"), "from the checkpoint")
+    await captureCheckpoint({ cwd, checkpointRef: point.checkpointRef })
+    fs.writeFileSync(path.join(cwd, "main.txt"), "turn 3")
+    fs.writeFileSync(path.join(cwd, "Local.env"), "private")
+    fs.writeFileSync(path.join(cwd, ".gitignore"), "Local.env\n")
+    await captureCheckpoint({ cwd, checkpointRef: newerRef })
+
+    const refused = await post({ turnCount: 2 }, "revert")
+    expect(await refused.json()).toMatchObject({
+      reverted: false,
+      deletedMessages: 0,
+      reason: expect.stringContaining("'Local.env'"),
+    })
+    expect(read("main.txt")).toBe("turn 3")
+    expect(read("Local.env")).toBe("private")
+    expect(read(".gitignore")).toBe("Local.env\n")
+    expect(state.checkpointReverts.list()).toEqual([])
+    expect((await saveMessage("user-4")).status).toBe(204)
+
+    fs.rmSync(path.join(cwd, "Local.env"))
+    const reverted = await post({ turnCount: 2 }, "revert")
+    expect(await reverted.json()).toMatchObject({ reverted: true })
+    expect(read("Local.env")).toBe("from the checkpoint")
+  })
+
+  it("keeps blocking when the refused revert continues an older one that may have stopped halfway", async () => {
+    const { cwd, state, post } = test
+    fs.writeFileSync(path.join(cwd, "local.env"), "from the checkpoint")
+    await captureCheckpoint({ cwd, checkpointRef: point.checkpointRef })
+    fs.writeFileSync(path.join(cwd, "local.env"), "private")
+    fs.writeFileSync(path.join(cwd, ".gitignore"), "local.env\n")
+    const older = state.checkpointReverts.begin({
+      threadId,
+      turnCount: 2,
+      currentTurnCount: 3,
+      updatedAt: createdAt,
+      cwd,
+      providerKind: "codex",
+      providerInstanceId: "codex",
+      targetCheckpointRef: point.checkpointRef,
+      currentCheckpointRef: newerRef,
+      staleCheckpointRefs: [],
+      preserveFuture: false,
+    })
+
+    const refused = await post({ turnCount: 2 }, "revert")
+    expect(refused.status).toBe(409)
+    expect(await refused.json()).toMatchObject({
+      code: "checkpoint_restore_unprotected_path",
+    })
+    expect(state.checkpointReverts.list()).toEqual([older])
+    expect(state.checkpointReverts.hasBlockingRecovery(threadId)).toBe(true)
+    expect(fs.readFileSync(path.join(cwd, "local.env"), "utf8")).toBe("private")
   })
 })
