@@ -144,6 +144,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
   - The phone app says so when the desktop stops answering halfway through a download, instead of showing an empty list or “Invalid backend response”.
   - A forked chat keeps which provider wrote each reply and the note on a shortened one, also after a restart.
   - A chat no longer gets a piece of JSON as its title when the model's answer is cut off.
+  - On the phone, a failed pairing attempt keeps the link you typed instead of putting an older one back, and a scanned code pairs once.
   - Expanded file changes on the phone show blank lines and say how many lines they leave out.
   - With two open approvals in a chat, answering the second on the phone no longer makes the first one's buttons active again.
   - Code blocks inside numbered steps and empty lines in quotes read correctly in the phone's chat.

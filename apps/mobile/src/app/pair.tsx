@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -58,17 +58,22 @@ export default function PairScreen() {
   const [label, setLabel] = useState("")
   const [splitEntry, setSplitEntry] = useState(false)
   const [scannerOpen, setScannerOpen] = useState(false)
-  const [scanned, setScanned] = useState(false)
+  /** The camera reports a code again until the scanner has closed. */
+  const scanned = useRef(false)
   const [permission, requestPermission] = useCameraPermissions()
   const incomingUrl = Linking.useURL()
+  const usedUrl = useRef<string | null>(null)
   const pairing = state === "pairing"
   const cameraBlocked =
     permission && !permission.granted && !permission.canAskAgain
 
   useEffect(() => {
     if (!incomingUrl || state !== "unpaired") return
+    // Once: a failed attempt must not put it over what was typed since.
+    if (usedUrl.current === incomingUrl) return
     try {
       parsePairingInput(incomingUrl)
+      usedUrl.current = incomingUrl
       setInput(incomingUrl)
       setMode("manual")
     } catch {
@@ -89,7 +94,7 @@ export default function PairScreen() {
   const openScanner = async () => {
     const granted = permission?.granted || (await requestPermission()).granted
     if (!granted) return
-    setScanned(false)
+    scanned.current = false
     setScannerOpen(true)
   }
 
@@ -305,16 +310,13 @@ export default function PairScreen() {
           <CameraView
             style={StyleSheet.absoluteFill}
             barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
-            onBarcodeScanned={
-              scanned
-                ? undefined
-                : ({ data }) => {
-                    setScanned(true)
-                    setScannerOpen(false)
-                    setInput(data)
-                    void submit(data)
-                  }
-            }
+            onBarcodeScanned={({ data }) => {
+              if (scanned.current) return
+              scanned.current = true
+              setScannerOpen(false)
+              setInput(data)
+              void submit(data)
+            }}
           />
           <View style={styles.scannerOverlay}>
             <View style={styles.scannerHeader}>
