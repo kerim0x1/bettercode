@@ -3,6 +3,13 @@ description: >-
   JDK 17, the Android SDK packages the app's React Native version names
   (read from node_modules, so this runs after npm ci), KVM for the emulator,
   and caches for Gradle and the pinned Maestro.
+inputs:
+  save-caches:
+    description: >-
+      "false" only reads the caches. A release tag's caches are its own: no
+      other run can read them, and they push out the ones branches use.
+    required: false
+    default: "true"
 runs:
   using: composite
   steps:
@@ -24,7 +31,18 @@ runs:
         log-accepted-android-sdk-licenses: "false"
 
     - name: Cache Gradle
+      if: inputs.save-caches == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.gradle/caches
+          ~/.gradle/wrapper
+        key: gradle-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+        restore-keys: gradle-${{ runner.os }}-
+
+    - name: Read the Gradle cache
+      if: inputs.save-caches != 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
           ~/.gradle/caches

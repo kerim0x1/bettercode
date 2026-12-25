@@ -13,6 +13,12 @@ inputs:
       no Linux packaging tools.
     required: false
     default: "true"
+  save-caches:
+    description: >-
+      "false" only reads the caches. A release tag's caches are its own: no
+      other run can read them, and they push out the ones branches use.
+    required: false
+    default: "true"
 runs:
   using: composite
   steps:
@@ -22,11 +28,27 @@ runs:
         node-version: ${{ inputs.node-version }}
         node-version-file: ${{ inputs.node-version == '' && '.nvmrc' || '' }}
         # Keyed on package-lock.json; `npm ci` inside release:check reuses it.
-        cache: npm
+        # A release changes the lockfile's version, so it never finds one.
+        cache: ${{ inputs.save-caches == 'true' && 'npm' || '' }}
 
     - name: Cache Electron and electron-builder downloads
-      if: inputs.desktop == 'true'
+      if: inputs.desktop == 'true' && inputs.save-caches == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        # The same list as below: a cache is found by its paths too.
+        path: |
+          ~/.cache/electron
+          ~/.cache/electron-builder
+          ~/Library/Caches/electron
+          ~/Library/Caches/electron-builder
+          ~/AppData/Local/electron/Cache
+          ~/AppData/Local/electron-builder/Cache
+        key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+        restore-keys: electron-${{ runner.os }}-${{ runner.arch }}-
+
+    - name: Read the Electron and electron-builder downloads
+      if: inputs.desktop == 'true' && inputs.save-caches != 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
           ~/.cache/electron

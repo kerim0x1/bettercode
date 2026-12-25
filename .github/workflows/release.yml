@@ -104,6 +104,8 @@ jobs:
 
       - name: Prepare
         uses: ./.github/actions/prepare
+        with:
+          save-caches: "false"
 
       # The DMG is laid out on a mounted disk image, which is then ejected.
       # While Spotlight indexes the freshly mounted volume, the eject fails
@@ -156,6 +158,7 @@ jobs:
       - name: Prepare
         uses: ./.github/actions/prepare
         with:
+          save-caches: "false"
           node-version: ${{ matrix.node }}
 
       - name: release:check up to the production build
@@ -179,6 +182,7 @@ jobs:
       - name: Prepare
         uses: ./.github/actions/prepare
         with:
+          save-caches: "false"
           desktop: "false"
 
       - name: Install
@@ -186,6 +190,8 @@ jobs:
 
       - name: Prepare Android
         uses: ./.github/actions/prepare-android
+        with:
+          save-caches: "false"
 
       - name: Build and check the APK with the release key
         env:
@@ -240,6 +246,7 @@ jobs:
       - name: Prepare
         uses: ./.github/actions/prepare
         with:
+          save-caches: "false"
           desktop: "false"
 
       - name: Install
@@ -297,7 +304,6 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: .nvmrc
-          cache: npm
 
       - name: Install the release tooling
         # Only JavaScript dependencies are needed here (yaml).
@@ -368,6 +374,7 @@ jobs:
       - name: Prepare
         uses: ./.github/actions/prepare
         with:
+          save-caches: "false"
           desktop: "false"
 
       - name: Install

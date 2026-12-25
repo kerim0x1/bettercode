@@ -238,6 +238,33 @@ test("checkouts that never push keep the token out of .git/config", () => {
   }
 })
 
+test("releases read caches and never save one, which only their own tag could read", () => {
+  const { jobs } = readWorkflow("release.yml")
+  for (const [name, job] of Object.entries(jobs)) {
+    for (const step of job.steps) {
+      const uses = String(step.uses ?? "")
+      if (uses.startsWith("./.github/actions/prepare")) assert.equal(step.with?.["save-caches"], "false", name)
+      assert.doesNotMatch(uses, /^actions\/cache@/, name)
+      if (uses.startsWith("actions/setup-node@")) assert.equal(step.with?.cache, undefined, name)
+    }
+  }
+  for (const action of ["prepare", "prepare-android"]) {
+    const { runs: composite } = YAML.parse(
+      fs.readFileSync(path.join(root, ".github", "actions", action, "action.yml"), "utf8")
+    )
+    // Maestro's key names its version, not the lockfile: a release finds main's
+    // cache under it, and a cache that was found is not saved again.
+    const saving = composite.steps.filter((step) => /^actions\/cache@/.test(step.uses ?? "") && !/Maestro/.test(step.name))
+    for (const step of saving) assert.match(step.if ?? "", /inputs\.save-caches == 'true'/, `${action}: ${step.name}`)
+    const reading = composite.steps.filter((step) => /^actions\/cache\/restore@/.test(step.uses ?? ""))
+    assert.deepEqual(
+      reading.map((step) => step.with),
+      saving.map((step) => step.with),
+      `${action}: both name the same cache`
+    )
+  }
+})
+
 test("Dependabot updates the actions pinned inside the composite actions too", () => {
   const config = YAML.parse(fs.readFileSync(path.join(root, ".github", "dependabot.yml"), "utf8"))
   const actions = config.updates.find((update) => update["package-ecosystem"] === "github-actions")

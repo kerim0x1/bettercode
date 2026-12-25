@@ -49,6 +49,8 @@ Two tests hold contracts in place:
 
 Every `actions/checkout` step in `ci.yml` and `release.yml` sets `persist-credentials: false`. No job there pushes with git, and the token should not sit in `.git/config` while npm runs dependency lifecycle scripts. `scripts/ci-workflows.test.mjs` (part of `npm run test:packaging`) fails when a checkout leaves it out. Third-party actions are pinned by commit SHA, also inside the composite actions in `.github/actions/`.
 
+The jobs of `release.yml` read caches but save none (`save-caches: "false"` in the prepare actions). Only the tag that saved a cache could read it, the version bump changes its key every time, and GitHub keeps 10 GB per repository. The same test checks this.
+
 [Dependabot](../../.github/dependabot.yml) updates npm weekly and GitHub Actions monthly. The `electron` group keeps `electron`, `electron-builder`, `electron-updater` and `@electron/*` in one pull request, majors included, because Electron supports only its newest majors and the packager has to support the runtime it ships; it is listed before the runtime and development groups, since a dependency joins the first group it matches. Expo SDK and React Native major (and React Native minor) updates are ignored and done deliberately. The Actions updates cover `/` and `/.github/actions/*`; the same test checks both directories are listed.
 
 ## Reviewing UI changes
