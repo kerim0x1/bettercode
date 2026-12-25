@@ -19,7 +19,10 @@ export const STEPS = [
   "Done",
 ]
 
-export const MARKETPLACE = MARKETPLACE_CATALOG
+/** What the step can install: a server without a command has nothing to run. */
+export const MARKETPLACE = MARKETPLACE_CATALOG.filter(
+  (item) => item.category !== "mcp" || Boolean(item.command)
+)
 
 /** Icon with fallback per category */
 export function ItemIcon({
