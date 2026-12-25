@@ -105,6 +105,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
   - Memory stays bounded: the least recently used chats free their messages and activity, checkpoints, closed editor tabs, terminal output and canvas logs are capped, closed tabs release their Monaco models, off-screen canvas previews pause, and the right-panel browser releases its page after 5 minutes hidden.
   - A new install returns the space of deleted chats to the disk when `BETTERC0DE_VACUUM_INTERVAL_MS` is set. The setting had no effect before; existing databases stay as they are.
   - Streaming no longer re-renders the composer, sidebars, title bar or right panel, and providers are polled once per window instead of once per pane.
+  - The running time of a chat counts from the start of its current turn. Rows shown later could count from an earlier turn or from zero.
   - `/undo` no longer downloads every diff of the thread, and Git status no longer blocks the backend with synchronous `git config` calls.
   - A checkpoint restore that is refused because a file Git ignores is in the way no longer locks the chat and the project. The message names the file.
   - Changed SQL and Lua comment lines and other lines that start with `--` or `++` count in the change map, `/diff` and the exported statistics.

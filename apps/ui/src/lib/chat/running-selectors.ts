@@ -1,40 +1,23 @@
 import { useCallback, useEffect, useState } from "react"
 import { useChatStore } from "../chat-store"
 
-/**
- * Per-thread "is this chat working, and for how long" state.
- *
- * The store tracks streaming per thread but nothing recorded *when* a run
- * started, so no surface could say how long a chat had been working — the one
- * thing you want to know while waiting on it.
- */
-
 type ChatState = ReturnType<typeof useChatStore.getState>
 
 /**
- * Run start times live outside the store so recording them does not have to be
- * threaded through the eleven places that set `isStreaming`. Module scoped, so
- * a card that scrolls out of view and back keeps its elapsed time instead of
- * restarting from zero.
+ * When a turn without a recorded start was first shown: the backend session
+ * names its turn but not when it began. Module scoped, so a row that is hidden
+ * and shown again keeps its elapsed time.
  */
-const startedAtByThread = new Map<string, number>()
-
-function noteRunning(threadId: string, running: boolean): void {
-  if (!running) {
-    startedAtByThread.delete(threadId)
-    return
-  }
-  if (!startedAtByThread.has(threadId)) {
-    startedAtByThread.set(threadId, Date.now())
-  }
-}
+const firstShownByThread = new Map<string, { turnId: string; at: number }>()
 
 /**
  * A thread counts as running when the local stream says so *or* when the
  * backend session still holds an active turn. The second case is what keeps a
  * turn visible after a reconnect, or when it was started from the mobile app.
  */
-export function useThreadIsRunning(threadId: string | null | undefined): boolean {
+export function useThreadIsRunning(
+  threadId: string | null | undefined
+): boolean {
   const select = useCallback(
     (state: ChatState) => {
       if (!threadId) return false
@@ -64,21 +47,46 @@ export function formatRunningElapsed(startedAt: number, now: number): string {
 export function useThreadRunningElapsed(
   threadId: string | null | undefined
 ): string | null {
-  const isRunning = useThreadIsRunning(threadId)
+  // The run's start, or the id of a turn whose start is not recorded.
+  const run = useChatStore(
+    useCallback(
+      (state: ChatState): number | string | null => {
+        if (!threadId) return null
+        const stream = state.streamingByThread[threadId]
+        if (stream?.isStreaming && stream.turnStartedAt)
+          return stream.turnStartedAt
+        const session = state.threads.find(
+          (item) => item.id === threadId
+        )?.session
+        return session?.activeTurnId || (stream?.isStreaming ? "" : null)
+      },
+      [threadId]
+    )
+  )
   const [now, setNow] = useState(() => Date.now())
 
   useEffect(() => {
     if (!threadId) return
-    noteRunning(threadId, isRunning)
-    if (!isRunning) return
+    if (run === null) {
+      firstShownByThread.delete(threadId)
+      return
+    }
+    if (
+      typeof run === "string" &&
+      firstShownByThread.get(threadId)?.turnId !== run
+    )
+      firstShownByThread.set(threadId, { turnId: run, at: Date.now() })
     setNow(Date.now())
     const timer = setInterval(() => setNow(Date.now()), 1_000)
     return () => clearInterval(timer)
-  }, [threadId, isRunning])
+  }, [threadId, run])
 
-  if (!isRunning || !threadId) return null
-  const startedAt = startedAtByThread.get(threadId)
-  // Null for the single frame between the run starting and the effect
-  // recording it; the caller renders its label without a duration.
-  return startedAt === undefined ? null : formatRunningElapsed(startedAt, now)
+  if (!threadId || run === null) return null
+  if (typeof run === "number") return formatRunningElapsed(run, now)
+  const firstShown = firstShownByThread.get(threadId)
+  // Null for the single frame before the effect notes the turn; the caller
+  // renders its label without a duration.
+  return firstShown?.turnId === run
+    ? formatRunningElapsed(firstShown.at, now)
+    : null
 }
