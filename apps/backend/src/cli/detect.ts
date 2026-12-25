@@ -233,9 +233,18 @@ async function uniqueExecutablePathsAsync(
   return out
 }
 
+/**
+ * volta, mise and snap link every tool to one program, which picks the tool by
+ * the name it was started with.
+ */
+function isSharedShim(realPath: string): boolean {
+  return /^(?:volta-shim|mise|snap)$/.test(path.basename(realPath))
+}
+
 async function canonicalExecutablePathAsync(value: string): Promise<string> {
   try {
     const realPath = await fs.promises.realpath(value)
+    if (isSharedShim(realPath)) return value
     return (await isExecutableAsync(realPath)) ? realPath : value
   } catch {
     return value
@@ -781,6 +790,10 @@ async function readVersionCachedAsync(
   let stat: fs.Stats
   try {
     stat = await fs.promises.stat(binaryPath)
+    // Its file stays the same when the tool behind it is updated.
+    if (isSharedShim(await fs.promises.realpath(binaryPath))) {
+      return readVersionAsync(binaryPath)
+    }
   } catch {
     return readVersionAsync(binaryPath)
   }

@@ -242,6 +242,37 @@ describe("detectCodexCliAsync", () => {
     expect(status.version).toBe("9.8.7");
   });
 
+  it.each(["volta-shim", "mise", "snap"])(
+    "starts a tool behind %s by its own name",
+    async (program) => {
+      const shim = makeCodexBinary("9.9.9");
+      const target = path.join(path.dirname(shim), program);
+      fs.copyFileSync(shim, target);
+      const realpath = fs.promises.realpath;
+      vi.spyOn(fs.promises, "realpath").mockImplementation(((
+        file: fs.PathLike,
+      ) =>
+        file === shim
+          ? Promise.resolve(target)
+          : realpath(file)) as typeof fs.promises.realpath);
+      const detect = () => detectCodexCliAsync(shim, { refresh: true });
+
+      await expect(detect()).resolves.toMatchObject({
+        binaryPath: shim,
+        version: "9.9.9",
+      });
+
+      // An update of the tool leaves the file of the shim as it is.
+      const stat = fs.statSync(shim);
+      fs.writeFileSync(
+        shim,
+        fs.readFileSync(shim, "utf8").replaceAll("9.9.9", "9.9.8"),
+      );
+      fs.utimesSync(shim, stat.atime, stat.mtime);
+      await expect(detect()).resolves.toMatchObject({ version: "9.9.8" });
+    },
+  );
+
   it("stores a stable real Codex binary path instead of a transient symlink", async () => {
     const realBinary = makeCodexBinary("9.9.9");
     const symlinkDir = makeTempDir("betterc0de-codex-detect-link-");
