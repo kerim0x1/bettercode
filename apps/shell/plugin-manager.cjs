@@ -28,6 +28,9 @@ const { readJson, writeJson } = require("./shared/json-fs.cjs")
 const { getBaseDir } = require("./shared/runtime-paths.cjs")
 
 const PLUGIN_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/i
+/** Folders `installPlugin` works in: the new copy, and the version it replaces. */
+const INSTALL_WORK_DIR_RE =
+  /^\.plugin-(stage|backup)-(.+)-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const ALLOWED_ENTRY_EXT = new Set([".js", ".cjs", ".mjs"])
 const SECRET_PREFIX = "enc:v1:"
 const PLUGIN_CLEANUP_TIMEOUT_MS = 5_000
@@ -661,7 +664,7 @@ class PluginManager extends EventEmitter {
     try {
       dirs = fs
         .readdirSync(this.pluginsDir, { withFileTypes: true })
-        .filter((d) => d.isDirectory())
+        .filter((d) => d.isDirectory() && !INSTALL_WORK_DIR_RE.test(d.name))
     } catch {
       return result
     }
@@ -822,6 +825,11 @@ class PluginManager extends EventEmitter {
     const dir = safePluginPath(this.pluginsDir, pluginId)
     return this._enqueuePluginOperation(pluginId, async () => {
       await this._unloadPluginUnlocked(pluginId)
+      // First, so that an old backup cannot bring the plugin back at startup.
+      for (const name of fs.existsSync(this.pluginsDir) ? fs.readdirSync(this.pluginsDir) : []) {
+        if (INSTALL_WORK_DIR_RE.exec(name)?.[2] !== pluginId) continue
+        fs.rmSync(path.join(this.pluginsDir, name), { recursive: true, force: true })
+      }
       if (fs.existsSync(dir)) {
         this._invalidateCache(pluginId)
         fs.rmSync(dir, { recursive: true, force: true })
@@ -1488,10 +1496,39 @@ class PluginManager extends EventEmitter {
     }
   }
 
+  /**
+   * Remove what an install left behind when the app ended in between or a
+   * file was locked. A backup whose plugin is missing is its only copy and
+   * goes back into place, the newest one first.
+   */
+  async cleanUpInstalls() {
+    const leftovers = fs
+      .readdirSync(this.pluginsDir)
+      .filter((name) => INSTALL_WORK_DIR_RE.test(name))
+      .map((name) => path.join(this.pluginsDir, name))
+      .sort((left, right) => fs.statSync(right).ctimeMs - fs.statSync(left).ctimeMs)
+    for (const leftover of leftovers) {
+      const [, kind, pluginId] = INSTALL_WORK_DIR_RE.exec(path.basename(leftover))
+      try {
+        await this._enqueuePluginOperation(pluginId, async () => {
+          const dest = safePluginPath(this.pluginsDir, pluginId)
+          if (kind === "backup" && !fs.existsSync(dest)) {
+            fs.renameSync(leftover, dest)
+          } else {
+            await fs.promises.rm(leftover, { recursive: true, force: true })
+          }
+        })
+      } catch (error) {
+        console.warn(`[plugin] Could not clean up after an install of ${pluginId}:`, error)
+      }
+    }
+  }
+
   /** Copy default plugins from resources if not already installed */
   async installDefaults(resourcesDir) {
     this._assertAcceptingOperations()
     this._ensureDir()
+    await this.cleanUpInstalls()
     await this.pruneRetiredPlugins()
     if (!fs.existsSync(resourcesDir)) {
       return { available: false, installed: 0, updated: 0 }
