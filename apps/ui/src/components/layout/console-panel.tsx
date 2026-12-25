@@ -1,5 +1,6 @@
 import { copyText } from "@/lib/clipboard"
 import { buildConsoleReport } from "@/lib/console-report"
+import { ignoreEmbeddedPages } from "@/lib/embedded-pages"
 import type { ConsoleLog } from "@/hooks/use-console-capture"
 import { useBugReportStore } from "@/services/bug-report"
 import { ConsoleMessage } from "./console-message"
@@ -85,6 +86,7 @@ export function ConsolePanel({
         className="h-1 cursor-ns-resize bg-transparent transition-colors hover:bg-primary/30"
         onMouseDown={(e) => {
           e.preventDefault()
+          const restorePages = ignoreEmbeddedPages()
           const startY = e.clientY
           const startH = consolePanelHeight
           const onMove = (ev: MouseEvent) => {
@@ -92,6 +94,7 @@ export function ConsolePanel({
             setConsolePanelHeight(Math.min(500, Math.max(150, startH + delta)))
           }
           const onUp = () => {
+            restorePages()
             document.removeEventListener("mousemove", onMove)
             document.removeEventListener("mouseup", onUp)
           }
