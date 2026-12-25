@@ -12,6 +12,7 @@ import { rejectUserInput, respondToUserInput } from "@/services/backend/chatApi"
 import { sendChatMessage } from "@/lib/chat/send-message"
 import { resolveProviderTarget } from "@/lib/resolve-provider-target"
 import { coerceThinkingModeForModel } from "@/lib/model-capabilities"
+import { resolveThreadRuntimePath } from "@/lib/thread-context"
 import {
   describeRequestResponseFailure,
   isStalePendingRequestFailureDetail,
@@ -273,10 +274,11 @@ export function PendingQuestionsPanel({
               thinkingMode
             ),
             chatMode,
-            useChatStore
-              .getState()
-              .threads.find((candidate) => candidate.id === threadId)
-              ?.projectPath || null,
+            resolveThreadRuntimePath(
+              useChatStore
+                .getState()
+                .threads.find((candidate) => candidate.id === threadId)
+            ),
             specialMode,
             permissionLevel,
             target.openaiTransport,

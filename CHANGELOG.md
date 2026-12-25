@@ -176,6 +176,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
   - Opening a chat on the phone selects the model of its last reply again. A message sent from there ran on the provider's first model.
   - Desktop and phone derive open approvals and questions from one shared rule. A question or plan approval closed by a resolution of another kind (for example a question the provider cancelled) no longer stays open on the desktop, a question request without questions offers a free-text answer on both, and the phone lists requests in the desktop's order.
   - A chat whose tool history failed to load reads it again the next time you open it.
+  - Answering an agent's questions in the panel above the composer works in chats that run in a Git worktree. Every answer was refused there.
   - Memory stays bounded: the least recently used chats free their messages and activity, checkpoints, closed editor tabs, terminal output and canvas logs are capped, closed tabs release their Monaco models, off-screen canvas previews pause, and the right-panel browser releases its page after 5 minutes hidden.
   - A new install returns the space of deleted chats to the disk when `BETTERC0DE_VACUUM_INTERVAL_MS` is set. The setting had no effect before; existing databases stay as they are.
   - Streaming no longer re-renders the composer, sidebars, title bar or right panel, and providers are polled once per window instead of once per pane.
