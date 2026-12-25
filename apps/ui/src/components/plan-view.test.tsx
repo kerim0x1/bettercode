@@ -80,4 +80,28 @@ describe("plan dialog", () => {
       ].join("\n")
     )
   })
+
+  it("cancels only the edit of a step on Escape", async () => {
+    await click("Mark task as done")
+    await click("Edit task")
+    const field = document.activeElement as HTMLInputElement
+    expect(field.value).toBe("Add the middleware")
+    const escape = () =>
+      act(async () => {
+        document.activeElement!.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Escape",
+            bubbles: true,
+            cancelable: true,
+          })
+        )
+      })
+    await escape()
+    expect(close).not.toHaveBeenCalled()
+    expect(field.isConnected).toBe(false)
+    expect(button("Mark task as not done")).toBeDefined()
+
+    await escape()
+    expect(close).toHaveBeenCalledTimes(1)
+  })
 })

@@ -650,6 +650,11 @@ export function PlanModal({
       >
         <DialogContent
           showCloseButton={false}
+          onEscapeKeyDown={(event) => {
+            if (!editingTask) return
+            event.preventDefault()
+            cancelEditTask()
+          }}
           className={cn(
             // `gap-0` + `p-0`: the dialog primitive ships a 6-unit grid gap and
             // padding meant for simple prose dialogs — this one owns its own
@@ -868,7 +873,6 @@ export function PlanModal({
                               }
                               onKeyDown={(e) => {
                                 if (e.key === "Enter") saveEditTask()
-                                if (e.key === "Escape") cancelEditTask()
                               }}
                               className="h-7 rounded-lg border border-border bg-background/70 text-xs"
                             />
