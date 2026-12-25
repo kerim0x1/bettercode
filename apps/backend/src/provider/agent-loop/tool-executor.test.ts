@@ -244,6 +244,45 @@ describe("Edit", () => {
     })
   })
 
+  it.each([
+    [
+      "matches several lines and writes them back",
+      "one\r\ntwo\r\nthree\r\n",
+      { old_string: "one\ntwo", new_string: "1\n2" },
+      "1\r\n2\r\nthree\r\n",
+    ],
+    [
+      "writes new lines into it",
+      "one\r\ntwo\r\n",
+      { old_string: "two", new_string: "two\nthree" },
+      "one\r\ntwo\r\nthree\r\n",
+    ],
+    [
+      "does not double line endings it was given",
+      "one\r\ntwo\r\n",
+      { old_string: "one\r\ntwo", new_string: "1\r\n2" },
+      "1\r\n2\r\n",
+    ],
+  ])(
+    "keeps Windows line endings when an edit %s",
+    async (_, before, edit, after) => {
+      vi.mocked(readFile).mockResolvedValue(readResult(before, "p"))
+      const result = await executeTool("Edit", { path: "a.txt", ...edit }, ctx)
+      expect(result.error).toBeUndefined()
+      expect(vi.mocked(writeFile).mock.calls[0]?.[2]).toBe(after)
+    }
+  )
+
+  it("leaves the text of a file with mixed line endings as given", async () => {
+    vi.mocked(readFile).mockResolvedValue(readResult("one\r\ntwo\nthree", "p"))
+    await executeTool(
+      "Edit",
+      { path: "a.txt", old_string: "two\nthree", new_string: "2\n3" },
+      ctx
+    )
+    expect(vi.mocked(writeFile).mock.calls[0]?.[2]).toBe("one\r\n2\n3")
+  })
+
   it("redirects the model when a concurrent file change invalidates the preimage", async () => {
     vi.mocked(readFile).mockResolvedValue(readResult("old", "p"))
     vi.mocked(writeFile).mockRejectedValue(

@@ -76,6 +76,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 - On Windows, closing an idle Codex chat or refreshing its model list gives short-lived helpers time to exit cleanly.
 - **Show full output** on a tool step in an older chat also works after its event record has expired, as long as the chat itself still holds the whole output.
 - **Agents and providers.**
+  - On API providers, the Edit tool now works on several lines at once in files with Windows line endings, and keeps those endings.
   - The next message after Stop tells the provider that the previous turn was interrupted and includes available partial context. This also works when the next message changes the task or switches provider.
   - Claude API, OpenAI, OpenRouter, Grok API and LM Studio accept an approval or Stop as soon as a tool prompt appears. The legacy Claude SDK path releases pending approvals before waiting for the SDK to stop. Direct API dispatches report timeouts at the deadline and hold the workspace lease until the adapter has stopped.
   - Stop on BetterC0de compatibility prevents a prompt that has yet to be sent and waits for a submitted prompt before aborting it on the server. A remote session stays tracked if its active turn could not be aborted.

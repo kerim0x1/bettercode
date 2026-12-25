@@ -312,18 +312,26 @@ async function execEdit(
   const path = asString(args.path ?? args.file_path)
   if (!path) return fail("Edit requires a 'path' string.")
   if (!ctx.cwd) return fail(NO_FOLDER)
-  const oldString = asString(args.old_string)
-  if (!oldString) return fail("Edit requires a non-empty 'old_string'.")
+  const givenOldString = asString(args.old_string)
+  if (!givenOldString) {
+    return fail("Edit requires a non-empty 'old_string'.")
+  }
   // A missing `new_string` must not turn the edit into a deletion.
   if (typeof args.new_string !== "string") {
     return fail("Edit requires a 'new_string' string.")
   }
-  const newString = args.new_string
+  const givenNewString = args.new_string
   const replaceAll = args.replace_all === true
 
   throwIfTerminated(ctx)
   const { content } = await readFile({ cwd: ctx.cwd, relative_path: path })
   throwIfTerminated(ctx)
+  // Models write \n; a file that uses \r\n throughout keeps doing so.
+  const usesCrlf = content.includes("\r\n") && !/(^|[^\r])\n/.test(content)
+  const inFileEndings = (text: string) =>
+    usesCrlf ? text.replace(/\r?\n/g, "\r\n") : text
+  const oldString = inFileEndings(givenOldString)
+  const newString = inFileEndings(givenNewString)
   const count = countOccurrences(content, oldString)
   if (count === 0) return fail(`old_string was not found in ${path}.`)
   if (count > 1 && !replaceAll) {
