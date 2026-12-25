@@ -20,6 +20,15 @@ snapshot writes use bounded retry and the durable recovery spool; failed
 journal writes block later projection and enter the journal recovery queue.
 The renderer-facing provider event schema is unchanged.
 
+Buffered transcripts share a 32 MiB budget. Above it, the reply that has been
+idle longest is saved and leaves memory. If its turn goes on, the stored row is
+read back first: journaled events do that at once, streamed text waits up to
+250 ms so that one read serves the whole burst. A row that is missing or older
+than the snapshot that left memory is never continued. If the snapshot went to
+the recovery spool instead, the spool is replayed before the read. Text that
+could not be saved at all is reported as a durability failure, and the reply is
+stored with `transcriptTruncated`.
+
 The renderer batches adjacent deltas of the same kind, preserving the order of
 reasoning, answer and plan runs within each frame. Structural events flush that
 queue before changing state. A tool first observed as an update or completion

@@ -47,7 +47,8 @@ export function recoverProviderRuntime(
     threads,
     chatDispatches,
   } = persistence
-  const { settings, transcriptRecoveryStore } = settingsCtx
+  const { settings, transcriptRecoveryStore, transcriptRecoveryTarget } =
+    settingsCtx
   const { sourceProposedPlanImplementations, checkpointReactor } = providers
   const providerRuntimeEventJournal = new ProviderRuntimeEventJournal(
     eventStore
@@ -84,7 +85,15 @@ export function recoverProviderRuntime(
     sessionLifecycleStore: providerSessionBindings,
     checkpointDiffStore: checkpointDiffs,
     transcriptStore: threads,
-    transcriptRecoveryStore,
+    transcriptRecoveryStore: {
+      enqueue: (input, metadata) =>
+        transcriptRecoveryStore.enqueue(input, metadata),
+      replay: () => {
+        transcriptRecoveryStore.replay(transcriptRecoveryTarget, {
+          maxRecords: 32,
+        })
+      },
+    },
     onFatalDurabilityFailure: (error) =>
       taintBackend(error, "assistant_transcript_durability"),
     onFatalProjectionFailure: (error) =>

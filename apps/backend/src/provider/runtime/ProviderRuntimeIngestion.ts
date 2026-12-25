@@ -209,6 +209,8 @@ export interface ProviderRuntimeTranscriptRecoveryStore {
       readonly truncated: boolean
     }
   ): boolean
+  /** Writes spooled transcripts to the store without waiting for the timer. */
+  replay?(): void
 }
 
 export interface ProviderRuntimeJournalRecoveryStore {
@@ -513,6 +515,24 @@ interface BufferedAssistantTranscript {
   flushTimer?: ReturnType<typeof setTimeout>
 }
 
+/**
+ * A running reply that the memory limit moved out to its stored row. Its next
+ * event reads the row back, so the text exists once: in memory or on disk.
+ */
+interface PagedAssistantTranscript {
+  /** The transcript without its text and tool calls. */
+  readonly rest: BufferedAssistantTranscript
+  /** The snapshot went to the recovery spool; the row is behind until replay. */
+  readonly spooled: boolean
+  /** Text streamed since, applied together: one read for all, not one each. */
+  readonly deferred: Array<() => void>
+  deferredBytes: number
+  retryAttempts: number
+  timer?: ReturnType<typeof setTimeout>
+}
+
+class StoredTranscriptMissingError extends Error {}
+
 function assistantTranscriptBytes(
   transcript: BufferedAssistantTranscript
 ): number {
@@ -542,6 +562,10 @@ export class ProviderRuntimeIngestion {
   private readonly bufferedAssistantTranscripts = new Map<
     string,
     BufferedAssistantTranscript
+  >()
+  private readonly pagedAssistantTranscripts = new Map<
+    string,
+    PagedAssistantTranscript
   >()
   private readonly evictedAssistantTranscriptKeys = new Set<string>()
   private readonly evictedAssistantTurnByThread = new Map<string, string>()
@@ -703,6 +727,10 @@ export class ProviderRuntimeIngestion {
     }
 
     this.stopped = true
+    for (const [key, paged] of this.pagedAssistantTranscripts) {
+      if (paged.deferred.length > 0) this.resumePagedAssistantTranscript(key)
+    }
+    this.pagedAssistantTranscripts.clear()
     for (const key of this.bufferedAssistantTranscripts.keys()) {
       const transcript = this.bufferedAssistantTranscripts.get(key)
       if (!transcript) continue
@@ -1063,6 +1091,8 @@ export class ProviderRuntimeIngestion {
         )
         if (options.strictProjection === true) throw err
         projectionsSucceeded = false
+      } finally {
+        this.trimBufferedAssistantTranscripts()
       }
     }
 
@@ -1588,6 +1618,28 @@ export class ProviderRuntimeIngestion {
     }
     if (!turnId) return true
     const key = assistantTranscriptKey(event.thread_id, turnId)
+    const paged = this.pagedAssistantTranscripts.get(key)
+    if (
+      paged &&
+      !flushImmediately &&
+      (isAssistantContentEvent(event.event_type, payload) ||
+        isReasoningContentEvent(event.event_type))
+    ) {
+      this.deferPagedAssistantText(
+        key,
+        paged,
+        providerTranscriptText(event.event_type, payload) ?? "",
+        () =>
+          this.ingestAssistantTranscript(
+            { ...event, payload: { ...payload, turn_id: turnId } },
+            false,
+            projectionSequence,
+            recoverySnapshot,
+            nowMs
+          )
+      )
+      return true
+    }
 
     // Only the terminal event sets the saved status. A detached tool can
     // still deliver its result later, but replayed text and message boundaries
@@ -1645,7 +1697,6 @@ export class ProviderRuntimeIngestion {
         return this.flushAssistantTranscript(key, false)
       }
       this.scheduleAssistantTranscriptFlush(transcript)
-      this.trimBufferedAssistantTranscripts()
       return true
     }
 
@@ -1706,7 +1757,6 @@ export class ProviderRuntimeIngestion {
         return this.flushAssistantTranscript(key, false)
       }
       this.scheduleAssistantTranscriptFlush(transcript)
-      this.trimBufferedAssistantTranscripts()
       return true
     }
 
@@ -1739,11 +1789,13 @@ export class ProviderRuntimeIngestion {
         transcript.assistantTextBoundaryPending = true
       }
       this.markAssistantTranscriptEventApplied(transcript, projectionSequence)
+      // A detached tool can report after the turn ended, and no later event
+      // would release the reply again.
+      if (transcript.status) return this.flushAssistantTranscript(key, true)
       if (flushImmediately) {
         return this.flushAssistantTranscript(key, false)
       }
       this.scheduleAssistantTranscriptFlush(transcript)
-      this.trimBufferedAssistantTranscripts()
       return true
     }
 
@@ -1801,7 +1853,6 @@ export class ProviderRuntimeIngestion {
       this.markAssistantTranscriptEventApplied(transcript, projectionSequence)
       if (flushImmediately) return this.flushAssistantTranscript(key, false)
       this.scheduleAssistantTranscriptFlush(transcript)
-      this.trimBufferedAssistantTranscripts()
       return true
     }
 
@@ -1858,6 +1909,9 @@ export class ProviderRuntimeIngestion {
           )
         }
         transcript.terminal = true
+        // Text was dropped after a failed save: never show it as complete.
+        if (this.isAssistantTranscriptEvicted(key, event.thread_id, turnId))
+          transcript.truncated = true
         this.markAssistantTranscriptEventApplied(transcript, projectionSequence)
       }
       const durationMs = readFinitePositiveNumber(transcript.usage?.durationMs)
@@ -1895,12 +1949,17 @@ export class ProviderRuntimeIngestion {
     const existing = this.bufferedAssistantTranscripts.get(key)
     if (existing) {
       existing.recoverySnapshot ||= recoverySnapshot
+      // Keeps the map in order of use, so the limit moves out an idle reply.
+      this.bufferedAssistantTranscripts.delete(key)
+      this.bufferedAssistantTranscripts.set(key, existing)
       return existing
     }
 
-    const persisted = this.options.transcriptStore?.getMessage?.(
+    const paged = this.pagedAssistantTranscripts.get(key)
+    const persisted = this.storedAssistantTranscript(
       event.thread_id,
-      providerAssistantMessageId(event.thread_id, turnId)
+      turnId,
+      paged
     )
     const persistedExtra = persisted?.extra ?? {}
     const content = utf8Prefix(
@@ -1925,12 +1984,7 @@ export class ProviderRuntimeIngestion {
       toolCalls.shift()
       toolCallsBytes = transcriptToolCallsBytes(toolCalls)
     }
-    const storedProjectionSequence = persistedExtra.providerRuntimeSequence
-    const persistedProjectionSequence =
-      typeof storedProjectionSequence === "number" &&
-      Number.isSafeInteger(storedProjectionSequence)
-        ? storedProjectionSequence
-        : -1
+    const persistedProjectionSequence = storedTranscriptSequence(persisted)
     const createdAt =
       persisted?.created_at ??
       readString(payload, "createdAt", "created_at", "timestamp") ??
@@ -1990,10 +2044,160 @@ export class ProviderRuntimeIngestion {
       retryAttempts: 0,
       bytesSincePersist: 0,
     }
+    if (paged) {
+      // The row knows neither the open thinking segment nor the clocks.
+      Object.assign(transcript, paged.rest, {
+        recoverySnapshot: recoverySnapshot || paged.rest.recoverySnapshot,
+        persistedProjectionSequence,
+        content,
+        contentBytes,
+        reasoning,
+        reasoningBytes,
+        toolCalls,
+        toolCallsBytes,
+      })
+      this.forgetPagedAssistantTranscript(key, paged)
+    }
     this.bufferedAssistantTranscripts.set(key, transcript)
     this.bufferedAssistantTranscriptBytes +=
       assistantTranscriptBytes(transcript)
+    for (const apply of paged?.deferred ?? []) apply()
     return transcript
+  }
+
+  private storedAssistantTranscript(
+    threadId: string,
+    turnId: string,
+    paged: PagedAssistantTranscript | undefined
+  ): ThreadSaveMessage | null | undefined {
+    const read = () =>
+      this.options.transcriptStore?.getMessage?.(
+        threadId,
+        providerAssistantMessageId(threadId, turnId)
+      )
+    let stored = read()
+    if (!paged) return stored
+    const expected = paged.spooled
+      ? paged.rest.projectionSequence
+      : paged.rest.persistedProjectionSequence
+    if (paged.spooled && storedTranscriptSequence(stored) < expected) {
+      this.options.transcriptRecoveryStore?.replay?.()
+      stored = read()
+    }
+    // Continuing without the beginning would store the rest as the reply.
+    if (storedTranscriptSequence(stored) < expected) {
+      throw new StoredTranscriptMissingError(
+        `The stored reply of turn '${turnId}' is missing or behind its last snapshot.`
+      )
+    }
+    return stored
+  }
+
+  private deferPagedAssistantText(
+    key: string,
+    paged: PagedAssistantTranscript,
+    text: string,
+    apply: () => void
+  ): void {
+    const bytes = Buffer.byteLength(text, "utf8")
+    paged.deferred.push(apply)
+    paged.deferredBytes += bytes
+    this.bufferedAssistantTranscriptBytes += bytes
+    // While a read is being retried, only its timer may try again.
+    if (
+      paged.retryAttempts === 0 &&
+      paged.deferredBytes >= this.assistantTranscriptFlushBytes
+    ) {
+      this.resumePagedAssistantTranscript(key)
+    } else {
+      this.schedulePagedAssistantTranscript(
+        key,
+        paged,
+        ASSISTANT_TRANSCRIPT_FLUSH_DELAY_MS
+      )
+    }
+  }
+
+  private schedulePagedAssistantTranscript(
+    key: string,
+    paged: PagedAssistantTranscript,
+    delayMs: number
+  ): void {
+    if (paged.timer) return
+    paged.timer = setTimeout(() => {
+      paged.timer = undefined
+      this.resumePagedAssistantTranscript(key)
+      this.trimBufferedAssistantTranscripts()
+    }, delayMs)
+    paged.timer.unref?.()
+  }
+
+  /** Reads a moved-out reply back and saves it with the text that waited. */
+  private resumePagedAssistantTranscript(key: string): void {
+    const paged = this.pagedAssistantTranscripts.get(key)
+    if (!paged) return
+    const { rest } = paged
+    try {
+      this.assistantTranscript(
+        { event_type: "content_delta", thread_id: rest.threadId, payload: {} },
+        {},
+        rest.turnId
+      )
+      this.flushAssistantTranscript(key, false)
+      return
+    } catch (err) {
+      const bindings = { err, thread: rest.threadId, turn: rest.turnId }
+      // Nothing to continue: the chat was deleted while the reply was running.
+      const removed =
+        err instanceof StoredTranscriptMissingError && !paged.spooled
+      paged.retryAttempts += 1
+      if (
+        !removed &&
+        !this.stopped &&
+        paged.retryAttempts <= this.assistantTranscriptRetryMaxAttempts
+      ) {
+        this.options.logger.warn(
+          bindings,
+          "failed to read a stored assistant transcript back; retrying"
+        )
+        this.schedulePagedAssistantTranscript(
+          key,
+          paged,
+          this.assistantTranscriptRetryDelay(paged.retryAttempts)
+        )
+        return
+      }
+      this.forgetPagedAssistantTranscript(key, paged)
+      this.markAssistantTranscriptEvicted(key, rest)
+      if (removed) {
+        this.options.logger.warn(
+          bindings,
+          "stored assistant transcript was removed; later text is not saved"
+        )
+        return
+      }
+      this.options.logger.error(
+        bindings,
+        "stored assistant transcript could not be read back; later text is lost"
+      )
+      this.reportFatalTranscriptDurabilityFailure(
+        rest,
+        "stored transcript could not be read back"
+      )
+    }
+  }
+
+  private forgetPagedAssistantTranscript(
+    key: string,
+    paged: PagedAssistantTranscript
+  ): void {
+    if (!this.pagedAssistantTranscripts.delete(key)) return
+    if (paged.timer) clearTimeout(paged.timer)
+    paged.timer = undefined
+    this.bufferedAssistantTranscriptBytes = Math.max(
+      0,
+      this.bufferedAssistantTranscriptBytes - paged.deferredBytes
+    )
   }
 
   private markAssistantTranscriptEventApplied(
@@ -2022,7 +2226,6 @@ export class ProviderRuntimeIngestion {
     ) {
       return this.flushAssistantTranscript(key, false)
     }
-    this.trimBufferedAssistantTranscripts()
     return true
   }
 
@@ -2352,15 +2555,18 @@ export class ProviderRuntimeIngestion {
       return
     }
 
-    const delayMs = Math.min(
-      this.assistantTranscriptRetryMaxMs,
-      this.assistantTranscriptRetryBaseMs * 2 ** (transcript.retryAttempts - 1)
-    )
     transcript.flushTimer = setTimeout(() => {
       transcript.flushTimer = undefined
       this.flushAssistantTranscript(key, true)
-    }, delayMs)
+    }, this.assistantTranscriptRetryDelay(transcript.retryAttempts))
     transcript.flushTimer.unref?.()
+  }
+
+  private assistantTranscriptRetryDelay(attempt: number): number {
+    return Math.min(
+      this.assistantTranscriptRetryMaxMs,
+      this.assistantTranscriptRetryBaseMs * 2 ** (attempt - 1)
+    )
   }
 
   private spoolAssistantTranscript(
@@ -2393,7 +2599,7 @@ export class ProviderRuntimeIngestion {
       "assistant transcript transferred to durable recovery spool"
     )
     this.dropBufferedAssistantTranscript(key, transcript)
-    this.markAssistantTranscriptEvicted(key, transcript)
+    this.pageOutAssistantTranscript(key, transcript, true)
     return true
   }
 
@@ -2425,6 +2631,14 @@ export class ProviderRuntimeIngestion {
   private flushAssistantTranscriptsForThread(threadId: string): boolean {
     const prefix = `${encodeURIComponent(threadId)}:`
     let persisted = true
+    for (const [key, paged] of this.pagedAssistantTranscripts) {
+      if (!key.startsWith(prefix)) continue
+      this.assistantTranscript(
+        { event_type: "session.exited", thread_id: threadId, payload: {} },
+        {},
+        paged.rest.turnId
+      )
+    }
     for (const key of this.bufferedAssistantTranscripts.keys()) {
       if (key.startsWith(prefix)) {
         const transcript = this.bufferedAssistantTranscripts.get(key)
@@ -2460,7 +2674,7 @@ export class ProviderRuntimeIngestion {
       const persisted = this.flushAssistantTranscript(oldestKey, false)
       if (persisted) {
         this.dropBufferedAssistantTranscript(oldestKey, transcript)
-        this.markAssistantTranscriptEvicted(oldestKey, transcript)
+        this.pageOutAssistantTranscript(oldestKey, transcript, false)
       } else if (
         !this.spoolAssistantTranscript(oldestKey, transcript, "memory_pressure")
       ) {
@@ -2496,6 +2710,48 @@ export class ProviderRuntimeIngestion {
       this.bufferedAssistantTranscriptBytes -
         assistantTranscriptBytes(transcript)
     )
+  }
+
+  private pageOutAssistantTranscript(
+    key: string,
+    transcript: BufferedAssistantTranscript,
+    spooled: boolean
+  ): void {
+    const finished = Boolean(transcript.status || transcript.terminal)
+    if (!this.options.transcriptStore?.getMessage || (finished && spooled)) {
+      this.markAssistantTranscriptEvicted(key, transcript)
+      return
+    }
+    // A late tool result reads a finished reply from its row.
+    if (finished) return
+    this.pagedAssistantTranscripts.set(key, {
+      rest: {
+        ...transcript,
+        retryAttempts: 0,
+        bytesSincePersist: 0,
+        content: "",
+        contentBytes: 0,
+        reasoning: "",
+        reasoningBytes: 0,
+        toolCalls: [],
+        toolCallsBytes: 0,
+      },
+      spooled,
+      deferred: [],
+      deferredBytes: 0,
+      retryAttempts: 0,
+    })
+    if (
+      this.pagedAssistantTranscripts.size <=
+      this.evictedAssistantTranscriptMaxKeys
+    )
+      return
+    // Without its entry a reply continues from the row, as after a restart.
+    for (const [oldestKey, oldest] of this.pagedAssistantTranscripts) {
+      if (oldest.spooled || oldest.deferred.length > 0) continue
+      this.pagedAssistantTranscripts.delete(oldestKey)
+      return
+    }
   }
 
   private markAssistantTranscriptEvicted(
@@ -3143,6 +3399,11 @@ export class ProviderRuntimeIngestion {
         this.dropBufferedAssistantTranscript(key, transcript)
       }
     }
+    for (const [key, paged] of this.pagedAssistantTranscripts) {
+      if (key.startsWith(prefix)) {
+        this.forgetPagedAssistantTranscript(key, paged)
+      }
+    }
     for (const key of this.bufferedProposedPlans.keys()) {
       if (key.startsWith(prefix)) this.deleteBufferedProposedPlan(key)
     }
@@ -3236,6 +3497,15 @@ function assistantTranscriptRequest(
       },
     },
   }
+}
+
+function storedTranscriptSequence(
+  message: ThreadSaveMessage | null | undefined
+): number {
+  const sequence = message?.extra.providerRuntimeSequence
+  return typeof sequence === "number" && Number.isSafeInteger(sequence)
+    ? sequence
+    : -1
 }
 
 function assistantTranscriptKey(threadId: string, turnId: string): string {
@@ -3382,7 +3652,17 @@ function transcriptToolPhase(
   return null
 }
 
+const TRANSCRIPT_TOOL_VALUE_CUT_SUFFIX = "\n[tool value truncated]"
+
 function boundedTranscriptToolValue(value: unknown): unknown {
+  // Quoting a cut value again would escape it and cut more off every time.
+  if (
+    typeof value === "string" &&
+    value.endsWith(TRANSCRIPT_TOOL_VALUE_CUT_SUFFIX) &&
+    Buffer.byteLength(value, "utf8") <= MAX_TRANSCRIPT_TOOL_VALUE_BYTES
+  ) {
+    return value
+  }
   let serialized: string
   try {
     serialized = JSON.stringify(value) ?? String(value ?? "")
@@ -3394,11 +3674,11 @@ function boundedTranscriptToolValue(value: unknown): unknown {
   ) {
     return value
   }
-  const suffix = "\n[tool value truncated]"
   return `${utf8Prefix(
     serialized,
-    MAX_TRANSCRIPT_TOOL_VALUE_BYTES - Buffer.byteLength(suffix, "utf8")
-  )}${suffix}`
+    MAX_TRANSCRIPT_TOOL_VALUE_BYTES -
+      Buffer.byteLength(TRANSCRIPT_TOOL_VALUE_CUT_SUFFIX, "utf8")
+  )}${TRANSCRIPT_TOOL_VALUE_CUT_SUFFIX}`
 }
 
 function persistedTranscriptToolCalls(
@@ -3424,6 +3704,13 @@ function persistedTranscriptToolCalls(
       ...(title ? { title } : {}),
       ...(kind ? { kind } : {}),
       ...activityCorrelationFields(record),
+      ...(typeof record.assistantTextOffset === "number"
+        ? { assistantTextOffset: record.assistantTextOffset }
+        : {}),
+      ...(record.outcomeUnknown === true ? { outcomeUnknown: true } : {}),
+      ...(readString(record, "progress")
+        ? { progress: readString(record, "progress") }
+        : {}),
       input: boundedTranscriptToolValue(record.input),
       ...(record.output !== undefined
         ? { output: boundedTranscriptToolValue(record.output) }
