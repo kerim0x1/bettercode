@@ -60,6 +60,26 @@ function settingsWithInstance(input: {
   }
 }
 
+/** An executable that runs `script` with node, the way npm installs a CLI. */
+async function writeFakeCli(
+  root: string,
+  name: string,
+  script: string
+): Promise<string> {
+  const scriptPath = path.join(root, `${name}-cli.cjs`)
+  await fs.writeFile(scriptPath, script, "utf8")
+  const windows = process.platform === "win32"
+  const binaryPath = path.join(root, windows ? `${name}.cmd` : name)
+  await fs.writeFile(
+    binaryPath,
+    windows
+      ? `@echo off\r\n"${process.execPath}" "${scriptPath}" %*\r\n`
+      : `#!/usr/bin/env node\nrequire(${JSON.stringify(scriptPath)})\n`,
+    { mode: 0o755 }
+  )
+  return binaryPath
+}
+
 describe("native provider text generation", () => {
   it("retains an ACP runtime and its directory after failed close until shutdown retry succeeds", async () => {
     let directory = ""
@@ -102,14 +122,15 @@ describe("native provider text generation", () => {
     expect(() => nativeText.resumeAdmissions()).toThrow(
       "previous resources remain active"
     )
+    // One runtime that cannot be closed must not switch the feature off.
     await expect(
       nativeText.run({
         settings: defaultSettings(),
         modelSelection: null,
-        prompt: "blocked",
+        prompt: "another request",
         schemaName: "threadTitle",
       })
-    ).rejects.toMatchObject({ code: "NATIVE_TEXT_GENERATION_ADMISSION_CLOSED" })
+    ).resolves.toBeNull()
     await expect(nativeText.shutdownAll()).resolves.toBe(1)
     await expect(fs.stat(directory)).rejects.toMatchObject({ code: "ENOENT" })
     expect(close).toHaveBeenCalledTimes(2)
@@ -480,6 +501,50 @@ describe("native provider text generation", () => {
       await fs.rm(root, { recursive: true, force: true })
     }
   }, 15_000)
+
+  it.each([
+    ["rejects its options", 2],
+    ["answers without the prompt", 0],
+  ])(
+    "reports what a CLI that never reads its prompt says: %s",
+    async (_case, exitCode) => {
+      const root = await fs.realpath(
+        await fs.mkdtemp(path.join(os.tmpdir(), "betterc0de-native-stdin-"))
+      )
+      try {
+        const binaryPath = await writeFakeCli(
+          root,
+          "codex",
+          [
+            'process.stdout.write(\'{"title":"From the CLI"}\')',
+            'process.stderr.write("error: unexpected argument")',
+            "process.stdin.destroy()",
+            `process.exitCode = ${exitCode}`,
+          ].join("\n")
+        )
+        const running = nativeText.run({
+          settings: settingsWithInstance({
+            instanceId: "codex-stdin",
+            driver: "codex",
+            binaryPath,
+          }),
+          modelSelection: { instanceId: "codex-stdin", model: "gpt-5.4" },
+          // More than a pipe holds, so writing it fails when the CLI ends.
+          prompt: "x".repeat(1024 * 1024),
+          schemaName: "threadTitle",
+        })
+        if (exitCode === 0) {
+          await expect(running).resolves.toBe('{"title":"From the CLI"}')
+        } else {
+          await expect(running).rejects.toThrow("unexpected argument")
+        }
+        expect(nativeText.activeResourceCount()).toBe(0)
+      } finally {
+        await fs.rm(root, { recursive: true, force: true })
+      }
+    },
+    15_000
+  )
 
   it("terminates a running native provider process tree when shutdown aborts it", async () => {
     const root = await fs.realpath(

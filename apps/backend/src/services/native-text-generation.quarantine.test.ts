@@ -108,8 +108,9 @@ describe("native text process quarantine", () => {
   )
 
   it.skipIf(process.platform !== "win32")(
-    "keeps the live child's files and closes admission until a confirmed retry",
+    "keeps the live child's files and closes admission at the limit until a confirmed retry",
     async () => {
+      vi.stubEnv("BETTERC0DE_NATIVE_TEXT_GENERATION_MAX_CONCURRENT", "1")
       const child = Object.assign(new EventEmitter(), {
         pid: 12345,
         exitCode: null as number | null,
@@ -181,6 +182,7 @@ describe("native text process quarantine", () => {
       } finally {
         vi.useRealTimers()
         vi.restoreAllMocks()
+        vi.unstubAllEnvs()
         if (directory) await fs.rm(directory, { recursive: true, force: true })
       }
     }

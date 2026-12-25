@@ -446,7 +446,7 @@ export class NativeTextGenerationService {
       run: (command, args, options) => this.runProcess(command, args, options),
     }
   ): Promise<string | null> {
-    if (!this.admissionsOpen) {
+    if (!this.acceptsNewWork()) {
       throw Object.assign(
         new Error("Native text generation is not accepting new work."),
         { code: "NATIVE_TEXT_GENERATION_ADMISSION_CLOSED" }
@@ -632,7 +632,14 @@ export class NativeTextGenerationService {
     stop: () => Promise<void>
   ): void {
     this.cleanupQuarantines.set(directory, { stop, pending: null })
-    this.beginShutdown()
+  }
+
+  /** Processes that could not be ended count against the concurrency limit. */
+  private acceptsNewWork(): boolean {
+    return (
+      this.admissionsOpen &&
+      this.cleanupQuarantines.size < nativeTextGenerationMaxConcurrent()
+    )
   }
 
   private async cleanupNativeTextQuarantine(directory: string): Promise<void> {
@@ -1496,7 +1503,7 @@ export class NativeTextGenerationService {
         })
       )
     }
-    if (!this.admissionsOpen) {
+    if (!this.acceptsNewWork()) {
       throw Object.assign(
         new Error("Native text generation is not accepting new work."),
         { code: "NATIVE_TEXT_GENERATION_ADMISSION_CLOSED" }
@@ -1662,7 +1669,6 @@ export class NativeTextGenerationService {
         child.stderr?.removeAllListeners("data")
         child.removeListener("error", onError)
         child.removeListener("close", onClose)
-        child.stdin?.removeListener("error", onStdinError)
         if (options.signal) {
           options.signal.removeEventListener("abort", onAbort)
         }
@@ -1746,13 +1752,6 @@ export class NativeTextGenerationService {
         cleanup()
         resolve({ stdout: stdout.text, stderr: stderr.text, exitCode, signal })
       }
-      const onStdinError = (error: Error) => {
-        terminate(
-          new Error(
-            `${path.basename(command)} stdin failed: ${redactSensitiveText(error.message)}`
-          )
-        )
-      }
       const onAbort = () => {
         terminate(
           options.signal?.reason instanceof Error
@@ -1762,7 +1761,9 @@ export class NativeTextGenerationService {
       }
       child.once("error", onError)
       child.once("close", onClose)
-      child.stdin?.once("error", onStdinError)
+      // A CLI may end or close stdin before it has read the prompt. Its exit
+      // code and output, or the timeout, remain the authority for the result.
+      child.stdin?.on("error", () => {})
       options.signal?.addEventListener("abort", onAbort, { once: true })
       if (options.signal?.aborted) {
         onAbort()
