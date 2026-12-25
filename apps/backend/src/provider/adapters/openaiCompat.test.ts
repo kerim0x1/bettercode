@@ -767,6 +767,49 @@ describe("OpenAiCompatAdapter agent loop", () => {
     })
   })
 
+  it("drops the reasoning setting and the tools when the model rejects both", async () => {
+    const rejection = (message: string) =>
+      Object.assign(new Error(message), { status: 400 })
+    createMock
+      .mockRejectedValueOnce(rejection("Unknown parameter: reasoning_effort"))
+      .mockRejectedValueOnce(rejection("This model does not support tools"))
+      .mockReturnValueOnce(stream(textTurn("plain answer")))
+    const adapter = new OpenAiCompatAdapter(
+      { providerKind: "lmstudio", displayName: "LM Studio", defaultModels: [] },
+      "sk-test"
+    )
+    const events: LegacyProviderEvent[] = []
+    adapter
+      .subscribeEvents()
+      .on("event", (e: LegacyProviderEvent) => events.push(e))
+
+    await adapter.sendMessage(baseInput({ reasoning_effort: "high" }))
+
+    expect(createMock).toHaveBeenCalledTimes(3)
+    const last = createMock.mock.calls[2]![0]
+    expect(last.reasoning_effort).toBeUndefined()
+    expect(last.tools).toBeUndefined()
+    expect(events[0]?.payload).toMatchObject({ delta: "plain answer" })
+  })
+
+  it("does not repeat a request that is rejected for another reason", async () => {
+    createMock.mockRejectedValue(
+      Object.assign(new Error("Invalid reasoning tools request"), {
+        status: 400,
+      })
+    )
+    const adapter = new OpenAiCompatAdapter(
+      { providerKind: "lmstudio", displayName: "LM Studio", defaultModels: [] },
+      "sk-test"
+    )
+    await expect(
+      adapter.sendMessage(baseInput({ reasoning_effort: "high" }))
+    ).rejects.toThrow("Invalid reasoning tools request")
+    // As sent, without the reasoning setting, without the tools.
+    expect(createMock).toHaveBeenCalledTimes(3)
+    createMock.mockReset()
+  })
+
   it("falls back to plain chat when the model rejects the tools param", async () => {
     createMock
       .mockRejectedValueOnce(

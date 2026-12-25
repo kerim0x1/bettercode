@@ -76,6 +76,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 - On Windows, closing an idle Codex chat or refreshing its model list gives short-lived helpers time to exit cleanly.
 - **Show full output** on a tool step in an older chat also works after its event record has expired, as long as the chat itself still holds the whole output.
 - **Agents and providers.**
+  - OpenAI-compatible models that support neither a reasoning setting nor tools now answer. The request was repeated without only one of the two.
   - On API providers, plain settings of an MCP server such as `DEBUG=1` or `NODE_ENV=production` are no longer cut out of its tool results. Credentials stay hidden.
   - Claude API replies keep the thinking of every step of a turn, not only that of the last one.
   - The context display of Claude API and OpenAI-compatible chats shows the size of the last request. It added up every request of a turn, so a turn with several tool calls looked far too full.
