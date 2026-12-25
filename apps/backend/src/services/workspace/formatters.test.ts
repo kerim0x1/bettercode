@@ -11,6 +11,7 @@ import {
   listProjectFormatters,
   WINDOWS_CMD_LINE_BUDGET_CHARS,
 } from "./formatters"
+import { listProjectLspServers } from "./lsp"
 import { runBoundedWorkspaceCommand } from "./processes"
 import { __setWorkspaceMutationTestHookForTests } from "./files"
 
@@ -178,6 +179,73 @@ describe("formatter trust and staging cleanup", () => {
     fs.writeFileSync(path.join(root, "note.R"), "original")
     return marker
   }
+
+  describe("config layers", () => {
+    const shout = { command: ["shout", "$FILE"], extensions: [".txt"] }
+    const own = { command: ["my-prettier", "$FILE"], extensions: [".ts"] }
+
+    async function layered(globalValue: unknown, projectValue: unknown) {
+      const globalFile = path.join(root, "home", "global.json")
+      fs.mkdirSync(path.dirname(globalFile), { recursive: true })
+      vi.stubEnv("BETTERC0DE_CONFIG", globalFile)
+      for (const [file, value] of [
+        [globalFile, globalValue],
+        [path.join(root, "betterc0de.json"), projectValue],
+      ] as const) {
+        fs.writeFileSync(file, JSON.stringify({ formatter: value, lsp: value }))
+      }
+      return {
+        formatters: await listProjectFormatters(root),
+        servers: await listProjectLspServers(root),
+      }
+    }
+    const enabledIds = (
+      items: ReadonlyArray<{ id: string; enabled: boolean }>
+    ) => items.filter((item) => item.enabled).map((item) => item.id)
+
+    it("lets the project disable one entry that the global config turned on", async () => {
+      const { formatters, servers } = await layered(true, {
+        prettier: { disabled: true },
+        eslint: { disabled: true },
+      })
+      expect(enabledIds(formatters)).toContain("gofmt")
+      expect(enabledIds(formatters)).not.toContain("prettier")
+      expect(enabledIds(servers)).toContain("vue")
+      expect(enabledIds(servers)).not.toContain("eslint")
+    })
+
+    it("lets the project turn everything off", async () => {
+      const { formatters, servers } = await layered(true, false)
+      expect(enabledIds(formatters)).toEqual([])
+      expect(enabledIds(servers)).toEqual([])
+    })
+
+    it("keeps an entry disabled that the project does not mention", async () => {
+      const { formatters, servers } = await layered(
+        { prettier: { disabled: true }, eslint: { disabled: true } },
+        { shout }
+      )
+      expect(enabledIds(formatters)).toEqual(
+        expect.arrayContaining(["gofmt", "shout"])
+      )
+      expect(enabledIds(formatters)).not.toContain("prettier")
+      expect(enabledIds(servers)).not.toContain("eslint")
+    })
+
+    it("keeps a global command that the project does not mention", async () => {
+      const { formatters } = await layered({ prettier: own }, { shout })
+      expect(
+        formatters.find((formatter) => formatter.id === "prettier")
+      ).toMatchObject({
+        command: "my-prettier",
+        builtin: false,
+        workspaceControlled: false,
+      })
+      expect(
+        formatters.find((formatter) => formatter.id === "shout")
+      ).toMatchObject({ command: "shout", workspaceControlled: true })
+    })
+  })
 
   it("lists repository formatter availability without executing its binary", async () => {
     const marker = configureAir()

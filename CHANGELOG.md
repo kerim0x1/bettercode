@@ -130,6 +130,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
   - Tools of your own MCP servers show their name, such as "Create task" or "Merge pull request". Many were labelled "Subagent", "Read file" or "Changed files" because of letters inside the name.
   - Idle agent processes are released after 10 minutes, with at most 4 kept warm per provider instance. The provider status warns about an outdated Codex CLI.
 - **App lifecycle.**
+  - A project can turn off a formatter or language server that the global config enables, and an entry in the project config no longer resets the other global ones.
   - Editing a message that was sent into a running turn no longer deletes the request before it when **Revert files too** is chosen. That option is now unavailable where it would remove earlier messages.
   - A saved command output that another program holds open no longer makes commands and hooks fail with a permission error until the app restarts.
   - The backend restarts itself after a crash; after repeated crashes a banner offers **Restart backend**. A crashed window reloads, and a hung window offers **Wait** or **Reload** instead of a blocking error box.

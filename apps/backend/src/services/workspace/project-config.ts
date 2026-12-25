@@ -199,7 +199,7 @@ export function normalizeProjectTuiConfig(
   return { ...nested, ...rest }
 }
 
-type ProjectConfigEntry = {
+export type ProjectConfigEntry = {
   sourcePath: string
   absoluteSourcePath?: string
   config: unknown

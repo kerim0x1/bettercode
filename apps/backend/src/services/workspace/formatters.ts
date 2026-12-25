@@ -37,7 +37,10 @@ import {
   runBoundedWorkspaceCommand,
   type ProjectFormatterOperationReservation,
 } from "./processes"
-import { readBetterC0deProjectConfigs } from "./project-config"
+import {
+  readBetterC0deProjectConfigs,
+  type ProjectConfigEntry,
+} from "./project-config"
 import { readStringArray } from "./search"
 
 interface WorkspaceRegularFileSnapshot {
@@ -489,24 +492,36 @@ export async function listProjectFormatters(
   cwd: string
 ): Promise<ProjectFormatterTemplate[]> {
   const root = path.resolve(cwd)
-  const byId = new Map<string, ProjectFormatterTemplate>()
-
-  for (const {
-    config,
-    sourcePath,
-    workspaceControlled,
-  } of await readBetterC0deProjectConfigs(root)) {
-    const formatterConfig = readConfigValue(config, "formatter")
-    for (const formatter of projectFormattersFromConfig(
-      formatterConfig,
-      sourcePath
-    )) {
-      byId.set(formatter.id, { ...formatter, workspaceControlled })
+  const formatters = mergeProjectTools<ProjectFormatterTemplate>(
+    await readBetterC0deProjectConfigs(root),
+    "formatter",
+    {
+      builtins: ({ sourcePath, workspaceControlled }) =>
+        OPEN_CODE_BUILTIN_FORMATTERS.map((formatter) => ({
+          ...projectFormatterFromBuiltin(formatter, `${sourcePath}#formatter`),
+          workspaceControlled,
+        })),
+      allOff: ({ sourcePath, workspaceControlled }) => ({
+        id: "builtins",
+        name: "BetterC0de built-in formatters",
+        enabled: false,
+        sourcePath: `${sourcePath}#formatter`,
+        command: "",
+        args: [],
+        env: {},
+        extensions: [],
+        builtin: true,
+        workspaceControlled,
+      }),
+      configured: (id, raw, { sourcePath, workspaceControlled }) => {
+        const formatter = projectFormatterFromConfig(id, raw, sourcePath)
+        return formatter && { ...formatter, workspaceControlled }
+      },
+      linkedIds: ["ruff", "uv"],
     }
-  }
-
+  )
   const annotated = await Promise.all(
-    Array.from(byId.values()).map((formatter) =>
+    formatters.map((formatter) =>
       annotateProjectFormatterAvailability(root, formatter)
     )
   )
@@ -1754,82 +1769,73 @@ function isExecutableFile(filePath: string): boolean {
   }
 }
 
-function projectFormattersFromConfig(
-  formatterConfig: unknown,
-  sourcePath: string
-): ProjectFormatterTemplate[] {
-  if (typeof formatterConfig === "boolean") {
-    if (formatterConfig) {
-      return OPEN_CODE_BUILTIN_FORMATTERS.map((formatter) =>
-        projectFormatterFromBuiltin(formatter, `${sourcePath}#formatter`)
-      )
+/**
+ * Applies the `formatter` or `lsp` setting of all config layers in order, so
+ * that a later layer changes what it names and keeps the rest: `true` turns
+ * the built-ins on, `false` turns everything off, and an object adds,
+ * replaces or disables single entries.
+ */
+export function mergeProjectTools<Tool extends { readonly id: string }>(
+  layers: readonly ProjectConfigEntry[],
+  key: "formatter" | "lsp",
+  build: {
+    readonly builtins: (layer: ProjectConfigEntry) => Tool[]
+    /** The entry that stands for "everything is off" in a list. */
+    readonly allOff: (layer: ProjectConfigEntry) => Tool
+    readonly configured: (
+      id: string,
+      raw: unknown,
+      layer: ProjectConfigEntry
+    ) => Tool | null
+    /** Disabling one of these disables all of them. */
+    readonly linkedIds?: readonly string[]
+  }
+): Tool[] {
+  const tools = new Map<string, Tool>()
+  const disabled = new Set<string>()
+  let offLayer: ProjectConfigEntry | null = null
+  for (const layer of layers) {
+    const value = readConfigValue(layer.config, key)
+    if (value === false) {
+      tools.clear()
+      disabled.clear()
+      offLayer = layer
+      continue
     }
-    return [
-      {
-        id: "builtins",
-        name: "BetterC0de built-in formatters",
-        enabled: formatterConfig,
-        sourcePath: `${sourcePath}#formatter`,
-        command: "",
-        args: [],
-        env: {},
-        extensions: [],
-        builtin: true,
-      },
-    ]
-  }
+    if (value === true) disabled.clear()
+    else if (!value || typeof value !== "object" || Array.isArray(value)) {
+      continue
+    }
+    offLayer = null
+    for (const tool of build.builtins(layer)) {
+      if (!tools.has(tool.id) && !disabled.has(tool.id)) {
+        tools.set(tool.id, tool)
+      }
+    }
+    if (value === true) continue
 
-  if (
-    !formatterConfig ||
-    typeof formatterConfig !== "object" ||
-    Array.isArray(formatterConfig)
-  ) {
-    return []
-  }
-
-  const rawFormatters = formatterConfig as Record<string, unknown>
-  const byId = new Map<string, ProjectFormatterTemplate>()
-  for (const formatter of OPEN_CODE_BUILTIN_FORMATTERS) {
-    byId.set(
-      formatter.id,
-      projectFormatterFromBuiltin(formatter, `${sourcePath}#formatter`)
+    const entries = Object.entries(value)
+    const off = new Set(
+      entries
+        .filter(([, raw]) => readBoolean(readConfigValue(raw, "disabled")))
+        .map(([id]) => id)
     )
-  }
-
-  const ruffOrUvDisabled =
-    projectFormatterConfigDisabled(rawFormatters.ruff) ||
-    projectFormatterConfigDisabled(rawFormatters.uv)
-
-  for (const [id, rawFormatter] of Object.entries(rawFormatters)) {
-    if ((id === "ruff" || id === "uv") && ruffOrUvDisabled) {
-      byId.delete("ruff")
-      byId.delete("uv")
-      continue
+    if (build.linkedIds?.some((id) => off.has(id))) {
+      for (const id of build.linkedIds) off.add(id)
     }
-
-    if (projectFormatterConfigDisabled(rawFormatter)) {
-      byId.delete(id)
-      continue
+    for (const id of off) {
+      tools.delete(id)
+      disabled.add(id)
     }
-
-    const formatter = projectFormatterFromConfig(id, rawFormatter, sourcePath)
-    if (formatter) byId.set(formatter.id, formatter)
+    for (const [id, raw] of entries) {
+      if (off.has(id)) continue
+      const tool = build.configured(id, raw, layer)
+      if (!tool) continue
+      tools.set(id, tool)
+      disabled.delete(id)
+    }
   }
-
-  return Array.from(byId.values())
-}
-
-function projectFormatterConfigDisabled(rawFormatter: unknown): boolean {
-  if (
-    !rawFormatter ||
-    typeof rawFormatter !== "object" ||
-    Array.isArray(rawFormatter)
-  ) {
-    return false
-  }
-  return (
-    readBoolean((rawFormatter as Record<string, unknown>).disabled) === true
-  )
+  return offLayer ? [build.allOff(offLayer)] : [...tools.values()]
 }
 
 function projectFormatterFromConfig(
