@@ -10,7 +10,7 @@ const cliPlugins = require("../../../shell/cli-plugins.cjs") as {
     installedPluginsJson: unknown
     enabledPluginsMap: unknown
   }) => Array<Record<string, unknown>>
-  readClaudePluginComponents: (installPath: string) => {
+  readClaudePluginComponents: (installPath: string) => Promise<{
     components: {
       skills: Array<{ name: string; description?: string; path?: string }>
       agents: Array<{ name: string }>
@@ -19,15 +19,15 @@ const cliPlugins = require("../../../shell/cli-plugins.cjs") as {
       hooks: string[]
     }
     description?: string
-  }
-  readCodexPluginComponents: (installPath: string) => {
+  }>
+  readCodexPluginComponents: (installPath: string) => Promise<{
     components: {
       skills: Array<{ name: string }>
       mcpServers: Array<{ name: string }>
     }
     description?: string
     interface?: { displayName?: string; brandColor?: string }
-  }
+  }>
   parseCodexPluginListJson: (stdout: string) => {
     installed: Array<Record<string, unknown>>
     available: Array<Record<string, unknown>>
@@ -184,7 +184,7 @@ describe("parseClaudeInstalledPlugins", () => {
 })
 
 describe("readClaudePluginComponents", () => {
-  it("inventories skills, agents, commands, hooks, and MCP servers", () => {
+  it("inventories skills, agents, commands, hooks, and MCP servers", async () => {
     const dir = makeTempDir()
     fs.mkdirSync(path.join(dir, ".claude-plugin"), { recursive: true })
     fs.writeFileSync(
@@ -215,7 +215,7 @@ describe("readClaudePluginComponents", () => {
       })
     )
 
-    const result = cliPlugins.readClaudePluginComponents(dir)
+    const result = await cliPlugins.readClaudePluginComponents(dir)
     expect(result.description).toBe("Demo plugin")
     expect(result.components.skills).toEqual([
       {
@@ -235,9 +235,9 @@ describe("readClaudePluginComponents", () => {
     ])
   })
 
-  it("returns empty components for an empty directory", () => {
+  it("returns empty components for an empty directory", async () => {
     const dir = makeTempDir()
-    const result = cliPlugins.readClaudePluginComponents(dir)
+    const result = await cliPlugins.readClaudePluginComponents(dir)
     expect(result.components).toEqual({
       skills: [],
       agents: [],
@@ -249,7 +249,7 @@ describe("readClaudePluginComponents", () => {
 })
 
 describe("readCodexPluginComponents", () => {
-  it("reads the .codex-plugin manifest including the interface block", () => {
+  it("reads the .codex-plugin manifest including the interface block", async () => {
     const dir = makeTempDir()
     fs.mkdirSync(path.join(dir, ".codex-plugin"), { recursive: true })
     fs.writeFileSync(
@@ -275,7 +275,7 @@ describe("readCodexPluginComponents", () => {
       JSON.stringify({ github: { command: "gh-mcp" } })
     )
 
-    const result = cliPlugins.readCodexPluginComponents(dir)
+    const result = await cliPlugins.readCodexPluginComponents(dir)
     expect(result.description).toBe("GitHub workflows")
     expect(result.interface?.displayName).toBe("GitHub")
     expect(result.interface?.brandColor).toBe("#24292F")

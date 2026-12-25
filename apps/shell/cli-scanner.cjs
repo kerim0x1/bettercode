@@ -1098,6 +1098,7 @@ async function scanCodex(options = {}) {
 }
 
 module.exports = {
+  mapInOrder,
   scanClaude,
   scanCodex,
   parseTomlMcpServers,

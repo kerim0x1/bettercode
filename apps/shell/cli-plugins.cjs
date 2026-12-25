@@ -26,9 +26,13 @@ const {
   runCli: defaultRunCli,
   resolveCliBinary,
 } = require("./shared/spawn-cli.cjs")
-const { readJson, readBoundedRegularFile } = require("./shared/json-fs.cjs")
+const {
+  readBoundedRegularFile,
+  readBoundedRegularFileAsync,
+  readJsonAsync,
+} = require("./shared/json-fs.cjs")
 const { assertPathContained } = require("./shared/security-checks.cjs")
-const { stripTomlComment } = require("./cli-scanner.cjs")
+const { mapInOrder, stripTomlComment } = require("./cli-scanner.cjs")
 
 const INVENTORY_CACHE_TTL_MS = 30_000
 const MAX_CLI_CONFIG_BYTES = 1024 * 1024
@@ -66,10 +70,21 @@ function normalizeWindowsInstallPath(value) {
   return value.startsWith("\\\\?\\") ? value.slice(4) : value
 }
 
-function listDirs(dir) {
+// The readers below are async: a marketplace has hundreds of folders, and the
+// main process has to answer every window meanwhile.
+
+async function pathExists(target) {
   try {
-    return fs
-      .readdirSync(dir, { withFileTypes: true })
+    await fs.promises.access(target)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function listDirs(dir) {
+  try {
+    return (await fs.promises.readdir(dir, { withFileTypes: true }))
       .filter((entry) => entry.isDirectory())
       .map((entry) => entry.name)
   } catch {
@@ -77,10 +92,9 @@ function listDirs(dir) {
   }
 }
 
-function listFiles(dir, extension) {
+async function listFiles(dir, extension) {
   try {
-    return fs
-      .readdirSync(dir, { withFileTypes: true })
+    return (await fs.promises.readdir(dir, { withFileTypes: true }))
       .filter(
         (entry) =>
           entry.isFile() &&
@@ -108,33 +122,32 @@ function parseSkillFrontmatter(markdown) {
 
 const SKILL_FILE_CANDIDATES = ["SKILL.md", "skill.md"]
 
-function readSkillComponents(skillsDir) {
-  const skills = []
-  for (const name of listDirs(skillsDir)) {
+async function readSkillComponents(skillsDir) {
+  return mapInOrder(await listDirs(skillsDir), async (name) => {
     const skillDir = path.join(skillsDir, name)
     let meta = {}
     for (const candidate of SKILL_FILE_CANDIDATES) {
       const file = path.join(skillDir, candidate)
       try {
-        if (fs.existsSync(file)) {
-          meta = parseSkillFrontmatter(readBoundedRegularFile(file, MAX_CLI_CONFIG_BYTES).toString("utf8"))
+        if (await pathExists(file)) {
+          const bytes = await readBoundedRegularFileAsync(file, MAX_CLI_CONFIG_BYTES)
+          meta = parseSkillFrontmatter(bytes.toString("utf8"))
           break
         }
       } catch {
         // unreadable SKILL.md — keep directory-derived name
       }
     }
-    skills.push({
+    return {
       name: meta.name || name,
       ...(meta.description ? { description: meta.description } : {}),
       path: skillDir,
-    })
-  }
-  return skills
+    }
+  })
 }
 
-function readMcpServerComponents(mcpJsonPath) {
-  const parsed = readJson(mcpJsonPath)
+async function readMcpServerComponents(mcpJsonPath) {
+  const parsed = await readJsonAsync(mcpJsonPath)
   if (!parsed || typeof parsed !== "object") return []
   const map =
     parsed.mcpServers && typeof parsed.mcpServers === "object"
@@ -155,19 +168,19 @@ function readMcpServerComponents(mcpJsonPath) {
 
 const MAX_MARKDOWN_COMPONENT_DEPTH = 8
 
-function readMarkdownComponents(dir, { recurse = false } = {}) {
+async function readMarkdownComponents(dir, { recurse = false } = {}) {
   const entries = []
-  const walk = (current, prefix, depth) => {
+  const walk = async (current, prefix, depth) => {
     if (depth > MAX_MARKDOWN_COMPONENT_DEPTH) return
-    for (const file of listFiles(current, ".md")) {
+    for (const file of await listFiles(current, ".md")) {
       entries.push({ name: prefix + file.replace(/\.md$/i, "") })
     }
     if (!recurse) return
-    for (const sub of listDirs(current)) {
-      walk(path.join(current, sub), `${prefix}${sub}/`, depth + 1)
+    for (const sub of await listDirs(current)) {
+      await walk(path.join(current, sub), `${prefix}${sub}/`, depth + 1)
     }
   }
-  walk(dir, "", 0)
+  await walk(dir, "", 0)
   return entries
 }
 
@@ -180,22 +193,24 @@ function emptyComponents() {
  * `.claude-plugin/plugin.json`, `skills/`, `agents/`, `commands/`,
  * `hooks/hooks.json`, `.mcp.json`.
  */
-function readClaudePluginComponents(installPath) {
+async function readClaudePluginComponents(installPath) {
   const manifest =
-    readJson(path.join(installPath, ".claude-plugin", "plugin.json")) || {}
+    (await readJsonAsync(
+      path.join(installPath, ".claude-plugin", "plugin.json")
+    )) || {}
   const components = emptyComponents()
-  components.skills = readSkillComponents(path.join(installPath, "skills"))
-  components.agents = readMarkdownComponents(path.join(installPath, "agents"))
-  components.commands = readMarkdownComponents(
+  components.skills = await readSkillComponents(path.join(installPath, "skills"))
+  components.agents = await readMarkdownComponents(path.join(installPath, "agents"))
+  components.commands = await readMarkdownComponents(
     path.join(installPath, "commands"),
     {
       recurse: true,
     }
   )
-  components.mcpServers = readMcpServerComponents(
+  components.mcpServers = await readMcpServerComponents(
     path.join(installPath, ".mcp.json")
   )
-  const hooks = readJson(path.join(installPath, "hooks", "hooks.json"))
+  const hooks = await readJsonAsync(path.join(installPath, "hooks", "hooks.json"))
   if (hooks && typeof hooks === "object") {
     const hookMap =
       hooks.hooks && typeof hooks.hooks === "object" ? hooks.hooks : hooks
@@ -216,17 +231,21 @@ function readClaudePluginComponents(installPath) {
  * Component inventory of a Codex plugin install dir:
  * `.codex-plugin/plugin.json` (incl. `interface` block), `skills/`, `.mcp.json`.
  */
-function readCodexPluginComponents(installPath) {
+async function readCodexPluginComponents(installPath) {
   const manifest =
-    readJson(path.join(installPath, ".codex-plugin", "plugin.json")) || {}
+    (await readJsonAsync(
+      path.join(installPath, ".codex-plugin", "plugin.json")
+    )) || {}
   const components = emptyComponents()
-  components.skills = readSkillComponents(path.join(installPath, "skills"))
+  components.skills = await readSkillComponents(path.join(installPath, "skills"))
   const mcpPointer =
     typeof manifest.mcpServers === "string"
       ? manifest.mcpServers
       : "./.mcp.json"
   const mcpFile = resolveInsideInstall(installPath, mcpPointer)
-  components.mcpServers = mcpFile ? readMcpServerComponents(mcpFile) : []
+  components.mcpServers = mcpFile
+    ? await readMcpServerComponents(mcpFile)
+    : []
   const iface =
     manifest.interface && typeof manifest.interface === "object"
       ? manifest.interface
@@ -416,11 +435,11 @@ function parseCodexConfigTomlPlugins(tomlText) {
   return plugins
 }
 
-function withComponents(plugin, reader) {
+async function withComponents(plugin, reader) {
   if (!plugin.installPath) return plugin
   try {
-    if (!fs.existsSync(plugin.installPath)) return plugin
-    const detail = reader(plugin.installPath)
+    if (!(await pathExists(plugin.installPath))) return plugin
+    const detail = await reader(plugin.installPath)
     return { ...plugin, ...detail }
   } catch {
     return plugin
@@ -430,16 +449,19 @@ function withComponents(plugin, reader) {
 async function collectClaudeInventory() {
   const configDir = resolveClaudeConfigDir()
   const pluginsDir = path.join(configDir, "plugins")
-  const cliDetected = fs.existsSync(configDir)
+  const cliDetected = await pathExists(configDir)
   if (!cliDetected) return { cliDetected: false, plugins: [] }
-  const installedPluginsJson = readJson(
+  const installedPluginsJson = await readJsonAsync(
     path.join(pluginsDir, "installed_plugins.json")
   )
-  const settings = readJson(path.join(configDir, "settings.json"))
-  const plugins = parseClaudeInstalledPlugins({
+  const settings = await readJsonAsync(path.join(configDir, "settings.json"))
+  const installed = parseClaudeInstalledPlugins({
     installedPluginsJson,
     enabledPluginsMap: settings?.enabledPlugins,
-  }).map((plugin) => withComponents(plugin, readClaudePluginComponents))
+  })
+  const plugins = await mapInOrder(installed, (plugin) =>
+    withComponents(plugin, readClaudePluginComponents)
+  )
   return { cliDetected: true, plugins }
 }
 
@@ -451,7 +473,7 @@ const SAFE_PATH_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
  * `<codexHome>/plugins/cache/<marketplace>/<name>/<version>`. Read for
  * display only; nothing is ever written or removed through this path.
  */
-function findCodexCachedInstall(codexHome, plugin) {
+async function findCodexCachedInstall(codexHome, plugin) {
   if (
     !SAFE_PATH_SEGMENT.test(plugin.name) ||
     !SAFE_PATH_SEGMENT.test(plugin.marketplace)
@@ -466,10 +488,10 @@ function findCodexCachedInstall(codexHome, plugin) {
     plugin.name
   )
   let newest = null
-  for (const version of listDirs(dir)) {
+  for (const version of await listDirs(dir)) {
     let mtimeMs = 0
     try {
-      mtimeMs = fs.statSync(path.join(dir, version)).mtimeMs
+      mtimeMs = (await fs.promises.stat(path.join(dir, version))).mtimeMs
     } catch {
       continue
     }
@@ -480,23 +502,24 @@ function findCodexCachedInstall(codexHome, plugin) {
     : null
 }
 
-function readCodexConfigToml(codexHome) {
+async function readCodexConfigToml(codexHome) {
   try {
-    return readBoundedRegularFile(
+    const bytes = await readBoundedRegularFileAsync(
       path.join(codexHome, "config.toml"),
       MAX_CLI_CONFIG_BYTES
-    ).toString("utf8")
+    )
+    return bytes.toString("utf8")
   } catch {
     return null
   }
 }
 
 /** Installed Codex plugins from `config.toml` plus the plugin cache, or null without a config. */
-function readCodexInstalledPlugins(codexHome) {
-  const toml = readCodexConfigToml(codexHome)
+async function readCodexInstalledPlugins(codexHome) {
+  const toml = await readCodexConfigToml(codexHome)
   if (toml === null) return null
-  return parseCodexConfigTomlPlugins(toml).map((plugin) => {
-    const cached = findCodexCachedInstall(codexHome, plugin)
+  return mapInOrder(parseCodexConfigTomlPlugins(toml), async (plugin) => {
+    const cached = await findCodexCachedInstall(codexHome, plugin)
     return withComponents(
       cached ? { ...plugin, ...cached } : plugin,
       readCodexPluginComponents
@@ -509,7 +532,7 @@ async function collectCodexInventory(runCli) {
   const missingBinary = binaryPath
     ? {}
     : { error: "Codex CLI (`codex`) is not installed or not on PATH." }
-  const local = readCodexInstalledPlugins(resolveCodexHome())
+  const local = await readCodexInstalledPlugins(resolveCodexHome())
   if (local) {
     return { cliDetected: Boolean(binaryPath), ...missingBinary, plugins: local }
   }
@@ -534,7 +557,7 @@ async function collectCodexInventory(runCli) {
       }
     }
     const { installed } = parseCodexPluginListJson(result.stdout)
-    const plugins = installed.map((plugin) =>
+    const plugins = await mapInOrder(installed, (plugin) =>
       withComponents(plugin, readCodexPluginComponents)
     )
     return { cliDetected: true, plugins }
@@ -577,21 +600,21 @@ function parseCodexConfigTomlMarketplaces(tomlText) {
  * `.tmp/bundled-marketplaces`. Each entry's own `.codex-plugin/plugin.json`
  * fills in the description, display name and components.
  */
-function readCodexLocalMarketplacePlugins(codexHome) {
+async function readCodexLocalMarketplacePlugins(codexHome) {
   const roots = new Set()
   for (const entry of parseCodexConfigTomlMarketplaces(
-    readCodexConfigToml(codexHome) ?? ""
+    (await readCodexConfigToml(codexHome)) ?? ""
   )) {
     roots.add(path.resolve(normalizeWindowsInstallPath(entry.source)))
   }
   roots.add(path.join(codexHome, ".tmp", "plugins"))
   const bundledDir = path.join(codexHome, ".tmp", "bundled-marketplaces")
-  for (const name of listDirs(bundledDir)) roots.add(path.join(bundledDir, name))
+  for (const name of await listDirs(bundledDir)) roots.add(path.join(bundledDir, name))
 
-  const plugins = []
+  const listed = []
   const seen = new Set()
   for (const root of roots) {
-    const manifest = readJson(
+    const manifest = await readJsonAsync(
       path.join(root, ".agents", "plugins", "marketplace.json")
     )
     if (!manifest || typeof manifest !== "object") continue
@@ -605,41 +628,42 @@ function readCodexLocalMarketplacePlugins(codexHome) {
       const id = `${entry.name}@${manifest.name}`
       if (seen.has(id)) continue
       seen.add(id)
-      let plugin = {
-        source: "codex",
-        id,
-        name: entry.name,
-        marketplace: manifest.name,
-        version: "unknown",
-        scope: "user",
-        enabled: false,
-        installPath: "",
-        ...(typeof entry.category === "string"
-          ? { interface: { category: entry.category } }
-          : {}),
-        components: emptyComponents(),
-      }
-      const localPath =
-        entry.source && typeof entry.source === "object"
-          ? resolveInsideInstall(root, entry.source.path)
-          : null
-      if (localPath && fs.existsSync(localPath)) {
-        try {
-          const detail = readCodexPluginComponents(localPath)
-          const iface = { ...(plugin.interface ?? {}), ...(detail.interface ?? {}) }
-          plugin = {
-            ...plugin,
-            ...detail,
-            ...(Object.keys(iface).length > 0 ? { interface: iface } : {}),
-          }
-        } catch {
-          // keep the marketplace entry without details
-        }
-      }
-      plugins.push(plugin)
+      listed.push({ id, entry, root, marketplace: manifest.name })
     }
   }
-  return plugins
+  return mapInOrder(listed, async ({ id, entry, root, marketplace }) => {
+    const plugin = {
+      source: "codex",
+      id,
+      name: entry.name,
+      marketplace,
+      version: "unknown",
+      scope: "user",
+      enabled: false,
+      installPath: "",
+      ...(typeof entry.category === "string"
+        ? { interface: { category: entry.category } }
+        : {}),
+      components: emptyComponents(),
+    }
+    const localPath =
+      entry.source && typeof entry.source === "object"
+        ? resolveInsideInstall(root, entry.source.path)
+        : null
+    if (!localPath || !(await pathExists(localPath))) return plugin
+    try {
+      const detail = await readCodexPluginComponents(localPath)
+      const iface = { ...(plugin.interface ?? {}), ...(detail.interface ?? {}) }
+      return {
+        ...plugin,
+        ...detail,
+        ...(Object.keys(iface).length > 0 ? { interface: iface } : {}),
+      }
+    } catch {
+      // keep the marketplace entry without details
+      return plugin
+    }
+  })
 }
 
 let inventoryCache = null
@@ -946,8 +970,8 @@ async function getAvailableCliPlugins(options = {}) {
       "plugins",
       "marketplaces"
     )
-    for (const marketplaceDirName of listDirs(marketplacesDir)) {
-      const manifest = readJson(
+    for (const marketplaceDirName of await listDirs(marketplacesDir)) {
+      const manifest = await readJsonAsync(
         path.join(
           marketplacesDir,
           marketplaceDirName,
@@ -994,9 +1018,9 @@ async function getAvailableCliPlugins(options = {}) {
       }
     }
 
-    let codex = readCodexLocalMarketplacePlugins(resolveCodexHome()).filter(
-      (plugin) => !installedIds.has(plugin.id)
-    )
+    let codex = (
+      await readCodexLocalMarketplacePlugins(resolveCodexHome())
+    ).filter((plugin) => !installedIds.has(plugin.id))
     const codexBinary = codex.length === 0 ? resolveCliBinary("codex") : null
     if (codexBinary) {
       try {
