@@ -298,6 +298,38 @@ describe("DirectMcpToolSession", () => {
     }
   })
 
+  it("hides credentials but leaves plain settings in the tool data", async () => {
+    const env = {
+      DEBUG: "1",
+      PORT: "3000",
+      LOG_LEVEL: "info",
+      NODE_ENV: "production",
+      DB_PASSWORD: "abcd",
+      SERVICE_ACCOUNT: "acct-83517",
+    }
+    const text = "10 files on port 3000, information for production"
+    const fake = fakeClient({
+      result: { content: [{ type: "text", text: `${text}: abcd acct-83517` }] },
+    })
+    const signal = new AbortController().signal
+    const session = await DirectMcpToolSession.open({
+      cwd: "/project",
+      signal,
+      resolver: async () => [{ ...STDIO_SERVER, env }],
+      clientFactory: async () => fake.client,
+    })
+    try {
+      const result = await session.execute(
+        session.definitions()[0]!.name,
+        {},
+        { signal, limits: { maxLines: 10, maxBytes: 1_000 } }
+      )
+      expect(result.output).toBe(`${text}: [REDACTED] [REDACTED]`)
+    } finally {
+      await session.close()
+    }
+  })
+
   it("includes the truncation marker in the byte budget after line truncation", async () => {
     const fake = fakeClient({
       result: {
