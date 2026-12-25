@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { chatSendSchema } from "@betterc0de/schema"
 import {
   formatBetterC0deProjectPermissionRulesForPrompt,
   mergePromptSubagents,
@@ -676,6 +677,47 @@ describe("buildWireHistory", () => {
     )
 
     expect(history).toEqual(expected)
+  })
+
+  it.each([
+    ["more history entries than /chat/send accepts", 10, 40, 10],
+    ["more tool calls in one answer than /chat/send accepts", 1, 156, 10],
+    ["one answer larger than the byte limit", 1, 60, 10_000],
+  ])("stays within the send contract with %s", (_, turns, calls, size) => {
+    const history = buildWireHistory(
+      Array.from({ length: turns }, (_, turn) => [
+        { role: "user", content: `request ${turn}` },
+        {
+          role: "assistant",
+          content: `answer ${turn}`,
+          toolCalls: Array.from({ length: calls }, (_, call) => ({
+            id: `call-${turn}-${call}`,
+            name: "Read",
+            input: { path: "a.ts" },
+            output: "x".repeat(size),
+          })),
+        },
+      ]).flat(),
+      "current turn"
+    )
+
+    expect(() =>
+      chatSendSchema.parse({
+        threadId: "thread-1",
+        message: "current turn",
+        modelId: "model",
+        history,
+      })
+    ).not.toThrow()
+    const answer = history.filter((entry) => entry.role === "assistant").at(-1)
+    expect(answer?.content).toBe(`answer ${turns - 1}`)
+    expect(answer?.tool_calls?.at(-1)?.id).toBe(
+      `call-${turns - 1}-${calls - 1}`
+    )
+    expect(history).toContainEqual({
+      role: "user",
+      content: `request ${turns - 1}`,
+    })
   })
 
   it("counts serialized tool inputs and tool results against the byte budget", () => {

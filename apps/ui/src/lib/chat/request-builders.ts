@@ -7,6 +7,10 @@
  */
 import { isClaudeOpusOrSonnet } from "@/lib/anthropic-model"
 import {
+  CHAT_HISTORY_MAX_BYTES,
+  CHAT_HISTORY_MAX_MESSAGES,
+  CHAT_HISTORY_MAX_TOOL_CALLS_PER_MESSAGE,
+  newestChatHistory,
   withBrowserElementContext,
   modelReasoningDescriptor,
   normalizeThinkingModeValue,
@@ -353,10 +357,10 @@ export function automaticCompactionModelLimits(
  * prompt or the visible optimistic text. Sending both would make the latest
  * user turn appear twice to the provider.
  *
- * Cap: keep the newest complete suffix of up to 80 messages with a per-message
- * 10k-char ceiling and a 512 KiB serialized UTF-8 ceiling. Anthropic prompt
- * caching in the backend (see
- * `claudeApi.ts`) reuses this prefix across turns so a full 80-message
+ * Cap: keep the newest suffix of up to 80 messages with a per-message 10k-char
+ * ceiling and the limits `/chat/send` puts on a history: 512 KiB of UTF-8, 320
+ * entries and 128 tool calls per answer. Anthropic prompt caching in the
+ * backend (see `claudeApi.ts`) reuses this prefix across turns so a full 80-message
  * window is cheap after the first call; the cap exists to bound the
  * worst case (brand-new cache, pasted 500k-char file or large tool payload)
  * and leave room below Node/Electron's default 1 MB request body parse limit.
@@ -407,9 +411,6 @@ export type ThreadHistoryOptions = {
   maxBytes?: number
 }
 
-const DEFAULT_HISTORY_MAX_BYTES = 512 * 1024
-const utf8Encoder = new TextEncoder()
-
 /** The text fed back to the model for a tool result — prefer the raw output,
  *  fall back to the stored preview / a JSON stringification / the error. */
 function toolResultText(tc: {
@@ -442,7 +443,7 @@ export function buildWireHistory(
   )
   const maxBytes = Math.max(
     2,
-    Math.floor(options?.maxBytes ?? DEFAULT_HISTORY_MAX_BYTES)
+    Math.floor(options?.maxBytes ?? CHAT_HISTORY_MAX_BYTES)
   )
 
   const slice = stripOptimisticUserEcho(
@@ -485,9 +486,9 @@ export function buildWireHistory(
     // the in-house agent loop can replay the exact tool I/O. Tool-only turns
     // (empty content) are kept — they were previously dropped by the length
     // filter, which broke cross-turn tool continuity.
-    const ordered = [...toolCalls].sort((a, b) =>
-      (a.startedAt ?? "").localeCompare(b.startedAt ?? "")
-    )
+    const ordered = [...toolCalls]
+      .sort((a, b) => (a.startedAt ?? "").localeCompare(b.startedAt ?? ""))
+      .slice(-CHAT_HISTORY_MAX_TOOL_CALLS_PER_MESSAGE)
     const group: WireHistoryMessage[] = [
       {
         role: "assistant",
@@ -509,7 +510,10 @@ export function buildWireHistory(
     groups.push(group)
   }
 
-  return newestGroupsWithinByteBudget(groups, maxBytes)
+  return newestChatHistory(groups, {
+    maxBytes,
+    maxMessages: CHAT_HISTORY_MAX_MESSAGES,
+  })
 }
 
 function serializableToolInput(
@@ -532,33 +536,4 @@ function serializableToolInput(
       return "[unserializable tool input]"
     }
   }
-}
-
-function newestGroupsWithinByteBudget(
-  groups: ReadonlyArray<ReadonlyArray<WireHistoryMessage>>,
-  maxBytes: number
-): WireHistoryMessage[] {
-  const selected: WireHistoryMessage[][] = []
-  let selectedMessages = 0
-  let serializedBytes = 2 // JSON array brackets
-
-  for (let index = groups.length - 1; index >= 0; index -= 1) {
-    const group = groups[index]
-    if (!group || group.length === 0) continue
-    const groupBytes = group.reduce(
-      (total, message, messageIndex) =>
-        total +
-        (messageIndex > 0 ? 1 : 0) +
-        utf8Encoder.encode(JSON.stringify(message)).byteLength,
-      0
-    )
-    const separatorBytes = selectedMessages > 0 ? 1 : 0
-    if (serializedBytes + separatorBytes + groupBytes > maxBytes) break
-
-    selected.unshift([...group])
-    selectedMessages += group.length
-    serializedBytes += separatorBytes + groupBytes
-  }
-
-  return selected.flat()
 }
