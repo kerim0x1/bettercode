@@ -72,6 +72,7 @@
     "check:changed": "node scripts/check-changed.mjs",
     "check:versions": "node scripts/check-workspace-versions.mjs",
     "check:contributor-contract": "node scripts/check-contributor-contract.mjs",
+    "worktree:link": "node scripts/link-worktree.mjs",
     "verify:source": "npm run check:contributor-contract && npm run check:versions && npm run test:gates && npm run build:backend && npm run typecheck && npm run typecheck:backend && npm run typecheck:shell && npm run typecheck:mobile && npm run typecheck:remotion && npm run format:check && npm run lint && npm run test:packaging && npm test && npm run test:backend && npm run test:mobile && npm run test:e2e:remote",
     "test:packaging": "node --test --test-reporter=./scripts/quiet-reporter.mjs scripts/*.test.mjs",
     "smoke:backend": "node scripts/backend-startup-smoke.mjs",

@@ -403,6 +403,14 @@ export async function runningAppProblem(plan, findBackend = findHealthyBackend) 
   )
 }
 
+/** Packaging rebuilds node-pty in place, through a link of `npm run worktree:link`. */
+export function linkedPackagesProblem(plan, modules = path.join(root, "node_modules")) {
+  const runs = (id) => plan.some((step) => step.id === id && step.run)
+  const linked = fs.lstatSync(path.join(modules, "node-pty"), { throwIfNoEntry: false })?.isSymbolicLink()
+  if (!linked || !runs("package") || runs("install")) return null
+  return "The packages here are links into another checkout, and packaging would rebuild that checkout's native modules. Run `npm ci` here first."
+}
+
 async function preflight(plan, options, toolchains) {
   const ci = process.env.CI === "true" || process.env.CI === "1"
   const manifest = readJson("package.json")
@@ -450,6 +458,8 @@ async function preflight(plan, options, toolchains) {
 
   const runningApp = await runningAppProblem(plan)
   if (runningApp) note("error", runningApp)
+  const linkedPackages = linkedPackagesProblem(plan)
+  if (linkedPackages) note("error", linkedPackages)
 
   if (options.arch !== process.arch) {
     note(

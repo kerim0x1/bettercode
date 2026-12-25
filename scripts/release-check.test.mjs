@@ -12,6 +12,7 @@ import {
   STEP_SCRIPTS,
   assessNodeVersion,
   detectMobileToolchains,
+  linkedPackagesProblem,
   parseOptions,
   parseVersion,
   planSteps,
@@ -267,6 +268,20 @@ test("preflight reports a running BetterC0de only when the packaged app will be 
   for (const argv of [["--until", "package"], ["--scope", "tests"]]) {
     assert.equal(await runningAppProblem(plan(...argv), unexpected), null)
   }
+})
+
+test("packaging refuses packages that are links into another checkout", (t) => {
+  const modules = fs.mkdtempSync(path.join(os.tmpdir(), "bc-linked-"))
+  t.after(() => fs.rmSync(modules, { recursive: true, force: true }))
+  const plan = (...argv) => planSteps(parseOptions(argv, {}))
+  const packaging = plan("--skip-install", "--from", "package")
+  assert.equal(linkedPackagesProblem(packaging, modules), null)
+  const target = path.join(modules, "elsewhere")
+  fs.mkdirSync(target)
+  fs.symlinkSync(target, path.join(modules, "node-pty"), "junction")
+  assert.match(linkedPackagesProblem(packaging, modules), /npm ci/)
+  assert.equal(linkedPackagesProblem(plan(), modules), null, "`npm ci` replaces the links first")
+  assert.equal(linkedPackagesProblem(plan("--until", "build"), modules), null)
 })
 
 test("toolchains are only probed for the platforms asked for", () => {

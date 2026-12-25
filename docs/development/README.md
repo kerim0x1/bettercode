@@ -28,6 +28,12 @@ The package manifests keep `private: true` to prevent accidental npm publishing.
 
 If you have a dependency checkout from another Node version, reinstall using the supported runtime. Avoid copying `node_modules` between operating systems or between unrelated checkouts.
 
+### Git worktrees
+
+A new `git worktree` has no packages. `npm run worktree:link` links those of the main checkout and builds the shared schema in a few seconds, without a second install of about 5 GB. It refuses when the branch needs other package versions, and on Windows it needs Developer Mode for symbolic links. In both cases run `npm ci` in the worktree instead, also before you package or change a dependency there.
+
+Do not link or junction the whole `node_modules` folder: `@betterc0de/schema` then comes from the main checkout, so you test another branch. On Windows, `git worktree remove` also deletes the files behind a junction, which empties the main checkout's `node_modules`. If a worktree has junctions, delete them first (`npm run worktree:link unlink`). Use one worktree per person or agent that edits at the same time.
+
 ## Repository layout
 
 | Directory | Purpose |
