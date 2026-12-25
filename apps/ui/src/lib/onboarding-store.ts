@@ -3,6 +3,8 @@ import {
   getCliStatus,
   type CliStatusResponse,
 } from "@/services/backend/providersApi"
+import { handleError } from "@/lib/errors/handle"
+import { toast } from "@/lib/toast"
 import { getElectronApi } from "@/services/ipc-facade"
 
 export interface McpServer {
@@ -295,7 +297,8 @@ export const useOnboardingStore = create<OnboardingState>((set, get) => ({
   },
 
   importSelected: async () => {
-    if (!api()?.onboardingImport) return
+    const bridge = api()
+    if (!bridge?.onboardingImport) return
     const {
       scanResult,
       selectedMcp,
@@ -320,19 +323,25 @@ export const useOnboardingStore = create<OnboardingState>((set, get) => ({
       ]
       const allPlugins = scanResult.claude?.plugins || []
 
-      const bridge = api()
-      if (bridge?.onboardingImport) {
-        await bridge.onboardingImport({
-          mcpServers: allMcp.filter((s) => selectedMcp.has(s.id)),
-          skills: allSkills.filter((s) => selectedSkills.has(s.id)),
-          agents: allAgents.filter((a) => selectedAgents.has(a.id)),
-          plugins: allPlugins.filter((p) => selectedPlugins.has(p.id)),
-        })
-      }
-    } catch {
-      // Import failures are surfaced by the onboarding completion state.
+      const result = (await bridge.onboardingImport({
+        mcpServers: allMcp.filter((s) => selectedMcp.has(s.id)),
+        skills: allSkills.filter((s) => selectedSkills.has(s.id)),
+        agents: allAgents.filter((a) => selectedAgents.has(a.id)),
+        plugins: allPlugins.filter((p) => selectedPlugins.has(p.id)),
+      })) as { ok?: boolean; error?: string } | undefined
+      if (!result?.ok) throw new Error(result?.error || "The import failed.")
+    } catch (err) {
+      const { message } = handleError(err, {
+        source: "onboarding-import",
+        silent: true,
+      })
+      toast.error("Couldn't import everything from Claude Code and Codex", {
+        description: `${message} Try again with Sync from CLI in the settings.`,
+        duration: 15_000,
+      })
+    } finally {
+      set({ importing: false })
     }
-    set({ importing: false })
   },
 
   complete: async () => {

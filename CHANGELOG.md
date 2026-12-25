@@ -194,6 +194,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
   - One rule file with a long list of file patterns no longer switches off all rules of the project, including `AGENTS.md`.
   - Settings → Skills → **Sync from CLI** no longer erases your MCP servers or imported Claude plugins, and no longer counts project skills it doesn't import; onboarding import adds to the existing list.
   - Chats imported from Claude Code keep the output of every tool the agent ran at the same time, not only of the last one.
+  - When the import at the end of the onboarding fails, BetterC0de says so and names Sync from CLI as the way to try again. Before, the failure was hidden.
   - **Reject** in the review bar now restores a file to its state before the turn, using the turn's Git checkpoint; it appears once the turn has finished. Before, it wrote the edited content back and reported success. Outside Git repositories Reject is no longer offered.
   - Typing a `/` command or `@` mention, console output and opening dialogs no longer re-render the whole window.
   - The copy, retry and revert actions under an answer are always visible instead of appearing only on hover, and they and the turn duration use the full muted text contrast.
