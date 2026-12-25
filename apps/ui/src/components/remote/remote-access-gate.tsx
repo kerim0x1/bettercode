@@ -176,8 +176,7 @@ export function RemoteAccessGate({ children }: { children: ReactNode }) {
         ) : state.status === "disabled" ? (
           <p className="mt-2 text-sm leading-6 text-muted-foreground">
             Enable Remote Access from the desktop app or run{" "}
-            <code>/remote</code>
-            in a chat, then open a new pairing link.
+            <code>/remote</code> in a chat, then open a new pairing link.
           </p>
         ) : (
           <>
