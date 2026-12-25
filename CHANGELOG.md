@@ -179,6 +179,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
   - A chat whose tool history failed to load reads it again the next time you open it.
   - Answering an agent's questions in the panel above the composer works in chats that run in a Git worktree. Every answer was refused there.
   - When answers to an agent's questions can't be sent, the panel says why and keeps them for another try. Before, they were lost and the chat stayed on “Working”.
+  - An agent's questions no longer come back after you answered them in the panel or in the composer.
   - Memory stays bounded: the least recently used chats free their messages and activity, checkpoints, closed editor tabs, terminal output and canvas logs are capped, closed tabs release their Monaco models, off-screen canvas previews pause, and the right-panel browser releases its page after 5 minutes hidden.
   - A new install returns the space of deleted chats to the disk when `BETTERC0DE_VACUUM_INTERVAL_MS` is set. The setting had no effect before; existing databases stay as they are.
   - Streaming no longer re-renders the composer, sidebars, title bar or right panel, and providers are polled once per window instead of once per pane.

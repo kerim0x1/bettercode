@@ -381,4 +381,28 @@ describe("answering the questions of a reply", () => {
         "This chat is still busy. Try again when the current turn finishes.",
     })
   })
+
+  it("asks nothing again after the answers were sent", async () => {
+    show()
+    await press("Postgres")
+    await press("Submit answers")
+    expect(host.textContent).toBe("")
+    show("b")
+    show("a")
+    expect(host.textContent).toBe("")
+  })
+
+  it("asks nothing again after a reply from the composer", () => {
+    show()
+    act(() =>
+      useChatStore
+        .getState()
+        .addMessage(
+          "a",
+          { id: "typed", role: "user", content: "Use Postgres", createdAt },
+          { persist: false }
+        )
+    )
+    expect(host.textContent).toBe("")
+  })
 })

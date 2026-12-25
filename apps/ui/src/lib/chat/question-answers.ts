@@ -15,6 +15,8 @@ interface AnswerSubmission {
   readonly message?: ChatMessage
   /** The backend may hold that message, so a new try must reuse its id. */
   readonly mayHaveArrived?: boolean
+  /** Ids of all tries. */
+  readonly tried?: readonly string[]
 }
 
 /**
@@ -40,6 +42,20 @@ export function updateAnswerSubmission(
 export function forgetAnswerSubmission(batchId: string): void {
   const { [batchId]: _forgotten, ...rest } = useAnswerSubmissions.getState()
   useAnswerSubmissions.setState(rest, true)
+}
+
+/** A try the backend stored, but did not send to the agent. */
+export function isUnsentTry(
+  submissions: Record<string, AnswerSubmission>,
+  message: ChatMessage
+): boolean {
+  return (
+    (message.dispatchStatus === "failed" ||
+      message.dispatchStatus === "uncertain") &&
+    Object.values(submissions).some((submission) =>
+      submission.tried?.includes(message.id)
+    )
+  )
 }
 
 /** 409s that refuse a repeated id without saying that its message failed. */
@@ -93,7 +109,10 @@ export async function sendQuestionAnswers(input: {
     answeredQuestions: answers,
     createdAt: repeated?.createdAt ?? new Date().toISOString(),
   }
-  updateAnswerSubmission(batchId, { message })
+  updateAnswerSubmission(batchId, {
+    message,
+    tried: [...(last?.tried ?? []), message.id],
+  })
 
   const store = useChatStore.getState()
   const turnRunning = store.streamingByThread[threadId]?.isStreaming === true

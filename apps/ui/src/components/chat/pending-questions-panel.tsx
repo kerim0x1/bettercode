@@ -12,6 +12,7 @@ import { rejectUserInput, respondToUserInput } from "@/services/backend/chatApi"
 import {
   describeAnswerFailure,
   forgetAnswerSubmission,
+  isUnsentTry,
   sendQuestionAnswers,
   updateAnswerSubmission,
   useAnswerSubmissions,
@@ -108,13 +109,22 @@ export function PendingQuestionsPanel({
     setDismissedBatchId(null)
   }, [threadId])
 
-  // Find unanswered questions from the last assistant message
+  const submissions = useAnswerSubmissions()
+  // Find unanswered questions from the last assistant message. A message the
+  // user sent after it has answered them.
   const lastAssistant = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
-      if (messages[i]?.role === "assistant") return messages[i]
+      const message = messages[i]
+      if (message?.role === "assistant") return message
+      if (
+        message?.role === "user" &&
+        !message.internalContext &&
+        !isUnsentTry(submissions, message)
+      )
+        return undefined
     }
     return undefined
-  }, [messages])
+  }, [messages, submissions])
   const assistantQuestions = useMemo(
     () =>
       (lastAssistant?.questions?.filter((q) => !q.answer) ?? [])
@@ -132,9 +142,7 @@ export function PendingQuestionsPanel({
     : lastAssistant
       ? `assistant:${lastAssistant.id}:${questions.map((q) => q.id).join("|")}`
       : "none"
-  const sending = useAnswerSubmissions(
-    (submissions) => submissions[questionBatchId]?.sending === true
-  )
+  const sending = submissions[questionBatchId]?.sending === true
 
   useEffect(() => {
     if (currentStep >= questions.length) setCurrentStep(0)
