@@ -248,6 +248,33 @@ describe("resuming after a usage limit", () => {
     })
   })
 
+  it("takes the reset time from the account the turn ran on", () => {
+    const f = setup()
+    const report = (providerInstanceId: string, resetsAt: number) =>
+      f.scheduler.observe(
+        event("account.rate-limits.updated", {
+          providerKind: "codex",
+          providerInstanceId,
+          rateLimits: { primary: { usedPercent: 100, resetsAt } },
+        })
+      )
+    const limitedOn = (providerInstanceId: string, turnId: string) => {
+      const codex = { providerKind: "codex", providerInstanceId }
+      f.scheduler.observe(event("turn_started", { ...codex, turn_id: turnId }))
+      f.limited(turnId, {
+        ...codex,
+        error: "You've hit your usage limit. Try again in 40 minutes.",
+      })
+      return f.record()?.resetAt
+    }
+    report("codex", resetIn(HOUR))
+    report("codex_work", resetIn(72 * HOUR))
+    expect(limitedOn("codex", "turn-1")).toBe(start + HOUR)
+    expect(limitedOn("codex_work", "turn-2")).toBe(start + 72 * HOUR)
+    // No report of its own: the error's text, not another account's report.
+    expect(limitedOn("codex_other", "turn-3")).toBe(start + 40 * MINUTE)
+  })
+
   it("stands down when the user sends something or stops the chat", async () => {
     const f = setup()
     f.userTurn("turn-1")

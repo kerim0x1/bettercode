@@ -491,11 +491,13 @@ export class ChatResumeScheduler {
     if (!this.shuttingDown) {
       const live = this.live.get(threadId) ?? null
       const now = this.ports.now()
-      const report =
-        this.rateLimits.get(
-          live?.providerInstanceId ?? providerInstanceOf(payload) ?? ""
-        ) ??
-        this.rateLimits.get(live?.providerKind ?? providerKindOf(payload) ?? "")
+      const report = this.rateLimits.get(
+        live?.providerInstanceId ??
+          providerInstanceOf(payload) ??
+          live?.providerKind ??
+          providerKindOf(payload) ??
+          ""
+      )
       const limit = providerLimitFromTurnError(payload, now, report)
       if (limit) this.recordLimit(threadId, live, limit, payload)
     }
@@ -606,10 +608,10 @@ export class ChatResumeScheduler {
       snapshot: payload.rateLimits ?? payload.rate_limits ?? payload,
       receivedAt: this.ports.now(),
     }
-    const instance = providerInstanceOf(payload)
-    const kind = providerKindOf(payload)
-    if (instance) this.rateLimits.set(instance, report)
-    if (kind) this.rateLimits.set(kind, report)
+    // Limits belong to an account. The default instance's id is its kind, so
+    // the kind only stands in for a report that names no instance.
+    const account = providerInstanceOf(payload) ?? providerKindOf(payload)
+    if (account) this.rateLimits.set(account, report)
   }
 
   // ── The user's choice ────────────────────────────────────────────────
