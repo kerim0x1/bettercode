@@ -24,6 +24,10 @@ For branches in this repository, the push run covers the code. For forked contri
 
 Use `npm run check:contributor-contract` for a quick check of the guidance and theme token contract. `npm run test:gates` runs the backend's static gates (line limits, module structure, HTTP and phone app contracts) in a few seconds; run it after touching `ProviderHub.ts`, `inProcess.ts`, a route or a shared schema. `npm run verify:source` is the normal source gate and starts with both; `npm run release:check` is the full platform gate for packaging, Electron, native, installer, or CI changes. See [CONTRIBUTING.md](../../CONTRIBUTING.md) for setup and formatting. If the task or environment limits local checks, state what was not run and use the CI results.
 
+## Type checks
+
+`npm run typecheck` and `npm run typecheck:backend` keep their last result under `node_modules/.tmp` and check again only what a change can affect. They compare file contents, so an error in `packages/schema` or in a dependency's types is found too. Do not use `tsc -b` for them: it looks only at the project's own files and would call such a change up to date. `npm ci` deletes the stored results, so CI and `release:check` start from nothing.
+
 ## Lint rules and ratchets
 
 `npm run lint` runs in `verify:source` and `release:check` and fails only on errors. These rule sets are warnings, so the existing findings show in the output without failing CI. Avoid adding to them, and raise a rule to `"error"` in [eslint.config.js](../../eslint.config.js) once `npm run lint` reports none for it.
