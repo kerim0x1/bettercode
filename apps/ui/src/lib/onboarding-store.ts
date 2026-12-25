@@ -98,6 +98,10 @@ export interface CliStatusMap {
   cursor?: CliStatusInfo
 }
 
+/** Claude and Codex can have entries with the same id, so select by both. */
+export const importKey = (item: { id: string; source: string }) =>
+  `${item.source}:${item.id}`
+
 interface OnboardingState {
   step: number
   cliStatus: CliStatusMap | null
@@ -115,10 +119,10 @@ interface OnboardingState {
 
   checkDone: () => Promise<void>
   startScan: () => Promise<void>
-  toggleMcp: (id: string) => void
-  toggleSkill: (id: string) => void
-  toggleAgent: (id: string) => void
-  togglePlugin: (id: string) => void
+  toggleMcp: (key: string) => void
+  toggleSkill: (key: string) => void
+  toggleAgent: (key: string) => void
+  togglePlugin: (key: string) => void
   selectAllMcp: () => void
   selectAllSkills: () => void
   selectAllAgents: () => void
@@ -213,18 +217,19 @@ export const useOnboardingStore = create<OnboardingState>((set, get) => ({
             ...(scan.claude?.mcpServers || []),
             ...(scan.codex?.mcpServers || []),
           ])
-            mcpIds.add(s.id)
+            mcpIds.add(importKey(s))
           for (const s of [
             ...(scan.claude?.skills || []),
             ...(scan.codex?.skills || []),
           ])
-            skillIds.add(s.id)
+            skillIds.add(importKey(s))
           for (const agent of [
             ...(scan.claude?.agents || []),
             ...(scan.codex?.agents || []),
           ])
-            agentIds.add(agent.id)
-          for (const p of scan.claude?.plugins || []) pluginIds.add(p.id)
+            agentIds.add(importKey(agent))
+          for (const p of scan.claude?.plugins || [])
+            pluginIds.add(importKey(p))
           set({
             scanResult: scan,
             selectedMcp: mcpIds,
@@ -240,35 +245,35 @@ export const useOnboardingStore = create<OnboardingState>((set, get) => ({
     set({ scanning: false })
   },
 
-  toggleMcp: (id) =>
+  toggleMcp: (key) =>
     set((s) => {
       const next = new Set(s.selectedMcp)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
       return { selectedMcp: next }
     }),
 
-  toggleSkill: (id) =>
+  toggleSkill: (key) =>
     set((s) => {
       const next = new Set(s.selectedSkills)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
       return { selectedSkills: next }
     }),
 
-  toggleAgent: (id) =>
+  toggleAgent: (key) =>
     set((s) => {
       const next = new Set(s.selectedAgents)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
       return { selectedAgents: next }
     }),
 
-  togglePlugin: (id) =>
+  togglePlugin: (key) =>
     set((s) => {
       const next = new Set(s.selectedPlugins)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
       return { selectedPlugins: next }
     }),
 
@@ -279,28 +284,28 @@ export const useOnboardingStore = create<OnboardingState>((set, get) => ({
       ...(scan.claude?.mcpServers || []),
       ...(scan.codex?.mcpServers || []),
     ]
-    set({ selectedMcp: new Set(all.map((s) => s.id)) })
+    set({ selectedMcp: new Set(all.map(importKey)) })
   },
 
   selectAllSkills: () => {
     const scan = get().scanResult
     if (!scan) return
     const all = [...(scan.claude?.skills || []), ...(scan.codex?.skills || [])]
-    set({ selectedSkills: new Set(all.map((s) => s.id)) })
+    set({ selectedSkills: new Set(all.map(importKey)) })
   },
 
   selectAllAgents: () => {
     const scan = get().scanResult
     if (!scan) return
     const all = [...(scan.claude?.agents || []), ...(scan.codex?.agents || [])]
-    set({ selectedAgents: new Set(all.map((a) => a.id)) })
+    set({ selectedAgents: new Set(all.map(importKey)) })
   },
 
   selectAllPlugins: () => {
     const scan = get().scanResult
     if (!scan) return
     set({
-      selectedPlugins: new Set((scan.claude?.plugins || []).map((p) => p.id)),
+      selectedPlugins: new Set((scan.claude?.plugins || []).map(importKey)),
     })
   },
 
@@ -332,10 +337,10 @@ export const useOnboardingStore = create<OnboardingState>((set, get) => ({
       const allPlugins = scanResult.claude?.plugins || []
 
       const result = (await bridge.onboardingImport({
-        mcpServers: allMcp.filter((s) => selectedMcp.has(s.id)),
-        skills: allSkills.filter((s) => selectedSkills.has(s.id)),
-        agents: allAgents.filter((a) => selectedAgents.has(a.id)),
-        plugins: allPlugins.filter((p) => selectedPlugins.has(p.id)),
+        mcpServers: allMcp.filter((s) => selectedMcp.has(importKey(s))),
+        skills: allSkills.filter((s) => selectedSkills.has(importKey(s))),
+        agents: allAgents.filter((a) => selectedAgents.has(importKey(a))),
+        plugins: allPlugins.filter((p) => selectedPlugins.has(importKey(p))),
       })) as { ok?: boolean; error?: string } | undefined
       if (!result?.ok) throw new Error(result?.error || "The import failed.")
     } catch (err) {

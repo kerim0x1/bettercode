@@ -1,7 +1,7 @@
 import { useEffect } from "react"
 import { cn } from "@/lib/utils"
 import { Badge } from "@/components/ui/badge"
-import { useOnboardingStore } from "@/lib/onboarding-store"
+import { importKey, useOnboardingStore } from "@/lib/onboarding-store"
 import {
   CheckIcon,
   Loader2Icon,
@@ -132,7 +132,7 @@ function ImportGroup({
   icon: React.ReactNode
   items: { id: string; name: string; source: string }[]
   selected: Set<string>
-  onToggle: (id: string) => void
+  onToggle: (key: string) => void
 }) {
   return (
     <div>
@@ -142,40 +142,44 @@ function ImportGroup({
           {title}
         </span>
         <Badge variant="secondary" className="ml-auto px-1.5 text-[9px]">
-          {items.filter((i) => selected.has(i.id)).length}/{items.length}
+          {items.filter((i) => selected.has(importKey(i))).length}/
+          {items.length}
         </Badge>
       </div>
       <div className="divide-y divide-border/30 rounded-lg border border-border/50">
-        {items.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => onToggle(item.id)}
-            className={cn(
-              "flex w-full items-center gap-3 px-3 py-2 text-left transition-colors",
-              selected.has(item.id) ? "bg-accent/50" : "hover:bg-muted/30"
-            )}
-          >
-            <div
+        {items.map((item) => {
+          const key = importKey(item)
+          return (
+            <button
+              key={key}
+              type="button"
+              onClick={() => onToggle(key)}
               className={cn(
-                "flex size-4 items-center justify-center rounded border",
-                selected.has(item.id)
-                  ? "border-primary bg-primary"
-                  : "border-border"
+                "flex w-full items-center gap-3 px-3 py-2 text-left transition-colors",
+                selected.has(key) ? "bg-accent/50" : "hover:bg-muted/30"
               )}
             >
-              {selected.has(item.id) && (
-                <CheckIcon className="size-2.5 text-primary-foreground" />
-              )}
-            </div>
-            <span className="flex-1 truncate text-xs font-medium">
-              {item.name}
-            </span>
-            <Badge variant="outline" className="text-[9px]">
-              {item.source}
-            </Badge>
-          </button>
-        ))}
+              <div
+                className={cn(
+                  "flex size-4 items-center justify-center rounded border",
+                  selected.has(key)
+                    ? "border-primary bg-primary"
+                    : "border-border"
+                )}
+              >
+                {selected.has(key) && (
+                  <CheckIcon className="size-2.5 text-primary-foreground" />
+                )}
+              </div>
+              <span className="flex-1 truncate text-xs font-medium">
+                {item.name}
+              </span>
+              <Badge variant="outline" className="text-[9px]">
+                {item.source}
+              </Badge>
+            </button>
+          )
+        })}
       </div>
     </div>
   )
