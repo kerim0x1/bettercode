@@ -114,6 +114,16 @@ describe("git fast paths", () => {
     expect((await status(repo)).branch).toBe("feat/instant")
   })
 
+  it("answers HEAD for a detached checkout and lists only real branches", async () => {
+    const repo = createCommittedRepo()
+    runGit(repo, ["checkout", "--detach"])
+
+    expect(await listBranches(repo)).toEqual({
+      branches: ["main"],
+      current: "HEAD",
+    })
+  })
+
   it("resolves headSha directly from loose refs and detached HEAD identically to git rev-parse HEAD", async () => {
     const repo = createCommittedRepo()
     const expectedMainSha = runGit(repo, ["rev-parse", "HEAD"]).trim()
