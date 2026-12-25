@@ -8,11 +8,14 @@ import {
   useThreadActivities,
   useThreadMessages,
 } from "@/lib/chat-store"
-import { respondToUserInput } from "@/services/backend/chatApi"
+import { rejectUserInput, respondToUserInput } from "@/services/backend/chatApi"
 import { sendChatMessage } from "@/lib/chat/send-message"
 import { resolveProviderTarget } from "@/lib/resolve-provider-target"
 import { coerceThinkingModeForModel } from "@/lib/model-capabilities"
-import { isStalePendingRequestFailureDetail } from "@/lib/pending-provider-requests"
+import {
+  describeRequestResponseFailure,
+  isStalePendingRequestFailureDetail,
+} from "@/lib/pending-provider-requests"
 import {
   buildPendingUserInputAnswers,
   derivePendingUserInputProgress,
@@ -24,6 +27,7 @@ import {
 } from "@/lib/pending-user-input"
 import type { OpenAiTransport } from "@/lib/provider-types"
 import { createLogger } from "@/lib/logger"
+import { toast } from "@/lib/toast"
 import {
   derivePendingProviderUserInputs,
   normalizeProviderQuestion,
@@ -56,8 +60,9 @@ function answerToText(answer: string | string[] | null | undefined): string {
  * to the model in a single turn. Empty answers fall back to the first
  * option so a submission never leaves the assistant blocked.
  *
- * Dismissing the panel hides only the current request/message batch; a later
- * provider request or assistant question set opens a fresh panel.
+ * Dismissing the panel closes only the current request/message batch; a later
+ * provider request or assistant question set opens a fresh panel. A provider
+ * that waits for the answer is told that there is none.
  */
 export function PendingQuestionsPanel({
   threadId,
@@ -304,16 +309,46 @@ export function PendingQuestionsPanel({
     }
   }
 
-  // Abort the whole question batch — clears streaming state + strips the
+  // Abort the whole question batch. A provider request is rejected, so its
+  // turn goes on; otherwise this clears streaming state + strips the
   // questions from the assistant message so this panel won't re-open. No
   // follow-up turn is sent to the model.
-  const handleAbort = () => {
-    if (!pendingProviderInput && threadId) {
-      useChatStore.getState().dismissPendingQuestions(threadId)
-    }
+  const handleAbort = async () => {
     setAnswers({})
     setCurrentStep(0)
     setDismissedBatchId(questionBatchId)
+    if (!threadId) return
+    if (!pendingProviderInput) {
+      useChatStore.getState().dismissPendingQuestions(threadId)
+      return
+    }
+    try {
+      const response = await rejectUserInput(
+        threadId,
+        pendingProviderInput.providerKind,
+        pendingProviderInput.requestId,
+        pendingProviderInput.providerInstanceId ??
+          selectedProvider?.providerInstanceId ??
+          null
+      )
+      if (response.status === "failed") throw new Error(response.error)
+    } catch (e) {
+      const detail = describeRequestResponseFailure(
+        e,
+        "Provider user input response failed"
+      )
+      log.warn("Failed to dismiss provider user input", e)
+      // Answered on another device, or its turn has ended: nothing waits.
+      if (
+        isStalePendingRequestFailureDetail(detail) ||
+        !useChatStore.getState().streamingByThread[threadId]
+      )
+        return
+      setDismissedBatchId((dismissed) =>
+        dismissed === questionBatchId ? null : dismissed
+      )
+      toast.error("Could not dismiss the question", { description: detail })
+    }
   }
 
   const selectedForCurrent = progress.selectedOptionLabels
