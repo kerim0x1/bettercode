@@ -1464,52 +1464,47 @@ export class ChatBridgeService {
       ) * 1000
     const deadline = Date.now() + timeoutMs
 
+    const readReply = () =>
+      (
+        this.latestAssistantAfterStmt.get(targetThreadId, createdAt) as
+          | StoredMessageRow
+          | undefined
+      )?.text?.trim()
+
     while (Date.now() < deadline) {
       signal?.throwIfAborted()
-      const replyRow = this.latestAssistantAfterStmt.get(
-        targetThreadId,
-        createdAt
-      ) as StoredMessageRow | undefined
       if (!this.deps.isThreadRunning(targetThreadId)) {
-        if (replyRow?.text?.trim()) {
-          const text = replyRow.text.trim()
+        let text = readReply()
+        if (!text) {
+          // Give projection 200ms to flush the assistant message after coordinator releases.
+          await delay(200, undefined, { signal })
+          text = readReply()
+        }
+        if (!text) {
           return saveResult({
             noteId,
             targetThreadId,
             targetTitle,
-            delivery: "replied",
+            delivery: "triggered",
             messageId,
             hopCount: nextHop,
-            reply:
-              text.length > MAX_REPLY_CHARS
-                ? `${text.slice(0, MAX_REPLY_CHARS - 1)}…`
-                : text,
-            detail: `Target chat '${targetTitle}' finished its turn and replied.`,
+            reply: null,
+            detail: `Target chat '${targetTitle}' ended its turn without writing a reply (it may have failed or been stopped). Do not wait for one; chat_inbox lists anything it sent back to this chat.`,
           })
         }
-        // Give projection 200ms to flush the assistant message after coordinator releases.
-        await delay(200, undefined, { signal })
-        const flushed = this.latestAssistantAfterStmt.get(
+        return saveResult({
+          noteId,
           targetThreadId,
-          createdAt
-        ) as StoredMessageRow | undefined
-        if (flushed?.text?.trim()) {
-          const text = flushed.text.trim()
-          return saveResult({
-            noteId,
-            targetThreadId,
-            targetTitle,
-            delivery: "replied",
-            messageId,
-            hopCount: nextHop,
-            reply:
-              text.length > MAX_REPLY_CHARS
-                ? `${text.slice(0, MAX_REPLY_CHARS - 1)}…`
-                : text,
-            detail: `Target chat '${targetTitle}' finished its turn and replied.`,
-          })
-        }
-        break
+          targetTitle,
+          delivery: "replied",
+          messageId,
+          hopCount: nextHop,
+          reply:
+            text.length > MAX_REPLY_CHARS
+              ? `${text.slice(0, MAX_REPLY_CHARS - 1)}…`
+              : text,
+          detail: `Target chat '${targetTitle}' finished its turn and replied.`,
+        })
       }
       await delay(250, undefined, { signal })
     }

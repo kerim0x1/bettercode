@@ -79,6 +79,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
   - An approval or question from Claude Code closes when Claude Code withdraws it, for example because a hook decided it, instead of staying open until the turn ends.
   - **Edit and resend** and a revert in a BetterC0de compatibility chat remove the whole turn from the agent's memory. Only the last step of a turn with tool calls was removed.
   - Agent CLIs keep your non-secret environment (SSH agent, locale, proxy and Windows system variables) while credentials of other tools are removed. On Windows the agent's Bash tool uses Git Bash when it is installed and rejects multi-line commands under `cmd.exe` instead of running only the first line. Stop and timeouts end the whole process tree.
+  - When a turn in another chat fails or is stopped, the agent waiting for its answer learns so at once instead of being told that it is still working.
   - On macOS, apps launched from Finder or the Dock find tools installed with Homebrew, nvm or volta.
   - Names with accents or other special characters no longer break now and then in what the app reads from Claude Code, Cursor and Antigravity, such as connector names.
   - Claude Terminal finds its transcript on Windows and for project paths with special characters, and trims history so the command line stays within OS limits.

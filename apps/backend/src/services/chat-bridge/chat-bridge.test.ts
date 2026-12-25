@@ -542,6 +542,24 @@ describe("ChatBridgeService & ChatBridgeMcpHarness", () => {
     ).toBe("string")
   })
 
+  it("says that the other turn ended when it wrote no reply", async () => {
+    const f = createFixture()
+    f.dispatchTurn.mockImplementation(async (body) => {
+      f.running.add(body.thread_id)
+      setTimeout(() => f.running.delete(body.thread_id), 20)
+    })
+    const result = await f.service.sendToChat("thread-codex", {
+      targetThreadId: "thread-vps",
+      message: "Which port is free?",
+      waitForReply: true,
+      timeoutSeconds: 5,
+    })
+    expect(result.delivery).toBe("triggered")
+    expect(result.reply).toBeNull()
+    expect(result.detail).toMatch(/ended its turn without/)
+    expect(result.detail).not.toMatch(/still working/)
+  })
+
   it("uses composer settings_json for a brand-new target chat with no provider binding yet", async () => {
     const f = createFixture()
     f.seedThread({
