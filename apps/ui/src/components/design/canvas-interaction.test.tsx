@@ -94,4 +94,32 @@ describe("board keys", () => {
     await press(board(), "Enter")
     expect(editing()).toBe(true)
   })
+
+  it("forgets the spot of a context menu that was closed", async () => {
+    await openBoard()
+    const open = () =>
+      act(async () => {
+        board().dispatchEvent(
+          new MouseEvent("contextmenu", {
+            bubbles: true,
+            cancelable: true,
+            clientX: 700,
+            clientY: 500,
+          })
+        )
+      })
+    await open()
+    const item = [...document.querySelectorAll('[role="menuitem"]')].find(
+      (entry) => entry.textContent === "Add shape here"
+    ) as HTMLElement
+    await act(async () => item.click())
+    expect(stored()[0]).toMatchObject({ x: 700, y: 500 })
+
+    await open()
+    await press(document.querySelector('[role="menu"]')!, "Escape")
+    expect(document.querySelector('[role="menu"]')).toBeNull()
+    await press(board(), "r")
+    expect(stored()).toHaveLength(2)
+    expect(stored()[1]).not.toMatchObject({ x: 700, y: 500 })
+  })
 })

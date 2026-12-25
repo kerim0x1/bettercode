@@ -273,6 +273,10 @@ export function DesignCanvas({
   const focusedViewport = useCanvasPreviewStore(
     (state) => state.focus?.key ?? null
   )
+  /**
+   * The spot right-clicked, for the context menu's items. Closing the menu
+   * keeps it, so every other way to add something clears it first.
+   */
   const insertionPoint = useRef<CanvasPoint | null>(null)
   const lastActive = useRef<string | null>(null)
   const visible = useMemo(
@@ -1397,6 +1401,7 @@ export function DesignCanvas({
       const specs = readTransfer(data)
       if (!specs.length) return
       event.preventDefault()
+      insertionPoint.current = null
       void applyDropSpecs(specs, placeAt(OBJECT_SIZES.image))
     }
     window.addEventListener("beforecopy", allow)
@@ -1551,8 +1556,12 @@ export function DesignCanvas({
         snapping={snapping}
         toggleSnapping={() => setSnapping((on) => !on)}
         addProject={addProject}
-        addNote={addNote}
+        addNote={() => {
+          insertionPoint.current = null
+          addNote()
+        }}
         addObject={(kind) => {
+          insertionPoint.current = null
           if (kind === "image") filePicker.current?.click()
           else if (kind === "frame" && selection.length) frameSelection()
           else addObject(kind)
@@ -1668,6 +1677,7 @@ export function DesignCanvas({
                 )
               )
                 return
+              insertionPoint.current = null
               if (event.ctrlKey || event.metaKey) {
                 const lower = event.key.toLowerCase()
                 if (lower === "z" || lower === "y") {
