@@ -110,9 +110,21 @@ test("publishing waits for every platform, the Node compatibility leg and the ph
   // desktop release; a failed one must.
   assert.match(release.jobs.publish.if, /!failure\(\)/)
   assert.match(release.jobs.publish.if, /!cancelled\(\)/)
+  // Neither function sees a job that got no runner: it ends as "cancelled".
+  for (const name of ["tag", "release-check", "node-compat"]) {
+    assert.ok(release.jobs.publish.if.includes(`needs.${name}.result == 'success'`), name)
+  }
+  for (const name of ["mobile-android", "mobile-ios"]) {
+    assert.ok(
+      release.jobs.publish.if.includes(`contains(fromJSON('["success", "skipped"]'), needs.${name}.result)`),
+      name
+    )
+  }
+  const [first] = release.jobs.publish.steps
+  assert.match(first.run, /actions\/runs\/\$GITHUB_RUN_ID\/jobs\?filter=latest/, "every matrix leg is checked first")
   assert.equal(release.jobs["release-check"].strategy["fail-fast"], false)
   assert.deepEqual(release.permissions, { contents: "read" })
-  assert.deepEqual(release.jobs.publish.permissions, { contents: "write" })
+  assert.deepEqual(release.jobs.publish.permissions, { actions: "read", contents: "write" })
 })
 
 test("the phone app joins releases only when switched on, and only tags reach its secrets", () => {
