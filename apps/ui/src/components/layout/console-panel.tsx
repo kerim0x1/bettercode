@@ -67,7 +67,13 @@ export function ConsolePanel({
   messageCount: number
 }) {
   const { pending, cooldownSeconds, feedback, send } = useBugReportStore()
-  const reportSnapshot = () => buildConsoleReport({ consoleLogs, activeThread, selectedModel, messageCount })
+  const reportSnapshot = () =>
+    buildConsoleReport({
+      consoleLogs,
+      activeThread,
+      selectedModel,
+      messageCount,
+    })
 
   return (
     <div
@@ -164,7 +170,7 @@ export function ConsolePanel({
         </button>
       </div>
       {/* Content */}
-      <div className="min-h-0 flex-1 select-text overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto select-text">
         {consoleTab === "console" ? (
           <div className="space-y-0.5 p-2 font-mono text-[11px]">
             {consoleLogs.length === 0 ? (
@@ -187,7 +193,10 @@ export function ConsolePanel({
                   <span className="shrink-0 text-muted-foreground/70">
                     {log.timestamp.toLocaleTimeString()}
                   </span>
-                  <ConsoleMessage text={log.message} copyValue={`[${log.timestamp.toISOString()}] [${log.type.toUpperCase()}] ${log.message}`} />
+                  <ConsoleMessage
+                    text={log.message}
+                    copyValue={`[${log.timestamp.toISOString()}] [${log.type.toUpperCase()}] ${log.message}`}
+                  />
                 </div>
               ))
             )}
@@ -204,7 +213,12 @@ export function ConsolePanel({
                 className="h-6 gap-1.5 text-[10px]"
                 onClick={() => {
                   const report = reportSnapshot()
-                  copyText(report.message + (report.stack ? `\n\n### Stack traces\n${report.stack}` : ""))
+                  copyText(
+                    report.message +
+                      (report.stack
+                        ? `\n\n### Stack traces\n${report.stack}`
+                        : "")
+                  )
                 }}
               >
                 <CopyIcon className="size-3" />
@@ -217,12 +231,26 @@ export function ConsolePanel({
                 aria-busy={pending}
                 onClick={() => void send(reportSnapshot())}
               >
-                {pending ? <LoaderCircleIcon className="size-3 animate-spin" /> : <SendIcon className="size-3" />}
-                {pending ? "Sending…" : cooldownSeconds > 0 ? `Send in ${cooldownSeconds}s` : "Send Report"}
+                {pending ? (
+                  <LoaderCircleIcon className="size-3 animate-spin" />
+                ) : (
+                  <SendIcon className="size-3" />
+                )}
+                {pending
+                  ? "Sending…"
+                  : cooldownSeconds > 0
+                    ? `Send in ${cooldownSeconds}s`
+                    : "Send Report"}
               </Button>
             </div>
             {feedback && (
-              <p role="status" className={cn("text-[11px]", feedback.ok ? "text-muted-foreground" : "text-red-400")}>
+              <p
+                role="status"
+                className={cn(
+                  "text-[11px]",
+                  feedback.ok ? "text-muted-foreground" : "text-red-400"
+                )}
+              >
                 {feedback.message}
               </p>
             )}
@@ -297,7 +325,11 @@ export function ConsolePanel({
                   {consoleLogs
                     .filter((l) => l.type === "error")
                     .map((log, i) => (
-                      <ConsoleMessage key={i} text={log.message} copyValue={`[${log.timestamp.toISOString()}] [ERROR] ${log.message}`} />
+                      <ConsoleMessage
+                        key={i}
+                        text={log.message}
+                        copyValue={`[${log.timestamp.toISOString()}] [ERROR] ${log.message}`}
+                      />
                     ))}
                 </div>
               </div>
@@ -315,7 +347,11 @@ export function ConsolePanel({
                   {consoleLogs
                     .filter((l) => l.type === "warn")
                     .map((log, i) => (
-                      <ConsoleMessage key={i} text={log.message} copyValue={`[${log.timestamp.toISOString()}] [WARN] ${log.message}`} />
+                      <ConsoleMessage
+                        key={i}
+                        text={log.message}
+                        copyValue={`[${log.timestamp.toISOString()}] [WARN] ${log.message}`}
+                      />
                     ))}
                 </div>
               </div>
