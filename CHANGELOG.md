@@ -93,6 +93,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
   - Worktree reset and removal require confirmed provider cleanup. Approval replies stay with the session that asked, and Cursor and Grok become available again after a delayed stop is confirmed. Sending in one chat reads session bindings for that chat only.
   - Agents that read another chat see the right provider when that chat uses a CLI instance with its own name.
   - A turn with a very large amount of tool output no longer makes the agent forget the chat. When its history is handed to a new session or an API provider, the oldest tool output is shortened first, and the request, the answers and the latest tool calls stay.
+  - A chat on the Claude API keeps working after Claude wrote a file of more than 10,000 characters. Every later message in that chat was refused before.
   - A chat whose latest answers used very many tools (more than 128 in one answer, or about 300 in total) no longer refuses the next message on desktop.
   - Slow Codex startup has its own deadline and closes the agent process if startup times out. A slow session configuration check no longer blocks other providers, and concurrent retries of a chat message share the same hook run.
   - On the Claude API and OpenAI-compatible providers, a Write or Edit cut off by the output limit is never run, so it can no longer empty a file. Tool turns get a larger output allowance.

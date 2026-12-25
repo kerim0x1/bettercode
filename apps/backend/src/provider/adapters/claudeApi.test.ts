@@ -1095,4 +1095,41 @@ describe("ClaudeApiAdapter agent loop", () => {
     )
     expect(toolResult).toBeTruthy()
   })
+
+  it("sends an object for a tool input that was cut or is no object", async () => {
+    streamMock.mockReturnValueOnce(
+      makeStream({ content: [{ type: "text", text: "ok" }], usage: USAGE })
+    )
+    const adapter = new ClaudeApiAdapter("sk-test")
+    await adapter.sendMessage(
+      baseInput({
+        history: [
+          { role: "user", content: "write it" },
+          {
+            role: "assistant",
+            content: "",
+            tool_calls: [
+              {
+                id: "c1",
+                name: "Write",
+                input: '{"path":"a.txt","content":"x',
+              },
+              { id: "c2", name: "Read", input: null },
+            ],
+          },
+          { role: "tool", tool_call_id: "c1", content: "written" },
+          { role: "tool", tool_call_id: "c2", content: "FILE BODY" },
+        ],
+      })
+    )
+
+    const messages = streamMock.mock.calls[0][0].messages as Array<{
+      content: Array<{ type: string; input?: unknown }>
+    }>
+    expect(
+      messages[1]!.content
+        .filter((block) => block.type === "tool_use")
+        .map((block) => block.input)
+    ).toEqual([{ input: '{"path":"a.txt","content":"x' }, {}])
+  })
 })

@@ -20,6 +20,7 @@ import { anthropicThinkingAlwaysOn } from "./modelFamilies"
 import { ApiModelCatalog } from "./apiModelCatalog"
 import {
   anthropicRequiresExplicitThinkingDisplay,
+  isRecord,
   parseAnthropicModelId,
 } from "@betterc0de/schema"
 import { BaseProviderAdapter } from "./baseAdapter"
@@ -750,7 +751,14 @@ export class ClaudeApiAdapter extends BaseProviderAdapter {
             type: "tool_use",
             id: tc.id,
             name: tc.name,
-            input: (tc.input ?? {}) as Record<string, unknown>,
+            // Claude refuses the whole request for anything but an object. The
+            // history cuts a long input to text, and other providers' tools
+            // may take plain text.
+            input: isRecord(tc.input)
+              ? tc.input
+              : tc.input == null
+                ? {}
+                : { input: tc.input },
           })
         }
         out.push({ role: "assistant", content: blocks })
