@@ -145,7 +145,7 @@ npm run build
 
 ### The release check
 
-`npm run release:check` is the gate every release passes, and CI runs it on every push and pull request:
+`npm run release:check` is the gate every release passes, and CI runs its steps on every push and pull request:
 
 ```text
 preflight → npm ci → versions → format → lint → typecheck → test → build →

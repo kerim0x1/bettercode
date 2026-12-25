@@ -1,9 +1,12 @@
 name: CI
 
-# Every push and pull request runs the same `npm run release:check` a release
-# has to pass: clean install, versions, formatting, lint, type-check, tests,
-# production build, packaging, a launch of the packaged app, installers, and
-# an install → launch → uninstall test of those installers on a clean runner.
+# Every push and pull request runs the steps of the `npm run release:check` a
+# release has to pass: clean install, versions, formatting, lint, type-check,
+# tests, production build, packaging, a launch of the packaged app, installers,
+# and an install → launch → uninstall test of those installers on a clean
+# runner. They are split over jobs (`--scope`) that run at the same time; what
+# does not depend on the platform runs once, on Linux. The release workflow
+# runs the gate in one piece on every platform.
 # The phone app is built and tested on an Android emulator and an iOS
 # simulator by jobs of its own. No job here uses secrets: the APK is signed
 # with a throwaway key, and the iOS build is signed ad hoc for the simulator.
@@ -49,10 +52,40 @@ jobs:
       - name: Check contributor guidance and theme tokens
         run: npm run check:contributor-contract
 
-  release-check:
-    name: release:check (${{ matrix.name }})
+  source-check:
+    name: release:check --scope ${{ matrix.scope }} (${{ matrix.name }})
     # Branches in this repository are covered by their push run; the
     # pull_request event is what runs for forks.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # macOS arm64 runs its tests in release-check: the Mac jobs are few
+        # (GitHub runs five at a time) and that machine is fast enough.
+        include:
+          - { scope: static, name: Linux x64, os: ubuntu-24.04 }
+          - { scope: tests, name: Linux x64, os: ubuntu-24.04 }
+          - { scope: tests, name: Windows x64, os: windows-2025 }
+          - { scope: tests, name: macOS x64, os: macos-15-intel }
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The format check compares against main or the previous push, and
+          # the packaging tests read the release tags.
+          fetch-depth: 0
+
+      - name: Prepare
+        uses: ./.github/actions/prepare
+
+      - name: release:check --scope ${{ matrix.scope }}
+        run: npm run release:check -- --scope ${{ matrix.scope }} --mobile none
+
+  release-check:
+    name: release:check (${{ matrix.name }})
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.timeout }}
@@ -69,7 +102,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # The format check compares against main or the previous push.
+          # The packaging tests read the release tags.
           fetch-depth: 0
 
       - name: Prepare
@@ -83,9 +116,13 @@ jobs:
         if: runner.os == 'macOS'
         run: sudo mdutil -a -i off
 
-      - name: release:check
+      - name: release:check --scope tests
+        if: matrix.os == 'macos-15'
+        run: npm run release:check -- --scope tests --mobile none
+
+      - name: release:check --scope platform
         # The phone app is built by the mobile-* jobs below.
-        run: npm run release:check -- --arch ${{ matrix.arch }} --mobile none
+        run: npm run release:check -- --arch ${{ matrix.arch }} --mobile none --scope platform ${{ matrix.os == 'macos-15' && '--skip-install' || '' }}
 
   node-compat:
     name: Node ${{ matrix.node }} source and build (${{ matrix.os }})
@@ -112,8 +149,11 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
 
-      - name: release:check up to the production build
-        run: npm run release:check -- --until build
+      - name: release:check --scope tests
+        run: npm run release:check -- --scope tests --mobile none
+
+      - name: release:check --scope platform, up to the production build
+        run: npm run release:check -- --scope platform --until build --skip-install
 
   mobile-android:
     name: Phone app on Android (emulator)

@@ -53,7 +53,7 @@ npm run release:check    # full gate: clean install through installers (see belo
 
 The source gate checks workspace versions, builds the backend and shared schema, checks desktop/backend/shell/mobile/demo types, runs the format check on changed TS/TSX files, runs lint, and executes packaging, UI, backend, and mobile tests.
 
-`npm run release:check` is what CI runs on every push and pull request, on Linux, Windows and both Mac architectures, and what every release passes:
+`npm run release:check` is what every release passes, on Linux, Windows and both Mac architectures. CI runs the same steps on every push and pull request, split over jobs with `--scope` ([ci.md](ci.md)):
 
 | Step | What it runs |
 | --- | --- |
@@ -70,7 +70,7 @@ The source gate checks workspace versions, builds the backend and shared schema,
 | installers | installers built from that exact app, plus checksums |
 | installer-smoke | install → launch → uninstall on the host (CI only by default) |
 
-`--list`, `--until <step>`, `--from <step>`, `--mobile <auto|android|ios|all|none>`, `--skip-install` and `--installer-smoke` control a run; see `npm run release:check -- --help`. The scripts live in `scripts/release-check.mjs`, `scripts/packaged-startup-smoke.mjs` and `scripts/installer-smoke.mjs`; the phone app's in `scripts/mobile-android.mjs` and `scripts/mobile-ios.mjs` ([mobile.md](mobile.md)).
+`--list`, `--until <step>`, `--from <step>`, `--mobile <auto|android|ios|all|none>`, `--scope <static|tests|platform>`, `--skip-install` and `--installer-smoke` control a run; see `npm run release:check -- --help`. The scripts live in `scripts/release-check.mjs`, `scripts/packaged-startup-smoke.mjs` and `scripts/installer-smoke.mjs`; the phone app's in `scripts/mobile-android.mjs` and `scripts/mobile-ios.mjs` ([mobile.md](mobile.md)).
 
 For a focused edit, use the relevant scripts: `npm test`, `npm run test:backend`, `npm run test:mobile`, `npm run test:e2e:remote` (the phone app's network client against a real backend), or `npm run test:packaging`. The optional local video compositions have a separate `npm run typecheck:remotion` check; it skips cleanly when the ignored `remotion/` directory is absent.
 

@@ -4,7 +4,7 @@ Describe the problem and resulting behavior. Link related issues.
 
 ## Verification
 
-List the checks you ran, their results, and any platform limitations. `npm run verify:source` covers most changes; run `npm run release:check` for packaging, Electron main-process, native-module or CI changes. CI runs `release:check` on Linux, Windows and both Mac architectures.
+List the checks you ran, their results, and any platform limitations. `npm run verify:source` covers most changes; run `npm run release:check` for packaging, Electron main-process, native-module or CI changes. CI runs its steps on Linux, Windows and both Mac architectures.
 
 ## Screenshots
 

@@ -5,6 +5,7 @@ import test from "node:test"
 
 import YAML from "yaml"
 
+import { SCOPES, parseOptions } from "./release-check.mjs"
 import { DEFAULT_AVD, MINIMUM_XCODE, androidRequirements } from "./mobile-toolchain.mjs"
 
 const root = path.resolve(import.meta.dirname, "..")
@@ -158,6 +159,45 @@ test("the desktop legs leave the phone app to its own jobs", () => {
   for (const name of ["ci.yml", "release.yml"]) {
     const command = runs(readWorkflow(name).jobs["release-check"]).find((run) => run.includes("release:check"))
     assert.match(command, /--mobile none\b/, name)
+  }
+})
+
+/** Every `release:check` a job runs, as "<runner>: <scope>" for each matrix leg. */
+function scopesPerRunner(job) {
+  const matrix = job.strategy.matrix
+  const legs = matrix.include ?? matrix.os.map((os) => ({ os }))
+  return legs.flatMap((leg) =>
+    job.steps
+      .filter((step) => String(step.run ?? "").startsWith("npm run release:check"))
+      .filter((step) => !step.if || step.if === `matrix.os == '${leg.os}'`)
+      .map((step) => {
+        const command = step.run.replace(/\$\{\{ matrix\.(\w+) \}\}/g, (_, key) => leg[key]).replace(/\$\{\{.*?\}\}/g, "")
+        const args = command.replace("npm run release:check --", "").trim().split(/\s+/)
+        return { os: leg.os, ...parseOptions(args, {}) }
+      })
+  )
+}
+
+test("CI splits the release gate without leaving a part or a platform out", () => {
+  const { jobs } = readWorkflow("ci.yml")
+  const platforms = ["ubuntu-24.04", "windows-2025", "macos-15", "macos-15-intel"]
+  const runs = [...scopesPerRunner(jobs["source-check"]), ...scopesPerRunner(jobs["release-check"])]
+  const ran = (scope) => runs.filter((run) => run.scope === scope && !run.from && !run.until).map((run) => run.os)
+  assert.deepEqual(ran("tests").sort(), [...platforms].sort(), "the tests run on every platform")
+  assert.deepEqual(ran("platform").sort(), [...platforms].sort(), "the build and installers run on every platform")
+  assert.ok(ran("static").includes("ubuntu-24.04"), "the checks of tracked files run")
+  assert.deepEqual([...new Set(runs.map((run) => run.scope))].sort(), Object.keys(SCOPES).sort())
+
+  const next = scopesPerRunner(jobs["node-compat"])
+  for (const os of new Set(next.map((run) => run.os))) {
+    assert.deepEqual(next.filter((run) => run.os === os).map((run) => [run.scope, run.until]), [["tests", null], ["platform", "build"]], os)
+  }
+})
+
+test("a release runs the gate in one piece", () => {
+  const { jobs } = readWorkflow("release.yml")
+  for (const name of ["release-check", "node-compat"]) {
+    for (const command of runs(jobs[name])) assert.doesNotMatch(command, /--(scope|from|skip-install)\b/, name)
   }
 })
 

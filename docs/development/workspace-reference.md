@@ -733,7 +733,7 @@ testing CI builds or a specific Claude Code binary.
 
 `npm run verify:source` runs the fast source gate (workspace versions,
 schema build, Desktop/Backend/Mobile typechecks, lint, packaging tests, and all three test suites).
-CI runs the full `npm run release:check`; see [ci.md](ci.md).
+CI runs the steps of `npm run release:check`, split over jobs; see [ci.md](ci.md).
 Individually:
 
 - `npm run typecheck` / `npm run typecheck:backend` — renderer / backend types

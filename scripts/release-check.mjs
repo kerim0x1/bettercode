@@ -16,6 +16,7 @@
 //   npm run release:check                    full gate for this OS and CPU
 //   npm run release:check -- --until build   stop after a step (Node matrix)
 //   npm run release:check -- --mobile none   leave out the phone app's builds
+//   npm run release:check -- --scope tests   one part of the gate (CI, see SCOPES)
 //   npm run release:check -- --list          show the steps
 //
 // The phone app's steps build it, check the APK or app, and run the device
@@ -24,9 +25,9 @@
 // macOS with Xcode) and is otherwise skipped with the reason. Naming a
 // platform (`--mobile android|ios|all`) makes a missing toolchain an error.
 //
-// A run that skips anything (--skip-install, --from, --until, a phone app
-// step, or the installer smoke outside CI) says so in its summary and does
-// not count as a full release check.
+// A run that skips anything (--skip-install, --from, --until, --scope, a
+// phone app step, or the installer smoke outside CI) says so in its summary
+// and does not count as a full release check.
 
 import { spawnSync } from "node:child_process"
 import fs from "node:fs"
@@ -72,6 +73,36 @@ export const STEP_IDS = [
   "installers",
   "installer-smoke",
 ]
+
+/**
+ * The parts CI splits the gate into, by the npm script or step each one runs.
+ * `static` reads tracked files or runs plain JavaScript, so one platform is
+ * enough; the other two run on every platform (scripts/ci-workflows.test.mjs
+ * holds ci.yml to that). A release always runs the gate in one piece.
+ */
+export const SCOPES = {
+  static: ["versions", "format", "lint", "typecheck", "test:mobile", "mobile:check"],
+  tests: ["test:packaging", "test", "test:backend", "test:e2e:remote"],
+  platform: ["build", "perf:backend", "package", "smoke", "installers", "installer-smoke"],
+}
+
+/** The npm scripts of the steps that are split between scopes. */
+export const STEP_SCRIPTS = {
+  test: ["test:packaging", "test", "test:backend", "test:mobile", "test:e2e:remote"],
+  build: ["build", "perf:backend", "mobile:check"],
+}
+
+/** Whether a scope (null: the whole gate) runs a script, or a step that is not split. */
+export function inScope(scope, name) {
+  return scope === null || SCOPES[scope].includes(name)
+}
+
+function stepInScope(scope, id) {
+  if (scope === null || id === "preflight" || id === "install") return true
+  // The phone app's native builds have jobs of their own (--mobile).
+  if (id in MOBILE_STEPS) return false
+  return (STEP_SCRIPTS[id] ?? [id]).some((name) => inScope(scope, name))
+}
 
 // ---------------------------------------------------------------------------
 // Version handling (no dependencies: node_modules may not exist yet)
@@ -167,6 +198,7 @@ export function parseOptions(argv, env = process.env) {
     from: null,
     until: null,
     mobile: "auto",
+    scope: null,
     skipInstall: false,
     installerSmoke: env.CI === "true" || env.CI === "1",
     list: false,
@@ -185,6 +217,7 @@ export function parseOptions(argv, env = process.env) {
     else if (arg === "--from") options.from = value()
     else if (arg === "--until") options.until = value()
     else if (arg === "--mobile") options.mobile = value()
+    else if (arg === "--scope") options.scope = value()
     else if (arg === "--skip-install") options.skipInstall = true
     else if (arg === "--installer-smoke") options.installerSmoke = true
     else if (arg === "--no-installer-smoke") options.installerSmoke = false
@@ -208,6 +241,9 @@ export function parseOptions(argv, env = process.env) {
   }
   if (!MOBILE_MODES.includes(options.mobile)) {
     throw new Error(`--mobile must be one of: ${MOBILE_MODES.join(", ")}`)
+  }
+  if (options.scope !== null && !Object.hasOwn(SCOPES, options.scope)) {
+    throw new Error(`--scope must be one of: ${Object.keys(SCOPES).join(", ")}`)
   }
   return options
 }
@@ -246,6 +282,7 @@ export function planSteps(options, toolchains = { android: "not detected", ios: 
     if (index < fromIndex) return { id, run: false, reason: `before --from ${options.from}` }
     if (index > untilIndex) return { id, run: false, reason: `after --until ${options.until}` }
     if (id === "install" && options.skipInstall) return { id, run: false, reason: "--skip-install" }
+    if (!stepInScope(options.scope, id)) return { id, run: false, reason: `not in --scope ${options.scope}` }
     if (id in MOBILE_STEPS) {
       const platform = MOBILE_STEPS[id]
       if (!mobileWanted(options.mobile, platform)) return { id, run: false, reason: `--mobile ${options.mobile}` }
@@ -460,19 +497,25 @@ function makeSteps(options) {
         }
       },
       test: () => {
-        for (const script of ["test:packaging", "test", "test:backend", "test:mobile", "test:e2e:remote"]) {
-          npm(["run", script])
+        // The type-check step compiles the schema and backend the tests use.
+        if (!inScope(options.scope, "typecheck")) npm(["run", "build:backend"])
+        for (const script of STEP_SCRIPTS.test) {
+          if (inScope(options.scope, script)) npm(["run", script])
         }
       },
       build: () => {
         // Vite's production bundle can exceed Node's default heap while
         // rendering the Monaco worker chunks on hosted macOS runners.
         const nodeOptions = [process.env.NODE_OPTIONS, "--max-old-space-size=4096"].filter(Boolean).join(" ")
-        npm(["run", "build"], { env: { NODE_OPTIONS: nodeOptions } })
-        npm(["run", "perf:backend"])
+        if (inScope(options.scope, "build")) {
+          npm(["run", "build"], { env: { NODE_OPTIONS: nodeOptions } })
+          npm(["run", "perf:backend"])
+        }
         // The phone app's config, native dependencies and JS bundles; the
         // native builds need Android/iOS toolchains and run separately.
-        npm(["run", "mobile:check"], { env: { EXPO_NO_TELEMETRY: "1" } })
+        if (inScope(options.scope, "mobile:check")) {
+          npm(["run", "mobile:check"], { env: { EXPO_NO_TELEMETRY: "1" } })
+        }
       },
       package: () => {
         nativeModulesRebuiltForElectron = true
@@ -535,6 +578,7 @@ function printUsage() {
       "  --until <step>          stop after <step>",
       "  --from <step>           start at <step> (reuses earlier results)",
       "  --mobile <mode>         phone app steps: auto (default), android, ios, all or none",
+      "  --scope <part>          one part of the gate: static, tests or platform",
       "  --skip-install          reuse the current node_modules",
       "  --installer-smoke       install/launch/uninstall the installers on this machine",
       "  --no-installer-smoke    skip that even in CI",

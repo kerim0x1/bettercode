@@ -476,8 +476,8 @@ binary when one is found.
 ## Verification
 
 `verify:source` includes schema builds, Desktop/Backend/Shell/Mobile
-typechecks, tests, lint and packaging contracts. CI runs the full `release:check` on every
-platform, including the backend startup/RSS budget, the production build and a
+typechecks, tests, lint and packaging contracts. CI runs the steps of
+`release:check` on every platform, including the backend startup/RSS budget, the production build and a
 launch of the packaged app; see [ci.md](../development/ci.md).
 The renderer build enforces vendor dependency cycles and byte budgets. Radix,
 Floating UI and command/overlay packages share a chunk because their dependency

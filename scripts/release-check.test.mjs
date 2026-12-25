@@ -5,7 +5,9 @@ import test from "node:test"
 
 import {
   MOBILE_MODES,
+  SCOPES,
   STEP_IDS,
+  STEP_SCRIPTS,
   assessNodeVersion,
   detectMobileToolchains,
   parseOptions,
@@ -44,6 +46,7 @@ test("every npm script the release check calls exists", () => {
   for (const match of source.matchAll(/for \(const script of \[([^\]]+)\]\)/g)) {
     for (const name of match[1].matchAll(/"([^"]+)"/g)) called.add(name[1])
   }
+  for (const scripts of Object.values(STEP_SCRIPTS)) for (const name of scripts) called.add(name)
   const missing = [...called].filter((script) => !(script in manifest.scripts))
   assert.deepEqual(missing, [])
   assert.ok(called.has("format:check") && called.has("typecheck:shell") && called.has("test:mobile"))
@@ -167,6 +170,23 @@ test("--mobile names the platforms, and a named platform is not skipped for a mi
   assert.equal(none.find((step) => step.id === "mobile-android").reason, "--mobile none")
   assert.deepEqual(MOBILE_MODES, ["auto", "android", "ios", "all", "none"])
   assert.throws(() => parseOptions(["--mobile", "windows-phone"], {}), /--mobile must be one of/)
+})
+
+test("the scopes together are the whole gate, and each part belongs to one", () => {
+  const parts = STEP_IDS.filter((id) => !["preflight", "install", "mobile-android", "mobile-ios"].includes(id)).flatMap(
+    (id) => STEP_SCRIPTS[id] ?? [id]
+  )
+  assert.deepEqual(Object.values(SCOPES).flat().sort(), parts.sort())
+
+  const steps = (scope) =>
+    planSteps(parseOptions(["--scope", scope], { CI: "true" }), { android: null, ios: null })
+      .filter((step) => step.run)
+      .map((step) => step.id)
+  assert.deepEqual(steps("static"), ["preflight", "install", "versions", "format", "lint", "typecheck", "test", "build"])
+  assert.deepEqual(steps("tests"), ["preflight", "install", "test"])
+  assert.deepEqual(steps("platform"), ["preflight", "install", "build", "package", "smoke", "installers", "installer-smoke"])
+  assert.equal(parseOptions([], {}).scope, null)
+  assert.throws(() => parseOptions(["--scope", "half"], {}), /--scope must be one of/)
 })
 
 test("toolchains are only probed for the platforms asked for", () => {
