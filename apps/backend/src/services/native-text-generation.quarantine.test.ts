@@ -13,6 +13,10 @@ vi.mock("./process-termination", async (original) => ({
   ...(await original<typeof import("./process-termination")>()),
   runWindowsTaskkillDetailed: vi.fn(),
 }))
+// The children here are fakes; their PIDs may belong to someone else.
+vi.mock("./child-process-registry", () => ({
+  trackChildProcessTree: () => () => undefined,
+}))
 
 import { runWindowsTaskkillDetailed } from "./process-termination"
 import { NativeTextGenerationService } from "./native-text-generation"

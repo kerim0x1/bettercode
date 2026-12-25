@@ -54,6 +54,7 @@ import { createBetterC0deCompatHttpClient } from "../provider/runtime/BetterC0de
 import { parseBetterC0deModelSlug } from "../provider/runtime/betterc0deCompat/BetterC0deCompatRuntimeSupport"
 import { extractJsonObject } from "./text-generation"
 import { automationDraftOutputSchema } from "./automations/draft"
+import { trackChildProcessTree } from "./child-process-registry"
 import { logger } from "../observability/logger"
 import {
   isNoSuchProcessError,
@@ -229,7 +230,8 @@ interface PendingBetterC0deSessionCleanup {
 export class NativeTextGenerationService {
   private readonly sharedServers = new Map<string, SharedBetterC0deTextServer>()
   private readonly operations = new Map<string, ActiveNativeTextGeneration>()
-  private readonly children = new Set<ChildProcess>()
+  /** Each child with what takes it off the list of processes to end after a crash. */
+  private readonly children = new Map<ChildProcess, () => void>()
   private readonly childStops = new Map<ChildProcess, Promise<void>>()
   private readonly unconfirmedChildren = new WeakSet<ChildProcess>()
   private readonly cleanupQuarantines = new Map<
@@ -335,7 +337,7 @@ export class NativeTextGenerationService {
           )
         })
         const childDrain = Promise.allSettled(
-          [...this.children].map((child) =>
+          [...this.children.keys()].map((child) =>
             this.stopTrackedNativeTextChild(child)
           )
         )
@@ -384,7 +386,7 @@ export class NativeTextGenerationService {
       })
 
       const lateChildResults = await Promise.allSettled(
-        [...this.children].map((child) =>
+        [...this.children.keys()].map((child) =>
           this.stopTrackedNativeTextChild(child)
         )
       )
@@ -1548,7 +1550,7 @@ export class NativeTextGenerationService {
         BetterC0de_CONFIG_CONTENT: BETTERC0DE_EMPTY_CONFIG_CONTENT,
       },
     })
-    this.children.add(child)
+    this.trackChild(child)
     keepChildErrorObserved(child, "compatibility server")
     return new Promise((resolve, reject) => {
       const stdout = new BoundedOutputBuffer(NATIVE_PROCESS_MAX_OUTPUT_BYTES)
@@ -1673,7 +1675,7 @@ export class NativeTextGenerationService {
         windowsVerbatimArguments: spawnInput.windowsVerbatimArguments,
         stdio: ["pipe", "pipe", "pipe"],
       })
-      this.children.add(child)
+      this.trackChild(child)
       keepChildErrorObserved(child, path.basename(command))
       const stdout = new BoundedOutputBuffer(NATIVE_PROCESS_MAX_OUTPUT_BYTES)
       const stderr = new BoundedOutputBuffer(NATIVE_PROCESS_MAX_OUTPUT_BYTES)
@@ -1763,7 +1765,7 @@ export class NativeTextGenerationService {
             return
           }
         } else {
-          this.children.delete(child)
+          this.forgetChild(child)
         }
         cleanup()
         resolve({ stdout: stdout.text, stderr: stderr.text, exitCode, signal })
@@ -1789,6 +1791,15 @@ export class NativeTextGenerationService {
     })
   }
 
+  private trackChild(child: ChildProcess): void {
+    this.children.set(child, trackChildProcessTree(child, "text generation"))
+  }
+
+  private forgetChild(child: ChildProcess): void {
+    this.children.get(child)?.()
+    this.children.delete(child)
+  }
+
   private async stopTrackedNativeTextChild(child: ChildProcess): Promise<void> {
     const existing = this.childStops.get(child)
     if (existing) return await existing
@@ -1808,7 +1819,7 @@ export class NativeTextGenerationService {
       }
       await stopChildProcess(child)
       this.unconfirmedChildren.delete(child)
-      this.children.delete(child)
+      this.forgetChild(child)
     })()
     this.childStops.set(child, stop)
     try {
@@ -1826,7 +1837,7 @@ export class NativeTextGenerationService {
     if (process.platform !== "win32" && child.pid != null) {
       await ensureNativePosixProcessGroupTerminated(child.pid)
     }
-    this.children.delete(child)
+    this.forgetChild(child)
   }
 }
 

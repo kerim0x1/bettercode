@@ -11,6 +11,7 @@ import type {
 } from "../provider/runtime/acp/AcpRuntimeBase"
 import * as cursorBinaryResolution from "../provider/runtime/cursor/CursorBinaryResolution"
 import * as cursorRuntimeModule from "../provider/runtime/cursor/CursorAcpRuntime"
+import { trackedProcessTreeCount } from "./child-process-registry"
 import {
   NativeTextGenerationService,
   type NativeTextGenerationRunner,
@@ -559,6 +560,7 @@ describe("native provider text generation", () => {
         ? path.join(root, "codex.cmd")
         : path.join(root, "codex")
     let descendantPid: number | null = null
+    const trackedBefore = trackedProcessTreeCount()
     try {
       await fs.writeFile(
         scriptPath,
@@ -601,11 +603,14 @@ describe("native provider text generation", () => {
         descendantPid = Number.parseInt(await fs.readFile(pidFile, "utf8"), 10)
         expect(descendantPid).toBeGreaterThan(0)
       })
+      // A backend that starts after a crash ends the trees registered here.
+      expect(trackedProcessTreeCount()).toBe(trackedBefore + 1)
 
       await expect(nativeText.shutdownAll()).resolves.toBeGreaterThanOrEqual(2)
       await rejection
       expect(isProcessRunning(descendantPid!)).toBe(false)
       expect(nativeText.activeResourceCount()).toBe(0)
+      expect(trackedProcessTreeCount()).toBe(trackedBefore)
     } finally {
       if (descendantPid && isProcessRunning(descendantPid)) {
         try {
