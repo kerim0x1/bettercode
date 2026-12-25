@@ -4,7 +4,6 @@ import {
   highlightCommand,
   selectCommand,
   withDomTree,
-  withoutCssChanges,
   withoutSelection,
   withPageChange,
   withSelectedElement,
@@ -37,6 +36,13 @@ export interface CanvasViewportFocus {
   readonly pageUrl: string
 }
 
+/** Style edits wait here until sent, each with the chat and page they are for. */
+export interface PendingCssChanges {
+  readonly threadId: string
+  readonly pageUrl: string
+  readonly changes: readonly CssChange[]
+}
+
 export function canvasViewportKey(threadId: string, deviceId: string): string {
   return `${threadId}::${deviceId}`
 }
@@ -63,6 +69,8 @@ interface CanvasPreviewStore {
   focus: CanvasViewportFocus | null
   /** Inspector state of the focused viewport. */
   inspector: ElementInspectorState
+  /** Unsent style edits of every page, the focused one's included. */
+  pendingCss: Readonly<Record<string, PendingCssChanges>>
   /** Latest DOM tree per viewport, so focusing one shows it immediately. */
   treesByViewport: Record<string, DomNode | null>
   setSelectionMode: (value: boolean) => void
@@ -90,8 +98,21 @@ interface CanvasPreviewStore {
   applyStyle: (property: string, value: string) => void
   highlight: (selector: string) => void
   selectFromTree: (selector: string) => void
-  /** Hands the buffered style edits to the caller and empties the buffer. */
-  takeCssChanges: () => CssChange[]
+  /** Hands the unsent style edits of all pages over and empties the buffer. */
+  takeCssChanges: () => PendingCssChanges[]
+}
+
+const pendingCssKey = (focus: CanvasViewportFocus) =>
+  `${focus.key} ${focus.pageUrl}`
+
+/** `inspector` with the unsent edits of the page it now looks at. */
+function withPendingCss(
+  inspector: ElementInspectorState,
+  focus: CanvasViewportFocus,
+  pendingCss: CanvasPreviewStore["pendingCss"]
+): ElementInspectorState {
+  const cssChanges = pendingCss[pendingCssKey(focus)]?.changes ?? []
+  return { ...inspector, cssChanges }
 }
 
 function post(
@@ -107,6 +128,7 @@ export const useCanvasPreviewStore = create<CanvasPreviewStore>((set, get) => ({
   inspectorOpen: false,
   focus: null,
   inspector: EMPTY_INSPECTOR_STATE,
+  pendingCss: {},
   treesByViewport: {},
 
   setSelectionMode: (value) => set({ selectionMode: value }),
@@ -118,15 +140,18 @@ export const useCanvasPreviewStore = create<CanvasPreviewStore>((set, get) => ({
       if (state.focus?.key === key && state.focus.pageUrl === pageUrl)
         return state
       const tree = state.treesByViewport[key] ?? null
-      // Style edits belong to the page they were made on; switching the
-      // inspected preview keeps them until sent.
+      const focus = { key, threadId, deviceId, pageUrl }
       return {
-        focus: { key, threadId, deviceId, pageUrl },
-        inspector: {
-          ...withPageChange(state.inspector),
-          tree,
-          tab: state.inspector.tab,
-        },
+        focus,
+        inspector: withPendingCss(
+          {
+            ...withPageChange(state.inspector),
+            tree,
+            tab: state.inspector.tab,
+          },
+          focus,
+          state.pendingCss
+        ),
       }
     }),
 
@@ -148,9 +173,14 @@ export const useCanvasPreviewStore = create<CanvasPreviewStore>((set, get) => ({
       const base = focused
         ? state.inspector
         : { ...state.inspector, tree: state.treesByViewport[key] ?? null }
+      const focus = { key, threadId, deviceId, pageUrl }
       return {
-        focus: { key, threadId, deviceId, pageUrl },
-        inspector: withSelectedElement(base, element),
+        focus,
+        inspector: withPendingCss(
+          withSelectedElement(base, element),
+          focus,
+          state.pendingCss
+        ),
       }
     }),
 
@@ -159,10 +189,15 @@ export const useCanvasPreviewStore = create<CanvasPreviewStore>((set, get) => ({
       const key = canvasViewportKey(threadId, deviceId)
       const trees = { ...state.treesByViewport, [key]: null }
       if (state.focus?.key !== key) return { treesByViewport: trees }
+      const focus = { ...state.focus, pageUrl }
       return {
         treesByViewport: trees,
-        focus: { ...state.focus, pageUrl },
-        inspector: withPageChange(state.inspector),
+        focus,
+        inspector: withPendingCss(
+          withPageChange(state.inspector),
+          focus,
+          state.pendingCss
+        ),
       }
     }),
 
@@ -186,16 +221,34 @@ export const useCanvasPreviewStore = create<CanvasPreviewStore>((set, get) => ({
   applyStyle: (property, value) => {
     const current = get()
     const result = withStyleChange(current.inspector, property, value)
-    if (result.state !== current.inspector) set({ inspector: result.state })
-    post(current.focus, result.command)
+    const { focus } = current
+    if (focus && result.state !== current.inspector) {
+      const { threadId, pageUrl } = focus
+      const { [pendingCssKey(focus)]: _old, ...others } = current.pendingCss
+      const changes = result.state.cssChanges
+      set({
+        inspector: result.state,
+        pendingCss:
+          changes.length === 0
+            ? others
+            : {
+                ...others,
+                [pendingCssKey(focus)]: { threadId, pageUrl, changes },
+              },
+      })
+    }
+    post(focus, result.command)
   },
   highlight: (selector) => post(get().focus, highlightCommand(selector)),
   selectFromTree: (selector) => post(get().focus, selectCommand(selector)),
 
   takeCssChanges: () => {
-    const changes = [...get().inspector.cssChanges]
-    if (changes.length)
-      set((state) => ({ inspector: withoutCssChanges(state.inspector) }))
-    return changes
+    const taken = Object.values(get().pendingCss)
+    if (taken.length)
+      set((state) => ({
+        pendingCss: {},
+        inspector: { ...state.inspector, cssChanges: [] },
+      }))
+    return taken
   },
 }))

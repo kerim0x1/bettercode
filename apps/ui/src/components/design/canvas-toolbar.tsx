@@ -111,8 +111,11 @@ function Action({
 function PreviewTools({ sendChanges }: Pick<ToolbarProps, "sendChanges">) {
   const selectionMode = useCanvasPreviewStore((state) => state.selectionMode)
   const inspector = useCanvasPreviewStore((state) => state.inspectorOpen)
-  const changes = useCanvasPreviewStore(
-    (state) => state.inspector.cssChanges.length
+  const changes = useCanvasPreviewStore((state) =>
+    Object.values(state.pendingCss).reduce(
+      (total, page) => total + page.changes.length,
+      0
+    )
   )
   return (
     <div

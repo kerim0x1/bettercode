@@ -1515,24 +1515,24 @@ export function DesignCanvas({
     setPickerOpen(true)
   }
   // Same batch the editor's preview sends: the buffered style edits become a
-  // change request in the inspected card's own chat.
+  // change request in the chat of the card they were made in.
   const sendCssToAI = () => {
-    const store = useCanvasPreviewStore.getState()
-    const focus = store.focus
-    if (!focus) return
-    const changes = store.takeCssChanges()
-    if (changes.length === 0) return
+    const prompts = new Map<string, string[]>()
+    for (const page of useCanvasPreviewStore.getState().takeCssChanges())
+      prompts.set(page.threadId, [
+        ...(prompts.get(page.threadId) ?? []),
+        cssChangesPrompt(page.changes, page.pageUrl),
+      ])
     const chat = useChatStore.getState()
-    dispatchComposerDraftRestoreAfterSubmit({
-      threadId: focus.threadId,
-      text: [
-        chat.getDraft(focus.threadId),
-        cssChangesPrompt(changes, focus.pageUrl),
-      ]
-        .filter(Boolean)
-        .join("\n\n"),
-    })
-    openChat(focus.threadId)
+    for (const [threadId, requests] of prompts) {
+      dispatchComposerDraftRestoreAfterSubmit({
+        threadId,
+        text: [chat.getDraft(threadId), ...requests]
+          .filter(Boolean)
+          .join("\n\n"),
+      })
+      openChat(threadId)
+    }
   }
   return (
     <section
