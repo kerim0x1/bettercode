@@ -667,6 +667,41 @@ describe("ChatBridgeService & ChatBridgeMcpHarness", () => {
     )
   })
 
+  it("gives the asking agent a passive reply with its next turn, once", async () => {
+    const f = createFixture()
+    const reply = () =>
+      f.service.sendToChat("thread-vps", {
+        targetThreadId: "thread-codex",
+        message: "Port 8081 is free.",
+        isReply: true,
+        wakeAgent: false,
+      })
+    await reply()
+    const next = f.service.prepareForTurn(
+      "thread-codex",
+      "What did the other chat answer?"
+    )
+    expect(next.message.split("Port 8081 is free.")).toHaveLength(2)
+    expect(next.message).toContain("What did the other chat answer?")
+    next.delivered()
+    expect(f.service.prepareForTurn("thread-codex", "Thanks").message).toBe(
+      "Thanks"
+    )
+
+    // An API provider gets the chat's messages with every turn, reply included.
+    await reply()
+    const withHistory = f.service.prepareForTurn(
+      "thread-codex",
+      "And now?",
+      f.persistedVisible
+    )
+    expect(withHistory.message).toBe("And now?")
+    withHistory.delivered()
+    expect(f.service.prepareForTurn("thread-codex", "Thanks").message).toBe(
+      "Thanks"
+    )
+  })
+
   it("refuses self-send and untrusted target workspaces", async () => {
     const f = createFixture()
     await expect(

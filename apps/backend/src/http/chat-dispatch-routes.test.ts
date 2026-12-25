@@ -603,6 +603,50 @@ describe("durable chat dispatch HTTP lifecycle", () => {
     })
   })
 
+  it("tells the chat bridge which messages an API provider already gets", async () => {
+    const prepareForTurn = vi.fn((_id: string, message: string) => ({
+      message,
+      delivered: () => {},
+    }))
+    const overrides = {
+      chatBridge: { prepareForTurn },
+      providers: {
+        resolveProviderKind: vi.fn(() => "openrouter"),
+        dispatchTurnWithHandle: (
+          _input: unknown,
+          _kind: string,
+          options: AcceptedOptions
+        ) => {
+          options.onAccepted?.("api-turn")
+          return testTurnHandle("api-turn", neverSettles())
+        },
+      },
+      providerHub: {
+        startTurn: (_kind: string, _in: unknown, options: AcceptedOptions) => {
+          options.onAccepted?.("cli-turn")
+          return testTurnHandle("cli-turn", neverSettles())
+        },
+      },
+    }
+    const app = new Hono()
+    registerChatRoutes(app, state(overrides))
+    const { providerInstanceId: _omitted, ...body } = requestBody()
+
+    const sent = [
+      { ...requestBody() },
+      { ...body, threadId: "thread-2", providerKind: "openrouter" },
+    ]
+    for (const [index, message] of sent.entries())
+      expect(
+        (await send(app, { ...message, userMessageId: `message-${index}` }))
+          .status
+      ).toBe(200)
+    expect(prepareForTurn.mock.calls).toEqual([
+      ["thread-1", "continue", undefined],
+      ["thread-2", "continue", []],
+    ])
+  })
+
   it("sends through the hub when the first instance is quarantined and model selection names a healthy instance", async () => {
     const first = makeTestProviderAdapterHarness({ provider: "cursor" })
     const second = makeTestProviderAdapterHarness({ provider: "cursor" })

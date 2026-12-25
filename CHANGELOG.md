@@ -65,6 +65,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
   - Stopping a chat on an API-key provider while a slow command runs no longer blocks every chat of that provider until the app restarts. New messages work again once the command has ended.
   - Active agent turns are no longer cut off after 30 minutes (10 minutes for direct API turns); only a stretch without any activity ends a turn, and waiting for your approval or answer doesn't count. Approvals and questions no longer resolve or deny on their own after 5 minutes for Claude Code, API, Cursor or Grok agents. `BETTERC0DE_PROVIDER_TURN_TIMEOUT_MS`, `BETTERC0DE_PROVIDER_TURN_MAX_DURATION_MS` and `BETTERC0DE_PROVIDER_MAX_IDLE_SESSIONS` tune the limits.
   - An Autonomous Work run with several tasks no longer ends when a reply says that one of them is completed, or that not all of them are.
+  - When an agent asks another chat, the answer sent back now reaches that agent too, with its next turn. Before, only you could see it in the chat.
   - A single 429 or 529 from an API key is retried with backoff before the turn fails. A rate-limited key is set aside for at most 5 minutes, and **Retry now** in the key settings clears the wait.
   - With several accounts of one provider, a chat that waits for a usage limit resumes when its own account resets, not another one.
   - Claude Code installed through npm on Windows works again: turns no longer fail with `EINVAL` while the provider status looks healthy.

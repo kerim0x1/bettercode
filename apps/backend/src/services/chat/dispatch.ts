@@ -561,7 +561,9 @@ export async function dispatchChatTurn(
             : orchestrated.message
           const inbox = state.chatBridge?.prepareForTurn(
             body.thread_id,
-            providerMessageBase
+            providerMessageBase,
+            // CLIs read the history only when their session is new.
+            legacyKind ? providerHistory : undefined
           )
           const providerMessage = inbox?.message ?? providerMessageBase
           goalHooks?.guard()

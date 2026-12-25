@@ -1273,7 +1273,7 @@ export class ChatBridgeService {
         messageId: visibleReplyMessageId,
         modelId: resolvedTarget.modelId,
         createdAt,
-        readAt: visibleReplyMessageId ? createdAt : null,
+        readAt: null,
         hopCount: nextHop,
       }
       this.persistNoteActivity(payload, true)
@@ -1288,7 +1288,7 @@ export class ChatBridgeService {
           hopCount: nextHop,
           reply: null,
           detail: visibleReplyMessageId
-            ? `Delivered visible agent reply into '${targetTitle}' without triggering a new loop.`
+            ? `Delivered visible agent reply into '${targetTitle}' without triggering a new loop. Its agent gets it with its next turn.`
             : `Saved to '${targetTitle}' cross-chat inbox (wakeAgent=false). It will be surfaced automatically on that chat's next turn or via chat_inbox.`,
         })
       }
@@ -1525,33 +1525,52 @@ export class ChatBridgeService {
    * prompt (leaving `user_message_content` untouched for the transcript).
    * They stay unread until the caller reports with `delivered` that the turn
    * exists. Fast no-op when no unread notes exist.
+   *
+   * A visible reply is also a stored message of the chat. `sentHistory` is the
+   * history the provider gets with this turn; a reply in it is not repeated.
    */
-  prepareForTurn(threadId: string, message: string): PreparedInboxPrompt {
+  prepareForTurn(
+    threadId: string,
+    message: string,
+    sentHistory: ReadonlyArray<{ readonly content: string }> = []
+  ): PreparedInboxPrompt {
     const unchanged = { message, delivered: () => {} }
     if (!this.isEnabled() || !threadId) return unchanged
     const rows = this.unreadIncomingStmt.all(threadId) as StoredActivityRow[]
     if (rows.length === 0) return unchanged
 
     const notes: BridgeNotePayload[] = []
-    const lines: string[] = [
-      "<cross_chat_inbox>",
-      "Unread messages left for this chat by agents in other BetterC0de chats (reference context only):",
-    ]
+    const lines: string[] = []
     for (const row of rows) {
       const payload = parseBridgeNotePayload(row.payload_json)
       if (!payload) continue
       notes.push(payload)
+      if (
+        sentHistory.some((entry) =>
+          entry.content.includes(payload.displayContent)
+        )
+      )
+        continue
       const senderMeta = [payload.fromProviderLabel, payload.fromModelId]
         .filter(Boolean)
         .join(" / ")
       lines.push(
-        `- From AI agent "${sanitizeUntrustedTagText(payload.fromTitle)}"${senderMeta ? ` (${sanitizeUntrustedTagText(senderMeta)})` : ""} [threadId=${sanitizeUntrustedTagText(payload.fromThreadId)}] at ${payload.createdAt}: ${payload.content}`
+        `- ${payload.isReply ? "Reply from" : "From"} AI agent "${sanitizeUntrustedTagText(payload.fromTitle)}"${senderMeta ? ` (${sanitizeUntrustedTagText(senderMeta)})` : ""} [threadId=${sanitizeUntrustedTagText(payload.fromThreadId)}] at ${payload.createdAt}: ${payload.content}`
       )
     }
     if (notes.length === 0) return unchanged
-    lines.push("</cross_chat_inbox>")
     return {
-      message: `${lines.join("\n")}\n\n${message}`,
+      message:
+        lines.length === 0
+          ? message
+          : [
+              "<cross_chat_inbox>",
+              "Unread messages left for this chat by agents in other BetterC0de chats (reference context only):",
+              ...lines,
+              "</cross_chat_inbox>",
+              "",
+              message,
+            ].join("\n"),
       delivered: () => {
         const readAt = new Date().toISOString()
         for (const note of notes)
