@@ -443,7 +443,11 @@ export class AcpAdapterBase<
       } finally {
         await this.closeTrackedRuntime(runtime, completedProbe)
       }
-    } catch {
+    } catch (error) {
+      logger.warn(
+        { err: error, label: this.profile.label },
+        "acp model probe failed; using the fallback list"
+      )
       if (identity === this.modelsCacheIdentity)
         this.modelsCache = { checkedAt: Date.now(), value: fallback }
       return fallback

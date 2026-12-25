@@ -3,6 +3,7 @@ import { CursorAcpAdapter } from "../cursor/CursorAcpAdapter"
 import { GrokAcpAdapter } from "../grok-cli/GrokAcpAdapter"
 import { HubApprovalRequests } from "../HubApprovalRequests"
 import { ProviderHub } from "../ProviderHub"
+import { logger } from "../../../observability/logger"
 import { canonicalToLegacy } from "../legacyBridge"
 import {
   AgentPermissionRuntime,
@@ -278,6 +279,23 @@ describe("ACP adapter parity (Cursor vs Grok)", () => {
     await adapter.startSession({ threadId: "ordinary-session" as ThreadId })
     await adapter.stopAll()
     expect(close.mock.calls.at(-1)).toEqual([])
+  })
+
+  it("logs why the models of an agent could not be read", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined)
+    const runtime = new FakeAcpRuntime()
+    const err = new Error("not available")
+    vi.spyOn(runtime, "start").mockRejectedValueOnce(err)
+    const adapter = PROFILES[0].make(() => runtime)
+    await adapter.availableModels()
+    expect(warn.mock.calls).toEqual([
+      [
+        { err, label: "Cursor" },
+        "acp model probe failed; using the fallback list",
+      ],
+    ])
+    warn.mockRestore()
+    await adapter.stopAll()
   })
 
   it.each(PROFILES)(
