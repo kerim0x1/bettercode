@@ -25,6 +25,7 @@ import { loadMessages } from "@/services/backend/coreApi"
 import { isRemoteRuntime } from "@/services/backend/runtime"
 import { ipcApi } from "@/services/ipc-facade"
 import { listProjectAgents } from "@/services/backend/workspaceApi"
+import { installDomStubs } from "@/test-utils/dom"
 import {
   useFleetSelection,
   useLiveChatBranches,
@@ -174,14 +175,7 @@ describe("Live agent workspace", () => {
   let root: Root
   beforeEach(() => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      }
-    )
+    installDomStubs()
     vi.mocked(getOrchestratorStatus).mockResolvedValue(team)
     vi.spyOn(git, "isGitRepo").mockResolvedValue(false)
     vi.spyOn(git, "gitListPullRequests").mockResolvedValue({

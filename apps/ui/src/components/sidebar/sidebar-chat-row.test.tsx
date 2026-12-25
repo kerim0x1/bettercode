@@ -13,6 +13,7 @@ import { useChatSelectionStore } from "@/lib/chat-list-selection"
 import { useChatStore } from "@/lib/chat-store"
 import { emptyStreamState } from "@/lib/chat/types"
 import { useSettingsStore } from "@/lib/settings-store"
+import { installDomStubs } from "@/test-utils/dom"
 import { sidebarFolders } from "./sidebar-projects"
 import { SidebarThreadList } from "./thread-list"
 import { SidebarTaskList } from "./thread-task-list"
@@ -85,14 +86,7 @@ describe("live sidebar chat rows", () => {
     window.localStorage.clear()
     vi.setSystemTime(Date.parse(updatedAt) + 180000)
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      }
-    )
+    installDomStubs()
     host = document.createElement("div")
     document.body.appendChild(host)
     root = createRoot(host)

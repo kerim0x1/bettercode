@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ConfirmProvider } from "@/components/dialogs/confirm-provider"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { applyPermissionModeLive } from "@/lib/permission-mode-live"
+import { installDomStubs } from "@/test-utils/dom"
 import { ChatComposer } from "./chat-composer"
 import type { ChatComposerProps } from "./chat-composer-types"
 import { PERMISSION_LEVELS } from "./composer-mode-tables"
@@ -26,14 +27,7 @@ let root: Root
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    }
-  )
+  installDomStubs()
   host = document.createElement("div")
   document.body.appendChild(host)
   root = createRoot(host)

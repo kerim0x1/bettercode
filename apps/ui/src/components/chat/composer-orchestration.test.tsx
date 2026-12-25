@@ -6,6 +6,7 @@ import type { ChatOrchestration } from "@betterc0de/schema"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { useOrchestrationDraft } from "@/lib/orchestration-composer-store"
 import type { UiProvider } from "@/lib/provider-types"
+import { installDomStubs } from "@/test-utils/dom"
 import {
   ComposerOrchestrationBadge,
   ComposerOrchestrationMenu,
@@ -130,14 +131,7 @@ describe("orchestration panel", () => {
   let root: Root
   beforeEach(() => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      }
-    )
+    installDomStubs()
     state.settings.orchestratorEnabled = true
     state.threads = {}
     state.update.mockReset().mockImplementation(async () => {

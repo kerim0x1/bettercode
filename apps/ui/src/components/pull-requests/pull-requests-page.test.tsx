@@ -2,6 +2,7 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { installDomStubs } from "@/test-utils/dom"
 import { PullRequestsPage } from "./pull-requests-page"
 
 const api = vi.hoisted(() => ({
@@ -78,14 +79,7 @@ describe("pull request views", () => {
   const change = vi.fn()
   beforeEach(() => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      }
-    )
+    installDomStubs()
     api.detail.mockResolvedValue(request)
     api.confirm.mockResolvedValue(false)
     api.diff.mockResolvedValue({ diff: "", truncated: false })

@@ -5,19 +5,13 @@ import { expect, it, vi } from "vitest"
 import { useApprovalModalStore } from "@/lib/approval-modal-store"
 import { useChatStore, type ThreadActivity } from "@/lib/chat-store"
 import { usePreferencesStore } from "@/lib/preferences-store"
+import { installDomStubs } from "@/test-utils/dom"
 import { ApprovalRequestModal } from "./approval-request-modal"
 import { ChatTranscript } from "./chat-transcript"
 
 it("uses the requesting chat's permission for Always allow in both approval surfaces", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    }
-  )
+  installDomStubs()
   const activities: ThreadActivity[] = [
     {
       id: "request",

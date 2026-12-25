@@ -6,6 +6,7 @@ import { orchestratorSessionSchema } from "@betterc0de/schema"
 import { useChatStore } from "@/lib/chat-store"
 import { loadThreads } from "@/services/backend/coreApi"
 import { getOrchestratorStatus } from "@/services/backend/orchestratorApi"
+import { installDomStubs } from "@/test-utils/dom"
 import { OrchestratorTeamStatus } from "./orchestrator-team-status"
 
 vi.mock("@/hooks/use-providers", () => ({ useProviders: () => [] }))
@@ -64,14 +65,7 @@ describe("Sub Agents transcript panel", () => {
   let host: HTMLDivElement
   beforeEach(() => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      }
-    )
+    installDomStubs()
     useChatStore.setState({
       ...useChatStore.getInitialState(),
       settingsByThread: {

@@ -3,6 +3,7 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ThreadGoal } from "@/lib/chat/types"
+import { installDomStubs } from "@/test-utils/dom"
 import { ThreadGoalCard } from "./thread-goal-card"
 
 const state = vi.hoisted(() => ({ goal: null as ThreadGoal | null }))
@@ -25,14 +26,7 @@ describe("thread goal actions", () => {
 
   beforeEach(() => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      }
-    )
+    installDomStubs()
     host = document.createElement("div")
     document.body.append(host)
     root = createRoot(host)

@@ -9,6 +9,7 @@ import { useChatStore } from "@/lib/chat-store"
 import { useSettingsStore } from "@/lib/settings-store"
 import { useOrchestrationDraft } from "@/lib/orchestration-composer-store"
 import { NewChat } from "@/preview/new-chat"
+import { installDomStubs } from "@/test-utils/dom"
 import { ChatComposer } from "./chat-composer"
 import type { ChatComposerProps } from "./chat-composer-types"
 
@@ -49,14 +50,7 @@ let root: Root
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
   HTMLElement.prototype.scrollIntoView = vi.fn()
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    }
-  )
+  installDomStubs()
   host = document.createElement("div")
   document.body.appendChild(host)
   root = createRoot(host)

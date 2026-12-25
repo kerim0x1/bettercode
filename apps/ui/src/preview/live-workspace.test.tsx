@@ -11,6 +11,7 @@ import type { EditorDiffTarget } from "@/lib/editor-diff"
 import { usePreferencesStore, type WorkspaceTab } from "@/lib/preferences-store"
 import * as workspaceApi from "@/services/backend/workspaceApi"
 import * as gitApi from "@/services/backend/gitApi"
+import { installDomStubs } from "@/test-utils/dom"
 import { openFleetThread } from "./live-fleet-data"
 
 const data = vi.hoisted(() => {
@@ -228,14 +229,7 @@ describe("live workspace", () => {
       totalBytes: staged.length,
     })
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      }
-    )
+    installDomStubs()
     host = document.createElement("div")
     document.body.append(host)
     root = createRoot(host)

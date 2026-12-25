@@ -3,6 +3,7 @@ import { act, type ComponentProps } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { emptyAutomationDraft } from "@/lib/automations"
+import { installDomStubs } from "@/test-utils/dom"
 import { AutomationEditor } from "./automation-editor"
 
 const api = vi.hoisted(() => ({
@@ -67,14 +68,7 @@ describe("automation creation", () => {
   const onSaved = vi.fn()
   beforeEach(() => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      }
-    )
+    installDomStubs()
     Object.defineProperty(Element.prototype, "scrollIntoView", {
       value: vi.fn(),
       configurable: true,
