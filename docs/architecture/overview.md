@@ -121,6 +121,13 @@ It does not own workspace files or provider processes.
   out and flagged (`textOmitted`, `dataOmitted`). When a diff is expanded or
   an attachment shown, the renderer fetches that message whole
   (`GET /threads/:id/messages/:messageId`, `lib/chat/message-payloads.ts`).
+- With that page it reads the newest 200 activities and the state of the
+  older ones (`GET /threads/:id/activities?kinds=state`,
+  `activity-projection/activity-state.ts`): requests, plans, tasks and
+  sub-agent calls whole, other tool calls as outlines. The chat shows with
+  those; the older rows follow in the background, up to 1,000 in all
+  (`lib/chat/activity-loading.ts`). `activitiesLoadedByThread` is set once
+  they are there.
 - Tool output is bounded at 64 KiB of JSON per activity
   (`packages/schema/src/output-bounds.ts`). A large value keeps its head and
   tail, marks the cut in the text, and records `outputTruncated`,

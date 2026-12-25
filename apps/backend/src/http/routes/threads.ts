@@ -9,6 +9,7 @@ import {
   encodeThreadActivityCursor,
 } from "../../persistence/projections"
 import { boundThreadActivity } from "../../provider/activity-projection"
+import { threadActivityState } from "../../provider/activity-projection/activity-state"
 import { readThreadActivityFullOutput } from "../../provider/activity-projection/full-output"
 import {
   cancelPendingApprovals,
@@ -563,9 +564,14 @@ export function registerThreadsRoutes(api: Hono, state: AppState): void {
       )
     }
 
+    const kinds = c.req.query("kinds")
+    if (kinds !== undefined && kinds !== "state") {
+      return c.json({ error: 'activity kinds must be "state"' }, 400)
+    }
+
     const threadId = c.req.param("id")
     const changes = readTotalChanges()
-    const cacheKey = `act:${threadId}:${limit ?? ""}:${c.req.query("cursor") ?? ""}:${beforeSequence ?? ""}`
+    const cacheKey = `act:${threadId}:${limit ?? ""}:${c.req.query("cursor") ?? ""}:${beforeSequence ?? ""}:${kinds ?? ""}`
     const hit = getCachedResponse(cacheKey, changes)
     if (hit) return sendCachedJson(c, hit)
 
@@ -574,10 +580,20 @@ export function registerThreadsRoutes(api: Hono, state: AppState): void {
       before: cursor ?? undefined,
       beforeSequence,
     })
-    const nextCursor = page.next
-      ? encodeThreadActivityCursor(page.next)
-      : undefined
-    const payload = page.items.map(boundThreadActivity).map((activity) => ({
+    // The state of older rows does not replace them. Its cursor stays where the
+    // request started, so the caller can read the whole rows from there; a
+    // backend without `kinds` returns those at once, with the cursor after them.
+    const nextCursor =
+      kinds === "state"
+        ? c.req.query("cursor")
+        : page.next
+          ? encodeThreadActivityCursor(page.next)
+          : undefined
+    const items =
+      kinds === "state"
+        ? threadActivityState(page.items)
+        : page.items.map(boundThreadActivity)
+    const payload = items.map((activity) => ({
       id: activity.activity_id,
       threadId: activity.thread_id,
       turnId: activity.turn_id,

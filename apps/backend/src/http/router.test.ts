@@ -4162,6 +4162,72 @@ describe("thread recovery fencing and pagination", () => {
     }
     expect(listByThreadPage).toHaveBeenCalledTimes(3)
   })
+
+  it("answers kinds=state in brief and leaves the cursor where it was", async () => {
+    const output = "An invented line of output.\n".repeat(600)
+    const listByThreadPage = vi.fn().mockReturnValue({
+      items: [
+        {
+          activity_id: "approval",
+          thread_id: "thread-1",
+          turn_id: "turn-1",
+          kind: "approval.requested",
+          tone: "approval",
+          summary: "Allow this?",
+          payload: { requestId: "request-1" },
+          sequence: 1,
+          created_at: "2026-07-23T00:00:01.000Z",
+        },
+        {
+          activity_id: "tool",
+          thread_id: "thread-1",
+          turn_id: "turn-1",
+          kind: "tool.completed",
+          tone: "tool",
+          summary: "Ran a command",
+          payload: { toolId: "tool-1", toolName: "Bash", output },
+          sequence: 2,
+          created_at: "2026-07-23T00:00:02.000Z",
+        },
+      ],
+      next: {
+        sequence: 1,
+        createdAt: "2026-07-23T00:00:01.000Z",
+        activityId: "approval",
+      },
+    })
+    const app = buildApp(makeConfig(), {
+      ...makeState(),
+      // Nothing is written in between, so answers come from the route's cache
+      // where one fits: the brief one must not be taken for the whole one.
+      db: { prepare: () => ({ get: () => ({ count: 1 }) }) },
+      threadActivities: { listByThreadPage },
+    } as unknown as AppState)
+    const headers = { Authorization: "Bearer secret" }
+    const url = "/api/v1/threads/thread-1/activities?limit=2"
+
+    const first = await app.request(url, { headers })
+    const cursor = first.headers.get("x-next-cursor")!
+    const older = `${url}&cursor=${encodeURIComponent(cursor)}`
+    const whole = await app.request(older, { headers })
+    const state = await app.request(`${older}&kinds=state`, { headers })
+
+    expect(state.status).toBe(200)
+    expect(state.headers.get("x-next-cursor")).toBe(cursor)
+    expect(await whole.json()).toMatchObject([{}, { payload: { output } }])
+    const rows = (await state.json()) as Array<{ id: string; payload: unknown }>
+    expect(rows.map((row) => row.id)).toEqual(["approval", "tool"])
+    expect(rows[0]?.payload).toEqual({ requestId: "request-1" })
+    expect(rows[1]?.payload).toMatchObject({
+      toolId: "tool-1",
+      outputTruncated: true,
+    })
+    expect(JSON.stringify(rows).length).toBeLessThan(1_500)
+
+    expect(
+      (await app.request(`${url}&kinds=everything`, { headers })).status
+    ).toBe(400)
+  })
 })
 
 describe("bootstrap rate limiting", () => {

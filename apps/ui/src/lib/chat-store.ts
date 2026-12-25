@@ -71,6 +71,12 @@ import {
   withFullMessagePayloads,
 } from "./chat/message-payloads"
 import { readVisualThreadOrder } from "./chat/visual-order-bridge"
+import {
+  loadOpeningActivities,
+  showsOpeningActivities,
+  withOlderActivities,
+  type OpeningActivities,
+} from "./chat/activity-loading"
 
 const log = createLogger("chat-store")
 
@@ -676,6 +682,8 @@ const activityHydrationInFlight = new Map<string, Promise<void>>()
  * waits for them, but the next opening reads them again.
  */
 const failedActivityReads = new Set<string>()
+/** What a chat was opened with while its older activities are still read. */
+const openingActivities = new Map<string, ReadonlySet<ThreadActivity>>()
 const forcedMessageHydrationQueued = new Map<string, Promise<void>>()
 const forcedActivityHydrationQueued = new Map<string, Promise<void>>()
 
@@ -768,6 +776,9 @@ function applyQuestionsToThread(threadId: string, text: string) {
  * single atomic store update when both are unloaded. This avoids the 2-phase
  * transcript render (messages paint first, then activities arrive a few ms
  * later and insert ToolCallGroups with a full layout shift).
+ *
+ * The result settles with that update. The whole rows of a long chat's older
+ * activities follow in one more, which `hydrateThreadActivities` waits for.
  */
 function hydrateThreadAtomic(
   threadId: string,
@@ -795,6 +806,7 @@ function hydrateThreadAtomic(
   ) {
     const initialActivities = s.activitiesByThread[threadId] ?? []
     const watcher = watchLocalMessages(threadId)
+    let loadOlder: OpeningActivities["loadOlder"]
     const promise = (async () => {
       try {
         const [messagesResult, activitiesResult] = await Promise.allSettled([
@@ -802,7 +814,7 @@ function hydrateThreadAtomic(
             limit: INITIAL_MESSAGE_PAGE_SIZE,
             light: true,
           }) as Promise<ChatMessage[] | null>,
-          loadThreadActivities(threadId),
+          loadOpeningActivities(threadId),
         ])
 
         // A replay can outrun the thread list, or the chat can be deleted
@@ -827,10 +839,11 @@ function hydrateThreadAtomic(
           )
         }
 
-        const activities =
+        const opening =
           activitiesResult.status === "fulfilled"
             ? activitiesResult.value
             : null
+        loadOlder = opening?.loadOlder
         if (activitiesResult.status === "fulfilled") {
           failedActivityReads.delete(threadId)
         } else {
@@ -855,7 +868,7 @@ function hydrateThreadAtomic(
             },
             activitiesLoadedByThread: {
               ...state.activitiesLoadedByThread,
-              [threadId]: true,
+              [threadId]: !loadOlder,
             },
           }
 
@@ -890,13 +903,13 @@ function hydrateThreadAtomic(
             }
           }
 
-          if (activitiesResult.status === "fulfilled") {
+          if (opening) {
             patch.activitiesByThread = {
               ...state.activitiesByThread,
-              [threadId]: Array.isArray(activities)
+              [threadId]: Array.isArray(opening.rows)
                 ? capThreadActivities(
                     mergeHandoffSnapshot(
-                      activities,
+                      opening.rows,
                       state.activitiesByThread[threadId] ?? [],
                       initialActivities
                     )
@@ -907,14 +920,59 @@ function hydrateThreadAtomic(
 
           return patch
         })
+        if (loadOlder) {
+          openingActivities.set(
+            threadId,
+            new Set(get().activitiesByThread[threadId])
+          )
+        }
       } finally {
         watcher.stop()
         hydrationInFlight.delete(threadId)
+      }
+    })()
+    const activitiesPromise = (async () => {
+      try {
+        await promise
+        const opened = openingActivities.get(threadId)
+        if (!loadOlder || !opened) return
+        const stillShown = () =>
+          showsOpeningActivities(get().activitiesByThread[threadId], opened)
+        const older = await loadOlder(stillShown).catch((err: unknown) => {
+          // The outlines stay; the next opening reads the whole rows again.
+          if (stillShown()) failedActivityReads.add(threadId)
+          log.error(
+            "[chat-store] Failed to load older thread activities",
+            threadId,
+            describeError(err)
+          )
+          return []
+        })
+        // The chat was rewound, evicted or deleted while they were read.
+        if (!stillShown()) return
+        set((state) => ({
+          activitiesByThread: {
+            ...state.activitiesByThread,
+            [threadId]: capThreadActivities(
+              withOlderActivities(
+                state.activitiesByThread[threadId] ?? [],
+                opened,
+                older
+              )
+            ),
+          },
+          activitiesLoadedByThread: {
+            ...state.activitiesLoadedByThread,
+            [threadId]: true,
+          },
+        }))
+      } finally {
+        openingActivities.delete(threadId)
         activityHydrationInFlight.delete(threadId)
       }
     })()
     hydrationInFlight.set(threadId, promise)
-    activityHydrationInFlight.set(threadId, promise)
+    activityHydrationInFlight.set(threadId, activitiesPromise)
     return promise
   }
 
@@ -1298,7 +1356,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
       return
     const existing = activityHydrationInFlight.get(threadId)
     if (existing) {
-      if (!force) return existing
+      // A rewind dropped what the running load was completing: start over.
+      const opened = openingActivities.get(threadId)
+      const dropped =
+        opened !== undefined &&
+        !showsOpeningActivities(s.activitiesByThread[threadId], opened)
+      if (!force && !dropped) return existing
       return queueHydration(
         forcedActivityHydrationQueued,
         threadId,
