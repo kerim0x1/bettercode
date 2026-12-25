@@ -91,6 +91,18 @@ export function translateItemEvents(
       }
       return []
     }
+    if (normalizeCodexItemType(kind) === "context compaction") {
+      return method === "item/started"
+        ? []
+        : [
+            {
+              ...base(threadId),
+              type: "thread.state.changed",
+              turnId,
+              payload: { state: "compacted" },
+            },
+          ]
+    }
     if (isCodexToolItem(item)) {
       const input = compactCodexToolPayload(item)
       const timestamp = readOptionalNumber(params, [
