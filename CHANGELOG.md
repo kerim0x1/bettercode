@@ -152,6 +152,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
   - In development (`npm run dev`), a rebuilt shared schema package restarts the backend too, so a new setting is no longer rejected as invalid until the whole app is restarted.
 - **Chats, memory and performance.**
   - Opening a chat no longer downloads every diff and inline attachment; diffs load when expanded and attachments when shown. Very large tool output keeps its first and last part with the original size, and **Show full output** loads the rest while the backend still keeps it.
+  - The cards for reading, searching and listing chats say that they are still reading, or that the result is not available, instead of showing an empty result.
   - Messages without a readable time show no time instead of "Invalid Date", and 999,999 tokens read 1m instead of 1000k.
   - The error report you can copy contains the stack trace of errors that BetterC0de handled itself.
   - Pictures in a chat stay downloadable after the agent changes their file, and also when many are open. On Linux, two pictures whose names differ only in case are no longer mixed up.

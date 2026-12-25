@@ -212,16 +212,19 @@ export function CrossChatToolPreview({
       />
     )
   }
-  if (kind === "list_chats" || kind === "search_chats") {
+  // Without a readable result these cards would claim an empty one.
+  if (kind && !out) {
     return (
-      <ChatListToolCard
-        kind={kind}
-        inp={inp}
-        out={out}
-        streaming={streaming}
-        isDone={isDone}
-      />
+      <div
+        data-slot="cross-chat-tool-preview"
+        className="mt-1 mb-1.5 ml-[22px] rounded-xl border border-border/60 bg-card/80 px-3 py-2 text-[11px] text-muted-foreground shadow-xs"
+      >
+        {streaming && !isDone ? "Reading…" : "The result is not available."}
+      </div>
     )
+  }
+  if (kind === "list_chats" || kind === "search_chats") {
+    return <ChatListToolCard kind={kind} inp={inp} out={out} />
   }
   if (kind === "read_chat") {
     return <ReadChatToolCard inp={inp} out={out} />
@@ -383,14 +386,10 @@ function ChatListToolCard({
   kind,
   inp,
   out,
-  streaming,
-  isDone,
 }: {
   kind: "list_chats" | "search_chats"
   inp: Record<string, unknown> | null
   out: Record<string, unknown> | null
-  streaming: boolean
-  isDone: boolean
 }) {
   const openThread = (threadId: string) => {
     useChatStore.getState().setActiveThread(threadId)
@@ -427,9 +426,7 @@ function ChatListToolCard({
       </div>
       {items.length === 0 ? (
         <div className="px-3 py-2 text-[11px] text-muted-foreground">
-          {streaming && !isDone
-            ? "Searching chats…"
-            : "No matching chats found."}
+          No matching chats found.
         </div>
       ) : (
         <ul className="divide-y divide-border/35">
