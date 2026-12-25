@@ -253,6 +253,9 @@ function resolveCommandToAbsolute(command) {
   const pathExt = isWin
     ? (process.env.PATHEXT || ".COM;.EXE;.BAT;.CMD").split(";").map((e) => e.toLowerCase())
     : [""]
+  // `npx.cmd` names its file already. Not for a bare `npx`: npm puts a shell
+  // script of that name, which Windows cannot run, next to `npx.cmd`.
+  if (isWin && pathExt.includes(path.extname(trimmed).toLowerCase())) pathExt.unshift("")
   const dirs = (process.env.PATH || "")
     .split(pathSep)
     .map((entry) => entry.trim().replace(/^"(.*)"$/, "$1"))
