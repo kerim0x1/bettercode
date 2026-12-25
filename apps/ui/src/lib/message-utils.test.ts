@@ -30,6 +30,14 @@ describe("mode slash commands", () => {
     expect(isDefaultSlashCommand("/agent")).toBe(false)
     expect(isDefaultSlashCommand("/defaulting")).toBe(false)
   })
+
+  it("leaves commands that only start with a mode's name alone", () => {
+    expect(isPlanSlashCommand("/plan-feature login")).toBe(false)
+    expect(isAskSlashCommand("/ask-expert")).toBe(false)
+    expect(isSecuritySlashCommand("/security-review")).toBe(false)
+    expect(isDebugSlashCommand("/debug-ci")).toBe(false)
+    expect(isDefaultSlashCommand("/build-android")).toBe(false)
+  })
 })
 
 describe("renderMessageWithMentions", () => {
