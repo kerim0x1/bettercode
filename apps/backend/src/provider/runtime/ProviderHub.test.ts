@@ -864,6 +864,81 @@ describe("ProviderHub", () => {
     ).not.toThrow()
   })
 
+  it("activates the replacement by itself once a slow backend has stopped", async () => {
+    let finishStop!: () => void
+    const stopping = new Promise<void>((resolve) => {
+      finishStop = resolve
+    })
+    const stopOld = vi.fn(() => stopping)
+    const oldAdapter = makeAdapter(true, { stopAll: stopOld })
+    const newAdapter = makeAdapter(true)
+    const instance = (adapter: ProviderAdapterShape) => ({
+      instanceId: "codex",
+      driver: "codex",
+      provider: "codex" as const,
+      enabled: true,
+      adapter,
+    })
+    const hub = new ProviderHub({
+      instances: [instance(oldAdapter)],
+      interruptTimeoutMs: 20,
+    })
+
+    hub.replaceInstances([instance(newAdapter)])
+    await vi.waitFor(async () => {
+      const [blocked] = await hub.listInstances()
+      expect(blocked?.retirementFailure).toContain("did not complete within")
+    })
+    // The old process may still be alive, so nothing is replaced or repeated.
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(stopOld).toHaveBeenCalledOnce()
+    expect(hub.getInstance("codex")?.adapter).toBe(oldAdapter)
+
+    // No turn, settings change or update follows: this provider refuses turns.
+    finishStop()
+    await vi.waitFor(() =>
+      expect(hub.getInstance("codex")?.adapter).toBe(newAdapter)
+    )
+    expect(() =>
+      hub.assertCanStartTurn("codex", "thread-after-slow-stop", "codex")
+    ).not.toThrow()
+  })
+
+  it("retries a retirement that failed without waiting for another turn", async () => {
+    vi.useFakeTimers()
+    try {
+      const stopOld = vi
+        .fn<() => Promise<void>>()
+        .mockRejectedValueOnce(new Error("taskkill timed out"))
+        .mockRejectedValueOnce(new Error("taskkill timed out"))
+        .mockResolvedValue(undefined)
+      const oldAdapter = makeAdapter(true, { stopAll: stopOld })
+      const newAdapter = makeAdapter(true)
+      const instance = (adapter: ProviderAdapterShape) => ({
+        instanceId: "codex",
+        driver: "codex",
+        provider: "codex" as const,
+        enabled: true,
+        adapter,
+      })
+      const hub = new ProviderHub({ instances: [instance(oldAdapter)] })
+
+      hub.replaceInstances([instance(newAdapter)])
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(stopOld).toHaveBeenCalledTimes(2)
+      expect(hub.getInstance("codex")?.adapter).toBe(oldAdapter)
+      expect(() =>
+        hub.assertCanStartTurn("codex", "thread-while-blocked", "codex")
+      ).toThrow("Provider backend is temporarily unavailable.")
+
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(stopOld).toHaveBeenCalledTimes(3)
+      expect(hub.getInstance("codex")?.adapter).toBe(newAdapter)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("settles the turn as failed when a bus listener rejects its terminal event, without breaking the adapter's emit loop", async () => {
     let emitRuntimeEvent!: (event: ProviderRuntimeEvent) => void
     const sendTurn = vi.fn(async () => {
