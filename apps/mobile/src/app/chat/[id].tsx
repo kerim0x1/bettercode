@@ -60,6 +60,7 @@ import { chatTimeline, type TimelineEntry } from "@/lib/chat-timeline"
 import { restorableTurns, restorePoints } from "@/lib/checkpoints"
 import { maxRequestBytes } from "@/lib/compat"
 import { effectiveThreadRoot } from "@/lib/endpoint"
+import { useFollowEnd } from "@/lib/follow-end"
 import { pickPhotos, type PhotoSource } from "@/lib/photo-picker"
 import {
   nextPhotoMaxBytes,
@@ -186,6 +187,7 @@ export default function ChatScreen() {
   const [lookup, setLookup] = useState<string>("idle")
   const [loadingEarlier, setLoadingEarlier] = useState(false)
   const listRef = useRef<FlatList<TimelineEntry>>(null)
+  const { following, handlers: scrollHandlers } = useFollowEnd()
   const thread = threads.find((candidate) => candidate.id === threadId)
   const threadRoot = thread ? effectiveThreadRoot(thread) : ""
   const isRunning = Boolean(stream?.running || thread?.session?.activeTurnId)
@@ -339,6 +341,7 @@ export default function ChatScreen() {
       if (queue(content, attachments)) clearComposer()
       return
     }
+    following.current = true
     // A /goal command carries no photos; they stay for the next message.
     const sentPhotos = photos
     if (goal) setDraft("")
@@ -474,6 +477,7 @@ export default function ChatScreen() {
 
   const showEarlier = async () => {
     if (!api) return
+    following.current = false
     setLoadingEarlier(true)
     try {
       await loadEarlierMessages(api, threadId)
@@ -599,6 +603,7 @@ export default function ChatScreen() {
       ) : (
         <FlatList
           ref={listRef}
+          testID="chat-messages"
           data={timeline}
           keyExtractor={(item) => item.id}
           extraData={outbox}
@@ -718,12 +723,10 @@ export default function ChatScreen() {
               <View style={styles.footerSpace} />
             </View>
           }
+          {...scrollHandlers}
           onContentSizeChange={() => {
-            if (isRunning || effectiveMessages.length < 4) {
-              listRef.current?.scrollToEnd({
-                animated: effectiveMessages.length > 0,
-              })
-            }
+            if (following.current)
+              listRef.current?.scrollToEnd({ animated: isRunning })
           }}
         />
       )}
