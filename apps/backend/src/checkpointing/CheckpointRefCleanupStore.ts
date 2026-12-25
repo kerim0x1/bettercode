@@ -87,7 +87,10 @@ export class CheckpointRefCleanupStore {
         created_at
       )
       VALUES (?, ?, ?, ?)
-      ON CONFLICT(thread_id) DO NOTHING
+      ON CONFLICT(thread_id) DO UPDATE SET
+        cwd = excluded.cwd,
+        checkpoint_ref = excluded.checkpoint_ref,
+        created_at = excluded.created_at
     `)
     this.getBaselineStmt = db.prepare(`
       SELECT thread_id, cwd, checkpoint_ref, created_at
@@ -198,14 +201,6 @@ export class CheckpointRefCleanupStore {
         if (!retained) {
           throw new Error(
             `Failed to retain checkpoint baseline for thread '${input.threadId}'.`
-          )
-        }
-        if (
-          retained.cwd !== input.cwd ||
-          retained.checkpointRef !== input.checkpointRef
-        ) {
-          throw new Error(
-            `Thread '${input.threadId}' already has a different retained checkpoint baseline.`
           )
         }
         return retained

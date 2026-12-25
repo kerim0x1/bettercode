@@ -690,35 +690,29 @@ export class CheckpointReactor {
       event.thread_id,
       slot * 2 + 1
     )
-    const retainedBaseline =
+    // Left from an undo of the first turn. The files, and even the folder, may
+    // have changed since, so this turn needs a baseline of its own.
+    const oldBaseline =
       checkpointTurnCount === 1
         ? this.options.cleanupJournal?.getBaseline?.(event.thread_id)
         : null
-    if (
-      retainedBaseline &&
-      (retainedBaseline.cwd !== cwd ||
-        retainedBaseline.checkpointRef !== baseCheckpointRef)
-    ) {
-      throw new Error(
-        `Thread '${event.thread_id}' has an incompatible retained checkpoint baseline.`
-      )
-    }
-    const baseline =
-      retainedBaseline != null
-        ? Promise.resolve([] as readonly CheckpointRefCleanupIntent[])
-        : this.withCheckpointRefLocks(cwd, [baseCheckpointRef], async () => {
-            const intents =
-              this.options.cleanupJournal?.enqueue({
-                threadId: event.thread_id,
-                cwd,
-                checkpointRefs: [baseCheckpointRef],
-              }) ?? []
-            await this.captureCheckpointFn({
-              cwd,
-              checkpointRef: baseCheckpointRef,
-            })
-            return intents
-          })
+    const baseline = this.withCheckpointRefLocks(
+      cwd,
+      [baseCheckpointRef],
+      async () => {
+        const intents =
+          this.options.cleanupJournal?.enqueue({
+            threadId: event.thread_id,
+            cwd,
+            checkpointRefs: [baseCheckpointRef],
+          }) ?? []
+        await this.captureCheckpointFn({
+          cwd,
+          checkpointRef: baseCheckpointRef,
+        })
+        return intents
+      }
+    )
 
     const pending: PendingCheckpoint = {
       key,
@@ -732,7 +726,10 @@ export class CheckpointReactor {
       baseCheckpointRef,
       checkpointRef,
       baseline,
-      baselineRetained: retainedBaseline != null,
+      // Until the new one is recorded, a failure must not delete the old one.
+      baselineRetained:
+        oldBaseline?.cwd === cwd &&
+        oldBaseline.checkpointRef === baseCheckpointRef,
       admissionRecorded: false,
     }
     this.terminalFailures.delete(mapKey)
@@ -749,7 +746,6 @@ export class CheckpointReactor {
         return
       }
       if (
-        !pending.baselineRetained &&
         pending.checkpointTurnCount === 1 &&
         this.options.cleanupJournal?.retainBaseline
       ) {
