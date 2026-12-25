@@ -8,6 +8,7 @@ import {
 } from "@/components/ui/dialog"
 import { cn } from "@/lib/utils"
 import { useChatStore } from "@/lib/chat-store"
+import { checkoutKey } from "@/lib/checkout-path"
 import { matchesChatSearch } from "@/lib/sidebar-thread-visibility"
 import { timeAgo } from "@/lib/format"
 import { getCachedProjects, loadProjectsCached } from "@/lib/projects-store"
@@ -243,7 +244,7 @@ export function SearchChatsDialog({
                         </p>
                         {matchMsg && (
                           <p className="mt-1 line-clamp-2 text-[11px] text-muted-foreground/60">
-                            {matchMsg.content.slice(0, 120)}...
+                            {searchSnippet(matchMsg.content, q)}
                           </p>
                         )}
                       </div>
@@ -260,6 +261,13 @@ export function SearchChatsDialog({
       </DialogContent>
     </Dialog>
   )
+}
+
+/** The part of a message around the first match of a lower-case query. */
+function searchSnippet(content: string, query: string): string {
+  const from = Math.max(0, content.toLowerCase().indexOf(query) - 40)
+  const to = from + 120
+  return `${from > 0 ? "…" : ""}${content.slice(from, to).trim()}${to < content.length ? "…" : ""}`
 }
 
 function normalizeProjects(items: unknown[]): ProjectSearchItem[] {
@@ -289,7 +297,7 @@ function findLatestProjectThread(
   return [...threads]
     .filter((thread) =>
       project.path
-        ? thread.projectPath === project.path
+        ? checkoutKey(thread.projectPath) === checkoutKey(project.path)
         : thread.projectName === project.name
     )
     .sort(
