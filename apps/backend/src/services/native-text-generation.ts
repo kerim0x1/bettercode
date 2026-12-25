@@ -1407,7 +1407,7 @@ export class NativeTextGenerationService {
       const existing = this.sharedServers.get(fingerprint)
       if (existing) {
         cancelSharedBetterC0deIdleClose(existing)
-        if (existing.closeFailure) {
+        if (existing.closeFailure || existing.server.exited?.()) {
           await this.closeSharedBetterC0deTextServer(existing)
         } else {
           existing.activeRequests += 1
@@ -1613,6 +1613,7 @@ export class NativeTextGenerationService {
         resolve({
           url: `http://${DEFAULT_BETTERC0DE_HOSTNAME}:${port}`,
           external: false,
+          exited: () => hasChildExited(child),
           close,
         })
       }
@@ -2069,6 +2070,8 @@ interface BetterC0deServerConnectorInput {
 interface BetterC0deServerConnection {
   readonly url: string
   readonly external: boolean
+  /** Whether a server this service started has ended on its own. */
+  readonly exited?: () => boolean
   readonly close: () => Promise<void>
 }
 

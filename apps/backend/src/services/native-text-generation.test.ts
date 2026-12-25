@@ -1421,6 +1421,58 @@ describe("native provider text generation", () => {
     }
   })
 
+  it("starts a new compatibility server when the shared one has died", async () => {
+    const root = await fs.realpath(
+      await fs.mkdtemp(path.join(os.tmpdir(), "betterc0de-native-died-"))
+    )
+    const trackedBefore = trackedProcessTreeCount()
+    try {
+      const binaryPath = await writeFakeCli(
+        root,
+        "betterc0de",
+        [
+          'const http = require("node:http")',
+          'const port = Number(process.argv.find((arg) => arg.startsWith("--port=")).slice(7))',
+          "http.createServer((request, response) => {",
+          "  request.resume()",
+          '  response.setHeader("content-type", "application/json")',
+          '  response.setHeader("connection", "close")',
+          '  if (request.method === "DELETE") return response.end("{}", () => process.exit(0))',
+          '  if (!request.url.includes("/message")) return response.end(JSON.stringify({ id: "session" }))',
+          `  response.end(JSON.stringify({ parts: [{ type: "text", text: '{"title":"safe"}' }] }))`,
+          '}).listen(port, "127.0.0.1", () => console.log("betterc0de server listening"))',
+        ].join("\n")
+      )
+      const generate = () =>
+        nativeText.run({
+          settings: settingsWithInstance({
+            instanceId: "betterc0de-died",
+            driver: "betterc0de",
+            binaryPath,
+          }),
+          modelSelection: {
+            instanceId: "betterc0de-died",
+            model: "openai/gpt-5",
+          },
+          prompt: "Generate title",
+          schemaName: "threadTitle",
+        })
+
+      for (let request = 0; request < 2; request += 1) {
+        await expect(generate()).resolves.toBe('{"title":"safe"}')
+        // Its process is gone once only the shared server's entry is left.
+        await vi.waitFor(
+          () => expect(nativeText.activeResourceCount()).toBe(1),
+          10_000
+        )
+      }
+      await nativeText.shutdownAll()
+      expect(trackedProcessTreeCount()).toBe(trackedBefore)
+    } finally {
+      await fs.rm(root, { recursive: true, force: true })
+    }
+  }, 30_000)
+
   it("serializes concurrent local compatibility server acquisition", async () => {
     vi.useFakeTimers()
     try {
