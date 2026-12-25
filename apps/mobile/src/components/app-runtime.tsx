@@ -85,7 +85,10 @@ export function AppRuntime() {
         // Activity frames sent while the phone was away are not replayed:
         // an approval answered on the desktop meanwhile would stay open.
         if (state === "live") {
-          if (connectedBefore) void catchUpOnRequests(api)
+          if (connectedBefore) {
+            useAppStore.getState().markThreadsStale()
+            void catchUpOnRequests(api)
+          }
           connectedBefore = true
         }
       },
@@ -114,8 +117,7 @@ export function AppRuntime() {
             pendingRefreshes.delete(timer)
             const store = useAppStore.getState()
             void Promise.allSettled([
-              store.loadMessages(api, outcome.threadId, true),
-              store.loadActivities(api, outcome.threadId),
+              store.refreshAfterTurn(api, outcome.threadId),
               store.refreshThreads(api),
             ])
           }, 180)
@@ -180,22 +182,16 @@ async function catchUpOnRequests(
   await useAppStore.getState().refreshAttention(api, alreadyLoaded)
 }
 
+/**
+ * Frames are lost, not only late: the end of a turn may be among them. The
+ * chats in use are loaded again now, any other when it is opened.
+ */
 async function reconcileHydratedState(api: RemoteApi): Promise<void> {
   const store = useAppStore.getState()
-  const hydratedThreadIds = new Set([
-    ...Object.keys(store.messagesByThread),
-    ...Object.keys(store.activitiesByThread),
-    ...Object.keys(store.requestsByThread),
-  ])
+  store.markThreadsStale()
+  const alreadyLoaded = store.reloadThreadsInUse(api)
   await Promise.allSettled([
-    catchUpOnRequests(api, {
-      reconcileStreams: true,
-      alreadyLoaded: hydratedThreadIds,
-    }),
+    catchUpOnRequests(api, { reconcileStreams: true, alreadyLoaded }),
     store.refreshProjects(api),
-    ...[...hydratedThreadIds].flatMap((threadId) => [
-      store.loadMessages(api, threadId, true),
-      store.loadActivities(api, threadId),
-    ]),
   ])
 }

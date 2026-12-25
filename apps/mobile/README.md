@@ -100,6 +100,12 @@ against sample chats and files (see [Demo mode](#demo-mode)).
   reconnect, so the app then reloads the chat list and the activities of the
   chats that run a turn or had an open request (`refreshAttention`). The chat
   list, the **Chats** tab and every other chat show which chats wait.
+- A chat is read in full only when it is opened. When a turn ends, the chat on
+  screen (and one with queued messages) reads its newest 10 messages, or the
+  usual 200 when those do not reach the loaded ones; any other loaded chat is
+  marked in `staleThreads` and read when it is shown. A reconnect marks every
+  loaded chat, and a replay gap also reads the chats in use at once
+  (`showThread`, `refreshAfterTurn`, `markThreadsStale`).
 - "Always allow", tool steps from activities, the provider-handoff notice and
   provider names come from `@betterc0de/schema` (`always-allow`,
   `activity-tools`, `provider-handoff`, `provider-label`), the desktop's own

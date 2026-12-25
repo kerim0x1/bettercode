@@ -141,6 +141,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
   - Quitting the app no longer changes which session of a chat counts as the latest. In a chat that used two providers, approvals and checkpoints after a restart could refer to the one used earlier.
   - **Goal** in the composer's add menu keeps the first word of a draft such as “Edit the README” or “Set the timeout”.
   - Phone plan approvals show the plan text, also when it arrives after the card opened.
+  - The phone uses much less data: after a reply it loads only the newest messages of the open chat instead of every message and tool step of whichever chat finished.
   - The phone app says so when the desktop stops answering halfway through a download, instead of showing an empty list or “Invalid backend response”.
   - A forked chat keeps which provider wrote each reply and the note on a shortened one, also after a restart.
   - A chat no longer gets a piece of JSON as its title when the model's answer is cut off.
