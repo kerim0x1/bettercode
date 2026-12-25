@@ -303,6 +303,10 @@ const initialState = {
   error: null as string | null,
 }
 
+/** Counts the newest-page loads; an older one never replaces a newer one's. */
+let messageLoads = 0
+const shownMessageLoads = new Map<string, number>()
+
 // Reset retires all awaited writes owned by the previous session.
 let generation = 0
 
@@ -340,11 +344,14 @@ export const useAppStore = create<AppStore>((set, get) => ({
             : thread
         })
         // Chats from later pages stay, so a refresh never drops the pages
-        // the user already scrolled through.
+        // the user already scrolled through. Without later pages only a chat
+        // added since the request started can be missing from the answer.
         const firstIds = new Set(first.map((thread) => thread.id))
-        const beyond = page.nextCursor
-          ? state.threads.filter((thread) => !firstIds.has(thread.id))
-          : []
+        const beyond = state.threads.filter(
+          (thread) =>
+            !firstIds.has(thread.id) &&
+            (page.nextCursor !== null || !beforeLoad.has(thread.id))
+        )
         // A replay gap may hide a terminal event. Retire only streams that
         // were idle on the host's fresh page and have not received live data
         // since this request started. Later pages are cached, not evidence.
@@ -367,7 +374,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
           streamsByThread,
           threads: sortByUpdated([...first, ...beyond]),
           nextThreadsCursor:
-            beyond.length > 0
+            page.nextCursor && beyond.length > 0
               ? (state.nextThreadsCursor ?? page.nextCursor)
               : page.nextCursor,
           loadingThreads: false,
@@ -441,6 +448,9 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   loadMessages: async (api, threadId, clearCompletedStream = false) => {
     const owner = generation
+    const load = ++messageLoads
+    const outdated = () =>
+      owner !== generation || load < (shownMessageLoads.get(threadId) ?? 0)
     set((state) => ({
       loadingMessages: { ...state.loadingMessages, [threadId]: true },
       messagesErrorByThread: {
@@ -452,7 +462,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
       const newest = await api.listMessages(threadId, {
         limit: MESSAGE_PAGE_SIZE,
       })
-      if (owner !== generation) return
+      if (outdated()) return
+      shownMessageLoads.set(threadId, load)
       set((state) => {
         const loaded = state.messagesByThread[threadId] ?? []
         const stream = state.streamsByThread[threadId]
@@ -495,7 +506,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
         }
       })
     } catch (error) {
-      if (owner !== generation) return
+      if (outdated()) return
       set((state) => ({
         loadingMessages: { ...state.loadingMessages, [threadId]: false },
         messagesErrorByThread: {
@@ -648,6 +659,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   },
 
   restoreCheckpoint: async (api, threadId, turnCount) => {
+    const owner = generation
     const result = await api.revertCheckpoint(threadId, turnCount)
     if (!result.reverted) {
       throw new Error(
@@ -655,6 +667,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
           `The checkpoint after turn ${turnCount} could not be restored.`
       )
     }
+    if (owner !== generation) return
     // The messages after the checkpoint are gone on the desktop; none of
     // the loaded pages may keep them.
     set((state) => ({
