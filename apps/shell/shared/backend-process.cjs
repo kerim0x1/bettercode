@@ -55,6 +55,20 @@ const REQUIRED_DEPENDENCIES = [
   "isTrustedRendererRequest",
 ]
 
+/**
+ * The console method for a backend stderr line. The backend logs every level
+ * to stderr, as `info …` or, in JSON mode, with pino's numeric level. A line
+ * without a level comes from a crash or a stack and counts as an error.
+ */
+function backendLineLevel(line) {
+  const named = /^(debug|info|warn) /.exec(line)
+  if (named) return named[1]
+  const level = Number(/^\{"level":(\d+),/.exec(line)?.[1] ?? 50)
+  if (level >= 50) return "error"
+  if (level >= 40) return "warn"
+  return level >= 30 ? "info" : "debug"
+}
+
 function hasChildExited(child) {
   return (
     !child ||
@@ -900,7 +914,7 @@ function createBackendProcess(deps) {
         if (!line) return
         stderrTail.push(line)
         if (stderrTail.length > 50) stderrTail.shift()
-        console.error(`[backend] ${line}`)
+        console[backendLineLevel(line)](`[backend] ${line}`)
       })
 
       // Hand the settings master key over the private fork IPC channel. In the

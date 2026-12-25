@@ -69,6 +69,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
   - Terminals and dev servers a window started end when that window crashes, reloads or closes, and windows reconnect to the backend right after the computer wakes from sleep.
   - The first window appears sooner: plugin loading, the settings key and CLI scans no longer block it, and the CLI scanner no longer reads files synchronously on the main thread.
   - Plugins load after the window appears. A plugin that throws from a timer or listener is disabled instead of quitting the app, and plugin calls time out after 120 seconds.
+  - The application log and bug reports show the backend's own level for each line. Every line used to be marked as an error.
   - In development (`npm run dev`), a rebuilt shared schema package restarts the backend too, so a new setting is no longer rejected as invalid until the whole app is restarted.
 - **Chats, memory and performance.**
   - Opening a chat no longer downloads every diff and inline attachment; diffs load when expanded and attachments when shown. Very large tool output keeps its first and last part with the original size, and **Show full output** loads the rest while the backend still keeps it.

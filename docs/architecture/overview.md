@@ -408,7 +408,8 @@ binary when one is found.
 - **Application log.** Main-process output, forwarded backend output and
   renderer warnings and errors are redacted and written to `logs/app.log` in
   the data directory (`~/.betterc0de/userdata` in packaged builds), rotated at
-  5 MB with two older files kept (`shared/rotating-log-file.cjs`). Settings →
+  5 MB with two older files kept (`shared/rotating-log-file.cjs`). A backend
+  line keeps its own level; one without a level counts as an error. Settings →
   General → Privacy & Diagnostics opens the folder.
 - **Electron fuses.** The `afterPack` hook `scripts/after-pack-fuses.cjs`
   sets the fuses of every packaged build and fails the build if reading them
