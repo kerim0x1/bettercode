@@ -5,8 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { defaultSettings, type ChatSendBody } from "@betterc0de/schema"
-import { openDatabase, type Db } from "../../persistence/db"
-import { runMigrations } from "../../persistence/migrations"
+import type { Db } from "../../persistence/db"
 import {
   ThreadActivityProjectionQuery,
   type ThreadActivityProjection,
@@ -18,6 +17,7 @@ import { buildCodexCollaborationMode } from "../../provider/runtime/codex/CodexD
 import { CHAT_BRIDGE_SERVER } from "./contracts"
 import { ChatBridgeService } from "./service"
 import { ChatBridgeMcpHarness } from "./mcp"
+import { openMigratedDatabase } from "../../testUtils/migrated-db"
 
 const cleanups: Array<() => Promise<unknown> | unknown> = []
 
@@ -33,8 +33,7 @@ function createFixture() {
   const repoB = path.join(dir, "documents")
   fs.mkdirSync(repoA, { recursive: true })
   fs.mkdirSync(repoB, { recursive: true })
-  const db: Db = openDatabase(path.join(dir, "test.sqlite"))
-  runMigrations(db)
+  const db: Db = openMigratedDatabase(path.join(dir, "test.sqlite"))
   cleanups.push(() => {
     db.close()
     fs.rmSync(dir, { recursive: true, force: true })

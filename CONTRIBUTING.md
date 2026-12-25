@@ -45,6 +45,8 @@ Fix failing tests at their cause. Do not skip, delete or loosen a test to get a 
 
 UI tests run in plain Node unless the file asks for jsdom. For a browser API that jsdom lacks, such as `ResizeObserver`, call `installDomStubs()` from `apps/ui/src/test-utils/dom.ts`.
 
+A backend test file that needs many databases with the current schema opens them with `openMigratedDatabase()` from `apps/backend/src/testUtils/migrated-db.ts`, which copies one instead of running every migration again.
+
 Backend tests log warnings and errors only. Set the environment variable `LOG_LEVEL=info` (or `debug`) to see the rest while you look into a failure.
 
 ### Git hooks

@@ -6,8 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { AppState } from "../appState"
 import { HttpError } from "../errors"
 import { registerThreadRewindRoutes } from "../http/routes/thread-rewind"
-import { openDatabase, type Db } from "../persistence/db"
-import { runMigrations } from "../persistence/migrations"
+import type { Db } from "../persistence/db"
 import { withInertAppState } from "../testUtils/inert-app-state"
 import { ThreadService } from "./threads"
 import type { ThreadSaveMessage } from "./threads/types"
@@ -18,6 +17,7 @@ import {
   readRewindTurns,
   readThreadRewindAnchor,
 } from "./thread-rewind"
+import { openMigratedDatabase } from "../testUtils/migrated-db"
 
 function diffFor(...files: string[]): string {
   return files
@@ -239,8 +239,7 @@ describe("rewind reads and truncation", () => {
 
   beforeEach(() => {
     directory = fs.mkdtempSync(path.join(os.tmpdir(), "bc0de-rewind-"))
-    db = openDatabase(path.join(directory, "test.sqlite"))
-    runMigrations(db)
+    db = openMigratedDatabase(path.join(directory, "test.sqlite"))
     threads = new ThreadService(db)
     threads.save({
       thread_id: "thread-1",

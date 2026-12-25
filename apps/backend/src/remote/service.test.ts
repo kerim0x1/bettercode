@@ -2,9 +2,9 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { openDatabase, type Db } from "../persistence/db"
-import { runMigrations } from "../persistence/migrations"
+import type { Db } from "../persistence/db"
 import { RemoteAccessService } from "./service"
+import { openMigratedDatabase } from "../testUtils/migrated-db"
 
 const cleanups: Array<() => void> = []
 
@@ -18,8 +18,7 @@ function serviceFixture(
   const directory = fs.mkdtempSync(
     path.join(os.tmpdir(), "betterc0de-remote-service-")
   )
-  const db = openDatabase(path.join(directory, "test.sqlite"))
-  runMigrations(db)
+  const db = openMigratedDatabase(path.join(directory, "test.sqlite"))
   let enabled = options.enabled ?? true
   let now = new Date("2026-07-21T12:00:00.000Z")
   const service = new RemoteAccessService(db, {

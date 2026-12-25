@@ -8,9 +8,8 @@ import { HttpError } from "../../errors"
 import { registerChatRoutes as registerChatRoutesUnfilled } from "../../http/routes/chat"
 import { registerChatAutonomyRoutes } from "../../http/routes/chat-autonomy"
 import type { RemoteProviderTurnReservation } from "../../remote/providerTurnOwnership"
-import { openDatabase, type Db } from "../../persistence/db"
+import type { Db } from "../../persistence/db"
 import { EventStore } from "../../persistence/eventStore"
-import { runMigrations } from "../../persistence/migrations"
 import { ProviderEventBus } from "../../provider/events"
 import {
   forgetSessionPermission,
@@ -32,6 +31,7 @@ import { initializeThreadAutonomy } from "./autonomy-runtime"
 import { dispatchChatTurn } from "./dispatch"
 import { chatResumes } from "./resume-registry"
 import { initializeChatResume } from "./resume-runtime"
+import { openMigratedDatabase } from "../../testUtils/migrated-db"
 
 // Doubles name only what a test exercises; the rest is filled in inert.
 const registerChatRoutes = withInertStateArgument(registerChatRoutesUnfilled, 1)
@@ -90,8 +90,7 @@ describe("Autonomous Work HTTP, journal and dispatch wiring", () => {
     replies.length = 0
     chat.turns = 0
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "bc-autonomy-"))
-    db = openDatabase(path.join(dir, "test.sqlite"))
-    runMigrations(db)
+    db = openMigratedDatabase(path.join(dir, "test.sqlite"))
     threads = new ThreadService(db)
     chat.threads = threads
     threads.upsertThreadMeta({

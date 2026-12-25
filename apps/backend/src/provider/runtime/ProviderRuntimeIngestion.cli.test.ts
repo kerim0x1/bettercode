@@ -7,7 +7,6 @@ import { asRecord, providerRuntimeEventSchema } from "@betterc0de/schema"
 import { buildActivityTools } from "@betterc0de/schema/activity-tools"
 import { openDatabase } from "../../persistence/db"
 import { EventStore } from "../../persistence/eventStore"
-import { runMigrations } from "../../persistence/migrations"
 import { ThreadActivityProjectionQuery } from "../../persistence/projections"
 import { ThreadService } from "../../services/threads"
 import { CodexEventStream } from "./codex/translator/event-stream"
@@ -17,6 +16,7 @@ import {
   providerAssistantMessageId,
   threadActivityToWire,
 } from "./ProviderRuntimeIngestion"
+import { openMigratedDatabase } from "../../testUtils/migrated-db"
 
 const cleanup: (() => void)[] = []
 afterEach(() => {
@@ -26,8 +26,7 @@ afterEach(() => {
 function cli() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bc0de-cli-turn-"))
   const file = path.join(dir, "test.sqlite")
-  let db = openDatabase(file)
-  runMigrations(db)
+  let db = openMigratedDatabase(file)
   const threads = new ThreadService(db)
   const started = Date.parse("2026-10-12T10:00:00Z")
   const iso = new Date(started).toISOString()

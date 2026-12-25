@@ -2,13 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { openDatabase, type Db } from "../../persistence/db"
-import { runMigrations } from "../../persistence/migrations"
+import type { Db } from "../../persistence/db"
 import { logger } from "../../observability/logger"
 import { HttpError } from "../../errors"
 import { ThreadService } from "./service"
 import { parseThreadSaveMessage } from "./parsers"
 import type { ThreadSaveMessage, ThreadSaveRequest } from "./types"
+import { openMigratedDatabase } from "../../testUtils/migrated-db"
 
 const CREATED_AT = "2026-01-01T00:00:00.000Z"
 
@@ -71,8 +71,7 @@ describe("ThreadService.save protects runtime-authored rows", () => {
 
   beforeEach(() => {
     directory = fs.mkdtempSync(path.join(os.tmpdir(), "bc0de-thread-save-"))
-    db = openDatabase(path.join(directory, "test.sqlite"))
-    runMigrations(db)
+    db = openMigratedDatabase(path.join(directory, "test.sqlite"))
     svc = new ThreadService(db)
   })
 
@@ -519,8 +518,7 @@ describe("ThreadService thread list query plan", () => {
 
   beforeEach(() => {
     directory = fs.mkdtempSync(path.join(os.tmpdir(), "bc0de-thread-plan-"))
-    db = openDatabase(path.join(directory, "test.sqlite"))
-    runMigrations(db)
+    db = openMigratedDatabase(path.join(directory, "test.sqlite"))
     svc = new ThreadService(db)
   })
 

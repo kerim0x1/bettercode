@@ -18,8 +18,6 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import type { AppState } from "../appState"
 import type { ServerConfig } from "../config"
 import { buildApp as buildAppUnfilled } from "../http/router"
-import { openDatabase } from "../persistence/db"
-import { runMigrations } from "../persistence/migrations"
 import { readBackendVersion } from "../version"
 import {
   API_BODY_LIMIT_BYTES,
@@ -29,6 +27,7 @@ import {
 import { RemoteAccessService } from "./service"
 import { routerLifecycleServices } from "../testUtils/routing-services"
 import { withInertStateArgument } from "../testUtils/inert-app-state"
+import { openMigratedDatabase } from "../testUtils/migrated-db"
 
 // Doubles name only what a test exercises; the rest is filled in inert.
 const buildApp = withInertStateArgument(buildAppUnfilled, 1)
@@ -229,8 +228,7 @@ function fixture(options: { allowInsecureRemoteAccess?: boolean } = {}) {
   const directory = fs.mkdtempSync(
     path.join(os.tmpdir(), "betterc0de-remote-protocol-")
   )
-  const db = openDatabase(path.join(directory, "test.sqlite"))
-  runMigrations(db)
+  const db = openMigratedDatabase(path.join(directory, "test.sqlite"))
   let values = { ...defaultSettings(), remote_access_enabled: true }
   const settings = {
     get: () => values,
