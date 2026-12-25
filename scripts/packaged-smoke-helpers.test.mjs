@@ -2,6 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import {
   findPackagedExecutableFiles,
+  packagedProcesses,
   parseDevToolsWebSocketUrl,
   removeDirectoryWithRetries,
   selectRendererTarget,
@@ -184,6 +185,29 @@ test("preserves terminal directory removal failures", async () => {
     permissionFailure
   )
   assert.equal(attempts, 1)
+})
+
+test("the app's main process is found behind macOS's long paths, and its helpers are not taken for it", () => {
+  const app = "/Users/runner/work/bettercode/bettercode/release/mac/BetterC0de.app"
+  const profile = "/var/folders/kv/x00mssp103lc4kl5y1j8gn_h0000gn/T/betterc0de-package-smoke-abcdef"
+  const flags = `--user-data-dir=${profile} --remote-debugging-address=127.0.0.1 --remote-debugging-port=0`
+  const listing = [
+    `  501 ${app}/Contents/MacOS/BetterC0de ${flags}`,
+    `  502 ${app}/Contents/Frameworks/BetterC0de Helper (Renderer).app/Contents/MacOS/BetterC0de Helper (Renderer) --type=renderer ${flags}`,
+    `  503 ${app}/Contents/Frameworks/BetterC0de Helper.app/Contents/MacOS/BetterC0de Helper ${app}/Contents/Resources/app.asar/apps/backend/dist/index.js`,
+    `  504 /usr/bin/xvfb-run -a ${app}/Contents/MacOS/BetterC0de ${flags}`,
+    `  505 node scripts/packaged-startup-smoke.mjs ${app}`,
+    "  506 /usr/sbin/unrelated",
+    `  507 ${app}/Contents/MacOS/BetterC0de`,
+  ].join("\n")
+  const found = packagedProcesses(listing, [app], 507)
+  assert.deepEqual(found.map(({ pid, main }) => [pid, main]), [
+    [501, true],
+    [502, false],
+    [503, false],
+  ])
+  assert.ok(found.every(({ args }) => args.length <= 200))
+  assert.ok(!found[0].args.includes("--remote-debugging-port"), "the shortened line would not say so")
 })
 
 test("taskkill's exit code says whether the app's process tree is gone", () => {

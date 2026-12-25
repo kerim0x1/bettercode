@@ -6,6 +6,7 @@ import os from "node:os"
 import path from "node:path"
 import {
   findPackagedExecutableFiles,
+  packagedProcesses,
   parseDevToolsWebSocketUrl,
   removeDirectoryWithRetries,
   selectRendererTarget,
@@ -31,6 +32,8 @@ const startupTimeoutMs = 30_000
 const stabilityWindowMs = 2_000
 const childExitTimeoutMs = 5_000
 const gracefulExitTimeoutMs = 10_000
+// On CI's macOS x64 the app was still there 15 s after SIGKILL, twice.
+const killedExitTimeoutMs = 30_000
 const taskkillTimeoutMs = 5_000
 const defaultBackendPorts = [3773, 3774, 3775, 3776]
 const packaged = explicitExecutable
@@ -482,19 +485,7 @@ function packageProcessIds({ packageRoot, executable }) {
   const listing = spawnSync("ps", ["-eo", "pid=,args="], { encoding: "utf8" })
   if (listing.status !== 0) return []
   const markers = [packageRoot, executable, "/tmp/appimage_extracted_", "/tmp/.mount_"]
-  const processes = []
-  for (const line of listing.stdout.split("\n")) {
-    const match = line.trim().match(/^(\d+)\s+(.*)$/)
-    if (!match) continue
-    const [, pid, args] = match
-    // The display server and its wrapper go last, after the app has quit.
-    if (/\bxvfb-run\b|\bXvfb\b/.test(args)) continue
-    if (Number(pid) === process.pid || args.includes("packaged-startup-smoke")) continue
-    if (markers.some((marker) => args.includes(marker))) {
-      processes.push({ pid: Number(pid), args: args.slice(0, 200) })
-    }
-  }
-  return processes
+  return packagedProcesses(listing.stdout, markers, process.pid)
 }
 
 function isPidAlive(pid) {
@@ -536,9 +527,7 @@ async function waitForPidsExit(pids, timeoutMs) {
  */
 async function stopPackageProcesses(packaged) {
   if (process.platform === "win32") return // taskkill /T covers the whole tree.
-  const mains = packageProcessIds(packaged).filter(
-    (entry) => entry.args.includes("--remote-debugging-port") && !entry.args.includes("--type=")
-  )
+  const mains = packageProcessIds(packaged).filter((entry) => entry.main)
   if (mains.length > 0) {
     signalPids(mains.map((entry) => entry.pid), "SIGTERM")
     const deadline = Date.now() + gracefulExitTimeoutMs
@@ -556,7 +545,7 @@ async function stopPackageProcesses(packaged) {
   signalPids(pids, "SIGTERM")
   const stubborn = await waitForPidsExit(pids, childExitTimeoutMs)
   signalPids(stubborn, "SIGKILL")
-  const survivors = await waitForPidsExit(stubborn, childExitTimeoutMs)
+  const survivors = await waitForPidsExit(stubborn, killedExitTimeoutMs)
   if (survivors.length > 0) {
     throw new Error(`Processes from the package survived SIGKILL: ${survivors.join(", ")}`)
   }
@@ -643,7 +632,7 @@ async function stopChildTree(processHandle) {
     } catch {
       processHandle.kill("SIGKILL")
     }
-    await waitForChildExit(processHandle, childExitTimeoutMs)
+    await waitForChildExit(processHandle, killedExitTimeoutMs)
   }
 }
 

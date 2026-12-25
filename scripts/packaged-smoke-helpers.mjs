@@ -123,6 +123,35 @@ export async function removeDirectoryWithRetries(
   }
 }
 
+/** How much of a command line the log shows. */
+const LOGGED_ARGS = 200
+
+/**
+ * The processes of a `ps -eo pid=,args=` listing whose command line has one
+ * of `markers` (the package's paths). `main` marks the app's own process:
+ * its helpers name a `--type`, and only it was started with the smoke's
+ * debugging port. That is decided on the whole command line: on macOS the
+ * paths alone are longer than what the log shows.
+ */
+export function packagedProcesses(listing, markers, ownPid) {
+  const processes = []
+  for (const line of listing.split("\n")) {
+    const match = line.trim().match(/^(\d+)\s+(.*)$/)
+    if (!match) continue
+    const [, pid, args] = match
+    // The display server and its wrapper go last, after the app has quit.
+    if (/\bxvfb-run\b|\bXvfb\b/.test(args)) continue
+    if (Number(pid) === ownPid || args.includes("packaged-startup-smoke")) continue
+    if (!markers.some((marker) => args.includes(marker))) continue
+    processes.push({
+      pid: Number(pid),
+      main: args.includes("--remote-debugging-port") && !args.includes("--type="),
+      args: args.slice(0, LOGGED_ARGS),
+    })
+  }
+  return processes
+}
+
 /**
  * What `taskkill /pid <app> /T /F` did to the packaged app's process tree,
  * by its exit code and whether it is the first pass or the second:
