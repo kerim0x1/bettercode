@@ -33,7 +33,8 @@ import {
  * open (apps/backend services/chat/autonomy.ts).
  *
  * Opening the dialog mid-run (user re-opens to edit tasks) re-hydrates from
- * the active chat's run. Start replaces that run and re-triggers.
+ * the unfinished tasks of the active chat's run. Start replaces that run and
+ * re-triggers.
  */
 export function AutonomousWorkDialog({
   open,
@@ -59,9 +60,10 @@ export function AutonomousWorkDialog({
     const run = s.activeThreadId
       ? s.autonomyByThread[s.activeThreadId]
       : undefined
-    const existing = run?.tasks
+    // Start sends every row as an open task, so finished ones stay out.
+    const existing = (run?.tasks ?? []).filter((t) => !t.done)
     setRows(
-      existing && existing.length > 0
+      existing.length > 0
         ? existing.map((t) => ({ ...t }))
         : [{ id: crypto.randomUUID(), text: "", done: false }]
     )

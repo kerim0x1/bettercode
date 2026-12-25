@@ -46,7 +46,7 @@ import {
   loadMessage,
   loadMessages,
 } from "@/services/backend/coreApi"
-import { loadThreadActivities } from "@/services/backend/chatApi"
+import { generateTitle, loadThreadActivities } from "@/services/backend/chatApi"
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -406,6 +406,49 @@ describe("chat-store", () => {
       )
     })
 
+    it("keeps who wrote each reply and drops the original's delivery state", async () => {
+      const store = useChatStore.getState()
+      const sourceId = store.createThread("Source", "proj", "/repo")
+      const tool = {
+        name: "Read",
+        input: {},
+        state: "output-available" as const,
+      }
+      const reply = makeMessage({
+        id: "reply",
+        role: "assistant",
+        content: "done",
+        modelId: "gpt-5.5",
+        providerKind: "codex",
+        transcriptTruncated: true,
+        systemInstructionCharacters: 1200,
+      })
+      store.addMessage(sourceId, {
+        ...reply,
+        turnId: "turn-1",
+        sequence: 7,
+        dispatchStatus: "completed",
+        dispatchFailed: false,
+        toolCalls: [{ ...tool, id: "tool", turnId: "turn-1" }],
+      })
+
+      const forkId = await store.forkThread(sourceId)
+
+      const [copy] = useChatStore
+        .getState()
+        .threads.find((thread) => thread.id === forkId)!.messages
+      expect(copy).toEqual({
+        ...reply,
+        id: expect.any(String),
+        turnId: null,
+        toolCalls: [{ ...tool, id: expect.any(String) }],
+      })
+      expect(copy!.id).not.toBe("reply")
+      expect(copy!.toolCalls![0]!.id).not.toBe("tool")
+      expect(Object.keys(copy!)).not.toContain("dispatchStatus")
+      expect(Object.keys(copy!)).not.toContain("sequence")
+    })
+
     it("does not expose a fork until its full snapshot is durably saved", async () => {
       let resolveSave: (() => void) | undefined
       vi.mocked(saveThreadDb).mockImplementationOnce(
@@ -612,6 +655,23 @@ describe("chat-store", () => {
       )
     })
 
+    it("keeps the title of a chat whose history could not be read", async () => {
+      const id = useChatStore.getState().createThread("Release plan", "p")
+      vi.mocked(loadMessages).mockRejectedValueOnce(new Error("backend busy"))
+      await useChatStore.getState().hydrateThreadMessages(id, true)
+
+      useChatStore.getState().addMessage(id, makeMessage({ content: "next" }))
+      await vi.dynamicImportSettled()
+
+      expect(
+        useChatStore.getState().threads.find((thread) => thread.id === id)
+      ).toMatchObject({
+        title: "Release plan",
+        messages: [{ content: "next" }],
+      })
+      expect(generateTitle).not.toHaveBeenCalled()
+    })
+
     it("can apply a backend-persisted compaction message without overwriting metadata", () => {
       const id = useChatStore.getState().createThread("T", "p")
       const checkpoint = makeMessage({
@@ -741,6 +801,28 @@ describe("chat-store", () => {
       expect(state.streamingByThread[id]).toBeUndefined()
       expect(state.messagesLoadedByThread[id]).toBeUndefined()
       expect(deleteThreadDb).toHaveBeenCalledWith(id)
+    })
+
+    it("does not store the chat again when a save was still queued", async () => {
+      const id = useChatStore.getState().createThread("T", "p")
+      let finishFirstSave!: () => void
+      vi.mocked(_saveThreadMessageDb).mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finishFirstSave = resolve
+          })
+      )
+      useChatStore.getState().addMessage(id, makeMessage())
+      useChatStore.getState().addMessage(id, makeMessage())
+      await vi.waitFor(() => expect(finishFirstSave).toBeDefined())
+      expect(await useChatStore.getState().deleteThread(id)).toBe(true)
+
+      // Saving a chat's metadata creates the chat when it does not exist.
+      vi.mocked(upsertThreadMetaDb).mockClear()
+      finishFirstSave()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(upsertThreadMetaDb).not.toHaveBeenCalled()
+      expect(_saveThreadMessageDb).toHaveBeenCalledTimes(1)
     })
 
     it("clears activeThreadId when deleting the active thread", async () => {
@@ -1583,6 +1665,59 @@ describe("chat-store", () => {
         useChatStore.getState().threads.find((thread) => thread.id === id)
           ?.messages
       ).toEqual([recovered])
+    })
+
+    it("reads the activities again on the next opening after a failed read", async () => {
+      const other = useChatStore.getState().createThread("Other", "p")
+      const id = useChatStore.getState().createThread("T", "p")
+      useChatStore.setState({
+        activeThreadId: other,
+        messagesLoadedByThread: { [other]: true },
+        activitiesLoadedByThread: { [other]: true },
+      })
+      const activity = makeActivity({ id: "tool", threadId: id })
+      vi.mocked(loadThreadActivities)
+        .mockRejectedValueOnce(new Error("backend busy"))
+        .mockRejectedValueOnce(new Error("backend busy"))
+        .mockResolvedValueOnce([activity])
+
+      // Together with the messages, then on its own.
+      for (let opening = 1; opening <= 3; opening += 1) {
+        useChatStore.getState().setActiveThread(id)
+        await vi.waitFor(() =>
+          expect(loadThreadActivities).toHaveBeenCalledTimes(opening)
+        )
+        await vi.waitFor(() =>
+          expect(useChatStore.getState().activitiesLoadedByThread[id]).toBe(
+            true
+          )
+        )
+        useChatStore.getState().setActiveThread(other)
+      }
+      expect(useChatStore.getState().activitiesByThread[id]).toEqual([activity])
+
+      useChatStore.getState().setActiveThread(id)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(loadThreadActivities).toHaveBeenCalledTimes(3)
+    })
+
+    it("does not keep the activities of a chat deleted while they were read", async () => {
+      const id = useChatStore.getState().createThread("T", "p")
+      let finishRead!: (activities: ThreadActivity[]) => void
+      vi.mocked(loadThreadActivities).mockImplementationOnce(
+        () =>
+          new Promise<ThreadActivity[]>((resolve) => {
+            finishRead = resolve
+          })
+      )
+      const read = useChatStore.getState().hydrateThreadActivities(id)
+      await useChatStore.getState().deleteThread(id)
+      finishRead([makeActivity({ threadId: id })])
+      await read
+      expect(useChatStore.getState().activitiesByThread).not.toHaveProperty(id)
+      expect(
+        useChatStore.getState().activitiesLoadedByThread
+      ).not.toHaveProperty(id)
     })
 
     it("keeps a forced reload requested during a queued chat refresh", async () => {

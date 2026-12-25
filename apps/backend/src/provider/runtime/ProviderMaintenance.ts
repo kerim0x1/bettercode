@@ -620,7 +620,12 @@ function normalizeCommandPath(commandPath: string): string {
 }
 
 function isBunGlobalCommandPath(commandPath: string): boolean {
-  return normalizeCommandPath(commandPath).includes("/.bun/bin/")
+  const normalized = normalizeCommandPath(commandPath)
+  // Outside Windows the entry in bin is a link, and the resolved path is here.
+  return (
+    normalized.includes("/.bun/bin/") ||
+    normalized.includes("/.bun/install/global/")
+  )
 }
 
 function isVitePlusGlobalCommandPath(commandPath: string): boolean {

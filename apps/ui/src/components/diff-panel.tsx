@@ -347,6 +347,7 @@ export function DiffPanel({
     setStagedFiles([])
     setStagedTruncated(false)
     setUnstagedTruncated(false)
+    setCollapsedHunks(new Set())
     reset()
     setLoadError(null)
     if (open && cwd) {
@@ -439,6 +440,19 @@ export function DiffPanel({
     [cwd]
   )
 
+  // Collapsed changes are remembered by their number in the file, and staging
+  // one renumbers the rest: a change nobody has seen must not end up hidden.
+  const expandHunks = useCallback((filePath: string) => {
+    setCollapsedHunks((prev) => {
+      const next = [...prev].filter(
+        (key) =>
+          !key.startsWith(`staged:${filePath}:`) &&
+          !key.startsWith(`unstaged:${filePath}:`)
+      )
+      return next.length === prev.size ? prev : new Set(next)
+    })
+  }, [])
+
   const handleFileAction = useCallback(
     async (filePath: string) => {
       if (!cwd) return
@@ -446,6 +460,7 @@ export function DiffPanel({
       setHunkConflict(null)
       try {
         await (showStaged ? gitUnstage : gitStage)(cwd, [filePath])
+        expandHunks(filePath)
         notifyChange(filePath)
       } catch (error) {
         const message = showStaged
@@ -461,7 +476,7 @@ export function DiffPanel({
         setPendingAction(false)
       }
     },
-    [cwd, notifyChange, showStaged]
+    [cwd, expandHunks, notifyChange, showStaged]
   )
 
   const handleHunkAction = useCallback(
@@ -482,6 +497,7 @@ export function DiffPanel({
           action,
           patch: hunk.patch,
         })
+        expandHunks(filePath)
         notifyChange(filePath)
       } catch (error) {
         if (error instanceof HttpError && error.status === 409) {
@@ -505,7 +521,7 @@ export function DiffPanel({
         setPendingAction(false)
       }
     },
-    [cwd, notifyChange, refresh, showStaged]
+    [cwd, expandHunks, notifyChange, refresh, showStaged]
   )
 
   const toggleHunk = useCallback((fileHunkKey: string) => {
@@ -534,6 +550,8 @@ export function DiffPanel({
     : (selectedFile && displayFiles.find((f) => f.name === selectedFile)) ||
       filteredFiles[0] ||
       displayFiles[0]
+  // The notice is about one file on one side of one checkout.
+  useEffect(() => setHunkConflict(null), [cwd, showStaged, activeFile?.name])
   const totalAdd = displayFiles.reduce((s, f) => s + f.additions, 0)
   const totalDel = displayFiles.reduce((s, f) => s + f.deletions, 0)
 

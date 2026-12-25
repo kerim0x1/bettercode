@@ -1026,20 +1026,21 @@ export class GitProcessService {
 
     const details: string[] = []
     let taskkillSucceeded = false
-    for (const force of [false, true]) {
+    // Always forced: a request without /F cannot end git, and one that closes
+    // a signing window lets git exit before the tree is confirmed. The second
+    // pass is for a helper that timed out.
+    for (const firstPass of [true, false]) {
       if (remainingMs(deadline) <= 0 || record.rootExited) break
-      const taskkill = await runWindowsTaskkillDetailed(record.pid, force, {
+      const taskkill = await runWindowsTaskkillDetailed(record.pid, true, {
         timeoutMs: Math.min(WINDOWS_TASKKILL_TIMEOUT_MS, remainingMs(deadline)),
         spawnProcess: this.dependencies.spawn as unknown as TaskkillSpawn,
       })
-      details.push(
-        `${force ? "forced " : ""}taskkill ${formatTaskkillResult(taskkill)}`
-      )
+      details.push(`taskkill ${formatTaskkillResult(taskkill)}`)
       taskkillSucceeded ||= taskkill.status === "closed" && taskkill.code === 0
 
-      const waitMs = force
-        ? remainingMs(deadline)
-        : Math.min(1_000, remainingMs(deadline))
+      const waitMs = firstPass
+        ? Math.min(1_000, remainingMs(deadline))
+        : remainingMs(deadline)
       if (taskkillSucceeded && (await waitForRootExit(record, waitMs))) {
         return {
           confirmed: true,

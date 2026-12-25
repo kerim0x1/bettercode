@@ -394,7 +394,17 @@ export function registerShellRoutes(
     let archiveReservation: ToolOutputArchiveReservation | undefined
     try {
       return await withWorkspaceMutation(cwd, async () => {
-        archiveReservation = await archiveStore.reserve(ownerId)
+        archiveReservation = await archiveStore
+          .reserve(ownerId)
+          .catch((error: unknown) => {
+            // The store has its own answer when its quota is used up (507) or
+            // the backend stops (503). Any other failure costs only the copy
+            // of the output, not the command.
+            const status = (error as { statusCode?: unknown }).statusCode
+            if (status === 507 || status === 503) throw error
+            logger.warn({ err: error }, "tool output archive unavailable")
+            return undefined
+          })
         const out = await state.shellSessions.runCommand({
           command: body.command,
           cwd,
@@ -406,7 +416,7 @@ export function registerShellRoutes(
           ownerExpiresAt: owner.expiresAt,
           isOwnerActive: owner.isActive,
           clientInstanceId: clientInstanceIdOf(c),
-          archivePath: archiveReservation.filePath,
+          archivePath: archiveReservation?.filePath,
           maxArchiveBytes: archiveStore.maxArchiveBytes,
         })
         return contractResult(
@@ -787,7 +797,7 @@ async function applyProjectToolOutputLimits(
   output: RunShellOutput,
   cwd: string,
   archiveStore: ToolOutputArchiveStore,
-  archiveReservation: ToolOutputArchiveReservation
+  archiveReservation: ToolOutputArchiveReservation | undefined
 ): Promise<
   Omit<RunShellOutput, "archivePath" | "archiveTruncated"> & {
     readonly stdoutTruncated?: boolean
@@ -820,6 +830,7 @@ async function applyProjectToolOutputLimits(
   let outputArchiveId: string | undefined
   let outputDownloadUrl: string | undefined
   if (
+    archiveReservation &&
     shouldRetainArchive &&
     output.archivePath === archiveReservation.filePath
   ) {
@@ -830,7 +841,7 @@ async function applyProjectToolOutputLimits(
     } catch (error) {
       logger.error({ err: error }, "tool output archive commit failed")
     }
-  } else {
+  } else if (archiveReservation) {
     await archiveStore.discard(archiveReservation).catch((error) => {
       logger.warn({ err: error }, "tool output archive discard failed")
     })
@@ -915,6 +926,15 @@ function truncateToolOutputText(
     const nextBytes = Buffer.byteLength(lines[i], "utf8") + (i > 0 ? 1 : 0)
     if (usedBytes + nextBytes > limits.maxBytes) {
       hitBytes = true
+      // A line that alone is over the limit, such as minified code.
+      if (i === 0) {
+        const start = Buffer.from(lines[0], "utf8")
+          .subarray(0, limits.maxBytes)
+          .toString("utf8")
+          .replace(/\uFFFD$/, "")
+        preview.push(start)
+        usedBytes = Buffer.byteLength(start, "utf8")
+      }
       break
     }
     preview.push(lines[i])
@@ -947,7 +967,9 @@ function truncateToolOutputText(
       "",
       archiveNotice,
       archiveDownload,
-      "Use the authenticated archive instead of rerunning solely to recover truncated output.",
+      archiveDownload
+        ? "Use the authenticated archive instead of rerunning solely to recover truncated output."
+        : null,
     ]
       .filter((line): line is string => line !== null)
       .join("\n")

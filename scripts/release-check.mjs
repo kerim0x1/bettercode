@@ -16,6 +16,7 @@
 //   npm run release:check                    full gate for this OS and CPU
 //   npm run release:check -- --until build   stop after a step (Node matrix)
 //   npm run release:check -- --mobile none   leave out the phone app's builds
+//   npm run release:check -- --scope tests   one part of the gate (CI, see SCOPES)
 //   npm run release:check -- --list          show the steps
 //
 // The phone app's steps build it, check the APK or app, and run the device
@@ -24,9 +25,9 @@
 // macOS with Xcode) and is otherwise skipped with the reason. Naming a
 // platform (`--mobile android|ios|all`) makes a missing toolchain an error.
 //
-// A run that skips anything (--skip-install, --from, --until, a phone app
-// step, or the installer smoke outside CI) says so in its summary and does
-// not count as a full release check.
+// A run that skips anything (--skip-install, --from, --until, --scope, a
+// phone app step, or the installer smoke outside CI) says so in its summary
+// and does not count as a full release check.
 
 import { spawnSync } from "node:child_process"
 import fs from "node:fs"
@@ -36,6 +37,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { findAndroidSdk, findJdk, resolveIos } from "./mobile-toolchain.mjs"
+import { DEFAULT_BACKEND_PORTS, findHealthyBackend } from "./packaged-smoke-helpers.mjs"
 
 const root = path.resolve(import.meta.dirname, "..")
 const require = createRequire(import.meta.url)
@@ -72,6 +74,36 @@ export const STEP_IDS = [
   "installers",
   "installer-smoke",
 ]
+
+/**
+ * The parts CI splits the gate into, by the npm script or step each one runs.
+ * `static` reads tracked files or runs plain JavaScript, so one platform is
+ * enough; the other two run on every platform (scripts/ci-workflows.test.mjs
+ * holds ci.yml to that). A release always runs the gate in one piece.
+ */
+export const SCOPES = {
+  static: ["versions", "format", "lint", "typecheck", "test:mobile", "mobile:check"],
+  tests: ["test:packaging", "test", "test:backend", "test:e2e:remote"],
+  platform: ["build", "perf:backend", "package", "smoke", "installers", "installer-smoke"],
+}
+
+/** The npm scripts of the steps that are split between scopes. */
+export const STEP_SCRIPTS = {
+  test: ["test:packaging", "test", "test:backend", "test:mobile", "test:e2e:remote"],
+  build: ["build", "perf:backend", "mobile:check"],
+}
+
+/** Whether a scope (null: the whole gate) runs a script, or a step that is not split. */
+export function inScope(scope, name) {
+  return scope === null || SCOPES[scope].includes(name)
+}
+
+function stepInScope(scope, id) {
+  if (scope === null || id === "preflight" || id === "install") return true
+  // The phone app's native builds have jobs of their own (--mobile).
+  if (id in MOBILE_STEPS) return false
+  return (STEP_SCRIPTS[id] ?? [id]).some((name) => inScope(scope, name))
+}
 
 // ---------------------------------------------------------------------------
 // Version handling (no dependencies: node_modules may not exist yet)
@@ -167,6 +199,7 @@ export function parseOptions(argv, env = process.env) {
     from: null,
     until: null,
     mobile: "auto",
+    scope: null,
     skipInstall: false,
     installerSmoke: env.CI === "true" || env.CI === "1",
     list: false,
@@ -185,6 +218,7 @@ export function parseOptions(argv, env = process.env) {
     else if (arg === "--from") options.from = value()
     else if (arg === "--until") options.until = value()
     else if (arg === "--mobile") options.mobile = value()
+    else if (arg === "--scope") options.scope = value()
     else if (arg === "--skip-install") options.skipInstall = true
     else if (arg === "--installer-smoke") options.installerSmoke = true
     else if (arg === "--no-installer-smoke") options.installerSmoke = false
@@ -208,6 +242,9 @@ export function parseOptions(argv, env = process.env) {
   }
   if (!MOBILE_MODES.includes(options.mobile)) {
     throw new Error(`--mobile must be one of: ${MOBILE_MODES.join(", ")}`)
+  }
+  if (options.scope !== null && !Object.hasOwn(SCOPES, options.scope)) {
+    throw new Error(`--scope must be one of: ${Object.keys(SCOPES).join(", ")}`)
   }
   return options
 }
@@ -246,6 +283,7 @@ export function planSteps(options, toolchains = { android: "not detected", ios: 
     if (index < fromIndex) return { id, run: false, reason: `before --from ${options.from}` }
     if (index > untilIndex) return { id, run: false, reason: `after --until ${options.until}` }
     if (id === "install" && options.skipInstall) return { id, run: false, reason: "--skip-install" }
+    if (!stepInScope(options.scope, id)) return { id, run: false, reason: `not in --scope ${options.scope}` }
     if (id in MOBILE_STEPS) {
       const platform = MOBILE_STEPS[id]
       if (!mobileWanted(options.mobile, platform)) return { id, run: false, reason: `--mobile ${options.mobile}` }
@@ -348,7 +386,32 @@ function readJson(relativePath) {
   return JSON.parse(fs.readFileSync(path.join(root, relativePath), "utf8"))
 }
 
-function preflight(plan, options, toolchains) {
+/**
+ * Why a running BetterC0de stops this plan, or null. The smoke steps refuse to
+ * start next to one, because its backend would answer for the new package, but
+ * they come after the whole build. Never stop that app from here: it may be
+ * doing the user's work.
+ */
+export async function runningAppProblem(plan, findBackend = findHealthyBackend) {
+  if (!plan.some((step) => step.run && (step.id === "smoke" || step.id === "installer-smoke"))) return null
+  const running = await findBackend(DEFAULT_BACKEND_PORTS)
+  if (!running) return null
+  return (
+    `BetterC0de is running (port ${running.port}) and would answer the smoke test in place of the new package. ` +
+    "Quit the app or stop `npm run dev`, then start again from a terminal outside BetterC0de. " +
+    "To keep it running, add `--until package`; that leaves out the smoke test and the installers."
+  )
+}
+
+/** Packaging rebuilds node-pty in place, through a link of `npm run worktree:link`. */
+export function linkedPackagesProblem(plan, modules = path.join(root, "node_modules")) {
+  const runs = (id) => plan.some((step) => step.id === id && step.run)
+  const linked = fs.lstatSync(path.join(modules, "node-pty"), { throwIfNoEntry: false })?.isSymbolicLink()
+  if (!linked || !runs("package") || runs("install")) return null
+  return "The packages here are links into another checkout, and packaging would rebuild that checkout's native modules. Run `npm ci` here first."
+}
+
+async function preflight(plan, options, toolchains) {
   const ci = process.env.CI === "true" || process.env.CI === "1"
   const manifest = readJson("package.json")
   const pinned = fs.readFileSync(path.join(root, ".nvmrc"), "utf8").trim()
@@ -392,6 +455,11 @@ function preflight(plan, options, toolchains) {
       note("ok", `${name} toolchain found for the phone app.`)
     }
   }
+
+  const runningApp = await runningAppProblem(plan)
+  if (runningApp) note("error", runningApp)
+  const linkedPackages = linkedPackagesProblem(plan)
+  if (linkedPackages) note("error", linkedPackages)
 
   if (options.arch !== process.arch) {
     note(
@@ -443,6 +511,14 @@ function makeSteps(options) {
   const platformFlag = PLATFORM_FLAGS[process.platform]
   const archFlag = `--${options.arch}`
   let nativeModulesRebuiltForElectron = false
+  let backendBuilt = false
+  let buildInfoRemoved = false
+  // The first build of a run writes every file. tsc skips what its record in
+  // dist/ calls done, also when somebody has edited or deleted that output.
+  const removeBuildInfo = () => {
+    if (!buildInfoRemoved) npm(["run", "clean:buildinfo"])
+    buildInfoRemoved = true
+  }
 
   return {
     state: () => ({ nativeModulesRebuiltForElectron }),
@@ -452,27 +528,43 @@ function makeSteps(options) {
       format: () => npm(["run", "format:check"]),
       lint: () => npm(["run", "lint"]),
       typecheck: () => {
+        removeBuildInfo()
         // The shared schema's declarations are an input to the UI and mobile
         // type-checks, so the schema and backend are compiled first.
         npm(["run", "build:backend"])
+        backendBuilt = true
         for (const script of ["typecheck", "typecheck:backend", "typecheck:shell", "typecheck:mobile", "typecheck:remotion"]) {
           npm(["run", script])
         }
       },
       test: () => {
-        for (const script of ["test:packaging", "test", "test:backend", "test:mobile", "test:e2e:remote"]) {
-          npm(["run", script])
+        // The tests use the compiled schema and backend. The type-check step
+        // compiles them, unless --from or --scope left it out.
+        if (!backendBuilt) {
+          removeBuildInfo()
+          npm(["run", "build:backend"])
+        }
+        for (const script of STEP_SCRIPTS.test) {
+          if (!inScope(options.scope, script)) continue
+          // test:e2e:remote would compile the backend once more.
+          const args = script === "test:e2e:remote" ? ["test:e2e", "--workspace", "@betterc0de/mobile"] : [script]
+          npm(["run", ...args])
         }
       },
       build: () => {
         // Vite's production bundle can exceed Node's default heap while
         // rendering the Monaco worker chunks on hosted macOS runners.
         const nodeOptions = [process.env.NODE_OPTIONS, "--max-old-space-size=4096"].filter(Boolean).join(" ")
-        npm(["run", "build"], { env: { NODE_OPTIONS: nodeOptions } })
-        npm(["run", "perf:backend"])
+        if (inScope(options.scope, "build")) {
+          removeBuildInfo()
+          npm(["run", "build"], { env: { NODE_OPTIONS: nodeOptions } })
+          npm(["run", "perf:backend"])
+        }
         // The phone app's config, native dependencies and JS bundles; the
         // native builds need Android/iOS toolchains and run separately.
-        npm(["run", "mobile:check"], { env: { EXPO_NO_TELEMETRY: "1" } })
+        if (inScope(options.scope, "mobile:check")) {
+          npm(["run", "mobile:check"], { env: { EXPO_NO_TELEMETRY: "1" } })
+        }
       },
       package: () => {
         nativeModulesRebuiltForElectron = true
@@ -535,6 +627,7 @@ function printUsage() {
       "  --until <step>          stop after <step>",
       "  --from <step>           start at <step> (reuses earlier results)",
       "  --mobile <mode>         phone app steps: auto (default), android, ios, all or none",
+      "  --scope <part>          one part of the gate: static, tests or platform",
       "  --skip-install          reuse the current node_modules",
       "  --installer-smoke       install/launch/uninstall the installers on this machine",
       "  --no-installer-smoke    skip that even in CI",
@@ -586,7 +679,7 @@ export async function main(argv = process.argv.slice(2)) {
       process.stdout.write(`\n${"=".repeat(72)}\n▶ ${step.id}\n${"=".repeat(72)}\n`)
       const stepStart = Date.now()
       try {
-        if (step.id === "preflight") preflight(plan, options, toolchains)
+        if (step.id === "preflight") await preflight(plan, options, toolchains)
         else steps[step.id]()
         results.push({ id: step.id, status: "passed", ms: Date.now() - stepStart })
       } catch (error) {

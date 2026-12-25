@@ -114,6 +114,16 @@ describe("git fast paths", () => {
     expect((await status(repo)).branch).toBe("feat/instant")
   })
 
+  it("answers HEAD for a detached checkout and lists only real branches", async () => {
+    const repo = createCommittedRepo()
+    runGit(repo, ["checkout", "--detach"])
+
+    expect(await listBranches(repo)).toEqual({
+      branches: ["main"],
+      current: "HEAD",
+    })
+  })
+
   it("resolves headSha directly from loose refs and detached HEAD identically to git rev-parse HEAD", async () => {
     const repo = createCommittedRepo()
     const expectedMainSha = runGit(repo, ["rev-parse", "HEAD"]).trim()
@@ -253,5 +263,35 @@ describe("git fast paths", () => {
     })
     expect(diffIgnore.diff).toContain(".gitignore")
     expect(diffIgnore.diff).toContain("-brand-new")
+  })
+
+  it("does not reuse the snapshot of another folder in the same repository", async () => {
+    const repo = createCommittedRepo()
+    // Past the racy window, so the first snapshot is kept for reuse.
+    const oldTime = new Date(Date.now() - 10_000)
+    const backdate = (...paths: string[]) => {
+      for (const rel of paths) {
+        const target = path.join(repo, rel)
+        if (fs.existsSync(target)) fs.utimesSync(target, oldTime, oldTime)
+      }
+    }
+    for (const project of ["a", "b"]) {
+      fs.mkdirSync(path.join(repo, project))
+      fs.writeFileSync(path.join(repo, project, "tracked.txt"), "tracked\n")
+    }
+    backdate("README.md", "a/tracked.txt", "b/tracked.txt")
+    runGit(repo, ["add", "."])
+    runGit(repo, ["commit", "-m", "Add two projects"])
+    fs.writeFileSync(path.join(repo, "b", "new.txt"), "new\n")
+    backdate("b/new.txt", "a", "b", ".git/index", ".git/info/exclude", ".")
+
+    const refA = "refs/betterc0de/checkpoints/project-a/0"
+    const refB = "refs/betterc0de/checkpoints/project-b/0"
+    await captureCheckpoint({ cwd: path.join(repo, "a"), checkpointRef: refA })
+    await captureCheckpoint({ cwd: path.join(repo, "b"), checkpointRef: refB })
+
+    expect(runGit(repo, ["ls-tree", "-r", "--name-only", refB])).toContain(
+      "b/new.txt"
+    )
   })
 })

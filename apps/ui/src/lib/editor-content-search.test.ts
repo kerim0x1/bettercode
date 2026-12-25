@@ -26,6 +26,15 @@ describe("editor content search", () => {
     ])
   })
 
+  it("marks the word itself after a letter that grows in lower case", () => {
+    // "\u0130".toLowerCase() has two characters.
+    expect(
+      findOpenEditorContentMatches("\u0130\u0130 const Foo", "foo")
+    ).toEqual([
+      expect.objectContaining({ column: 10, length: 3, previewColumn: 10 }),
+    ])
+  })
+
   it("finds regex matches and reports invalid regex input", () => {
     expect(
       findOpenEditorContentMatches(
@@ -97,6 +106,29 @@ describe("editor content search", () => {
     ])
   })
 
+  it("leaves the disk result of a file whose tab does not hold its text", () => {
+    const openEditors = buildOpenEditorContentSearch({
+      projectPath: "/repo",
+      query: "needle",
+      tabs: [
+        tab({ filePath: "/repo/logo.svg", content: "", fileKind: "image" }),
+        tab({ filePath: "/repo/src/a.ts", content: "", isLoading: true }),
+        tab({ filePath: "/repo/src/b.ts", content: "", fileKind: "text" }),
+      ],
+    })
+
+    expect(
+      mergeContentSearchResultsWithOpenEditors({
+        diskResults: [
+          searchResult("logo.svg", "logo.svg"),
+          searchResult("src/a.ts", "a.ts"),
+          searchResult("src/b.ts", "b.ts"),
+        ],
+        openEditors,
+      }).map((result) => result.path)
+    ).toEqual(["logo.svg", "src/a.ts"])
+  })
+
   it("overlays open editor content over stale disk search results", () => {
     const diskResults: WorkspaceContentSearchResult[] = [
       searchResult("src/a.ts", "a.ts"),
@@ -164,7 +196,8 @@ function tab(
     documentVersion: 0,
     aiBaselineContent: input.aiBaselineContent ?? null,
     isDirty: input.isDirty ?? false,
-    isLoading: false,
+    fileKind: input.fileKind,
+    isLoading: input.isLoading ?? false,
     isPinned: input.isPinned ?? false,
     isPreview: input.isPreview ?? false,
     cursorLine: input.cursorLine ?? 1,

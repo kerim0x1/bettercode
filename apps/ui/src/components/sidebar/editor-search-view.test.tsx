@@ -1,7 +1,16 @@
 // @vitest-environment jsdom
 import { act } from "react"
 import { createRoot } from "react-dom/client"
-import { expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  buildOpenEditorContentSearch,
+  type OpenEditorContentSearchInput,
+} from "@/lib/editor-content-search"
+import {
+  EDITOR_REGEX_SEARCH_BUDGET_MS,
+  type EditorRegexSearchReply,
+} from "@/lib/editor-regex-search"
+import { useEditorStore, type EditorTab } from "@/lib/editor-store"
 import { openSourceTarget } from "@/lib/source-opener"
 import { searchContentDetailed } from "@/services/backend/workspaceApi"
 import { EditorSearchSidebarView } from "./editor-search-view"
@@ -86,4 +95,119 @@ it("applies the inline search options, opens a match, and restores input focus o
     vi.useRealTimers()
     vi.unstubAllGlobals()
   }
+})
+
+describe("a regular expression over the open files", () => {
+  const workers: FakeWorker[] = []
+  /** Answers when told to: a runaway pattern never does. */
+  class FakeWorker {
+    onmessage: ((event: { data: EditorRegexSearchReply }) => void) | null = null
+    onerror: (() => void) | null = null
+    input!: OpenEditorContentSearchInput
+    terminate = vi.fn()
+    constructor() {
+      workers.push(this)
+    }
+    postMessage(input: OpenEditorContentSearchInput) {
+      this.input = structuredClone(input)
+    }
+    answer() {
+      let data: EditorRegexSearchReply
+      try {
+        data = { data: buildOpenEditorContentSearch(this.input) }
+      } catch (error) {
+        data = { error: (error as Error).message }
+      }
+      this.onmessage!({ data })
+    }
+  }
+  let host: HTMLDivElement
+  let root: ReturnType<typeof createRoot>
+  const wait = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms)
+    })
+  const type = async (value: string) => {
+    const input = host.querySelector<HTMLInputElement>(
+      'input[aria-label="Search workspace code"]'
+    )!
+    act(() => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value"
+      )!.set!.call(input, value)
+      input.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+    await wait(200)
+  }
+
+  beforeEach(() => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+    vi.stubGlobal("Worker", FakeWorker)
+    vi.useFakeTimers()
+    vi.mocked(searchContentDetailed).mockResolvedValue({
+      truncated: false,
+      results: [],
+    })
+    useEditorStore.setState({
+      tabs: [
+        {
+          filePath: "/work/src/open.ts",
+          fileName: "open.ts",
+          content: "loadUser()\nloadTeam()",
+          isLoading: false,
+        } as EditorTab,
+      ],
+    })
+    host = document.createElement("div")
+    document.body.appendChild(host)
+    root = createRoot(host)
+    act(() => root.render(<EditorSearchSidebarView projectPath="/work" />))
+    act(() =>
+      host
+        .querySelector<HTMLButtonElement>(
+          'button[aria-label="Use regular expression"]'
+        )!
+        .click()
+    )
+  })
+
+  afterEach(() => {
+    act(() => root.unmount())
+    host.remove()
+    workers.length = 0
+    useEditorStore.setState({ tabs: [] })
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it("runs in a worker and lists what it finds", async () => {
+    await type("load(User|Team)")
+    expect(workers).toHaveLength(1)
+    expect(host.textContent).toContain("Searching…")
+    act(() => workers[0]!.answer())
+    await wait(0)
+    expect(host.textContent).toContain("2 matches in 1 file")
+    expect(workers[0]!.terminate).toHaveBeenCalled()
+  })
+
+  it("is stopped when it takes too long", async () => {
+    await type("(a+)+$")
+    await wait(EDITOR_REGEX_SEARCH_BUDGET_MS)
+    expect(workers[0]!.terminate).toHaveBeenCalled()
+    expect(host.querySelector("[role=alert]")?.textContent).toContain(
+      "takes too long"
+    )
+  })
+
+  it("is stopped when the pattern changes", async () => {
+    await type("(a+)+$")
+    await type("load[")
+    expect(workers[0]!.terminate).toHaveBeenCalled()
+    act(() => workers[1]!.answer())
+    await wait(0)
+    expect(host.querySelector("[role=alert]")?.textContent).toContain(
+      "Invalid search regex"
+    )
+  })
 })

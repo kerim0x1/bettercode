@@ -610,6 +610,9 @@ describe("ProviderService", () => {
     finishSend()
     await expect(handle.settled).resolves.toBeUndefined()
     expect(coordinator.activeOwner(INPUT.thread_id)).toBeNull()
+    expect(() =>
+      service.assertCanDispatch("another-thread", "openai")
+    ).not.toThrow()
   })
 
   it("uses a successful hard stop after targeted interruption fails without quarantining the adapter", async () => {

@@ -71,13 +71,15 @@ function parseBlocks(input: string): Block[] {
   let paragraph: string[] = []
   let code: string[] | null = null
   let language = ""
+  /** How far the block's fence is indented, in a list for example. */
+  let indent = 0
   const flushParagraph = () => {
     if (!paragraph.length) return
     blocks.push({ kind: "paragraph", text: paragraph.join("\n") })
     paragraph = []
   }
   for (const line of lines) {
-    const fence = line.match(/^```\s*([^\s]*)/)
+    const fence = line.match(/^(\s*)```\s*([^\s]*)/)
     if (fence) {
       if (code) {
         blocks.push({ kind: "code", text: code.join("\n"), language })
@@ -86,12 +88,14 @@ function parseBlocks(input: string): Block[] {
       } else {
         flushParagraph()
         code = []
-        language = fence[1] ?? ""
+        indent = fence[1]?.length ?? 0
+        language = fence[2] ?? ""
       }
       continue
     }
     if (code) {
-      code.push(line)
+      const leading = line.length - line.trimStart().length
+      code.push(line.slice(Math.min(indent, leading)))
       continue
     }
     if (!line.trim()) {
@@ -114,7 +118,7 @@ function parseBlocks(input: string): Block[] {
       blocks.push({ kind: "bullet", text: bullet[1] ?? "" })
       continue
     }
-    const quote = line.match(/^>\s?(.+)/)
+    const quote = line.match(/^>\s?(.*)/)
     if (quote) {
       flushParagraph()
       blocks.push({ kind: "quote", text: quote[1] ?? "" })

@@ -146,6 +146,13 @@ export function SettingsHooksSection() {
     void refresh()
   }, [refresh])
 
+  const closeForm = useCallback(() => {
+    setShowAddForm(false)
+    setEditingId(null)
+    setNewHook({ event: "on_message_send", command: "" })
+    setFormError(null)
+  }, [])
+
   const handleAddHook = useCallback(async () => {
     const command = newHook.command.trim()
     if (!command || saving) return
@@ -156,7 +163,8 @@ export function SettingsHooksSection() {
         id: editingId || undefined,
         event: newHook.event,
         command,
-        enabled: true,
+        // A hook that was switched off stays off when its command changes.
+        enabled: hooks.find((hook) => hook.id === editingId)?.enabled ?? true,
       })
     } catch (error) {
       // Keep the form and its text so the user can change or retry it.
@@ -165,11 +173,9 @@ export function SettingsHooksSection() {
     } finally {
       setSaving(false)
     }
-    setNewHook({ event: "on_message_send", command: "" })
-    setEditingId(null)
-    setShowAddForm(false)
+    closeForm()
     await refresh()
-  }, [editingId, newHook, refresh, saving])
+  }, [closeForm, editingId, hooks, newHook, refresh, saving])
 
   const toggleHook = useCallback(
     async (hook: RuntimeHook, enabled: boolean) => {
@@ -217,12 +223,6 @@ export function SettingsHooksSection() {
     setNewHook({ event: hook.event, command: hook.command })
     setFormError(null)
     setShowAddForm(true)
-  }, [])
-
-  const closeForm = useCallback(() => {
-    setShowAddForm(false)
-    setEditingId(null)
-    setFormError(null)
   }, [])
 
   if (loading) {

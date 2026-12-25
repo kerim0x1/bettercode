@@ -123,6 +123,61 @@ export async function removeDirectoryWithRetries(
   }
 }
 
+/** The ports a BetterC0de backend listens on, in the order it tries them. */
+export const DEFAULT_BACKEND_PORTS = [3773, 3774, 3775, 3776]
+
+/** The first of `ports` on which a healthy BetterC0de backend answers, or null. */
+export async function findHealthyBackend(ports, request = fetch) {
+  const answers = await Promise.all(
+    ports.map(async (port) => {
+      try {
+        const response = await request(`http://127.0.0.1:${port}/health`, {
+          signal: AbortSignal.timeout(750),
+        })
+        if (!response.ok) return null
+        const body = await response.json()
+        return body?.status === "ok" && body?.db === "ok" ? { port, body } : null
+      } catch {
+        // Nothing listens on this port, or not yet.
+        return null
+      }
+    })
+  )
+  return answers.find(Boolean) ?? null
+}
+
+/** How much of a command line the log shows. */
+const LOGGED_ARGS = 200
+
+/**
+ * The processes of a `ps -eo pid=,args=` listing whose command line has one
+ * of `markers` (the package's paths). `main` marks the app's own process:
+ * its helpers name a `--type`, and only it was started with the smoke's
+ * debugging port. That is decided on the whole command line: on macOS the
+ * paths alone are longer than what the log shows.
+ */
+export function packagedProcesses(listing, markers, ownPid) {
+  const processes = []
+  for (const line of listing.split("\n")) {
+    const match = line.trim().match(/^(\d+)\s+(.*)$/)
+    if (!match) continue
+    const [, pid, args] = match
+    // The display server and its wrapper go last, after the app has quit.
+    if (/\bxvfb-run\b|\bXvfb\b/.test(args)) continue
+    if (Number(pid) === ownPid || args.includes("packaged-startup-smoke")) continue
+    if (!markers.some((marker) => args.includes(marker))) continue
+    processes.push({
+      pid: Number(pid),
+      // An AppImage's runtime has the same arguments and waits for the app.
+      // Ending it ends xvfb-run, and the display, while the app still quits.
+      main:
+        args.includes("--remote-debugging-port") && !args.includes("--type=") && !/\.AppImage\s/i.test(args),
+      args: args.slice(0, LOGGED_ARGS),
+    })
+  }
+  return processes
+}
+
 /**
  * What `taskkill /pid <app> /T /F` did to the packaged app's process tree,
  * by its exit code and whether it is the first pass or the second:

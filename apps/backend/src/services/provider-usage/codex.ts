@@ -1,12 +1,12 @@
 import Database from "better-sqlite3"
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
 import zlib from "node:zlib"
 import {
   detectCodexCliAsync,
   isCodexCliAuthenticatedAsync,
 } from "../../cli/detect"
+import { defaultSessionRoots } from "../conversation-import/sources"
 import { scanAppendOnlyWithCache, type AppendScan } from "./cache"
 import {
   OPENAI_LONG_CONTEXT_TOKENS,
@@ -198,8 +198,10 @@ export function rateLimitsOf(
   for (const key of ["primary", "secondary"] as const) {
     const window = record(block[key])
     if (!window) continue
-    const usedPercent = numberValue(window.used_percent)
-    if (!Number.isFinite(usedPercent)) continue
+    const usedPercent = window.used_percent
+    if (typeof usedPercent !== "number" || !Number.isFinite(usedPercent)) {
+      continue
+    }
     const resetsAtSeconds = numberValue(window.resets_at)
     if (resetsAtSeconds > 0 && resetsAtSeconds * 1000 <= now) continue
     const resetsAt =
@@ -615,7 +617,7 @@ export async function collectCodexUsage(options: {
   refresh: boolean
 }): Promise<ProviderUsageReport> {
   const startedAt = Date.now()
-  const home = path.join(os.homedir(), ".codex")
+  const home = defaultSessionRoots().codex
   const detected = await detectCodexCliAsync(undefined, {
     isAuthenticated: isCodexCliAuthenticatedAsync,
     authType: "cli",
@@ -831,7 +833,7 @@ export async function collectCodexUsage(options: {
   const splitCoverage = totalTokens > 0 ? splitTotal / totalTokens : 1
   if (splitTotal > 0 && splitCoverage < 0.95) {
     notes.push(
-      `The token split is read from the end of each session log and covers ${percent(splitCoverage)} of those tokens; the rest belongs to logs whose final tally sits further back than the tail that is read.`
+      `The token split covers ${percent(splitCoverage)} of those tokens; the other session logs are missing, unreadable or too large to unpack.`
     )
   }
   if (missingRollouts > 0) {
@@ -845,7 +847,7 @@ export async function collectCodexUsage(options: {
     )
   }
   if (!databasePath) {
-    notes.push("No Codex thread index was found in ~/.codex.")
+    notes.push("No Codex thread index was found in the Codex folder.")
   }
 
   const hasData = threads.length > 0
@@ -859,7 +861,7 @@ export async function collectCodexUsage(options: {
     plan,
     source: databasePath
       ? `${path.basename(databasePath)} + rollout rate limits`
-      : "~/.codex",
+      : "Codex folder",
     fetchedAt: new Date().toISOString(),
     scannedMs: Date.now() - startedAt,
     summary,

@@ -27,7 +27,10 @@ export function buildOpenEditorReferenceSearch(input: {
 
   const results: WorkspaceContentSearchResult[] = []
   for (const tab of input.tabs) {
-    if (tab.diff) continue
+    // Only these buffers hold the file's text; the disk result stands for
+    // the others.
+    if (tab.diff || tab.isLoading || (tab.fileKind ?? "text") !== "text")
+      continue
     const path = relativeEditorPath(input.projectPath, tab.filePath)
     searchedPathKeys.add(referencePathKey(path))
     const matches = findOpenEditorSymbolMatches(tab.content, symbol)

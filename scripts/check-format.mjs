@@ -75,7 +75,7 @@ function git(args, { allowFailure = false } = {}) {
   return result.stdout
 }
 
-function resolveBase(env = process.env) {
+export function resolveBase(env = process.env) {
   const explicit = normalizeBase(env.FORMAT_BASE)
   if (explicit) {
     const commit = git(["rev-parse", "--verify", "--quiet", `${explicit}^{commit}`], {

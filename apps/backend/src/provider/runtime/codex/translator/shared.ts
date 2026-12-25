@@ -1090,51 +1090,95 @@ export function normalizeMcpElicitationQuestions(
       ]
 }
 
+/** What a form field lets the user pick, and the value its server expects back. */
+function mcpElicitationChoices(
+  schema: Record<string, unknown>
+): Array<{ label: string; value: unknown; description?: string }> {
+  if (schema.type === "boolean")
+    return [
+      { label: "Yes", value: true },
+      { label: "No", value: false },
+    ]
+  const nested =
+    (schema.type === "array" ? codexRecord(schema.items) : null) ?? schema
+  const enumValues = Array.isArray(nested.enum) ? nested.enum : schema.enum
+  const plain = (Array.isArray(enumValues) ? enumValues : []).flatMap(
+    (value) =>
+      typeof value === "string" && value.trim()
+        ? [{ label: value.trim(), value }]
+        : []
+  )
+  if (plain.length > 0) return plain
+  const titled = Array.isArray(nested.oneOf) ? nested.oneOf : nested.anyOf
+  return (Array.isArray(titled) ? titled : []).flatMap((choice) => {
+    const record = codexRecord(choice)
+    const label =
+      readOptionalString(record, ["title"]) ??
+      readOptionalString(record, ["const"])
+    if (!record || !label) return []
+    const description = readOptionalString(record, ["description"])
+    return [
+      {
+        label,
+        value: record.const ?? label,
+        ...(description ? { description } : {}),
+      },
+    ]
+  })
+}
+
 export function mcpElicitationOptions(
   schema: Record<string, unknown>
 ): Array<string | { label: string; description?: string }> {
-  const enumValues = Array.isArray(schema.enum)
-    ? schema.enum
-        .filter((value): value is string => typeof value === "string")
-        .map((value) => value.trim())
-        .filter(Boolean)
-    : []
-  if (enumValues.length > 0) return enumValues
+  return mcpElicitationChoices(schema).map(({ label, description }) =>
+    description ? { label, description } : label
+  )
+}
 
-  const nested =
-    schema.type === "array" &&
-    schema.items &&
-    typeof schema.items === "object" &&
-    !Array.isArray(schema.items)
-      ? (schema.items as Record<string, unknown>)
-      : schema
-  const choices = Array.isArray(nested.oneOf)
-    ? nested.oneOf
-    : Array.isArray(nested.anyOf)
-      ? nested.anyOf
-      : []
-  return choices
-    .map((choice): string | { label: string; description?: string } | null => {
-      if (!choice || typeof choice !== "object" || Array.isArray(choice)) {
-        return null
-      }
-      const record = choice as Record<string, unknown>
-      const labelSource =
-        typeof record.title === "string" && record.title.trim()
-          ? record.title
-          : typeof record.const === "string" && record.const.trim()
-            ? record.const
-            : ""
-      const label = labelSource.trim()
-      if (!label) return null
-      const description =
-        typeof record.description === "string" && record.description.trim()
-          ? record.description.trim()
-          : undefined
-      return description ? { label, description } : label
+/**
+ * The form content for the MCP server. Clients answer with the label or the
+ * typed text; the server validates against its schema, so labels, booleans,
+ * numbers and lists are turned back into what the field asks for. An answer
+ * that does not fit goes back as typed, so the server can report it.
+ */
+export function mcpElicitationContent(
+  params: unknown,
+  answers: Record<string, unknown>
+): Record<string, unknown> {
+  const properties = codexRecord(
+    codexRecord(codexRecord(params)?.requestedSchema)?.properties
+  )
+  return Object.fromEntries(
+    Object.entries(answers).map(([id, answer]) => {
+      const property =
+        properties && Object.hasOwn(properties, id)
+          ? codexRecord(properties[id])
+          : null
+      if (!property) return [id, answer]
+      if (property.type !== "array")
+        return [id, mcpElicitationValue(property, answer)]
+      const values: unknown[] = Array.isArray(answer) ? answer : [answer]
+      return [id, values.map((value) => mcpElicitationValue(property, value))]
     })
-    .filter(
-      (option): option is string | { label: string; description?: string } =>
-        option !== null
-    )
+  )
+}
+
+function mcpElicitationValue(
+  property: Record<string, unknown>,
+  answer: unknown
+): unknown {
+  const choice = mcpElicitationChoices(property).find(
+    (candidate) => candidate.label === answer
+  )
+  if (choice) return choice.value
+  if (typeof answer !== "string" || !answer.trim()) return answer
+  if (property.type === "boolean") {
+    if (/^(?:true|yes)$/i.test(answer.trim())) return true
+    if (/^(?:false|no)$/i.test(answer.trim())) return false
+  }
+  if (property.type === "number" || property.type === "integer") {
+    const number = Number(answer)
+    if (Number.isFinite(number)) return number
+  }
+  return answer
 }

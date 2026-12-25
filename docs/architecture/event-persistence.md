@@ -20,6 +20,15 @@ snapshot writes use bounded retry and the durable recovery spool; failed
 journal writes block later projection and enter the journal recovery queue.
 The renderer-facing provider event schema is unchanged.
 
+Buffered transcripts share a 32 MiB budget. Above it, the reply that has been
+idle longest is saved and leaves memory. If its turn goes on, the stored row is
+read back first: journaled events do that at once, streamed text waits up to
+250 ms so that one read serves the whole burst. A row that is missing or older
+than the snapshot that left memory is never continued. If the snapshot went to
+the recovery spool instead, the spool is replayed before the read. Text that
+could not be saved at all is reported as a durability failure, and the reply is
+stored with `transcriptTruncated`.
+
 The renderer batches adjacent deltas of the same kind, preserving the order of
 reasoning, answer and plan runs within each frame. Structural events flush that
 queue before changing state. A tool first observed as an update or completion
@@ -124,6 +133,15 @@ checkpoint admission through the normal journal and projection lane before
 acknowledging it; the Git snapshots retain the actual file contents. Admission
 durability checks and journal size limits remain enforced.
 
+If Git cannot capture the files at the end of a turn (the folder is gone, a
+command fails or times out), only that turn loses its checkpoint. One
+transaction closes its admission and records the turn with an empty patch and
+the ref `checkpoint-unavailable:<turn>`, so it keeps its number, a revert to it is
+refused instead of falling back to another turn's ref, and the next start does not
+capture later files as the end of that turn. The chat gets a `runtime.warning`
+with the code `checkpoint_failed`. The backend still stops when a Git process may
+have survived its termination, or when the outcome cannot be written.
+
 ## The bus lanes
 
 `provider/events.ts` carries three lanes. `event` is raw legacy input (the
@@ -134,9 +152,9 @@ is journaled: with conversation auto-save off only the terminal event of a
 tracked dispatch is, and transcript-lane deltas fold into the snapshot
 instead; those still reach `projected`. A journaled event reaches it only
 once projected and receipted, and an event the bridge declined or failed on
-never does. The checkpoint reactor listens on `projected`, so it cannot
-observe an event before the journal did, whichever component subscribed
-first. Nothing re-enters `event` from `projected`, so there is no loop.
+never does. The checkpoint reactor listens on none of them: the turn's owner
+awaits it before the dispatch and after the terminal event. Nothing re-enters
+`event` from `projected`, so there is no loop.
 
 The WebSocket wire (`provider.runtimeEvent`) is unchanged: frames keep the
 legacy shape and are built from the same decorated legacy view projections

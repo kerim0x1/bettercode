@@ -177,6 +177,8 @@ export function scanAppendOnlyWithCache<T>(options: {
     file: string,
     from: AppendScan<T> | null
   ) => Promise<AppendScan<T> | null>
+  /** For values that depend on more than their file: false drops a cached one. */
+  isCurrent?: (file: string, value: T) => boolean
 }): Promise<FileScanResult<T>> {
   return scanFiles<T>({
     ...options,
@@ -243,6 +245,7 @@ async function scanFiles<T>(options: {
     cached: CacheEntry<unknown> | undefined,
     stat: fs.Stats
   ) => Promise<CacheEntry<T> | null>
+  isCurrent?: (file: string, value: T) => boolean
 }): Promise<FileScanResult<T>> {
   const revision = options.revision ?? 0
   const previous = options.dataDir
@@ -265,7 +268,11 @@ async function scanFiles<T>(options: {
       } catch {
         continue
       }
-      const cached = previous[file]
+      const saved = previous[file]
+      const cached =
+        saved && options.isCurrent?.(file, saved.value as T) === false
+          ? undefined
+          : saved
       if (
         cached &&
         cached.size === stat.size &&

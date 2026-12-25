@@ -11,6 +11,7 @@ import { DesignCanvas } from "@/components/design/design-canvas"
 import { CanvasElementInspector } from "@/components/design/canvas-element-inspector"
 import { useCanvasPreviewStore } from "@/components/design/canvas-preview-store"
 import { cn } from "@/lib/utils"
+import { ignoreEmbeddedPages } from "@/lib/embedded-pages"
 import type { UiProvider } from "@/lib/provider-types"
 import {
   DESIGN_CHAT_PANEL_DEFAULT_WIDTH,
@@ -72,9 +73,9 @@ export function DesignModeSurface({
     chatWidthPreference,
     availableWidth
   )
-  // While a drag is in flight a full-window overlay owns the pointer: the
-  // preview is an iframe, and once the cursor crosses into it the window
-  // stops receiving mousemove/mouseup and the drag would silently die there.
+  // While a drag is in flight the previews ignore the mouse, or the window would
+  // miss its moves and its release over them. The full-window overlay keeps the
+  // resize cursor.
   const [chatDrag, setChatDrag] = useState<{ x: number; width: number } | null>(
     null
   )
@@ -83,7 +84,7 @@ export function DesignModeSurface({
     if (!chatDrag) return
     const onMove = (event: MouseEvent) => {
       // A click must still reach the separator so double-click can reset it.
-      // Cover the preview only after the pointer actually starts dragging.
+      // Cover the window only after the pointer actually starts dragging.
       if (!resizingChat && Math.abs(chatDrag.x - event.clientX) < 3) return
       setResizingChat(true)
       setChatWidthPreference(
@@ -106,6 +107,11 @@ export function DesignModeSurface({
       window.removeEventListener("blur", onEnd)
     }
   }, [chatDrag, availableWidth, resizingChat])
+  const draggingChat = chatDrag !== null
+  useEffect(
+    () => (draggingChat ? ignoreEmbeddedPages() : undefined),
+    [draggingChat]
+  )
   const startChatResize = useCallback(
     (event: ReactMouseEvent<HTMLDivElement>) => {
       if (event.button !== 0) return
@@ -131,9 +137,7 @@ export function DesignModeSurface({
         <DesignCanvas activeThreadId={activeThreadId} providers={providers} />
       </div>
 
-      {/* Resizer lives in the gap between the cards, like the editor's. The
-          drag overlay is needed here and not there because this side has an
-          iframe that would otherwise swallow the pointer mid-drag. */}
+      {/* Resizer lives in the gap between the cards, like the editor's. */}
       <div
         role="separator"
         aria-orientation="vertical"

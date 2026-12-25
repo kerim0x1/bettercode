@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 import * as git from "@/services/backend/gitApi"
+import { HttpError } from "@/lib/errors/types"
 import { resetWorkspaceGitStore } from "@/lib/workspace-git-store"
 import { DiffPanel } from "./diff-panel"
 import { ChangedFilesFilter, DiffSidebarEmpty } from "./diff-panel-sidebar"
@@ -235,6 +236,78 @@ describe("diff panel surfaces", () => {
       expect(staged).toHaveBeenCalledOnce()
     } finally {
       act(() => root.unmount())
+      vi.restoreAllMocks()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("shows the next change after a collapsed one was staged, and a conflict only where it happened", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      }
+    )
+    const host = document.body.appendChild(document.createElement("div"))
+    const root = createRoot(host)
+    const hunk = (line: number) =>
+      `@@ -${line} +${line} @@\n-old ${line}\n+new ${line}\n`
+    const diff = (...lines: number[]) => {
+      const text = `diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n${lines.map(hunk).join("")}`
+      return {
+        diff: text,
+        diff_text: text,
+        diffText: text,
+        totalBytes: text.length,
+        truncated: false,
+      }
+    }
+    const unstaged = vi
+      .spyOn(git, "gitDiff")
+      .mockResolvedValue(diff(10, 20, 30))
+    vi.spyOn(git, "gitDiffStaged").mockResolvedValue(diff(1))
+    const apply = vi
+      .spyOn(git, "gitApplyHunk")
+      .mockImplementationOnce(async () => {
+        unstaged.mockResolvedValue(diff(20, 30))
+        return {} as Awaited<ReturnType<typeof git.gitApplyHunk>>
+      })
+      .mockRejectedValueOnce(new HttpError("hunk changed", 409, "/git/hunk"))
+    const click = (selector: string) =>
+      act(async () => host.querySelector<HTMLElement>(selector)!.click())
+    const stage = '[title="Accept and stage this change"]'
+    const open = () =>
+      [...host.querySelectorAll(".diff-hunk-toggle")].map(
+        (toggle) =>
+          `${toggle.querySelector("small")?.textContent} ${toggle.getAttribute("aria-expanded")}`
+      )
+    try {
+      await act(async () =>
+        root.render(<DiffPanel open cwd="C:/repo" onClose={() => {}} />)
+      )
+      await click('[aria-label="Collapse change 1"]')
+      expect(open()).toEqual(["Line 10 false", "Line 20 true", "Line 30 true"])
+      await click(stage)
+      expect(apply).toHaveBeenCalledTimes(1)
+      expect(open()).toEqual(["Line 20 true", "Line 30 true"])
+
+      await click(stage)
+      expect(host.textContent).toContain("Diff changed")
+      const tab = [...host.querySelectorAll<HTMLElement>('[role="tab"]')].find(
+        (item) => item.textContent?.startsWith("Staged")
+      )!
+      await act(async () => {
+        tab.dispatchEvent(
+          new MouseEvent("mousedown", { bubbles: true, button: 0 })
+        )
+      })
+      expect(open()).toEqual(["Line 1 true"])
+      expect(host.textContent).not.toContain("Diff changed")
+    } finally {
+      act(() => root.unmount())
+      host.remove()
       vi.restoreAllMocks()
       vi.unstubAllGlobals()
     }

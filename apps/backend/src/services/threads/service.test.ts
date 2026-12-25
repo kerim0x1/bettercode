@@ -2,13 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { openDatabase, type Db } from "../../persistence/db"
-import { runMigrations } from "../../persistence/migrations"
+import type { Db } from "../../persistence/db"
 import { logger } from "../../observability/logger"
 import { HttpError } from "../../errors"
 import { ThreadService } from "./service"
 import { parseThreadSaveMessage } from "./parsers"
 import type { ThreadSaveMessage, ThreadSaveRequest } from "./types"
+import { openMigratedDatabase } from "../../testUtils/migrated-db"
 
 const CREATED_AT = "2026-01-01T00:00:00.000Z"
 
@@ -71,8 +71,7 @@ describe("ThreadService.save protects runtime-authored rows", () => {
 
   beforeEach(() => {
     directory = fs.mkdtempSync(path.join(os.tmpdir(), "bc0de-thread-save-"))
-    db = openDatabase(path.join(directory, "test.sqlite"))
-    runMigrations(db)
+    db = openMigratedDatabase(path.join(directory, "test.sqlite"))
     svc = new ThreadService(db)
   })
 
@@ -519,8 +518,7 @@ describe("ThreadService thread list query plan", () => {
 
   beforeEach(() => {
     directory = fs.mkdtempSync(path.join(os.tmpdir(), "bc0de-thread-plan-"))
-    db = openDatabase(path.join(directory, "test.sqlite"))
-    runMigrations(db)
+    db = openMigratedDatabase(path.join(directory, "test.sqlite"))
     svc = new ThreadService(db)
   })
 
@@ -779,6 +777,29 @@ describe("ThreadService thread list query plan", () => {
     })
     expect(ids(second.items)).toEqual(["thread-b", "thread-d"])
     expect(second.next).toBeNull()
+  })
+
+  it("lists up to 1,000 chats in one page", () => {
+    db.transaction(() => {
+      for (let index = 0; index < 1_002; index += 1) {
+        svc.upsertThreadMeta({
+          ...saveRequest([]),
+          thread_id: `thread-${String(index).padStart(4, "0")}`,
+        })
+      }
+    })()
+
+    const first = svc.listThreadsPage({ limit: 1_000 })
+    expect(first.items).toHaveLength(1_000)
+    const second = svc.listThreadsPage({
+      limit: 1_000,
+      beforeUpdatedAt: first.next!.updatedAt,
+      beforeThreadId: first.next!.threadId,
+    })
+    expect(second.items).toHaveLength(2)
+    expect(second.next).toBeNull()
+    expect(svc.listThreadsPage({ limit: 5_000 }).items).toHaveLength(1_000)
+    expect(svc.listThreadsPage().items).toHaveLength(100)
   })
 
   it("returns one thread exactly as the list does, and nothing for unknown or archived ids", () => {

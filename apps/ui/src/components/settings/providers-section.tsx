@@ -1676,12 +1676,12 @@ function InstanceCard({
                 : "text-muted-foreground"
           )}
         >
-          {snapshot.updateState.status === "failed" ? (
-            <AlertTriangleIcon className="mt-0.5 size-3.5 shrink-0" />
+          {isProviderUpdateActive(snapshot) ? (
+            <Loader2Icon className="mt-0.5 size-3.5 shrink-0 motion-safe:animate-spin" />
           ) : snapshot.updateState.status === "succeeded" ? (
             <CheckCircle2Icon className="mt-0.5 size-3.5 shrink-0" />
           ) : (
-            <Loader2Icon className="mt-0.5 size-3.5 shrink-0 motion-safe:animate-spin" />
+            <AlertTriangleIcon className="mt-0.5 size-3.5 shrink-0" />
           )}
           <span className="line-clamp-2">
             Update {snapshot.updateState.status}

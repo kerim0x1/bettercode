@@ -196,7 +196,7 @@ export function ChatTranscript({
   minimalChat,
   activeThreadId,
   activeProjectPath,
-  handleSubmit,
+  handleSubmit: submitNow,
   setConfirmAction,
   setPlanModalContent,
   streamingText,
@@ -243,6 +243,16 @@ export function ChatTranscript({
   /** False when kept warm in the column's hidden keep-alive pool. */
   isVisible?: boolean
 }) {
+  // A settled message keeps the callbacks of its last render, so they must
+  // reach the submit handler that knows the current providers.
+  const submitRef = useRef(submitNow)
+  useLayoutEffect(() => {
+    submitRef.current = submitNow
+  })
+  const handleSubmit = useCallback(
+    (payload: ChatSubmitPayload) => submitRef.current(payload),
+    []
+  )
   const editorCompact = false
   const showMessageTimestamps = useSettingsStore(
     (state) => state.showMessageTimestamps

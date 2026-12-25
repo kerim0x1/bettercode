@@ -211,6 +211,9 @@ describe("ProviderHub structure", () => {
 
   it("does not grow back past the ratchet", () => {
     const lines = hub.split("\n").length
-    expect(lines).toBeLessThanOrEqual(PROVIDER_HUB_MAX_LINES)
+    expect(
+      lines,
+      `ProviderHub.ts has ${lines} lines, the limit is ${PROVIDER_HUB_MAX_LINES}. Move code into an extracted module; do not raise the limit.`
+    ).toBeLessThanOrEqual(PROVIDER_HUB_MAX_LINES)
   })
 })

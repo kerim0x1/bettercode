@@ -425,13 +425,13 @@ export default function EditScreen() {
   )
 
   const comparison = useMemo(() => {
-    if (!conflict) return null
+    if (!conflict || !comparing) return null
     return (
       parseGitDiff(
         unifiedFileDiff(relative, conflict.theirs, conflict.mine)
       )[0] ?? null
     )
-  }, [conflict, relative])
+  }, [comparing, conflict, relative])
 
   return (
     <Screen edges={["top", "bottom"]}>
@@ -522,7 +522,7 @@ export default function EditScreen() {
         </>
       )}
       <Modal
-        visible={comparing && comparison !== null}
+        visible={comparison !== null}
         animationType="slide"
         onRequestClose={() => setComparing(false)}
       >

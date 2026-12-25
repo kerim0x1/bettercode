@@ -121,6 +121,13 @@ It does not own workspace files or provider processes.
   out and flagged (`textOmitted`, `dataOmitted`). When a diff is expanded or
   an attachment shown, the renderer fetches that message whole
   (`GET /threads/:id/messages/:messageId`, `lib/chat/message-payloads.ts`).
+- With that page it reads the newest 200 activities and the state of the
+  older ones (`GET /threads/:id/activities?kinds=state`,
+  `activity-projection/activity-state.ts`): requests, plans, tasks and
+  sub-agent calls whole, other tool calls as outlines. The chat shows with
+  those; the older rows follow in the background, up to 1,000 in all
+  (`lib/chat/activity-loading.ts`). `activitiesLoadedByThread` is set once
+  they are there.
 - Tool output is bounded at 64 KiB of JSON per activity
   (`packages/schema/src/output-bounds.ts`). A large value keeps its head and
   tail, marks the cut in the text, and records `outputTruncated`,
@@ -153,8 +160,9 @@ HTTP and WebSocket handlers delegate into shared TypeScript services:
   `on_message_send` hooks in order (a goal or an Autonomous Work run runs
   them once for the command that sets it going, not for each of its turns);
   one that fails refuses the message (422 `message_hook_failed`) and each run is
-  recorded in `hooks.json`. Identical in-flight sends with the same message ID
-  in a thread share the hook run and admission result. An unreadable
+  recorded in `hooks.json`. A chat whose turn still runs refuses the message
+  (409 `turn_active`) before a hook runs. Identical in-flight sends with the
+  same message ID in a thread share the hook run and admission result. An unreadable
   `hooks.json` or an enabled hook without a valid approval marker refuses
   the message. A request with `prepareTurn`, which the desktop, the
   remote web UI and the phone all send, also gets its system instruction
@@ -172,7 +180,8 @@ HTTP and WebSocket handlers delegate into shared TypeScript services:
   chat's `thread.metadata.updated` event and projected into
   `projection_threads.autonomy_json` (migration 55), so it survives a window
   reload and a backend restart; a run left working by an earlier process
-  comes back paused. Routes are `POST /chat/autonomy/{start,resume,pause,stop,task}`
+  comes back paused, and a run whose turn ended on a provider limit pauses
+  itself. Routes are `POST /chat/autonomy/{start,resume,pause,stop,task}`
   (`http/routes/chat-autonomy.ts`). A run needs conversation auto-save and a
   provider the backend runs itself, and cannot start while a goal is active
   in the same chat.
@@ -406,7 +415,8 @@ binary when one is found.
 - **Application log.** Main-process output, forwarded backend output and
   renderer warnings and errors are redacted and written to `logs/app.log` in
   the data directory (`~/.betterc0de/userdata` in packaged builds), rotated at
-  5 MB with two older files kept (`shared/rotating-log-file.cjs`). Settings →
+  5 MB with two older files kept (`shared/rotating-log-file.cjs`). A backend
+  line keeps its own level; one without a level counts as an error. Settings →
   General → Privacy & Diagnostics opens the folder.
 - **Electron fuses.** The `afterPack` hook `scripts/after-pack-fuses.cjs`
   sets the fuses of every packaged build and fails the build if reading them
@@ -474,8 +484,8 @@ binary when one is found.
 ## Verification
 
 `verify:source` includes schema builds, Desktop/Backend/Shell/Mobile
-typechecks, tests, lint and packaging contracts. CI runs the full `release:check` on every
-platform, including the backend startup/RSS budget, the production build and a
+typechecks, tests, lint and packaging contracts. CI runs the steps of
+`release:check` on every platform, including the backend startup/RSS budget, the production build and a
 launch of the packaged app; see [ci.md](../development/ci.md).
 The renderer build enforces vendor dependency cycles and byte budgets. Radix,
 Floating UI and command/overlay packages share a chunk because their dependency

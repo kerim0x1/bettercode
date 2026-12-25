@@ -37,7 +37,10 @@ import {
   runBoundedWorkspaceCommand,
   type ProjectFormatterOperationReservation,
 } from "./processes"
-import { readBetterC0deProjectConfigs } from "./project-config"
+import {
+  readBetterC0deProjectConfigs,
+  type ProjectConfigEntry,
+} from "./project-config"
 import { readStringArray } from "./search"
 
 interface WorkspaceRegularFileSnapshot {
@@ -178,10 +181,13 @@ async function createWorkspaceFormatterCandidateDestination(
 ): Promise<FormatterStagingDestination> {
   await assertWorkspaceDirectoryUnchanged(root, rootIdentity)
   await assertWorkspaceDirectoryUnchanged(root, parentIdentity)
-  const extension = path.extname(originalFile)
+  // The whole suffix, so that rules for names like *.component.html apply.
+  const suffix = path.basename(originalFile).replace(/^\.?[^.]*/, "")
   const destination = path.join(
     parentIdentity.path,
-    `.betterc0de-format-${randomUUID()}${extension}`
+    `.betterc0de-format-${randomUUID()}${
+      suffix.length <= 100 ? suffix : path.extname(originalFile)
+    }`
   )
   if (destination === originalFile) {
     throw new Error("formatter candidate path collided with its target")
@@ -473,6 +479,8 @@ export interface ProjectFormatRunTemplate {
   stdout: string
   stderr: string
   timedOut: boolean
+  /** The formatter had nothing to change, or its ignore file names the file. */
+  unchanged?: boolean
   skippedReason?: string
 }
 
@@ -489,24 +497,36 @@ export async function listProjectFormatters(
   cwd: string
 ): Promise<ProjectFormatterTemplate[]> {
   const root = path.resolve(cwd)
-  const byId = new Map<string, ProjectFormatterTemplate>()
-
-  for (const {
-    config,
-    sourcePath,
-    workspaceControlled,
-  } of await readBetterC0deProjectConfigs(root)) {
-    const formatterConfig = readConfigValue(config, "formatter")
-    for (const formatter of projectFormattersFromConfig(
-      formatterConfig,
-      sourcePath
-    )) {
-      byId.set(formatter.id, { ...formatter, workspaceControlled })
+  const formatters = mergeProjectTools<ProjectFormatterTemplate>(
+    await readBetterC0deProjectConfigs(root),
+    "formatter",
+    {
+      builtins: ({ sourcePath, workspaceControlled }) =>
+        OPEN_CODE_BUILTIN_FORMATTERS.map((formatter) => ({
+          ...projectFormatterFromBuiltin(formatter, `${sourcePath}#formatter`),
+          workspaceControlled,
+        })),
+      allOff: ({ sourcePath, workspaceControlled }) => ({
+        id: "builtins",
+        name: "BetterC0de built-in formatters",
+        enabled: false,
+        sourcePath: `${sourcePath}#formatter`,
+        command: "",
+        args: [],
+        env: {},
+        extensions: [],
+        builtin: true,
+        workspaceControlled,
+      }),
+      configured: (id, raw, { sourcePath, workspaceControlled }) => {
+        const formatter = projectFormatterFromConfig(id, raw, sourcePath)
+        return formatter && { ...formatter, workspaceControlled }
+      },
+      linkedIds: ["ruff", "uv"],
     }
-  }
-
+  )
   const annotated = await Promise.all(
-    Array.from(byId.values()).map((formatter) =>
+    formatters.map((formatter) =>
       annotateProjectFormatterAvailability(root, formatter)
     )
   )
@@ -558,24 +578,32 @@ export async function formatProjectFile(input: {
     path.dirname(file)
   )
 
-  const formatters = (await listProjectFormatters(root)).filter((formatter) => {
-    if (input.allowWorkspaceCommands === true) return true
-    if (!formatter.workspaceControlled && !formatter.builtin) return true
-    logger.warn(
-      { sourcePath: formatter.sourcePath },
-      "ignoring formatter command because the workspace is not explicitly trusted"
-    )
-    return false
-  })
-  const candidates = selectProjectFormattersForFile(
-    formatters,
+  const matching = selectProjectFormattersForFile(
+    await listProjectFormatters(root),
     file,
     input.formatterId
   )
+  const candidates =
+    input.allowWorkspaceCommands === true
+      ? matching
+      : matching.filter(
+          (formatter) => !formatter.workspaceControlled && !formatter.builtin
+        )
+  const untrusted = matching.filter(
+    (formatter) => formatter.available && !candidates.includes(formatter)
+  )
+  if (untrusted.length > 0) {
+    logger.warn(
+      { sourcePaths: untrusted.map((formatter) => formatter.sourcePath) },
+      "ignoring formatter commands because the workspace is not explicitly trusted"
+    )
+  }
   if (candidates.length === 0) {
-    const skippedReason = input.formatterId?.trim()
-      ? `No enabled BetterC0de formatter named "${input.formatterId}" matches ${path.basename(file)}.`
-      : `No enabled BetterC0de formatter matches ${path.basename(file)}.`
+    const skippedReason = untrusted.length
+      ? "Trust this workspace to run its formatters."
+      : input.formatterId?.trim()
+        ? `No enabled BetterC0de formatter named "${input.formatterId}" matches ${path.basename(file)}.`
+        : `No enabled BetterC0de formatter matches ${path.basename(file)}.`
     return {
       file: path.relative(root, file) || path.basename(file),
       formatted: false,
@@ -723,6 +751,9 @@ export async function formatProjectFile(input: {
               ),
               PROJECT_FORMATTER_OUTPUT_BUDGET
             )
+            if (accepted.digest === working.digest) {
+              result = { ...result, unchanged: true }
+            }
             await removeStagedFormatterFile(working)
             working = accepted
           } catch (error) {
@@ -747,7 +778,7 @@ export async function formatProjectFile(input: {
       }
     }
 
-    if (results.some((result) => result.success)) {
+    if (working.digest !== originalDigest) {
       await commitStagedFormatterFile({
         root,
         relativePath: input.relativePath,
@@ -855,7 +886,7 @@ const OPEN_CODE_BUILTIN_FORMATTERS: BuiltinFormatterDefinition[] = [
     "prettier",
     OPEN_CODE_PRETTIER_EXTENSIONS,
     "prettier",
-    ["--write", "$FILE"],
+    ["--stdin-filepath", "$FILE"],
     { BUN_BE_BUN: "1" },
     (workspaceRoot, filePath) =>
       packageJsonHasDependency(workspaceRoot, filePath, "prettier")
@@ -1257,6 +1288,38 @@ async function commitStagedFormatterFile(input: {
   })
 }
 
+async function readStagedFormatterFile(
+  staged: StagedFormatterFile
+): Promise<Buffer> {
+  const chunks: Buffer[] = []
+  await streamVerifiedRegularFile(
+    staged.path,
+    staged.snapshot,
+    async (chunk) => void chunks.push(Buffer.from(chunk))
+  )
+  return Buffer.concat(chunks)
+}
+
+async function replaceStagedFormatterFile(
+  staged: StagedFormatterFile,
+  contents: string
+): Promise<void> {
+  const handle = await fs.open(
+    staged.path,
+    fsSync.constants.O_WRONLY | NO_FOLLOW_FLAG
+  )
+  try {
+    const identity = workspacePathIdentity(await handle.stat())
+    if (!sameWorkspacePathIdentity(staged.snapshot.identity, identity)) {
+      throw workspacePathChanged("formatter staging path changed")
+    }
+    await handle.truncate(0)
+    await writeAllToFileHandle(handle, Buffer.from(contents, "utf8"))
+  } finally {
+    await handle.close()
+  }
+}
+
 async function runProjectFormatter(
   cwd: string,
   formatter: ProjectFormatterTemplate,
@@ -1265,8 +1328,17 @@ async function runProjectFormatter(
   relativePath: string,
   expectedTarget: WorkspaceRegularFileSnapshot
 ): Promise<ProjectFormatRunTemplate> {
-  const { command, args } = buildProjectFormatterCommand(formatter, staged.path)
+  // Prettier picks its rules by the file's name and folder. It gets the real
+  // name and prints the result, instead of writing to the staged copy.
+  const printsResult =
+    formatter.builtin && formatter.args.includes("--stdin-filepath")
+  const outputLimitBytes = printsResult
+    ? PROJECT_FORMATTER_ACCEPTED_OUTPUT_LIMIT_BYTES
+    : PROJECT_FORMATTER_OUTPUT_LIMIT
   const reported = buildProjectFormatterCommand(formatter, originalFile)
+  const { command, args } = printsResult
+    ? reported
+    : buildProjectFormatterCommand(formatter, staged.path)
   const spawnSpec = buildProjectFormatterSpawn(command, args)
   const result = await runBoundedWorkspaceCommand({
     command: spawnSpec.command,
@@ -1274,8 +1346,9 @@ async function runProjectFormatter(
     windowsVerbatimArguments: spawnSpec.windowsVerbatimArguments,
     cwd,
     env: buildProjectFormatterEnv(formatter.env),
+    ...(printsResult ? { stdin: await readStagedFormatterFile(staged) } : {}),
     timeoutMs: PROJECT_FORMATTER_TIMEOUT_MS,
-    outputLimitBytes: PROJECT_FORMATTER_OUTPUT_LIMIT,
+    outputLimitBytes,
     label: `formatter:${formatter.id}`,
     beforeSpawn: async () => {
       await workspaceMutationTestHook?.("format:before-spawn", {
@@ -1296,27 +1369,31 @@ async function runProjectFormatter(
       parentChain: staged.parentChain,
     },
   })
+  const success =
+    result.exitCode === 0 &&
+    !result.failure &&
+    !result.timedOut &&
+    !result.outputExceeded &&
+    !result.fileOutputExceeded &&
+    !result.watchedFileError &&
+    !result.treeError
+  if (printsResult && success) {
+    await replaceStagedFormatterFile(staged, result.stdout)
+  }
   return {
     id: formatter.id,
     name: formatter.name,
     sourcePath: formatter.sourcePath,
     command: reported.command,
     args: reported.args,
-    success:
-      result.exitCode === 0 &&
-      !result.failure &&
-      !result.timedOut &&
-      !result.outputExceeded &&
-      !result.fileOutputExceeded &&
-      !result.watchedFileError &&
-      !result.treeError,
+    success,
     exitCode: result.exitCode,
     signal: result.signal ?? undefined,
-    stdout: result.stdout,
+    stdout: printsResult ? "" : result.stdout,
     stderr: [
       result.stderr,
       result.outputExceeded
-        ? `Formatter output exceeded ${PROJECT_FORMATTER_OUTPUT_LIMIT} bytes.`
+        ? `Formatter output exceeded ${outputLimitBytes} bytes.`
         : "",
       result.fileOutputExceeded
         ? `Formatter file output exceeded ${PROJECT_FORMATTER_ACCEPTED_OUTPUT_LIMIT_BYTES} bytes.`
@@ -1754,82 +1831,73 @@ function isExecutableFile(filePath: string): boolean {
   }
 }
 
-function projectFormattersFromConfig(
-  formatterConfig: unknown,
-  sourcePath: string
-): ProjectFormatterTemplate[] {
-  if (typeof formatterConfig === "boolean") {
-    if (formatterConfig) {
-      return OPEN_CODE_BUILTIN_FORMATTERS.map((formatter) =>
-        projectFormatterFromBuiltin(formatter, `${sourcePath}#formatter`)
-      )
+/**
+ * Applies the `formatter` or `lsp` setting of all config layers in order, so
+ * that a later layer changes what it names and keeps the rest: `true` turns
+ * the built-ins on, `false` turns everything off, and an object adds,
+ * replaces or disables single entries.
+ */
+export function mergeProjectTools<Tool extends { readonly id: string }>(
+  layers: readonly ProjectConfigEntry[],
+  key: "formatter" | "lsp",
+  build: {
+    readonly builtins: (layer: ProjectConfigEntry) => Tool[]
+    /** The entry that stands for "everything is off" in a list. */
+    readonly allOff: (layer: ProjectConfigEntry) => Tool
+    readonly configured: (
+      id: string,
+      raw: unknown,
+      layer: ProjectConfigEntry
+    ) => Tool | null
+    /** Disabling one of these disables all of them. */
+    readonly linkedIds?: readonly string[]
+  }
+): Tool[] {
+  const tools = new Map<string, Tool>()
+  const disabled = new Set<string>()
+  let offLayer: ProjectConfigEntry | null = null
+  for (const layer of layers) {
+    const value = readConfigValue(layer.config, key)
+    if (value === false) {
+      tools.clear()
+      disabled.clear()
+      offLayer = layer
+      continue
     }
-    return [
-      {
-        id: "builtins",
-        name: "BetterC0de built-in formatters",
-        enabled: formatterConfig,
-        sourcePath: `${sourcePath}#formatter`,
-        command: "",
-        args: [],
-        env: {},
-        extensions: [],
-        builtin: true,
-      },
-    ]
-  }
+    if (value === true) disabled.clear()
+    else if (!value || typeof value !== "object" || Array.isArray(value)) {
+      continue
+    }
+    offLayer = null
+    for (const tool of build.builtins(layer)) {
+      if (!tools.has(tool.id) && !disabled.has(tool.id)) {
+        tools.set(tool.id, tool)
+      }
+    }
+    if (value === true) continue
 
-  if (
-    !formatterConfig ||
-    typeof formatterConfig !== "object" ||
-    Array.isArray(formatterConfig)
-  ) {
-    return []
-  }
-
-  const rawFormatters = formatterConfig as Record<string, unknown>
-  const byId = new Map<string, ProjectFormatterTemplate>()
-  for (const formatter of OPEN_CODE_BUILTIN_FORMATTERS) {
-    byId.set(
-      formatter.id,
-      projectFormatterFromBuiltin(formatter, `${sourcePath}#formatter`)
+    const entries = Object.entries(value)
+    const off = new Set(
+      entries
+        .filter(([, raw]) => readBoolean(readConfigValue(raw, "disabled")))
+        .map(([id]) => id)
     )
-  }
-
-  const ruffOrUvDisabled =
-    projectFormatterConfigDisabled(rawFormatters.ruff) ||
-    projectFormatterConfigDisabled(rawFormatters.uv)
-
-  for (const [id, rawFormatter] of Object.entries(rawFormatters)) {
-    if ((id === "ruff" || id === "uv") && ruffOrUvDisabled) {
-      byId.delete("ruff")
-      byId.delete("uv")
-      continue
+    if (build.linkedIds?.some((id) => off.has(id))) {
+      for (const id of build.linkedIds) off.add(id)
     }
-
-    if (projectFormatterConfigDisabled(rawFormatter)) {
-      byId.delete(id)
-      continue
+    for (const id of off) {
+      tools.delete(id)
+      disabled.add(id)
     }
-
-    const formatter = projectFormatterFromConfig(id, rawFormatter, sourcePath)
-    if (formatter) byId.set(formatter.id, formatter)
+    for (const [id, raw] of entries) {
+      if (off.has(id)) continue
+      const tool = build.configured(id, raw, layer)
+      if (!tool) continue
+      tools.set(id, tool)
+      disabled.delete(id)
+    }
   }
-
-  return Array.from(byId.values())
-}
-
-function projectFormatterConfigDisabled(rawFormatter: unknown): boolean {
-  if (
-    !rawFormatter ||
-    typeof rawFormatter !== "object" ||
-    Array.isArray(rawFormatter)
-  ) {
-    return false
-  }
-  return (
-    readBoolean((rawFormatter as Record<string, unknown>).disabled) === true
-  )
+  return offLayer ? [build.allOff(offLayer)] : [...tools.values()]
 }
 
 function projectFormatterFromConfig(

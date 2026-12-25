@@ -36,6 +36,7 @@ import { filterDocumentSymbols } from "@/lib/document-symbols"
 import { useEditorStore } from "@/lib/editor-store"
 import { affectUI } from "@/lib/ui-preview"
 import { FileGlyph } from "@/preview/patch-ui"
+import { useSelectedOptionInView } from "@/hooks/use-selected-option-in-view"
 import { cn } from "@/lib/utils"
 
 interface EditorDocumentSymbolsDialogProps {
@@ -108,6 +109,8 @@ export function EditorDocumentSymbolsDialog({
     )
     onOpenChange(false)
   }
+
+  const listRef = useSelectedOptionInView<HTMLDivElement>(selectedIndex)
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.key === "ArrowDown") {
@@ -212,6 +215,7 @@ export function EditorDocumentSymbolsDialog({
           <EmptyState icon={FileSearchIcon} text="No matching symbols." />
         ) : (
           <div
+            ref={listRef}
             id="document-symbol-results"
             className="max-h-[420px] overflow-y-auto p-1.5"
             role="listbox"
@@ -224,7 +228,7 @@ export function EditorDocumentSymbolsDialog({
                 type="button"
                 role="option"
                 aria-selected={index === selectedIndex}
-                onMouseEnter={() => setSelectedIndex(index)}
+                onMouseMove={() => setSelectedIndex(index)}
                 onClick={() => jumpToSymbol(entry)}
                 className={cn(
                   "flex w-full items-center gap-2 rounded-2xl px-3 py-2 text-left text-sm transition-colors outline-none",

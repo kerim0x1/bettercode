@@ -991,8 +991,11 @@ export class PullRequestWatcher {
     if (events.length === 0) return
     const logTails = await readFailedLogTails(remote.slug, events)
     const notice = formatWakeNotice({ pullRequest: snapshot, events, logTails })
+    const store = pullRequestWatchStore(state)
+    // Wake-ups were turned off while GitHub was asked.
+    if (store.record(record.threadId) !== record) return
     const at = new Date(now).toISOString()
-    pullRequestWatchStore(state).addNotice({
+    store.addNotice({
       id: randomUUID(),
       threadId: record.threadId,
       createdAt: at,

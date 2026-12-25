@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   Alert,
   FlatList,
@@ -101,14 +101,19 @@ export default function FilesScreen() {
   const [menuEntry, setMenuEntry] = useState<DirectoryEntry | null>(null)
   const [naming, setNaming] = useState<Naming | null>(null)
 
+  /** Counts folder and search requests; only the latest one's answer shows. */
+  const requests = useRef(0)
+
   const loadDirectory = useCallback(
     async (path: string, includeHidden: boolean) => {
       if (!api || !root) return
+      const id = ++requests.current
       setLoading(true)
       setError(null)
       try {
         relativePathWithinRoot(root, path)
         const result = await api.listDirectory(path, includeHidden)
+        if (id !== requests.current) return
         setCurrentPath(result.path)
         setParent(result.parent)
         setEntries(result.entries)
@@ -116,9 +121,9 @@ export default function FilesScreen() {
         setFound(null)
         setTruncated(result.truncated)
       } catch (caught) {
-        setError(remoteErrorMessage(caught))
+        if (id === requests.current) setError(remoteErrorMessage(caught))
       } finally {
-        setLoading(false)
+        if (id === requests.current) setLoading(false)
       }
     },
     [api, root]
@@ -150,23 +155,24 @@ export default function FilesScreen() {
       await loadDirectory(currentPath, showHidden)
       return
     }
+    const id = ++requests.current
     setLoading(true)
     setError(null)
     try {
       if (searchMode === "contents") {
         const include = choices.include.trim()
-        setFound(
-          await api.searchContent(root, needle, {
-            caseSensitive: choices.caseSensitive,
-            wholeWord: choices.wholeWord,
-            regex: choices.regex,
-            ...(include ? { include } : {}),
-          })
-        )
+        const matches = await api.searchContent(root, needle, {
+          caseSensitive: choices.caseSensitive,
+          wholeWord: choices.wholeWord,
+          regex: choices.regex,
+          ...(include ? { include } : {}),
+        })
+        if (id === requests.current) setFound(matches)
         return
       }
       setFound(null)
       const result = await api.searchFiles(root, needle)
+      if (id !== requests.current) return
       setEntries(
         result.entries.map((entry) => ({
           ...entry,
@@ -178,9 +184,9 @@ export default function FilesScreen() {
       setSearching(true)
       setTruncated(result.truncated)
     } catch (caught) {
-      setError(remoteErrorMessage(caught))
+      if (id === requests.current) setError(remoteErrorMessage(caught))
     } finally {
-      setLoading(false)
+      if (id === requests.current) setLoading(false)
     }
   }
 

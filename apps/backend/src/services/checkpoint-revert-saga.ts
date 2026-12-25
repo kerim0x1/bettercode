@@ -5,6 +5,7 @@ import type { AppState } from "../appState"
 import { HttpError } from "../errors"
 import { logger } from "../observability/logger"
 import type { Db } from "../persistence/db"
+import { unavailableCheckpointRef } from "../persistence/projections"
 import type { ThreadId } from "../provider/runtime/contracts"
 import type {
   CheckpointRevertOperation,
@@ -396,12 +397,34 @@ export async function revertThreadCheckpoint(input: {
       // for wire compatibility, but rollback now always retires the future.
       preserveFuture: false,
     }
+    const resumed = state.checkpointReverts.get(threadId) !== null
     const operation = state.checkpointReverts.begin(operationInput)
-    return executeCheckpointRevertOperation(
-      state,
-      operation,
-      state.checkpointReverts
-    )
+    try {
+      return await executeCheckpointRevertOperation(
+        state,
+        operation,
+        state.checkpointReverts
+      )
+    } catch (error) {
+      // The restore refuses this before it changes a file, so a revert that
+      // began here has nothing to recover. A resumed one may have stopped
+      // halfway earlier.
+      if (
+        resumed ||
+        !(error instanceof HttpError) ||
+        error.code !== "checkpoint_restore_unprotected_path"
+      ) {
+        throw error
+      }
+      state.checkpointReverts.delete(threadId)
+      return failRevert(state, {
+        threadId,
+        turnCount,
+        detail: error.message,
+        providerKind: binding.providerKind,
+        providerInstanceId: binding.providerInstanceId,
+      })
+    }
   } finally {
     exclusiveLease.release()
   }
@@ -678,6 +701,7 @@ export function resolveTargetCheckpointRef(
 ): string | null {
   if (turnCount === 0) return checkpointRefForThreadTurn(threadId, 0)
   const availableRefs = new Set(checkpointRefs)
+  if (availableRefs.has(unavailableCheckpointRef(turnCount))) return null
   const pairedRef = checkpointRefForThreadTurn(
     threadId,
     (turnCount - 1) * 2 + 1

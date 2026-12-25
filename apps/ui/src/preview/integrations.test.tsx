@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { builtinProviders } from "@/lib/builtin-providers"
 import { ConfirmProvider } from "@/components/dialogs/confirm-provider"
+import { installDomStubs } from "@/test-utils/dom"
 import { withDemoModels } from "./demo-providers"
 import Integrations from "./integrations"
 import { useStudio } from "./studio-store"
@@ -13,14 +14,7 @@ describe("browser integrations", () => {
   let root: Root
   beforeEach(() => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      }
-    )
+    installDomStubs()
     useStudio.setState({ provider: "codex" })
     host = document.createElement("div")
     document.body.append(host)

@@ -6,6 +6,7 @@ import type {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   AUTONOMY_FOLLOW_UP_DELAY_MS,
+  AUTONOMY_LIMIT_REASON,
   AUTONOMY_RESTART_REASON,
   AutonomyCommandError,
   ThreadAutonomyRuns,
@@ -44,6 +45,7 @@ function setup() {
     releaseIdle: null as (() => void) | null,
     refuseNext: null as unknown,
     duringDispatch: null as (() => void) | null,
+    limitedAt: null as number | null,
   }
   const ports: AutonomyPorts<Context> = {
     read: (threadId) => saved.get(threadId),
@@ -59,6 +61,7 @@ function setup() {
         })
     ),
     lastReply: () => state.lastReply,
+    limitedAt: () => state.limitedAt,
     dispatch: vi.fn(async (_threadId, prompt, context, guard, started) => {
       state.duringDispatch?.()
       guard()
@@ -222,6 +225,27 @@ describe("Autonomous Work scheduler", () => {
     expect(f.current()?.stopReason).toBe("completion-signal")
   })
 
+  it("keeps working when a reply says that one of several tasks is done", async () => {
+    const f = setup()
+    f.replies.push("Task completed: tests added.", "[TASK_DONE:tests]")
+    await f.start(
+      "Task completed: parser written. Next I will add tests.\n[TASK_DONE:parser]"
+    )
+    await f.idleDelay()
+    await f.idleDelay()
+    expect(f.current()?.status).toBe("working")
+    expect(f.turns.map((turn) => turn.prompt.content)).toEqual([
+      expect.stringContaining("Iteration 1/5."),
+      expect.stringContaining("Iteration 2/5."),
+    ])
+    await f.idleDelay()
+    expect(f.current()).toMatchObject({
+      status: "completed",
+      stopReason: "completion-signal",
+      tasks: [{ done: true }, { done: true }],
+    })
+  })
+
   it("refreshes the plan every fourth iteration and when the replies stop changing", async () => {
     const f = setup()
     f.replies.push("A", "B", "C", "D", "D", "D")
@@ -276,6 +300,32 @@ describe("Autonomous Work scheduler", () => {
     })
     await f.idleDelay()
     expect(f.turns).toHaveLength(0)
+  })
+
+  it("pauses once its last turn hit the provider's limit and resumes from there", async () => {
+    const f = setup()
+    await f.start("Plan.")
+    f.state.duringDispatch = () => {
+      f.state.limitedAt = f.state.clock
+    }
+    await vi.advanceTimersByTimeAsync(10 * AUTONOMY_FOLLOW_UP_DELAY_MS)
+    expect(f.turns).toHaveLength(1)
+    expect(f.current()).toMatchObject({
+      status: "paused",
+      stopReason: "error",
+      iterations: 1,
+      lastReason: AUTONOMY_LIMIT_REASON,
+    })
+
+    // The limit stays on record until the chat's next turn is sent.
+    f.state.duringDispatch = () => {
+      f.state.limitedAt = null
+    }
+    f.state.clock += 60_000
+    f.runs.resume("thread", { model: "m" })
+    await f.idleDelay()
+    expect(f.turns).toHaveLength(2)
+    expect(f.current()).toMatchObject({ status: "working", iterations: 2 })
   })
 
   it("pauses without interrupting and resumes with the new context and a fresh clock", async () => {
@@ -428,9 +478,29 @@ describe("Autonomous Work rules", () => {
     expect(autonomyStopReason(run, "Aufgabe abgeschlossen.", 0)).toBe(
       "completion-signal"
     )
+    expect(autonomyStopReason(run, "Not all done yet.", 0)).toBeNull()
     expect(
       autonomyStopReason({ ...run, tasks: [] }, "Keep going.", 0)
     ).toBeNull()
+  })
+
+  it.each([
+    ["Task completed: parser written. Next I will add tests.", null],
+    ["Not all done yet, two tasks remain.", null],
+    ["The parser implementation is complete.", null],
+    ["I haven't completed all tasks yet.", null],
+    ["I will report back once all tasks are complete.", null],
+    ["Noch nicht alles erledigt.", null],
+    ["All tasks are complete.", "completion-signal"],
+    ["Two tests were not needed. I completed all tasks.", "completion-signal"],
+    ["Alles erledigt.", "completion-signal"],
+  ])("reads %j in a run with several tasks as %s", (reply, expected) => {
+    const tasks = ["a", "b", "c"].map((id) => ({
+      id,
+      text: id,
+      done: id === "a",
+    }))
+    expect(autonomyStopReason({ ...run, tasks }, reply, 0)).toBe(expected)
   })
 
   it("names an empty task and falls back to the assigned work", () => {

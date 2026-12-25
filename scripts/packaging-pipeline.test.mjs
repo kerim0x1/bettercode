@@ -99,6 +99,8 @@ test("effective Windows files stay allowlisted after electron-builder normalizat
     "apps/backend/dist/index.js.map",
     "apps/ui/dist/assets/index.js.map",
     "packages/schema/dist/index.js.map",
+    "apps/backend/dist/.tsbuildinfo",
+    "packages/schema/dist/.tsbuildinfo",
     "node_modules/@anthropic-ai/claude-agent-sdk/vendor/ripgrep/x64-linux/rg",
     "node_modules/@anthropic-ai/claude-agent-sdk/vendor/ripgrep/arm64-win32/rg.exe",
   ]) {
@@ -359,7 +361,7 @@ test("the workspace schema reaches app.asar through the files mapping, not a ven
   assert.deepEqual(mapping, {
     from: "packages/schema",
     to: "node_modules/@betterc0de/schema",
-    filter: ["package.json", "dist/**/*", "!dist/**/*.map"],
+    filter: ["package.json", "dist/**/*", "!dist/**/*.map", "!dist/**/*.tsbuildinfo"],
   })
   for (const retired of ["vendor-workspace-deps.cjs", "restore-workspace-deps.cjs", "strip-packaging-artifacts.cjs"]) {
     assert.equal(fs.existsSync(path.join(root, "scripts", retired)), false, retired)

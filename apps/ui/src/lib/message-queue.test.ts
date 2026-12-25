@@ -132,6 +132,57 @@ describe("editing the queue", () => {
     ])
   })
 
+  describe("in two windows", () => {
+    function windows() {
+      let value: string | null = null
+      const listeners: Array<() => void> = []
+      const open = () => {
+        const own = listeners.length
+        const queue = createMessageQueueStore({
+          read: () => value,
+          write: (next) => {
+            value = next
+            listeners.forEach((notify, window) => window !== own && notify())
+          },
+          subscribe: (listener) => void listeners.push(listener),
+        })
+        const add = (text: string) =>
+          queue
+            .getState()
+            .enqueue("a", { text, files: [], browserElements: [] })
+        return { queue, add }
+      }
+      const stored = () =>
+        createMessageQueueStore({ read: () => value, write: () => {} })
+          .getState()
+          .messages.map((message) => message.payload.text)
+      return { open, stored }
+    }
+
+    it("keeps the drafts of the other window stored", () => {
+      const { open, stored } = windows()
+      const first = open()
+      const second = open()
+      first.add("From the first")
+      const draft = second.add("From the second")
+      expect(stored().sort()).toEqual(["From the first", "From the second"])
+      second.queue.getState().remove(draft.id)
+      expect(stored()).toEqual(["From the first"])
+    })
+
+    it("drops a draft that the other window has sent", () => {
+      const { open } = windows()
+      const first = open()
+      const sent = first.add("Once")
+      const second = open()
+      expect(second.queue.getState().messages).toHaveLength(1)
+      first.queue.getState().claim(sent.id)
+      expect(second.queue.getState().messages).toHaveLength(1)
+      first.queue.getState().finish(sent.id)
+      expect(second.queue.getState().messages).toEqual([])
+    })
+  })
+
   it("does not write the queue when nothing changes", () => {
     const { queue, storage, add } = fixture()
     const only = add("a", "Only")

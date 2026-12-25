@@ -46,7 +46,9 @@ export function RenameSheet({
       draftRef.current = title
       setDraft(title)
     }
-  }, [title, visible])
+    // Filled when it opens; a new chat can get its title while the user types.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible])
   const next = draft.trim()
   const invalid = next ? (problem?.(next) ?? null) : null
   const canSave =

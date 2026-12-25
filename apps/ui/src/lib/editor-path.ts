@@ -59,11 +59,10 @@ export function rebaseEditorPath(
   newBasePath: string
 ): string | null {
   if (!isEditorPathEqualOrInside(filePath, oldBasePath)) return null
-  const file = normalizeEditorPath(filePath).replace(/\/+$/, "")
-  const oldBase = normalizeEditorPath(oldBasePath).replace(/\/+$/, "")
-  const newBase = normalizeEditorPath(newBasePath).replace(/\/+$/, "")
-  const suffix = file.slice(oldBase.length)
-  return `${newBase}${suffix}`
+  // Tabs are compared as text, so the path keeps its separators.
+  const trim = (path: string) => path.replace(/[\\/]+$/, "")
+  const suffix = trim(filePath).slice(trim(oldBasePath).length)
+  return `${trim(newBasePath)}${suffix}`
 }
 
 export function isAbsoluteEditorPath(value: string): boolean {

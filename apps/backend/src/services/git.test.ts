@@ -4,6 +4,7 @@ import os from "node:os"
 import path from "node:path"
 import { afterEach, describe, it, expect } from "vitest"
 import {
+  addRemote,
   captureCheckpoint,
   applyHunk,
   checkout,
@@ -15,6 +16,7 @@ import {
   diffStaged,
   hasCheckpointRef,
   invalidateStatusCache,
+  log,
   parseCheckpointNumstatSummary,
   parsePorcelainV2Status,
   pruneRestoreSafetyRefs,
@@ -24,10 +26,13 @@ import {
   stageAll,
   status,
   summarizeCheckpointDiff,
+  unstage,
+  unstageAll,
   userProfile,
   validateRemoteUrl,
 } from "./git"
 import { checkpointRefForThreadTurn } from "@betterc0de/schema"
+import { sanitizeError } from "../http/errors"
 
 describe("validateRemoteUrl (S5)", () => {
   it("accepts https / ssh / git URLs without credentials", () => {
@@ -85,6 +90,42 @@ describe("validateRemoteUrl (S5)", () => {
     expect(() => validateRemoteUrl("git@host:..//etc/passwd")).toThrow()
     expect(() => validateRemoteUrl("git@host:user/repo;rm -rf")).toThrow()
     expect(() => validateRemoteUrl("git@host:user/repo$(rm)")).toThrow()
+  })
+
+  it("tells the client why a remote was refused, without its URL", async () => {
+    const refusal = async (name: string, url: string) =>
+      sanitizeError(
+        await addRemote(os.tmpdir(), name, url).catch((error) => error),
+        "git remotes/add"
+      )
+    const withToken = await refusal(
+      "origin",
+      "https://user:s3cret@example.com/x/y.git"
+    )
+    expect(withToken).toMatchObject({
+      statusCode: 400,
+      code: "git_remote_url_invalid",
+      message: expect.stringContaining("credentials"),
+    })
+    expect(withToken.message).not.toContain("s3cret")
+    const unreadable = await refusal("origin", "s3cret@@ not a url")
+    expect(unreadable).toMatchObject({
+      statusCode: 400,
+      message: expect.stringContaining("Invalid remote URL"),
+    })
+    expect(unreadable.message).not.toContain("s3cret")
+    expect(
+      await refusal("my remote", "https://example.com/x/y.git")
+    ).toMatchObject({ statusCode: 400, message: "Invalid Git remote name." })
+    expect(
+      sanitizeError(
+        await checkout(os.tmpdir(), "my branch", true).catch((error) => error),
+        "git checkout"
+      )
+    ).toMatchObject({
+      statusCode: 400,
+      message: "Branch is not a valid Git ref name.",
+    })
   })
 })
 
@@ -268,6 +309,35 @@ describe("git checkpoint refs", () => {
     )
   })
 
+  it("restores an empty checkpoint before the first commit and undoes it", async () => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "betterc0de-unborn-"))
+    tempDirs.push(cwd)
+    runGit(cwd, ["init", "--initial-branch=main"])
+    const ref = checkpointRefForThreadTurn("thread-unborn", 0)
+    await captureCheckpoint({ cwd, checkpointRef: ref })
+    // A turn that created nothing leaves both sides empty.
+    expect(await restoreCheckpoint({ cwd, checkpointRef: ref })).toMatchObject({
+      restored: true,
+      preview: { modified: [], removed: [] },
+    })
+    fs.writeFileSync(path.join(cwd, "created.txt"), "by the turn\n", "utf8")
+
+    const result = await restoreCheckpoint({ cwd, checkpointRef: ref })
+    expect(result).toMatchObject({
+      restored: true,
+      preview: { modified: [], removed: ["created.txt"] },
+    })
+    expect(fs.existsSync(path.join(cwd, "created.txt"))).toBe(false)
+    expect(runGit(cwd, ["status", "--porcelain"])).toBe("")
+
+    await expect(
+      undoCheckpointRestore({ cwd, safetyRef: result.safetyRef! })
+    ).resolves.toBe(true)
+    expect(fs.readFileSync(path.join(cwd, "created.txt"), "utf8")).toBe(
+      "by the turn\n"
+    )
+  })
+
   it("deletes checkpoint refs best-effort", async () => {
     const cwd = createRepo()
     const ref = checkpointRefForThreadTurn("thread-delete", 0)
@@ -384,6 +454,33 @@ describe("git checkpoint refs", () => {
     expect(runGit(cwd, ["rev-parse", "HEAD"]).trim()).toBe(headBefore)
   })
 
+  for (const committed of [true, false]) {
+    it(`unstages files ${committed ? "after" : "before"} the first commit`, async () => {
+      const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "betterc0de-unstage-"))
+      tempDirs.push(cwd)
+      runGit(cwd, ["init", "--initial-branch=main"])
+      runGit(cwd, ["config", "user.email", "test@example.com"])
+      runGit(cwd, ["config", "user.name", "Test User"])
+      if (committed) runGit(cwd, ["commit", "--allow-empty", "-m", "Initial"])
+      for (const name of ["one.txt", "two.txt"]) {
+        fs.writeFileSync(path.join(cwd, name), "content\n", "utf8")
+      }
+      const staged = () => runGit(cwd, ["ls-files"]).split("\n").filter(Boolean)
+      await stageAll(cwd)
+
+      // An empty selection must not turn into a reset of the whole index.
+      await unstage(cwd, []).catch(() => undefined)
+      expect(staged()).toEqual(["one.txt", "two.txt"])
+      await unstage(cwd, ["one.txt"])
+      expect(staged()).toEqual(["two.txt"])
+      await unstageAll(cwd)
+      expect(staged()).toEqual([])
+      expect(fs.readFileSync(path.join(cwd, "one.txt"), "utf8")).toBe(
+        "content\n"
+      )
+    })
+  }
+
   it("deletes only the hidden checkpoint refs owned by one thread", async () => {
     const cwd = createRepo()
     const firstThreadRefs = [0, 1, 2].map((turn) =>
@@ -414,6 +511,17 @@ describe("git checkpoint refs", () => {
     )
   })
 
+  it("keeps author and date in place when a commit title contains a tab", async () => {
+    const cwd = createRepo()
+    runGit(cwd, ["commit", "--allow-empty", "-m", "Align\tcolumns"])
+    const { commits } = await log(cwd, 2)
+    expect(commits.map(({ message, author }) => [message, author])).toEqual([
+      ["Align\tcolumns", "Test User"],
+      ["Initial", "Test User"],
+    ])
+    expect(commits[0]!.date).toMatch(/^\d{4}-\d{2}-\d{2} /)
+  })
+
   it("answers a commit of nothing with a 400 in the desktop's words", async () => {
     const cwd = createRepo()
     await expect(commit(cwd, "nothing changed")).rejects.toMatchObject({
@@ -422,6 +530,18 @@ describe("git checkpoint refs", () => {
       message:
         "Nothing to commit — stage changes first or modify a tracked file.",
     })
+  })
+
+  it("does not take the title of a finished commit for a refusal", async () => {
+    const cwd = createRepo()
+    fs.writeFileSync(path.join(cwd, "README.md"), "changed\n", "utf8")
+    await stageAll(cwd)
+    await expect(
+      commit(cwd, "Handle the nothing to commit case")
+    ).resolves.toMatchObject({
+      output: expect.stringContaining("nothing to commit"),
+    })
+    expect(await status(cwd)).toMatchObject({ is_clean: true })
   })
 
   it("rejects option-like branch names before invoking checkout", async () => {

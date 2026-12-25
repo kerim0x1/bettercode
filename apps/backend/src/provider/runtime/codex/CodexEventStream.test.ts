@@ -785,4 +785,27 @@ describe("Codex app-server chat events", () => {
       emit("item/started", { ...worker, item: { ...command, id: "stale" } })
     ).toEqual([])
   })
+
+  it("reports each context compaction once, from either form Codex sends", () => {
+    const compacted = {
+      type: "thread.state.changed",
+      turnId: "turn",
+      payload: { state: "compacted" },
+    }
+    const legacy = { threadId: "root", turnId: "turn" }
+
+    const old = events()
+    old("turn/started", { turn: { id: "turn" } })
+    expect(old("thread/compacted", legacy)).toMatchObject([compacted])
+
+    // Versions in between send the item and the deprecated notification.
+    const emit = events()
+    emit("turn/started", { turn: { id: "turn" } })
+    for (const id of ["first", "second"]) {
+      const params = { ...legacy, item: { id, type: "contextCompaction" } }
+      expect(emit("item/started", params)).toEqual([])
+      expect(emit("item/completed", params)).toMatchObject([compacted])
+      expect(emit("thread/compacted", legacy)).toEqual([])
+    }
+  })
 })

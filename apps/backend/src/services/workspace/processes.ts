@@ -502,6 +502,7 @@ export class WorkspaceProcessService {
     windowsVerbatimArguments?: boolean
     cwd?: string
     env: NodeJS.ProcessEnv
+    stdin?: Buffer
     timeoutMs: number
     outputLimitBytes: number
     label: string
@@ -574,7 +575,7 @@ export class WorkspaceProcessService {
         child = spawn(input.command, input.args, {
           ...(input.cwd ? { cwd: input.cwd } : {}),
           env: input.env,
-          stdio: ["ignore", "pipe", "pipe"],
+          stdio: [input.stdin ? "pipe" : "ignore", "pipe", "pipe"],
           windowsHide: true,
           windowsVerbatimArguments: input.windowsVerbatimArguments === true,
           detached: process.platform !== "win32",
@@ -784,6 +785,9 @@ export class WorkspaceProcessService {
 
       child.stdout?.on("data", onStdout)
       child.stderr?.on("data", onStderr)
+      // A command that ends without reading its input closes the pipe.
+      child.stdin?.on("error", () => undefined)
+      child.stdin?.end(input.stdin)
       child.once("exit", markRootExited)
       child.once("error", (error) => {
         spawnError = error
@@ -970,31 +974,9 @@ async function terminateWorkspaceProcessTree(
       )
       return
     }
-    let softStopSucceeded = false
-    try {
-      await runWindowsTaskkill(pid, false, {
-        timeoutMs: Math.min(2_000, timeoutMs),
-      })
-      softStopSucceeded = true
-    } catch {
-      // Escalate below while the root PID is still owned by this child.
-    }
-    if (softStopSucceeded && !record.rootExited) {
-      try {
-        await waitForWorkspacePromise(
-          record.rootExit,
-          Math.min(1_000, Math.max(1, timeoutMs - 2_000)),
-          `${record.label} ignored graceful Windows tree termination`
-        )
-      } catch {
-        // Force the same still-owned process tree below.
-      }
-    }
-    if (!record.rootExited) {
-      await runWindowsTaskkill(pid, true, {
-        timeoutMs: Math.max(1, timeoutMs - 3_000),
-      })
-    }
+    await runWindowsTaskkill(pid, true, {
+      timeoutMs: Math.max(1, timeoutMs - 3_000),
+    })
   } else {
     await ensurePosixProcessGroupTerminated(pid)
   }

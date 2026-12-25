@@ -2,6 +2,7 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { installDomStubs } from "@/test-utils/dom"
 import { RepoMap, type RepoAgent, type RepoFile } from "./repo-map"
 import { repoMapLayout } from "./repo-map-layout"
 import { RepoMapPanel } from "./repo-map-panel"
@@ -158,14 +159,7 @@ describe("RepoMap", () => {
 
   beforeEach(() => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      }
-    )
+    installDomStubs()
     host = document.createElement("div")
     document.body.append(host)
     root = createRoot(host)

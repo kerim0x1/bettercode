@@ -4,6 +4,7 @@ import path from "node:path"
 import { describe, expect, it, vi } from "vitest"
 import { providerRuntimeEventSchema } from "@betterc0de/schema"
 import { canonicalToLegacy } from "../legacyBridge"
+import { ProviderHub } from "../ProviderHub"
 import { BetterC0deCompatAdapter } from "./BetterC0deCompatAdapter"
 import type {
   ApprovalRequestId,
@@ -947,6 +948,51 @@ describe("BetterC0deCompatAdapter", () => {
     }
   )
 
+  it("closes its own server when that server no longer answers the abort", async () => {
+    const hang = (init?: RequestInit) =>
+      new Promise<Response>((_, reject) => {
+        const signal = init?.signal
+        if (signal?.aborted) reject(signal.reason)
+        signal?.addEventListener("abort", () => reject(signal.reason))
+      })
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const { pathname } = new URL(url)
+        if (pathname === "/session") return Response.json({ id: "oc-session" })
+        if (pathname.endsWith("/prompt_async")) return Response.json({})
+        return hang(init)
+      })
+    )
+    const timeout = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockImplementation(() => AbortSignal.abort(new Error("no answer")))
+    const close = vi.fn(async () => {})
+    const adapter = new BetterC0deCompatAdapter({
+      serverConnector: async () => ({
+        url: "http://127.0.0.1:4096",
+        external: false,
+        close,
+      }),
+    })
+    const threadId = "hung-server" as ThreadId
+    try {
+      await adapter.startSession({ threadId })
+      await adapter.sendTurn({
+        threadId,
+        message: "Build this",
+        modelId: "openai/gpt-5",
+        history: [],
+      })
+      void adapter.stopSession(threadId)
+      await vi.waitFor(() => expect(close).toHaveBeenCalledOnce())
+      await vi.waitFor(() => expect(adapter.hasSession(threadId)).toBe(false))
+    } finally {
+      timeout.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it("retains a remote session when its active turn could not be aborted", async () => {
     const stream = createPushStream<unknown>()
     const client = createFakeClient({ stream: stream.stream })
@@ -1035,6 +1081,44 @@ describe("BetterC0deCompatAdapter", () => {
 
     stream.close()
     await adapter.stopAll()
+  })
+
+  it("reports no rollback, so a rewind starts a session without the removed turns", async () => {
+    const stream = createPushStream<unknown>()
+    const client = createFakeClient({ stream: stream.stream })
+    const adapter = new BetterC0deCompatAdapter({
+      clientFactory: (() => client) as never,
+      serverConnector: async () => ({
+        url: "http://127.0.0.1:4096",
+        external: true,
+        close: async () => {},
+      }),
+    })
+    const hub = new ProviderHub({
+      instances: [
+        {
+          instanceId: "betterc0de",
+          driver: "betterc0de",
+          provider: "betterc0de",
+          enabled: true,
+          adapter,
+        },
+      ],
+    })
+    const threadId = "rewound-thread" as ThreadId
+    try {
+      await adapter.startSession({ threadId })
+      await expect(
+        hub.rollbackConversation("betterc0de", threadId, 1)
+      ).resolves.toBe(false)
+
+      await hub.stopSession("betterc0de", threadId)
+      await adapter.startSession({ threadId })
+      expect(client.session.create).toHaveBeenCalledTimes(2)
+    } finally {
+      stream.close()
+      await hub.stopAll()
+    }
   })
 
   it("does not expose rejected prompt diagnostics in public events", async () => {
@@ -3123,8 +3207,6 @@ function createFakeClient(input: { readonly stream: AsyncIterable<unknown> }) {
       create: asyncMock({ data: { id: "oc-session-1" } }),
       promptAsync: asyncMock({ data: {} }),
       abort: asyncMock({ data: true }),
-      messages: asyncMock({ data: [] }),
-      revert: asyncMock({ data: true }),
     },
     event: {
       subscribe: asyncMock({ stream: input.stream }),

@@ -140,7 +140,10 @@ describe("ProviderMaintenanceCoordinator.updateInstance admission", () => {
   it("consults the hub's shutdown gate before anything else", async () => {
     const port = fakePort([instance({ instanceId: "codex" })], {
       assertAcceptingWork: (operation) => {
-        throw new ProviderUpdateError(`Cannot ${operation}: shutting down.`, 503)
+        throw new ProviderUpdateError(
+          `Cannot ${operation}: shutting down.`,
+          503
+        )
       },
       getInstance: () => {
         throw new Error("must not be reached")
@@ -183,17 +186,23 @@ describe("ProviderMaintenanceCoordinator.updateInstance admission", () => {
       statusCode: 409,
       message: "This provider does not support one-click updates.",
     },
-  ])("rejects a $name with a typed error", async ({ instances, target, statusCode, message }) => {
-    const runner = vi.fn(async () => commandResult())
-    const coordinator = new ProviderMaintenanceCoordinator(fakePort(instances), {
-      providerMaintenanceCommandRunner: runner,
-    })
-    const failure = await coordinator.updateInstance(target).catch((e) => e)
-    expect(failure).toBeInstanceOf(ProviderUpdateError)
-    expect(failure).toMatchObject({ statusCode, message })
-    expect(runner).not.toHaveBeenCalled()
-    expect(coordinator.updateStateFor(target)).toBeUndefined()
-  })
+  ])(
+    "rejects a $name with a typed error",
+    async ({ instances, target, statusCode, message }) => {
+      const runner = vi.fn(async () => commandResult())
+      const coordinator = new ProviderMaintenanceCoordinator(
+        fakePort(instances),
+        {
+          providerMaintenanceCommandRunner: runner,
+        }
+      )
+      const failure = await coordinator.updateInstance(target).catch((e) => e)
+      expect(failure).toBeInstanceOf(ProviderUpdateError)
+      expect(failure).toMatchObject({ statusCode, message })
+      expect(runner).not.toHaveBeenCalled()
+      expect(coordinator.updateStateFor(target)).toBeUndefined()
+    }
+  )
 
   it("rejects a quarantined backend as temporarily unavailable", async () => {
     const codex = instance({ instanceId: "codex" })
@@ -251,7 +260,11 @@ describe("ProviderMaintenanceCoordinator.updateInstance outcomes", () => {
 
     expect(runner).toHaveBeenCalledTimes(1)
     const [input] = runner.mock.calls[0] as unknown as [
-      { executable: string; args: ReadonlyArray<string>; env: NodeJS.ProcessEnv },
+      {
+        executable: string
+        args: ReadonlyArray<string>
+        env: NodeJS.ProcessEnv
+      },
     ]
     expect(input.executable).toBeTruthy()
     expect(input.env.CODEX_HOME).toBe("/home/codex")
@@ -314,23 +327,26 @@ describe("ProviderMaintenanceCoordinator.updateInstance outcomes", () => {
       result: commandResult({ exitCode: null, timedOut: true }),
       message: "Update timed out.",
     },
-  ])("marks a $name as failed without refreshing the instance", async ({ result, message }) => {
-    const port = fakePort([instance({ instanceId: "codex" })])
-    const coordinator = new ProviderMaintenanceCoordinator(port, {
-      providerMaintenanceCommandRunner: async () => result,
-    })
-    const outcome = await coordinator.updateInstance("codex")
-    expect(outcome.instance?.instanceId).toBe("codex")
-    expect(port.refreshAndDrain).not.toHaveBeenCalled()
-    expect(coordinator.updateStateFor("codex")).toMatchObject({
-      status: "failed",
-      message,
-      // Command output never reaches the snapshot; it may contain secrets.
-      output: null,
-    })
-  })
+  ])(
+    "marks a $name as failed without refreshing the instance",
+    async ({ result, message }) => {
+      const port = fakePort([instance({ instanceId: "codex" })])
+      const coordinator = new ProviderMaintenanceCoordinator(port, {
+        providerMaintenanceCommandRunner: async () => result,
+      })
+      const outcome = await coordinator.updateInstance("codex")
+      expect(outcome.instance?.instanceId).toBe("codex")
+      expect(port.refreshAndDrain).not.toHaveBeenCalled()
+      expect(coordinator.updateStateFor("codex")).toMatchObject({
+        status: "failed",
+        message,
+        // Command output never reaches the snapshot; it may contain secrets.
+        output: null,
+      })
+    }
+  )
 
-  it("masks a runner or refresh exception as a failed state and still returns the listing", async () => {
+  it("masks a runner exception as a failed state and still returns the listing", async () => {
     const port = fakePort([instance({ instanceId: "codex" })])
     const throwingRunner = new ProviderMaintenanceCoordinator(port, {
       providerMaintenanceCommandRunner: async () => {
@@ -344,7 +360,9 @@ describe("ProviderMaintenanceCoordinator.updateInstance outcomes", () => {
       message: "Provider update failed.",
       output: null,
     })
+  })
 
+  it("reports an installed update as succeeded when the backend cannot be replaced yet", async () => {
     const failingRefresh = new ProviderMaintenanceCoordinator(
       fakePort([instance({ instanceId: "codex" })], {
         refreshAndDrain: async () => {
@@ -357,15 +375,18 @@ describe("ProviderMaintenanceCoordinator.updateInstance outcomes", () => {
       { instance: { instanceId: "codex" } }
     )
     expect(failingRefresh.updateStateFor("codex")).toMatchObject({
-      status: "failed",
-      message: "Provider update failed.",
+      status: "succeeded",
+      message:
+        "Provider updated. The new version is used once running chats and processes have stopped.",
     })
   })
 })
 
 describe("ProviderMaintenanceCoordinator update lock", () => {
   it("serialises updates that share a lock key and exposes the tails for shutdown", async () => {
-    const gates: Array<ReturnType<typeof deferred<ProviderMaintenanceCommandResult>>> = []
+    const gates: Array<
+      ReturnType<typeof deferred<ProviderMaintenanceCommandResult>>
+    > = []
     const runner = vi.fn(() => {
       const gate = deferred<ProviderMaintenanceCommandResult>()
       gates.push(gate)
@@ -440,7 +461,10 @@ describe("ProviderMaintenanceCoordinator capabilities", () => {
   it("resolves capabilities from the driver, config binary path and environment", () => {
     const coordinator = new ProviderMaintenanceCoordinator(fakePort([]))
     const codex = coordinator.capabilitiesFor(
-      instance({ instanceId: "codex", config: { binaryPath: "/opt/homebrew/bin/codex" } })
+      instance({
+        instanceId: "codex",
+        config: { binaryPath: "/opt/homebrew/bin/codex" },
+      })
     )
     expect(codex.provider).toBe("codex")
     expect(codex.update?.command).toBe("brew upgrade codex")
@@ -455,13 +479,19 @@ describe("ProviderMaintenanceCoordinator capabilities", () => {
     const coordinator = new ProviderMaintenanceCoordinator(fakePort([]), {
       latestProviderVersionResolver: resolver,
     })
-    const capabilities = coordinator.capabilitiesFor(instance({ instanceId: "codex" }))
-    await expect(coordinator.latestVersionFor(capabilities)).resolves.toBe("9.9.9")
+    const capabilities = coordinator.capabilitiesFor(
+      instance({ instanceId: "codex" })
+    )
+    await expect(coordinator.latestVersionFor(capabilities)).resolves.toBe(
+      "9.9.9"
+    )
     expect(resolver).toHaveBeenCalledWith(capabilities)
   })
 
   it("reads only object configs as records", () => {
-    expect(recordConfig({ binaryPath: "codex" })).toEqual({ binaryPath: "codex" })
+    expect(recordConfig({ binaryPath: "codex" })).toEqual({
+      binaryPath: "codex",
+    })
     expect(recordConfig(null)).toEqual({})
     expect(recordConfig("codex")).toEqual({})
     expect(recordConfig(["codex"])).toEqual({})

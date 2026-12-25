@@ -345,6 +345,14 @@ async function terminateImageProcessTree(child: ChildProcess): Promise<void> {
   }
 }
 
+/** Windows finds a tree only through its root, whose PID may be reused by now. */
+function isUnaddressableWindowsTree(child: ChildProcess): boolean {
+  return (
+    process.platform === "win32" &&
+    (child.exitCode !== null || child.signalCode !== null)
+  )
+}
+
 async function confirmImageProcessTreeAfterNaturalExit(
   child: ChildProcess
 ): Promise<void> {
@@ -656,10 +664,7 @@ export class ImageGenerationService {
     const child = generation.child
     if (!child || generation.processTreeSettled) return
     try {
-      if (
-        process.platform === "win32" &&
-        (child.exitCode !== null || child.signalCode !== null)
-      ) {
+      if (isUnaddressableWindowsTree(child)) {
         // The root is confirmed gone. Its Windows descendants cannot be
         // addressed without a Job Object. Keep the staging directory and slot
         // quarantined instead of claiming that elapsed time proves settlement.
@@ -683,9 +688,13 @@ export class ImageGenerationService {
       return Promise.resolve({
         ok: false,
         code: "generation_failed",
-        message: this.isQuarantined()
-          ? "Image generation is recovering from an unconfirmed process cleanup; try again shortly."
-          : "Image generation is shutting down.",
+        message: !this.isQuarantined()
+          ? "Image generation is shutting down."
+          : this.quarantinedGenerations().some(
+                ({ child }) => child && isUnaddressableWindowsTree(child)
+              )
+            ? "Image generation could not confirm that an earlier run has ended. Restart BetterC0de to generate images again."
+            : "Image generation is recovering from an unconfirmed process cleanup; try again shortly.",
       })
     }
 

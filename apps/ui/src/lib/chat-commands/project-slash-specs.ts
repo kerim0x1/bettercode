@@ -122,7 +122,9 @@ function buildProjectFormatResultOutput(
       const status = run.skippedReason
         ? "Skipped"
         : run.success
-          ? "Formatted"
+          ? run.unchanged
+            ? "No changes"
+            : "Formatted"
           : run.timedOut
             ? "Timed out"
             : `Failed (${run.exitCode ?? "spawn"})`

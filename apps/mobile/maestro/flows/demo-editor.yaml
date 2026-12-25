@@ -40,12 +40,13 @@ tags:
     id: file-edit
 
 # The editor's WebView exposes its highlighted text inconsistently to Maestro
-# on iOS. Its native container is stable; editing and saving still verify that
-# CodeMirror loaded the file and accepts input on the device.
+# on iOS. Its native container is stable, and has this id only once CodeMirror
+# reported that it holds the file (code-editor.tsx): a tap before that is lost.
+# WebKit's processes took up to 40 seconds to start on CI's simulator.
 - extendedWaitUntil:
     visible:
       id: code-editor
-    timeout: 30000
+    timeout: 120000
 - tapOn:
     id: code-editor
     point: "50%,10%"

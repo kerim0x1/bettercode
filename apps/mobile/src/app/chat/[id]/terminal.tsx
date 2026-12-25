@@ -6,7 +6,6 @@ import { REMOTE_FEATURES } from "@betterc0de/schema/remote-protocol"
 import {
   TERMINAL_METHODS,
   terminalListResultSchema,
-  type TerminalSummary,
 } from "@betterc0de/schema/remote-terminal"
 import { ActionButton } from "@/components/action-button"
 import { IconButton } from "@/components/icon-button"
@@ -131,7 +130,7 @@ export default function TerminalScreen() {
       setPhase("opening")
       setProblem(null)
       try {
-        const left = fresh ? undefined : rememberedTerminal(root)
+        const left = fresh ? null : await rememberedTerminal(root)
         const running = left
           ? terminalListResultSchema
               .parse(await terminalCall(TERMINAL_METHODS.list, {}))
@@ -141,11 +140,21 @@ export default function TerminalScreen() {
               )
           : undefined
         if (client.current !== terminals) return
-        const summary: TerminalSummary = running
-          ? await terminals.adopt(running)
-          : await terminals.open(root, size.current.cols, size.current.rows)
+        if (running) await terminals.adopt(running)
+        else {
+          const { cols, rows } = size.current
+          const opening = terminals.open(root, cols, rows)
+          // Known from here on: the screen can be left before the answer.
+          rememberTerminal(
+            root,
+            opening.then(
+              ({ terminalId }) => terminalId,
+              () => null
+            )
+          )
+          await opening
+        }
         if (client.current !== terminals) return
-        rememberTerminal(root, summary.terminalId)
         setPhase("running")
         view.current?.send({ type: "focus" })
       } catch (error) {

@@ -14,6 +14,7 @@ export * from "./thread-autonomy"
 export * from "./thread-resume"
 export * from "./reset-label"
 export * from "./chat"
+export * from "./chat-history"
 export {
   CHAT_ATTACHMENT_MAX_URL_CHARS,
   CHAT_ATTACHMENT_REQUEST_MAX_BYTES,

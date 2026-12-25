@@ -41,15 +41,14 @@ import {
   SimpleDropdownItem,
   SimpleDropdownSeparator,
 } from "@/components/ui/simple-dropdown"
-import { useChatStore } from "@/lib/chat-store"
+import { useAppUiStore } from "@/lib/app-ui-store"
 import { countConsoleErrors, useConsoleLogStore } from "@/lib/console-log-store"
 import { usePreferencesStore } from "@/lib/preferences-store"
-import { resolveNewThreadContext } from "@/lib/thread-context"
 import { openAppWindow } from "@/lib/open-app-window"
 import { affectUI } from "@/lib/ui-preview"
 import { switchAppMode } from "@/lib/app-mode-switch"
 import type { AppMode } from "@/lib/preferences-store"
-import { pickFolder } from "@/services/backend/runtime"
+import { toast } from "@/lib/toast"
 import { TitlebarModeSwitch } from "@/components/layout/titlebar-mode-switch"
 import { ModeIcon } from "@/components/sidebar/sidebar-mode-switch"
 import {
@@ -65,6 +64,7 @@ type ElectronApi = {
   windowToggleDevTools?: () => void
   windowOpenWith?: NonNullable<Window["electronAPI"]>["windowOpenWith"]
   openExternal?: (url: string) => void
+  getAppInfo?: NonNullable<Window["electronAPI"]>["getAppInfo"]
 }
 
 /**
@@ -173,24 +173,9 @@ function TitlebarImpl({
           icon: <SquarePenIcon className="size-3.5" />,
           shortcut: "Ctrl+N",
           action: () => {
-            pickFolder().then((folder) => {
-              const store = useChatStore.getState()
-              const activeThread = store.activeThreadId
-                ? store.threads.find(
-                    (thread) => thread.id === store.activeThreadId
-                  )
-                : null
-              const context = resolveNewThreadContext({
-                selectedPath: folder,
-                activeThread,
-              })
-              store.createThread(
-                "New Chat",
-                context.projectName,
-                context.projectPath,
-                context.options
-              )
-            })
+            const ui = useAppUiStore.getState()
+            ui.setNewThreadModalPath("")
+            ui.setNewThreadModalOpen(true)
           },
         },
         {
@@ -393,15 +378,21 @@ function TitlebarImpl({
             />
           ),
           action: () =>
-            electronApi.openExternal?.("https://github.com/betterc0de/issues"),
+            electronApi.openExternal?.(
+              "https://github.com/kerim0x1/bettercode/issues"
+            ),
         },
         { label: "---" },
         {
           label: "About BetterC0de",
           icon: <GlobeIcon className="size-3.5" />,
-          // TODO: implement about dialog
           action: () => {
-            console.info("About: not implemented yet")
+            void electronApi
+              .getAppInfo?.()
+              .then((info) =>
+                toast.info(`BetterC0de ${info.appVersion ?? ""}`.trim())
+              )
+              .catch(() => toast.error("Could not read the app version"))
           },
         },
       ],

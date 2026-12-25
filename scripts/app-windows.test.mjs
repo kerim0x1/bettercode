@@ -21,7 +21,7 @@ class FakeWebContents extends EventEmitter {
     this.reloads = 0
   }
   setWindowOpenHandler(handler) { this.openHandler = handler }
-  openDevTools() {}
+  openDevTools() { this.devToolsOpened = true }
   toggleDevTools() {}
   reload() { this.reloads += 1 }
 }
@@ -111,6 +111,23 @@ test("the main window is sandboxed, uses the app preload and is registered befor
   assert.deepEqual(saved.slice(-2), [["cancel"], ["write", { width: 1000, height: 700 }]])
   win.emit("closed")
   assert.equal(windows.getMainWindow(), null)
+})
+
+test("a development window opens DevTools only when asked to", (t) => {
+  const before = process.env.BETTERC0DE_ENABLE_DEVTOOLS
+  t.after(() => {
+    if (before === undefined) delete process.env.BETTERC0DE_ENABLE_DEVTOOLS
+    else process.env.BETTERC0DE_ENABLE_DEVTOOLS = before
+  })
+  const opened = () => {
+    const { windows, created } = windowHarness({ isPackaged: false })
+    windows.createWindow()
+    return Boolean(created[0].webContents.devToolsOpened)
+  }
+  delete process.env.BETTERC0DE_ENABLE_DEVTOOLS
+  assert.equal(opened(), false)
+  process.env.BETTERC0DE_ENABLE_DEVTOOLS = "1"
+  assert.equal(opened(), true)
 })
 
 test("app windows open only allowed links externally and never navigate off the renderer", () => {

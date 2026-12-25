@@ -7,8 +7,19 @@
 import { CHECKPOINT_REFS_PREFIX } from "@betterc0de/schema"
 import fs from "node:fs"
 import path from "node:path"
+import { HttpError } from "../../errors"
 import { gitRun, isMissingRevisionError } from "./process"
 import { headSha, locateGitWorktreeDir } from "./status"
+
+// Nominal HttpErrors: the route shows their words, where a plain error with a
+// status would read "git checkout failed".
+function invalidRef(message: string): HttpError {
+  return new HttpError(400, message, "git_ref_invalid")
+}
+
+function invalidRemoteUrl(message: string): HttpError {
+  return new HttpError(400, message, "git_remote_url_invalid")
+}
 
 export function validateGitRefName(value: string, label = "Git ref"): string {
   const ref = value.trim()
@@ -17,9 +28,7 @@ export function validateGitRefName(value: string, label = "Git ref"): string {
     return codePoint <= 0x20 || codePoint === 0x7f
   })
   if (!ref || ref.length > 1_024) {
-    throw Object.assign(new Error(`${label} is empty or too long.`), {
-      statusCode: 400,
-    })
+    throw invalidRef(`${label} is empty or too long.`)
   }
   if (
     ref.startsWith("-") ||
@@ -33,9 +42,7 @@ export function validateGitRefName(value: string, label = "Git ref"): string {
     ref.endsWith(".") ||
     ref.split("/").some((part) => !part || part.endsWith(".lock"))
   ) {
-    throw Object.assign(new Error(`${label} is not a valid Git ref name.`), {
-      statusCode: 400,
-    })
+    throw invalidRef(`${label} is not a valid Git ref name.`)
   }
   return ref
 }
@@ -47,9 +54,11 @@ export function validateGitRemoteName(value: string): string {
     remote.length > 255 ||
     !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(remote)
   ) {
-    throw Object.assign(new Error("Invalid Git remote name."), {
-      statusCode: 400,
-    })
+    throw new HttpError(
+      400,
+      "Invalid Git remote name.",
+      "git_remote_name_invalid"
+    )
   }
   return remote
 }
@@ -57,11 +66,8 @@ export function validateGitRemoteName(value: string): string {
 export function validateCheckpointRef(value: string): string {
   const checkpointRef = validateGitRefName(value, "Checkpoint ref")
   if (!checkpointRef.startsWith(`${CHECKPOINT_REFS_PREFIX}/`)) {
-    throw Object.assign(
-      new Error(
-        "Checkpoint ref is outside the BetterC0de checkpoint namespace."
-      ),
-      { statusCode: 400 }
+    throw invalidRef(
+      "Checkpoint ref is outside the BetterC0de checkpoint namespace."
     )
   }
   return checkpointRef
@@ -78,9 +84,8 @@ export const RESTORE_SAFETY_REFS_PREFIX = "refs/betterc0de/pre-restore"
 export function validateRestoreSafetyRef(value: string): string {
   const safetyRef = validateGitRefName(value, "Restore safety ref")
   if (!safetyRef.startsWith(`${RESTORE_SAFETY_REFS_PREFIX}/`)) {
-    throw Object.assign(
-      new Error("Safety ref is outside the BetterC0de pre-restore namespace."),
-      { statusCode: 400 }
+    throw invalidRef(
+      "Safety ref is outside the BetterC0de pre-restore namespace."
     )
   }
   return safetyRef
@@ -128,11 +133,12 @@ export async function assertValidCheckpointRef(
  *   - normalise the SSH shorthand `git@host:user/repo` to a parseable URL so
  *     callers see a uniform shape
  *
- * Exported for unit tests; thrown errors are user-presentable strings.
+ * Exported for unit tests; thrown errors are user-presentable strings and
+ * never repeat the URL, which may contain a password.
  */
 export function validateRemoteUrl(url: string): string {
   if (typeof url !== "string" || url.trim().length === 0) {
-    throw new Error("Remote URL is empty")
+    throw invalidRemoteUrl("Remote URL is empty.")
   }
   const trimmed = url.trim()
 
@@ -143,7 +149,7 @@ export function validateRemoteUrl(url: string): string {
   if (sshShorthand.test(trimmed)) {
     const pathPart = trimmed.split(":", 2)[1] ?? ""
     if (pathPart.includes("..") || pathPart.includes("//")) {
-      throw new Error(`Refused remote URL: path traversal in ${trimmed}`)
+      throw invalidRemoteUrl("Remote URL must not contain '..' or '//'.")
     }
     return trimmed
   }
@@ -152,7 +158,7 @@ export function validateRemoteUrl(url: string): string {
   try {
     parsed = new URL(trimmed)
   } catch {
-    throw new Error(`Invalid remote URL: ${trimmed}`)
+    throw invalidRemoteUrl("Invalid remote URL.")
   }
 
   const allowed = new Set([
@@ -164,14 +170,16 @@ export function validateRemoteUrl(url: string): string {
     "git:",
   ])
   if (!allowed.has(parsed.protocol)) {
-    throw new Error(`Refused remote URL scheme: ${parsed.protocol}`)
+    throw invalidRemoteUrl(
+      "Unsupported remote URL scheme. Use an https, ssh or git address."
+    )
   }
 
   // SSH URLs canonically carry a username (`ssh://git@host/repo`); reject
   // *passwords* universally and reject *usernames* on http(s) (where they
   // are stored on disk in `.git/config` and leaked by `git remote -v`).
   if (parsed.password) {
-    throw new Error(
+    throw invalidRemoteUrl(
       "Embedded credentials (password) are not allowed in remote URLs."
     )
   }
@@ -180,7 +188,7 @@ export function validateRemoteUrl(url: string): string {
     parsed.protocol === "http:" ||
     parsed.protocol === "git+https:"
   if (parsed.username && isHttpish) {
-    throw new Error(
+    throw invalidRemoteUrl(
       "Embedded credentials are not allowed in HTTP(S) remote URLs. Use the system credential helper."
     )
   }

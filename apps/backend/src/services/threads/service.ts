@@ -2,6 +2,7 @@ import type { Db } from "../../persistence/db"
 import { prepareThreadStatements, type ThreadStatements } from "./statements"
 import type { HistoryMessage } from "../../provider/types"
 import {
+  isRecord,
   normalizeProviderGoal,
   threadAutonomySchema,
   threadGoalSchema,
@@ -14,6 +15,7 @@ import {
 } from "@betterc0de/schema"
 import {
   CHAT_HISTORY_MAX_BYTES,
+  newestChatHistory,
   withBrowserElementContext,
 } from "@betterc0de/schema"
 import {
@@ -70,7 +72,6 @@ const PROVIDER_HISTORY_MAX_TOOL_CALL_SCAN = 512
 const PROVIDER_HISTORY_MAX_CONTENT_CHARS = 10_000
 const PROVIDER_HISTORY_SCAN_MULTIPLIER = 4
 const COMPACTED_CONTEXT_HEADING = "# Compacted Session Context"
-const utf8Encoder = new TextEncoder()
 
 export interface ThreadStats {
   totalSessions: number
@@ -898,6 +899,10 @@ export class ThreadService {
         )
       : null
     const incoming = this.withStoredPayloadsFor(input.thread_id, input.message)
+    // Only the client knows which questions its message answered.
+    if (durableMessage && incoming.extra.answeredQuestions)
+      durableMessage.extra.answeredQuestions ??=
+        incoming.extra.answeredQuestions
     const message =
       durableMessage ??
       (dispatchRow
@@ -1472,7 +1477,7 @@ export class ThreadService {
     items: unknown[]
     next: { updatedAt: string; threadId: string } | null
   } {
-    const limit = Math.min(200, Math.max(1, Math.floor(options.limit ?? 100)))
+    const limit = Math.min(1_000, Math.max(1, Math.floor(options.limit ?? 100)))
     const beforeUpdatedAt =
       typeof options.beforeUpdatedAt === "string" &&
       options.beforeUpdatedAt.length > 0
@@ -1675,6 +1680,29 @@ export class ThreadService {
     return { ...hydrateMessageRow(row), sequence: row.sequence }
   }
 
+  /** The outputs the turn's messages keep for one of its tool calls. */
+  listTurnToolOutputs(
+    threadId: string,
+    turnId: string,
+    toolId: string
+  ): unknown[] {
+    const rows = this.stmts.listTurnAssistantContentStmt.all(
+      turnId,
+      threadId
+    ) as Array<{ content_json: string }>
+    return rows.flatMap((row) => {
+      const { toolCalls } = parseStoredMessage(row.content_json, {
+        threadId,
+      }).extra
+      if (!Array.isArray(toolCalls)) return []
+      return toolCalls.flatMap((call: unknown) =>
+        isRecord(call) && call.id === toolId && call.output != null
+          ? [call.output]
+          : []
+      )
+    })
+  }
+
   /**
    * Find in chat over the thread's stored messages, or only those before
    * `beforeSequence` (the ones a client has not loaded). See
@@ -1839,7 +1867,10 @@ export class ThreadService {
       groups.push(group)
     }
 
-    return newestProviderHistoryGroups(groups, maxBytes)
+    return newestChatHistory(groups, {
+      maxBytes,
+      maxMessages: PROVIDER_HISTORY_MAX_WIRE_MESSAGES,
+    })
   }
 
   stats(options: ThreadStatsOptions = {}): ThreadStats {
@@ -2409,8 +2440,7 @@ function validatedProviderToolCalls(
   if (!Array.isArray(raw)) return []
   const validated: ValidatedProviderToolCall[] = []
   const seenIds = new Set<string>()
-  for (const value of raw.slice(0, PROVIDER_HISTORY_MAX_TOOL_CALL_SCAN)) {
-    if (validated.length >= PROVIDER_HISTORY_MAX_TOOL_CALLS) break
+  for (const value of raw.slice(-PROVIDER_HISTORY_MAX_TOOL_CALL_SCAN)) {
     if (!value || typeof value !== "object" || Array.isArray(value)) continue
     const toolCall = value as Record<string, unknown>
     if (
@@ -2437,9 +2467,9 @@ function validatedProviderToolCalls(
         typeof toolCall.startedAt === "string" ? toolCall.startedAt : "",
     })
   }
-  return validated.sort((left, right) =>
-    left.startedAt.localeCompare(right.startedAt)
-  )
+  return validated
+    .slice(-PROVIDER_HISTORY_MAX_TOOL_CALLS)
+    .sort((left, right) => left.startedAt.localeCompare(right.startedAt))
 }
 
 function isProviderHistoryCandidate(message: DurableProviderMessage): boolean {
@@ -2496,38 +2526,6 @@ function clipProviderHistoryText(
   return text.length > maxContentChars
     ? `${text.slice(0, maxContentChars)}\n\n[…truncated for transport…]`
     : text
-}
-
-function newestProviderHistoryGroups(
-  groups: ReadonlyArray<ReadonlyArray<HistoryMessage>>,
-  maxBytes: number
-): HistoryMessage[] {
-  const selected: HistoryMessage[][] = []
-  let selectedMessages = 0
-  let serializedBytes = 2
-
-  for (let index = groups.length - 1; index >= 0; index -= 1) {
-    const group = groups[index]
-    if (!group || group.length === 0) continue
-    if (selectedMessages + group.length > PROVIDER_HISTORY_MAX_WIRE_MESSAGES) {
-      break
-    }
-    const groupBytes = group.reduce(
-      (total, message, messageIndex) =>
-        total +
-        (messageIndex > 0 ? 1 : 0) +
-        utf8Encoder.encode(JSON.stringify(message)).byteLength,
-      0
-    )
-    const separatorBytes = selectedMessages > 0 ? 1 : 0
-    if (serializedBytes + separatorBytes + groupBytes > maxBytes) break
-
-    selected.unshift([...group])
-    selectedMessages += group.length
-    serializedBytes += separatorBytes + groupBytes
-  }
-
-  return selected.flat()
 }
 
 function normalizedIntegerLimit(

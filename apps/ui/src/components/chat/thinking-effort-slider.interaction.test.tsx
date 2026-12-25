@@ -2,6 +2,7 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { installDomStubs } from "@/test-utils/dom"
 import { ThinkingEffortSlider } from "./thinking-effort-slider"
 
 const preview = vi.hoisted(() => ({ affectUI: false }))
@@ -25,14 +26,7 @@ describe("reasoning slider interactions", () => {
 
   beforeEach(() => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      }
-    )
+    installDomStubs()
     const captured = new Set<Element>()
     vi.stubGlobal("PointerEvent", MouseEvent)
     Object.defineProperties(Element.prototype, {

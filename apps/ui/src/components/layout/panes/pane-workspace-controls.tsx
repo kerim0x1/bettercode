@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react"
 import { create } from "zustand"
 import {
   CheckIcon,
@@ -340,6 +340,7 @@ function ProjectCard({
         {/* Scripts run in the Agent mode terminal under the chats. */}
         {agent ? (
           <ScriptsRow
+            key={projectPath}
             projectPath={projectPath}
             threadId={threadId}
             expanded={section === "scripts"}
@@ -361,7 +362,9 @@ function ProjectCard({
               : "Git status unavailable"}
           </div>
         ) : (
-          <>
+          // The card stays open while the chat changes: drafts and lists of
+          // one project must not reach the next.
+          <Fragment key={projectPath}>
             <BranchRow
               projectPath={projectPath}
               status={repo.status}
@@ -388,7 +391,7 @@ function ProjectCard({
                   .setMultiple({ rightSidebarOpen: true, workspaceTab: "diff" })
               }}
             />
-          </>
+          </Fragment>
         )}
       </PopoverContent>
     </Popover>
@@ -805,6 +808,11 @@ function CommitRow({
   const [message, setMessage] = useState("")
   const [busy, setBusy] = useState<"commit" | "push" | null>(null)
   const ahead = status.ahead
+  // Git counts "ahead" only against an upstream, which a new branch lacks.
+  const unpublished =
+    !status.upstream &&
+    Boolean(status.branch) &&
+    status.branch !== "HEAD (no branch)"
 
   const commit = async () => {
     const text = message.trim()
@@ -887,7 +895,7 @@ function CommitRow({
               </button>
             </form>
           )}
-          {ahead > 0 ? (
+          {ahead > 0 || unpublished ? (
             <button
               type="button"
               onClick={() => void push()}
@@ -897,7 +905,9 @@ function CommitRow({
               {busy === "push" ? (
                 <Loader2Icon className="size-3 animate-spin motion-reduce:animate-none" />
               ) : null}
-              Push {ahead} {ahead === 1 ? "commit" : "commits"}
+              {unpublished
+                ? "Publish branch"
+                : `Push ${ahead} ${ahead === 1 ? "commit" : "commits"}`}
             </button>
           ) : null}
         </div>

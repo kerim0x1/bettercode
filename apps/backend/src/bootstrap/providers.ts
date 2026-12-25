@@ -680,6 +680,8 @@ export function wireProviders(
       checkpointTurnSlots.recordAdmission(admission),
     completeTurnAdmission: (input) =>
       checkpointTurnSlots.completeAdmission(input),
+    abandonTurnAdmission: (threadId, turnKey) =>
+      checkpointTurnSlots.abandonAdmission(threadId, turnKey, checkpointDiffs),
     failTurnAdmission: (threadId, turnKey, error) =>
       checkpointTurnSlots.markAdmissionFailed(threadId, turnKey, error),
     listTurnAdmissions: () => checkpointTurnSlots.listAdmissions(),

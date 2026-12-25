@@ -411,7 +411,7 @@ export class ChatBridgeMcpHarness {
       "search_chats",
       {
         description:
-          "Search across BetterC0de chats (titles and visible user/assistant messages) to find facts, decisions, file paths, or discussions from other chats. Returns ranked snippets with threadId and message sequence.",
+          "Search across BetterC0de chats (titles, project folders, branches and visible user/assistant messages) to find facts, decisions, file paths, or discussions from other chats. A hit contains all words of the query (the first six count), so use a few distinctive ones. Returns matching chats, then the newest matching messages, as snippets with threadId and message sequence; truncated: true means there may be more.",
         inputSchema: searchChatsInputSchema,
         outputSchema: searchChatsOutputSchema,
         annotations: { readOnlyHint: true },
@@ -447,7 +447,7 @@ export class ChatBridgeMcpHarness {
       "send_to_chat",
       {
         description:
-          "Send a message or reply to an agent in another BetterC0de chat. By default (wakeAgent: true) this delivers an attributed agent-to-agent message (including your provider, AI model, and chat title) into targetThreadId and wakes its agent so it responds. When replying back to another agent who just messaged you, pass isReply: true and wakeAgent: false (so your reply appears live in their chat without causing a loop) or wakeAgent: true if you need them to act further. Set waitForReply: true to wait up to timeoutSeconds for the target agent's reply.",
+          "Send a message or reply to an agent in another BetterC0de chat. By default (wakeAgent: true) this delivers an attributed agent-to-agent message (including your provider, AI model, and chat title) into targetThreadId and wakes its agent so it responds. When replying back to another agent who just messaged you, pass isReply: true and wakeAgent: false (so your reply appears live in their chat and reaches their agent with its next turn, without causing a loop) or wakeAgent: true if you need them to act further. Set waitForReply: true to wait up to timeoutSeconds for the target agent's reply. Pass a new requestId with each message and repeat it only to retry a call that failed or timed out, so the message is not delivered twice.",
         inputSchema: sendToChatInputSchema,
         outputSchema: sendToChatOutputSchema,
         annotations: { readOnlyHint: false, idempotentHint: true },

@@ -16,27 +16,27 @@ import {
 
 /** Does a user message start with `/plan` (optionally with leading whitespace)? */
 export function isPlanSlashCommand(userText: string): boolean {
-  return /^\s*\/plan\b/i.test(userText.trim())
+  return /^\s*\/plan(?![\w-])/i.test(userText.trim())
 }
 
 /** Does a user message start with `/ask` to switch into read-only ask mode? */
 export function isAskSlashCommand(userText: string): boolean {
-  return /^\s*\/ask\b/i.test(userText.trim())
+  return /^\s*\/ask(?![\w-])/i.test(userText.trim())
 }
 
 /** Does a user message start with `/security` to switch into security review mode? */
 export function isSecuritySlashCommand(userText: string): boolean {
-  return /^\s*\/security\b/i.test(userText.trim())
+  return /^\s*\/security(?![\w-])/i.test(userText.trim())
 }
 
 /** Does a user message start with `/debug` to switch into debug mode? */
 export function isDebugSlashCommand(userText: string): boolean {
-  return /^\s*\/debug\b/i.test(userText.trim())
+  return /^\s*\/debug(?![\w-])/i.test(userText.trim())
 }
 
 /** Does a user message start with `/default` to leave special modes? */
 export function isDefaultSlashCommand(userText: string): boolean {
-  return /^\s*\/(?:default|build|agent-mode)\b/i.test(userText.trim())
+  return /^\s*\/(?:default|build|agent-mode)(?![\w-])/i.test(userText.trim())
 }
 
 /**

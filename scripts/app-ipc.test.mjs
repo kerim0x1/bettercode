@@ -100,3 +100,42 @@ test("a renderer's terminals are released through the backend only while it runs
     /release request failed \(503\)/,
   )
 })
+
+test("the folder picker opens on the window that asked for it", async () => {
+  const Module = require("node:module")
+  const originalLoad = Module._load
+  const resolved = require.resolve("../apps/shell/shared/app-ipc.cjs")
+  const handlers = new Map()
+  Module._load = function load(request, ...rest) {
+    if (request === "./trusted-ipc.cjs") {
+      return { registerHandler: (channel, handler) => handlers.set(channel, handler) }
+    }
+    return originalLoad.call(this, request, ...rest)
+  }
+  const cached = require.cache[resolved]
+  delete require.cache[resolved]
+  try {
+    const { registerAppIpcHandlers } = require("../apps/shell/shared/app-ipc.cjs")
+    const windows = { main: { name: "main" }, second: { name: "second" } }
+    const parents = []
+    registerAppIpcHandlers({
+      electron: {
+        BrowserWindow: { fromWebContents: (sender) => windows[sender.window] ?? null },
+        dialog: {
+          showOpenDialog: async (...args) => {
+            parents.push(args.length > 1 ? args[0].name : null)
+            return { canceled: false, filePaths: ["/picked"] }
+          },
+        },
+      },
+      getMainWindow: () => windows.main,
+    })
+    const pick = handlers.get("pick-folder")
+    assert.equal(await pick({ sender: { window: "second" } }), "/picked")
+    assert.equal(await pick({ sender: { window: "closed" } }), "/picked")
+    assert.deepEqual(parents, ["second", null])
+  } finally {
+    Module._load = originalLoad
+    require.cache[resolved] = cached
+  }
+})

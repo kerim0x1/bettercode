@@ -9,7 +9,7 @@ import {
   parseAnthropicModelId,
 } from "@betterc0de/schema"
 import type { ModelDefinition } from "../types"
-import { readApiKeyResponseError } from "../../auth/apiKeyPool"
+import { type ApiKeyPool, readApiKeyResponseError } from "../../auth/apiKeyPool"
 import { anthropicThinkingAlwaysOn, isOpenAiSolModel } from "./modelFamilies"
 
 export type ApiCatalogProvider = "anthropic" | "openai" | "grok"
@@ -78,6 +78,39 @@ export class ApiModelCatalog {
       })
     this.inFlight.set(id, request)
     return strict ? request : request.catch(() => cached?.models ?? [])
+  }
+
+  /**
+   * The models of the first key that works. While no key can be used for the
+   * moment (offline, provider trouble, a rate limit), the last list saved for
+   * one of them. Disabled, refused and used up keys offer none.
+   */
+  async discover(
+    provider: ApiCatalogProvider,
+    pool: ApiKeyPool,
+    force = false
+  ): Promise<ModelDefinition[]> {
+    try {
+      return await pool
+        .snapshot(provider)
+        .run((key) => this.list(provider, key.key, force, true))
+    } catch {
+      const out = new Set(
+        pool
+          .view(provider)
+          .keys.filter((key) =>
+            ["disabled", "invalid", "quota"].includes(key.status)
+          )
+          .map((key) => key.id)
+      )
+      for (const key of pool.credentials(provider)) {
+        if (out.has(key.id)) continue
+        const id = this.cacheId(provider, key.key)
+        const saved = this.entries.get(id) ?? this.load(id, provider)
+        if (saved?.models.length) return saved.models
+      }
+      return []
+    }
   }
 
   private cacheId(provider: ApiCatalogProvider, apiKey: string): string {

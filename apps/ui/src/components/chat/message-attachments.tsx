@@ -43,7 +43,7 @@ export function formatAttachmentSize(
   return `${bytes} B`
 }
 
-/** Anything an `<img>` can show. Other files keep opening as a link. */
+/** Anything an `<img>` can show. Other files are downloaded. */
 export function isPreviewableImage(
   attachment: Pick<ChatAttachment, "mediaType">
 ): boolean {
@@ -250,8 +250,8 @@ export function MessageAttachments({
             key={key}
             className={chipClassName}
             href={attachment.url}
-            rel="noreferrer"
-            target="_blank"
+            download={attachment.filename?.trim() || label}
+            title={`Download ${label}`}
           >
             {body}
           </a>

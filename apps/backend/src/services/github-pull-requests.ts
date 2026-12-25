@@ -202,6 +202,7 @@ export async function githubRemote(cwd: string): Promise<GitHubRemote | null> {
     }
   }
 
+  let answered = true
   const probe = (async (): Promise<GitHubRemote | null> => {
     let stdout: string
     try {
@@ -210,8 +211,10 @@ export async function githubRemote(cwd: string): Promise<GitHubRemote | null> {
         ["config", "--get-regexp", "^remote\\..*\\.url$"],
         READ_ONLY_GIT_OPTS
       ))
-    } catch {
-      // No remote at all, or not a repository.
+    } catch (error) {
+      // Exit code 1 means no remote at all. Anything else, such as a time-out
+      // while many git commands run, says nothing about the remotes.
+      answered = (error as { exitCode?: unknown }).exitCode === 1
       return null
     }
     const remotes = stdout
@@ -240,9 +243,13 @@ export async function githubRemote(cwd: string): Promise<GitHubRemote | null> {
     try {
       const value = await probe
       if (remoteCache.get(key) === entry) {
-        entry.value = value
-        entry.expiresAt = Date.now() + REMOTE_CACHE_TTL_MS
-        entry.pending = undefined
+        if (answered) {
+          entry.value = value
+          entry.expiresAt = Date.now() + REMOTE_CACHE_TTL_MS
+          entry.pending = undefined
+        } else {
+          remoteCache.delete(key)
+        }
       }
       return value
     } catch (error) {

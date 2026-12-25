@@ -35,7 +35,7 @@ function load({ platform, env, files }) {
       { resolve: () => { throw new Error("not installed") } },
     ),
   })
-  return { resolver: module.exports, required }
+  return { resolver: module.exports, required, files: existing }
 }
 
 test("the Claude Code lookup spawns no process and ignores relative PATH entries", async () => {
@@ -116,4 +116,15 @@ test("an explicit override wins", async () => {
     files: ["/custom/claude", "/usr/bin/claude"],
   })
   assert.equal(await resolver.resolveClaudeCodeBinaryPathAsync(), "/custom/claude")
+})
+
+test("a claude installed or moved while the app runs is found by the next lookup", async () => {
+  const { resolver, files } = load({ platform: "linux", env: { PATH: "/usr/bin:/opt/bin" }, files: [] })
+  assert.equal(await resolver.resolveClaudeCodeBinaryPathAsync(), null)
+  files.add("/opt/bin/claude")
+  assert.equal(resolver.resolveClaudeCodeBinaryPath(), "/opt/bin/claude")
+  assert.equal(await resolver.resolveClaudeCodeBinaryPathAsync(), "/opt/bin/claude")
+  files.delete("/opt/bin/claude")
+  files.add("/usr/bin/claude")
+  assert.equal(await resolver.resolveClaudeCodeBinaryPathAsync(), "/usr/bin/claude")
 })

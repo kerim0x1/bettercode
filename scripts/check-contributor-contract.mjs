@@ -89,6 +89,25 @@ for (const file of [
   if (!read(file).includes("AGENTS.md"))
     errors.push(`${file} must point to AGENTS.md`)
 }
+// Agents read these before they work. As one file the UI guide grew from 6 to
+// 143 KB in three months.
+const uiGuide = read("docs/design-system.md")
+const uiPages = fs.readdirSync(path.join(root, "docs/design"))
+for (const page of uiPages) {
+  if (!uiGuide.includes(`(design/${page})`))
+    errors.push(`docs/design-system.md must link to docs/design/${page}`)
+}
+for (const [file, limit] of [
+  ["AGENTS.md", 8],
+  ["docs/design-system.md", 12],
+  ...uiPages.map((page) => [`docs/design/${page}`, 20]),
+]) {
+  const size = Buffer.byteLength(read(file)) / 1024
+  if (size > limit)
+    errors.push(
+      `${file} has ${size.toFixed(1)} KB, the limit is ${limit}. Shorten it or split off a page; do not raise the limit`
+    )
+}
 const prTemplate = read(".github/PULL_REQUEST_TEMPLATE.md")
 if (
   !prTemplate.includes("AGENTS.md") ||

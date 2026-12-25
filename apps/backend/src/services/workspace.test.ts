@@ -4,6 +4,7 @@ import path from "node:path"
 import { createHash } from "node:crypto"
 import { setTimeout as delay } from "node:timers/promises"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { findLineMatches } from "@betterc0de/schema/search-text"
 import {
   createDirectory,
   deletePath,
@@ -34,6 +35,7 @@ import {
   workspaceMap,
   WorkspaceProcessService,
 } from "./workspace"
+import { readBetterC0deProjectConfigs } from "./workspace/project-config"
 import { sanitizedShellEnvironment } from "../security/childEnvironment"
 import { __setWorkspaceMutationTestHookForTests } from "./workspace/files"
 import { __setRemoteProjectFetchDependenciesForTests } from "./workspace/resources"
@@ -626,7 +628,15 @@ describe("workspace file operations", () => {
     const root = await makeWorkspace()
 
     await writeFile(root, "src/note.txt", "first")
+    if (process.platform !== "win32") {
+      // Wider than the usual umask of 022 lets a new file be.
+      await fs.chmod(path.join(root, "src/note.txt"), 0o664)
+    }
     await writeFile(root, "src/note.txt", "second")
+    if (process.platform !== "win32") {
+      const { mode } = await fs.stat(path.join(root, "src/note.txt"))
+      expect(mode & 0o777).toBe(0o664)
+    }
 
     await expect(
       fs.readFile(path.join(root, "src", "note.txt"), "utf8")
@@ -3156,7 +3166,7 @@ describe("workspace BetterC0de execution config", () => {
       stagedConfig: string | null
     }
     expect(path.basename(observed.staged)).toMatch(
-      /^\.betterc0de-format-[0-9a-f-]+\.ts$/i
+      /^\.betterc0de-format-[0-9a-f-]+\.component\.ts$/i
     )
     expect(await fs.realpath(path.dirname(observed.staged))).toBe(
       await fs.realpath(nested)
@@ -3939,13 +3949,11 @@ describe("workspace BetterC0de execution config", () => {
       process.platform === "win32"
         ? [
             "@echo off",
-            `"${process.execPath}" -e "const fs=require('node:fs');const file=process.argv.at(-1);fs.appendFileSync(file,'\\n// prettier\\n')" -- %*`,
+            `"${process.execPath}" -e "process.stdin.on('end',()=>console.log('// prettier')).pipe(process.stdout)" -- %*`,
           ].join("\r\n")
         : [
             "#!/bin/sh",
-            'last=""',
-            'for arg do last="$arg"; done',
-            'printf "\\n// prettier\\n" >> "$last"',
+            `"${process.execPath}" -e "process.stdin.on('end',()=>console.log('// prettier')).pipe(process.stdout)" -- "$@"`,
           ].join("\n"),
       "utf8"
     )
@@ -4611,7 +4619,9 @@ describe("workspace BetterC0de project config summary", () => {
       relativePath: "note.txt",
     })
     expect(refused.formatted).toBe(false)
-    expect(refused.skippedReason).toContain("No enabled BetterC0de formatter")
+    expect(refused.skippedReason).toBe(
+      "Trust this workspace to run its formatters."
+    )
 
     const allowed = await formatProjectFile({
       allowWorkspaceCommands: true,
@@ -5702,6 +5712,54 @@ describe("workspace BetterC0de project plugins", () => {
     )
   })
 
+  it("follows the plugin switches in the spelling that the app shows", async () => {
+    const root = await makeWorkspace()
+    await fs.writeFile(
+      path.join(root, "BetterC0de.jsonc"),
+      JSON.stringify({ plugin: ["acme-plugin"] }),
+      "utf8"
+    )
+    const metaPath = path.join(root, "plugin-meta.json")
+    await fs.writeFile(
+      metaPath,
+      JSON.stringify({
+        "acme-plugin": {
+          id: "acme-plugin",
+          source: "npm",
+          spec: "acme-plugin",
+          target: "acme-plugin",
+          version: "1.2.3",
+        },
+      }),
+      "utf8"
+    )
+    const environment = process.env
+    // A copy tells upper and lower case apart, as macOS and Linux do.
+    process.env = {
+      ...environment,
+      BETTERC0DE_PURE: "1",
+      BETTERC0DE_DISABLE_DEFAULT_PLUGINS: "1",
+      BETTERC0DE_PLUGIN_META_FILE: metaPath,
+    }
+    try {
+      await expect(listProjectPlugins(root)).resolves.toEqual([
+        expect.objectContaining({
+          id: "acme-plugin",
+          skipped: true,
+          skippedReason: "Skipped by BETTERC0DE_PURE",
+          metaVersion: "1.2.3",
+        }),
+      ])
+      const configs = await readBetterC0deProjectConfigs(root)
+      expect(configs.map(({ config }) => config)).toContainEqual({
+        "runtime.pure": true,
+        "runtime.disableDefaultPlugins": true,
+      })
+    } finally {
+      process.env = environment
+    }
+  })
+
   it("marks project plugin specs as skipped in BetterC0de pure mode", async () => {
     const root = await makeWorkspace()
     await fs.mkdir(path.join(root, ".BetterC0de", "plugin"), {
@@ -5726,12 +5784,12 @@ describe("workspace BetterC0de project plugins", () => {
         expect.objectContaining({
           id: "acme-plugin",
           skipped: true,
-          skippedReason: "Skipped by BetterC0de_PURE",
+          skippedReason: "Skipped by BETTERC0DE_PURE",
         }),
         expect.objectContaining({
           id: "./.BetterC0de/plugin/auto.js",
           skipped: true,
-          skippedReason: "Skipped by BetterC0de_PURE",
+          skippedReason: "Skipped by BETTERC0DE_PURE",
         }),
       ])
     )
@@ -6001,6 +6059,51 @@ describe("workspace content search", () => {
         ],
       },
     ])
+  })
+
+  it("marks the word itself after a letter that grows in lower case", async () => {
+    const root = await makeWorkspace()
+    // "\u0130".toLowerCase() has two characters.
+    await fs.writeFile(
+      path.join(root, "a.ts"),
+      "\u0130\u0130 const Foo",
+      "utf8"
+    )
+
+    const [result] = await searchContent(root, "foo")
+
+    expect(result?.matches).toEqual([
+      expect.objectContaining({ column: 10, length: 3, previewColumn: 10 }),
+    ])
+  })
+
+  it("lists the regex matches that a replace changes", async () => {
+    const root = await makeWorkspace()
+    const text = "foo; \r\nFoo foobar;\nx foo;  \n"
+    await fs.writeFile(path.join(root, "a.ts"), text, "utf8")
+
+    // Replace uses the shared matcher, the search a copy in its worker.
+    for (const query of ["^foo", ";$", "\\s+$", "fo*", "r;|x"]) {
+      for (const wholeWord of [false, true]) {
+        const [result] = await searchContent(root, query, {
+          regex: true,
+          wholeWord,
+        })
+        const listed = (result?.matches ?? []).map((match) => [
+          match.line,
+          match.column,
+          match.length,
+        ])
+        const replaced = text
+          .split(/\r\n|\r|\n/)
+          .flatMap((line, index) =>
+            findLineMatches(line, new RegExp(query, "gi"), { wholeWord }).map(
+              (match) => [index + 1, match.index + 1, match[0].length]
+            )
+          )
+        expect(listed, query).toEqual(replaced)
+      }
+    }
   })
 
   it("supports case-sensitive search", async () => {

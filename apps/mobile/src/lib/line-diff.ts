@@ -16,8 +16,36 @@ export function linesOf(text: string): string[] {
 
 type Edit = { kind: "same" | "remove" | "add"; line: string }
 
-/** The shortest edit from `before` to `after`, by longest common subsequence. */
+/** The table below stays under this many cells (16 MB). */
+const MAX_TABLE_CELLS = 4_000_000
+
+/**
+ * The edit from `before` to `after`. The lines both start and end with need
+ * no search, so the usual few changes in a long file cost next to nothing;
+ * two long texts with little in common are shown as replaced.
+ */
 function lineEdits(before: string[], after: string[]): Edit[] {
+  const shorter = Math.min(before.length, after.length)
+  let start = 0
+  while (start < shorter && before[start] === after[start]) start += 1
+  let end = 0
+  while (end < shorter - start && before.at(-1 - end) === after.at(-1 - end))
+    end += 1
+  const edits = (kind: Edit["kind"], lines: string[]) =>
+    lines.map((line): Edit => ({ kind, line }))
+  const removed = before.slice(start, before.length - end)
+  const added = after.slice(start, after.length - end)
+  return [
+    ...edits("same", before.slice(0, start)),
+    ...((removed.length + 1) * (added.length + 1) > MAX_TABLE_CELLS
+      ? [...edits("remove", removed), ...edits("add", added)]
+      : shortestEdit(removed, added)),
+    ...edits("same", before.slice(before.length - end)),
+  ]
+}
+
+/** The shortest edit from `before` to `after`, by longest common subsequence. */
+function shortestEdit(before: string[], after: string[]): Edit[] {
   const rows = before.length + 1
   const columns = after.length + 1
   const common = new Uint32Array(rows * columns)

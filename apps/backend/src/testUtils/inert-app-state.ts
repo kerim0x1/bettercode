@@ -81,7 +81,11 @@ function inertMembers(): Members {
     },
     settings: { get: () => ({}) },
     chatBridge: {
-      prepareForTurn: (_threadId: string, message: string) => message,
+      noteUserTurn: () => {},
+      prepareForTurn: (_threadId: string, message: string) => ({
+        message,
+        delivered: () => {},
+      }),
     },
     taintBackend: () => {},
     // No terminal was opened: ending a workspace's or an owner's is a no-op.

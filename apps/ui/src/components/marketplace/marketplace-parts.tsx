@@ -43,7 +43,8 @@ export function ItemTile({
   icon?: string
   size?: "md" | "lg"
 }) {
-  const [failed, setFailed] = useState(false)
+  // The side panel shows one item after another in the same tile.
+  const [failedSrc, setFailedSrc] = useState<string | null>(null)
   const service = serviceIconName(name)
   const src =
     icon ?? (service ? assetUrl(`icons/services/${service}.svg`) : null)
@@ -56,7 +57,7 @@ export function ItemTile({
         size === "lg" ? "size-11 rounded-xl" : "size-9"
       )}
     >
-      {src && !failed ? (
+      {src && src !== failedSrc ? (
         <img
           src={src}
           alt=""
@@ -64,7 +65,7 @@ export function ItemTile({
             size === "lg" ? "size-6" : "size-[18px]",
             service && DARK_SERVICE_ICONS.has(service) && "dark:invert"
           )}
-          onError={() => setFailed(true)}
+          onError={() => setFailedSrc(src)}
         />
       ) : (
         <Fallback

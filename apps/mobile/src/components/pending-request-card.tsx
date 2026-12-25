@@ -33,15 +33,20 @@ import { MarkdownText } from "./markdown-text"
  */
 const PHONE_ALLOW_DESTINATION: AlwaysAllowDestination = "session"
 
+interface RequestResponse {
+  decision?: "approve" | "deny"
+  answers?: Record<string, unknown>
+  message?: string
+  updatedPermissions?: PermissionUpdate[]
+}
+
 export function PendingRequestCard({
   request,
-  busy,
   readOnly = false,
   alwaysAllow = true,
   onRespond,
 }: {
   request: PendingRequest
-  busy: boolean
   /** A watch-only session sees the request but must answer it on the desktop. */
   readOnly?: boolean
   /**
@@ -49,13 +54,14 @@ export function PendingRequestCard({
    * chat's preset is Read-only.
    */
   alwaysAllow?: boolean
-  onRespond: (response: {
-    decision?: "approve" | "deny"
-    answers?: Record<string, unknown>
-    message?: string
-    updatedPermissions?: PermissionUpdate[]
-  }) => void
+  /** Resolves once the desktop has answered, also when it refused. */
+  onRespond: (response: RequestResponse) => Promise<void>
 }) {
+  const [busy, setBusy] = useState(false)
+  const respond = (response: RequestResponse) => {
+    setBusy(true)
+    void onRespond(response).finally(() => setBusy(false))
+  }
   const [answers, setAnswers] = useState<Record<string, string | string[]>>({})
   const [feedback, setFeedback] = useState("")
   const [sessionAllowOpen, setSessionAllowOpen] = useState(false)
@@ -203,14 +209,14 @@ export function PendingRequestCard({
               icon="deny"
               testID="request-deny"
               disabled={busy}
-              onPress={() => onRespond({ decision: "deny" })}
+              onPress={() => respond({ decision: "deny" })}
             />
             <ActionButton
               label="Send answer"
               icon="approve"
               testID="request-answer"
               disabled={busy || !canAnswer}
-              onPress={() => onRespond({ answers })}
+              onPress={() => respond({ answers })}
               primary
             />
           </View>
@@ -234,7 +240,7 @@ export function PendingRequestCard({
               testID="request-deny"
               disabled={busy}
               onPress={() =>
-                onRespond({
+                respond({
                   decision: "deny",
                   message: feedback.trim() || undefined,
                 })
@@ -245,7 +251,7 @@ export function PendingRequestCard({
               icon="approve"
               testID="request-approve"
               disabled={busy}
-              onPress={() => onRespond({ decision: "approve" })}
+              onPress={() => respond({ decision: "approve" })}
               primary
             />
           </View>
@@ -284,7 +290,7 @@ export function PendingRequestCard({
                 request,
                 PHONE_ALLOW_DESTINATION
               )
-              onRespond({
+              respond({
                 decision: "approve",
                 updatedPermissions: update ? [update] : undefined,
               })

@@ -199,6 +199,72 @@ describe("resolveEffectiveRules", () => {
     expect(deferredReact?.reason).toContain("until a target path is provided")
   })
 
+  it("keeps the project's rules next to a rule with more globs than a result can list", async () => {
+    const root = await makeTempRoot()
+    const globs = Array.from(
+      { length: 70 },
+      (_, index) => `src/features/some-long-feature-name-${index}/**/*.tsx`
+    )
+    await writeRule(root, "AGENTS.md", "project root")
+    await writeRule(
+      root,
+      ".cursor/rules/big.mdc",
+      [
+        "---",
+        "globs:",
+        ...[`${"x".repeat(1_100)}/**`, ...globs].map((glob) => `  - ${glob}`),
+        "---",
+        "Feature rule",
+      ].join("\n")
+    )
+    const resolve = (targetPath?: string) =>
+      resolveEffectiveRules(
+        { workspaceRoot: root, targetPath },
+        { listInstructions: async () => [] }
+      )
+
+    const untargeted = await resolve()
+    expect(untargeted.content).toContain("project root")
+    expect(untargeted.content).not.toContain("Feature rule")
+
+    const lastGlob = await resolve(
+      "src/features/some-long-feature-name-69/a.tsx"
+    )
+    expect(lastGlob.content).toContain("project root")
+    expect(lastGlob.content).toContain("Feature rule")
+    expect(lastGlob.sources[1]?.targetGlobs).toEqual(globs.slice(0, 64))
+  })
+
+  it("leaves skipped rules out first when there are more than a result can list", async () => {
+    const root = await makeTempRoot()
+    await writeRule(root, "AGENTS.md", "project root")
+    for (const directory of [
+      ".github/instructions",
+      ".cursor/rules",
+      ".betterc0de/rules",
+    ]) {
+      await Promise.all(
+        Array.from({ length: 90 }, (_, index) =>
+          writeRule(
+            root,
+            `${directory}/rule-${index}.instructions.md`,
+            `---\nglobs: src/${index}/**\n---\n${directory} rule ${index}`
+          )
+        )
+      )
+    }
+    const result = await resolveEffectiveRules(
+      { workspaceRoot: root },
+      { listInstructions: async () => [] }
+    )
+    expect(result.content).toContain("project root")
+    expect(result.sources).toHaveLength(256)
+    expect(result.sources[0]).toMatchObject({
+      sourcePath: "AGENTS.md",
+      applied: true,
+    })
+  })
+
   it("reports configured and remote provenance with stable source ids", async () => {
     const root = await makeTempRoot()
     const dependencies = {

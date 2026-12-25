@@ -9,6 +9,7 @@ import {
   formatBetterC0deConfigSourcePath,
   isBetterC0dePureMode,
   platformAbsolutePathKey,
+  pluginEnv,
   readBetterC0deProjectConfigs,
   uniqueAbsolutePaths,
 } from "./project-config"
@@ -99,7 +100,7 @@ export async function listProjectPlugins(
         ? {
             ...plugin,
             skipped: true,
-            skippedReason: "Skipped by BetterC0de_PURE",
+            skippedReason: "Skipped by BETTERC0DE_PURE",
           }
         : plugin
     )
@@ -327,7 +328,7 @@ function attachProjectPluginMeta(
 }
 
 function betterC0dePluginMetaFileCandidates(): string[] {
-  const override = process.env.BetterC0de_PLUGIN_META_FILE?.trim()
+  const override = pluginEnv("PLUGIN_META_FILE")?.trim()
   if (override) return [path.resolve(expandHomePath(override))]
   return betterC0deStateDirectories().map((dir) =>
     path.join(dir, "plugin-meta.json")

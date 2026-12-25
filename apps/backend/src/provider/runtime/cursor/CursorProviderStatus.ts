@@ -69,6 +69,7 @@ const STATUS_CACHE_MAX_ENTRIES = 32
 let activeStatusCommand: ChildProcess | null = null
 let failedStatusCommand: ChildProcess | null = null
 let statusCleanupInFlight: Promise<void> | null = null
+let statusCommandQueue: Promise<unknown> = Promise.resolve()
 
 /**
  * Test isolation. The cleanup fence above is process-wide on purpose: once a
@@ -82,6 +83,7 @@ export function __resetCursorStatusProbeStateForTests(): void {
   activeStatusCommand = null
   failedStatusCommand = null
   statusCleanupInFlight = null
+  statusCommandQueue = Promise.resolve()
 }
 
 export function probeCursorProviderStatus(input: {
@@ -168,7 +170,12 @@ async function probeCursorProviderStatusUncached(input: {
     }
   }
   const command = resolved.binaryPath
-  const aboutResult = await runCursorAboutCommand(command, env).catch(
+  // Accounts are checked together, but their commands take turns.
+  const about = statusCommandQueue.then(() =>
+    runCursorAboutCommand(command, env)
+  )
+  statusCommandQueue = about.catch(() => undefined)
+  const aboutResult = await about.catch(
     (
       error: unknown
     ): CursorCommandResult & { readonly commandMissing?: boolean } => ({

@@ -3,8 +3,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { openDatabase, type Db } from "../../persistence/db"
-import { runMigrations } from "../../persistence/migrations"
+import type { Db } from "../../persistence/db"
 import { ThreadActivityProjectionQuery } from "../../persistence/projections"
 import { ProviderSessionBindingStore } from "../../provider/runtime/ProviderSessionBindingStore"
 import { ThreadService } from "../threads"
@@ -16,6 +15,7 @@ import {
   codexContinuationKeyFor,
   type SessionRoots,
 } from "./sources"
+import { openMigratedDatabase } from "../../testUtils/migrated-db"
 
 // Synthetic Claude Code and Codex homes in a temporary folder; nothing is
 // read from the real home folder.
@@ -152,8 +152,7 @@ beforeEach(() => {
     claude: path.join(root, "home", ".claude"),
     codex: path.join(root, "home", ".codex"),
   }
-  db = openDatabase(path.join(dataDir, "test.sqlite"))
-  runMigrations(db)
+  db = openMigratedDatabase(path.join(dataDir, "test.sqlite"))
   threads = new ThreadService(db)
   bindings = new ProviderSessionBindingStore(db)
   activities = new ThreadActivityProjectionQuery(db)

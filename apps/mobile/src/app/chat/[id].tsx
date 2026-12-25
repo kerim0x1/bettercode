@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ActivityIndicator,
   Alert,
@@ -10,7 +10,12 @@ import {
   View,
 } from "react-native"
 import * as Haptics from "expo-haptics"
-import { Redirect, useLocalSearchParams, useRouter } from "expo-router"
+import {
+  Redirect,
+  useFocusEffect,
+  useLocalSearchParams,
+  useRouter,
+} from "expo-router"
 import {
   buildActivityTools,
   groupToolActivitiesByTurn,
@@ -60,6 +65,7 @@ import { chatTimeline, type TimelineEntry } from "@/lib/chat-timeline"
 import { restorableTurns, restorePoints } from "@/lib/checkpoints"
 import { maxRequestBytes } from "@/lib/compat"
 import { effectiveThreadRoot } from "@/lib/endpoint"
+import { useFollowEnd } from "@/lib/follow-end"
 import { pickPhotos, type PhotoSource } from "@/lib/photo-picker"
 import {
   nextPhotoMaxBytes,
@@ -135,8 +141,8 @@ export default function ChatScreen() {
   const selected = useAppStore((state) =>
     threadId ? state.selectedModels[threadId] : undefined
   )
-  const loadMessages = useAppStore((state) => state.loadMessages)
-  const loadActivities = useAppStore((state) => state.loadActivities)
+  const showThread = useAppStore((state) => state.showThread)
+  const hideThread = useAppStore((state) => state.hideThread)
   const send = useAppStore((state) => state.send)
   const interrupt = useAppStore((state) => state.interrupt)
   const resolveRequest = useAppStore((state) => state.resolveRequest)
@@ -182,11 +188,11 @@ export default function ChatScreen() {
   const [options, setOptions] = useState<ModelOption[]>([])
   const [pickerOpen, setPickerOpen] = useState(false)
   const [modelError, setModelError] = useState<string | null>(null)
-  const [busyRequest, setBusyRequest] = useState<string | null>(null)
   /** Looking up a chat that is not in the loaded pages: idle, loading, missing, or an error text. */
   const [lookup, setLookup] = useState<string>("idle")
   const [loadingEarlier, setLoadingEarlier] = useState(false)
   const listRef = useRef<FlatList<TimelineEntry>>(null)
+  const { following, handlers: scrollHandlers } = useFollowEnd()
   const thread = threads.find((candidate) => candidate.id === threadId)
   const threadRoot = thread ? effectiveThreadRoot(thread) : ""
   const isRunning = Boolean(stream?.running || thread?.session?.activeTurnId)
@@ -212,13 +218,18 @@ export default function ChatScreen() {
     [activities, effectiveMessages, hasStreamOutput, isRunning]
   )
 
-  useEffect(() => {
-    if (!api || !threadId) return
-    void Promise.allSettled([
-      loadMessages(api, threadId),
-      loadActivities(api, threadId),
-    ])
-  }, [api, loadActivities, loadMessages, threadId])
+  // Opening the chat always loads it: a message written on another device is
+  // not announced. Coming back from its files or changes only if it missed
+  // something meanwhile.
+  const openedId = useRef<string | null>(null)
+  useFocusEffect(
+    useCallback(() => {
+      if (!api || !threadId) return
+      void showThread(api, threadId, openedId.current !== threadId)
+      openedId.current = threadId
+      return () => hideThread(threadId)
+    }, [api, hideThread, showThread, threadId])
+  )
 
   // The desktop runs a Bypass message from a phone without its terminal
   // grant as Ask first. The chat says so and keeps Ask first, rather than
@@ -255,7 +266,7 @@ export default function ChatScreen() {
   }, [api, ensureThread, known, threadId])
 
   useEffect(() => {
-    if (!api || !thread || !threadId) return
+    if (!api || !known) return
     let cancelled = false
     void api
       .listProviderInstances(threadRoot)
@@ -263,19 +274,6 @@ export default function ChatScreen() {
         if (cancelled) return
         const nextOptions = modelOptions(instances)
         setOptions(nextOptions)
-        // Read the selection at resolve time instead of depending on it:
-        // storing the freshly built option object would change `selected`
-        // and re-run this effect, fetching the instance list in a loop.
-        // `currentModel` below already resolves the stored key against the
-        // latest options, so a retained selection needs no store write.
-        const current = useAppStore.getState().selectedModels[threadId]
-        const retained = current
-          ? nextOptions.some((option) => option.key === current.key)
-          : false
-        if (!retained) {
-          const choice = preferredModel(thread, effectiveMessages, nextOptions)
-          if (choice) setSelectedModel(threadId, choice)
-        }
         setModelError(
           nextOptions.length ? null : "No ready provider for this project."
         )
@@ -286,29 +284,20 @@ export default function ChatScreen() {
     return () => {
       cancelled = true
     }
-    // Message model ids are only needed for initial preference, not every streamed update.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, setSelectedModel, thread?.id, threadId, threadRoot])
+  }, [api, known, threadId, threadRoot])
 
+  // The user's own pick, or else what the chat last used.
   const currentModel = useMemo(
     () =>
       options.find((option) => option.key === selected?.key) ??
-      preferredModel(
-        thread ?? emptyThread(threadId ?? ""),
-        effectiveMessages,
-        options
-      ),
-    [effectiveMessages, options, selected, thread, threadId]
+      (thread ? preferredModel(thread, effectiveMessages, options) : null),
+    [effectiveMessages, options, selected, thread]
   )
 
   if (!threadId) return <Redirect href="/(tabs)" />
 
   const reload = () => {
-    if (!api) return
-    void Promise.allSettled([
-      loadMessages(api, threadId),
-      loadActivities(api, threadId),
-    ])
+    if (api) void showThread(api, threadId, true)
   }
 
   const queue = (content: string, attachments: ChatAttachment[]) => {
@@ -358,6 +347,7 @@ export default function ChatScreen() {
       if (queue(content, attachments)) clearComposer()
       return
     }
+    following.current = true
     // A /goal command carries no photos; they stay for the next message.
     const sentPhotos = photos
     if (goal) setDraft("")
@@ -493,6 +483,7 @@ export default function ChatScreen() {
 
   const showEarlier = async () => {
     if (!api) return
+    following.current = false
     setLoadingEarlier(true)
     try {
       await loadEarlierMessages(api, threadId)
@@ -618,6 +609,7 @@ export default function ChatScreen() {
       ) : (
         <FlatList
           ref={listRef}
+          testID="chat-messages"
           data={timeline}
           keyExtractor={(item) => item.id}
           extraData={outbox}
@@ -720,32 +712,27 @@ export default function ChatScreen() {
                 <PendingRequestCard
                   key={request.id}
                   request={request}
-                  busy={busyRequest === request.id}
                   readOnly={readOnly}
                   alwaysAllow={composerSettings.permissionLevel !== "read-only"}
-                  onRespond={(response) => {
+                  onRespond={async (response) => {
                     if (!api) return
-                    setBusyRequest(request.id)
-                    void resolveRequest(api, request, response)
-                      .catch((error) =>
+                    await resolveRequest(api, request, response).catch(
+                      (error) =>
                         Alert.alert(
                           "Response failed",
                           remoteErrorMessage(error)
                         )
-                      )
-                      .finally(() => setBusyRequest(null))
+                    )
                   }}
                 />
               ))}
               <View style={styles.footerSpace} />
             </View>
           }
+          {...scrollHandlers}
           onContentSizeChange={() => {
-            if (isRunning || effectiveMessages.length < 4) {
-              listRef.current?.scrollToEnd({
-                animated: effectiveMessages.length > 0,
-              })
-            }
+            if (following.current)
+              listRef.current?.scrollToEnd({ animated: isRunning })
           }}
         />
       )}
@@ -942,19 +929,6 @@ function toolState(
   return state === "output-available" || state === "output-error"
     ? state
     : "input-available"
-}
-
-function emptyThread(id: string) {
-  const now = new Date().toISOString()
-  return {
-    id,
-    title: "",
-    projectName: "",
-    projectPath: "",
-    messages: [],
-    createdAt: now,
-    updatedAt: now,
-  }
 }
 
 const styles = StyleSheet.create({

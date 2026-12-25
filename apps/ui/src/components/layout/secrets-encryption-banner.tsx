@@ -7,10 +7,9 @@ import { getElectronApi } from "@/services/ipc-facade"
  * Renders nothing in the happy path so it carries zero visual cost on
  * Windows / macOS / Linux-with-keyring.
  *
- * Dismissable per session via `localStorage` so the banner doesn't nag
- * the user every time the IDE relaunches; the underlying `AppInfo`
- * signal is checked again on each load and the banner reappears if the
- * environment changes.
+ * A dismissal is kept in `localStorage` so the banner doesn't nag the user
+ * every time the IDE relaunches. It ends as soon as a start finds the
+ * keyring working, so a later failure is explained again.
  */
 
 const DISMISS_KEY = "bc_secrets_banner_dismissed_v1"
@@ -50,6 +49,7 @@ export function SecretsEncryptionBanner() {
           return
         }
         setAvailable(true)
+        if (info) window.localStorage?.removeItem(DISMISS_KEY)
       } catch {
         if (!cancelled) setAvailable(true) // fail closed (no banner) on IPC error
       }

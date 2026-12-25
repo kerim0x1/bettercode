@@ -150,8 +150,8 @@ function acquireDatabaseLock(dbPath: string): () => void {
  *
  * `auto_vacuum = INCREMENTAL` is a no-op on databases that were already
  * created without auto_vacuum — SQLite only honours it before the first
- * table is created.  Fresh installs pick it up; upgraders keep their
- * existing vacuum mode until `VACUUM` is run manually. The journal size limit
+ * write, so it has to come before WAL. Databases made before that order was
+ * fixed keep their mode until `VACUUM` is run manually. The journal size limit
  * trims retained storage after reset/checkpoint; a long-lived reader can still
  * prevent checkpoint completion and allow the active WAL to grow.
  *
@@ -176,6 +176,9 @@ export function openDatabase(dbPath: string): Db {
     throw err
   }
   try {
+    // Must stay first: switching to WAL writes a new file's header, and from
+    // then on SQLite ignores this setting.
+    db.pragma("auto_vacuum = INCREMENTAL")
     db.pragma("journal_mode = WAL")
     db.pragma("synchronous = NORMAL")
     db.pragma("foreign_keys = ON")
@@ -188,7 +191,6 @@ export function openDatabase(dbPath: string): Db {
     db.pragma("cache_size = -32000")
     db.pragma("mmap_size = 67108864")
     db.pragma("temp_store = MEMORY")
-    db.pragma("auto_vacuum = INCREMENTAL")
     db.pragma(`journal_size_limit = ${WAL_SIZE_LIMIT_BYTES}`)
     db.pragma("wal_autocheckpoint = 4000")
   } catch (err) {

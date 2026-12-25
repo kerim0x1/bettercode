@@ -14,6 +14,7 @@ import {
   threadId as toThreadId,
   type ProviderKind,
 } from "../../provider/runtime"
+import { canonicalProviderKindAlias } from "../../provider/runtime/providerKindAliases"
 import { isHubProviderKind } from "../../provider/runtime/providerDrivers"
 import { normalizeChatMode } from "../../provider/shared/chat-mode-tools"
 import type {
@@ -92,7 +93,9 @@ function inFlightAdmissionKey(threadId: string, dispatchId: string): string {
 export function asHubProviderKind(raw: string): ProviderKind | null {
   const normalized = raw.trim().toLowerCase()
   if (isHubProviderKind(normalized)) return normalized
-  return null
+  // Extra instances arrive under their settings driver (`grok-cli`).
+  const canonical = canonicalProviderKindAlias(normalized)
+  return canonical && isHubProviderKind(canonical) ? canonical : null
 }
 
 export function resolveHubInstanceId(input: {
@@ -160,6 +163,28 @@ function clearPendingSourceProposedPlanImplementation(
 
 const FINALIZING_TURN_WAIT_TIMEOUT_MS = 10_000
 
+function turnActiveError(threadId: string): HttpError {
+  return new HttpError(
+    409,
+    `Thread '${threadId}' already has active provider work.`,
+    "turn_active"
+  )
+}
+
+/**
+ * Refuses a message that `reserveDispatchTurn` would refuse, before the
+ * user's hooks run for it: a queued message is sent again until its chat is
+ * free. Without a hook to run, that reservation alone decides.
+ */
+function assertNoRunningTurn(state: AppState, threadId: string): void {
+  const coordinator = state.threadTurnCoordinator
+  if (
+    coordinator.activeOwner(threadId) !== null &&
+    !coordinator.isTurnFinalizing(threadId)
+  )
+    throw turnActiveError(threadId)
+}
+
 async function reserveDispatchTurn(
   state: AppState,
   threadId: string,
@@ -177,13 +202,7 @@ async function reserveDispatchTurn(
     )
     token = coordinator.reserveTurn(threadId, owner)
   }
-  if (!token) {
-    throw new HttpError(
-      409,
-      `Thread '${threadId}' already has active provider work.`,
-      "turn_active"
-    )
-  }
+  if (!token) throw turnActiveError(threadId)
   return token
 }
 
@@ -415,7 +434,9 @@ export async function dispatchChatTurn(
         // sends `prepareTurn`) gets its system instruction built here.
         const prepared = body.prepare_turn === true
         if (!goalHooks && options.messageHooks !== false)
-          await runMessageSendHooks(state, body)
+          await runMessageSendHooks(state, body, () =>
+            assertNoRunningTurn(state, body.thread_id)
+          )
         // Codex loads its own AGENTS.md, skills, and MCP servers natively via
         // `codex app-server` and never reads `systemInstruction`. Skipping the
         // workspace rules/skills/agents disk crawl saves ~200–450ms per turn.
@@ -485,6 +506,13 @@ export async function dispatchChatTurn(
                   ? "worker"
                   : "user"
             )
+          // The desktop's own send can skip the hooks (they already ran) and
+          // is still the user's message.
+          if (
+            !goalHooks &&
+            (options.messageHooks !== false || options.directDesktopSend)
+          )
+            state.chatBridge?.noteUserTurn(body.thread_id)
           const durableDispatch = reserveDurableChatDispatch(
             state,
             body,
@@ -531,12 +559,13 @@ export async function dispatchChatTurn(
           const providerMessageBase = interruptionContext
             ? `${interruptionContext}\n\n${orchestrated.message}`
             : orchestrated.message
-          const providerMessage = state.chatBridge
-            ? state.chatBridge.prepareForTurn(
-                body.thread_id,
-                providerMessageBase
-              )
-            : providerMessageBase
+          const inbox = state.chatBridge?.prepareForTurn(
+            body.thread_id,
+            providerMessageBase,
+            // CLIs read the history only when their session is new.
+            legacyKind ? providerHistory : undefined
+          )
+          const providerMessage = inbox?.message ?? providerMessageBase
           goalHooks?.guard()
           state.orchestrator.assertDispatchAllowed(body.thread_id)
           const nativeLevel = nativePermissionLevel(state, body, legacyKind)
@@ -671,6 +700,7 @@ export async function dispatchChatTurn(
                 providerTurnId: turn.turnId,
                 providerInstanceId: durableProviderInstanceId,
               })
+              inbox?.delivered()
               await ownerAttachment
               return {
                 status: "streaming",
@@ -791,6 +821,7 @@ export async function dispatchChatTurn(
               providerTurnId: turn.turnId,
               providerInstanceId: body.provider_instance_id,
             })
+            inbox?.delivered()
             await ownerAttachment
             return {
               status: "streaming",

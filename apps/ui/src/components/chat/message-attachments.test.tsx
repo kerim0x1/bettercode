@@ -20,15 +20,17 @@ const pdf = {
 }
 
 describe("message attachments", () => {
-  it("opens images in the preview and other files as links", () => {
+  it("opens images in the preview and downloads other files", () => {
     const html = renderToStaticMarkup(
       <MessageAttachments attachments={[png, pdf]} />
     )
     expect(html).toMatch(/<button[^>]*aria-label="Preview image.png"/)
     expect(html).not.toMatch(/<a[^>]*image\/png[^>]*target="_blank"/)
+    // The shell opens no window for a data: URL.
     expect(html).toMatch(
-      /<a[^>]*href="data:application\/pdf[^"]*"[^>]*target="_blank"/
+      /<a[^>]*href="data:application\/pdf[^"]*"[^>]*download="spec.pdf"/
     )
+    expect(html).not.toContain('target="_blank"')
     expect(html).toContain("image/png · 70 B")
   })
 

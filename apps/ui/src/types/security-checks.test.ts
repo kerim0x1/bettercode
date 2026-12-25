@@ -1,5 +1,6 @@
 /// <reference types="node" />
-import { describe, it, expect } from "vitest"
+import { afterEach, describe, it, expect, vi } from "vitest"
+import { promises as dns } from "node:dns"
 import { createRequire } from "node:module"
 import * as path from "node:path"
 
@@ -15,13 +16,17 @@ const {
   isPrivateOrReservedIp: (ip: string | null | undefined) => boolean
   assertSafePublicHost: (
     hostname: string,
-    opts?: { timeoutMs?: number },
+    opts?: { timeoutMs?: number }
   ) => Promise<void>
   resolvePublicHostPinned: (
     hostname: string,
-    opts?: { timeoutMs?: number },
+    opts?: { timeoutMs?: number }
   ) => Promise<{ address: string; family: number }>
-  assertPathContained: (base: string, candidate: string, label?: string) => string
+  assertPathContained: (
+    base: string,
+    candidate: string,
+    label?: string
+  ) => string
 }
 
 describe("isPrivateOrReservedIp", () => {
@@ -73,7 +78,7 @@ describe("isPrivateOrReservedIp", () => {
       "accepts public %s",
       (ip) => {
         expect(isPrivateOrReservedIp(ip)).toBe(false)
-      },
+      }
     )
   })
 
@@ -82,55 +87,67 @@ describe("isPrivateOrReservedIp", () => {
       "rejects %p",
       (input) => {
         expect(isPrivateOrReservedIp(input as never)).toBe(true)
-      },
+      }
     )
   })
 })
 
+/** Answers DNS lookups in the test, so no case depends on the machine's resolver. */
+function answerLookups(answer: () => Promise<unknown>) {
+  return vi.spyOn(dns, "lookup").mockImplementation(answer as never)
+}
+const loopback = async () => [
+  { address: "127.0.0.1", family: 4 },
+  { address: "::1", family: 6 },
+]
+const neverAnswers = () => new Promise<never>(() => {})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
 describe("assertSafePublicHost", () => {
   it("rejects a hostname whose DNS lookup returns nothing", async () => {
-    // Use a hostname that's guaranteed to fail DNS in test env. The
-    // `.invalid` TLD is reserved (RFC 2606) and never resolves.
-    await expect(
-      assertSafePublicHost("never-resolves-anywhere.invalid", { timeoutMs: 1000 }),
-    ).rejects.toThrow(/DNS|invalid|resolution/i)
+    answerLookups(() =>
+      Promise.reject(
+        Object.assign(new Error("not found"), { code: "ENOTFOUND" })
+      )
+    )
+    await expect(assertSafePublicHost("unknown.example")).rejects.toThrow(
+      /DNS resolution failed/
+    )
   })
 
   it("rejects a hostname that resolves to a private address (mocked)", async () => {
-    // localhost resolves to 127.0.0.1 / ::1 on every supported platform — both
-    // are caught by isPrivateOrReservedIp. Use a longer timeout so a slow CI
-    // resolver doesn't cause a false positive on the timeout path.
-    await expect(
-      assertSafePublicHost("localhost", { timeoutMs: 2000 }),
-    ).rejects.toThrow(/private|reserved/i)
+    const lookup = answerLookups(loopback)
+    await expect(assertSafePublicHost("localhost")).rejects.toThrow(
+      /private|reserved/i
+    )
+    expect(lookup).toHaveBeenCalledOnce()
   })
 
   it("times out when DNS hangs", async () => {
-    // We want the timeout side of Promise.race to win. The smallest reliable
-    // way to test this without mocking the dns module is a tiny timeout: in
-    // 1ms a real DNS lookup never completes, so the sentinel wins, and
-    // assertSafePublicHost throws the timeout Error.
-    //
-    // Use real timers and attach the assertion BEFORE the timer can fire —
-    // that way no microtask boundary opens between the rejection and the
-    // handler, so Node never logs a PromiseRejectionHandledWarning.
+    answerLookups(neverAnswers)
     await expect(
-      assertSafePublicHost("would-hang.example", { timeoutMs: 1 }),
-    ).rejects.toThrow(/timed out|DNS|invalid|resolution/i)
+      assertSafePublicHost("would-hang.example", { timeoutMs: 20 })
+    ).rejects.toThrow(/timed out/)
   })
 })
 
 describe("resolvePublicHostPinned (S1)", () => {
   it("rejects localhost — every resolved IP must be public", async () => {
-    await expect(
-      resolvePublicHostPinned("localhost", { timeoutMs: 2000 }),
-    ).rejects.toThrow(/private|reserved/i)
+    const lookup = answerLookups(loopback)
+    await expect(resolvePublicHostPinned("localhost")).rejects.toThrow(
+      /private|reserved/i
+    )
+    expect(lookup).toHaveBeenCalledOnce()
   })
 
   it("times out when DNS hangs", async () => {
+    answerLookups(neverAnswers)
     await expect(
-      resolvePublicHostPinned("would-hang.example", { timeoutMs: 1 }),
-    ).rejects.toThrow(/timed out|DNS|invalid|resolution/i)
+      resolvePublicHostPinned("would-hang.example", { timeoutMs: 20 })
+    ).rejects.toThrow(/timed out/)
   })
 })
 
@@ -148,28 +165,38 @@ describe("assertPathContained", () => {
   it("rejects a candidate that escapes via ..", () => {
     expect(() => assertPathContained(baseDir, "../alpha")).toThrow(/escapes/)
     expect(() => assertPathContained(baseDir, "../../alpha")).toThrow(/escapes/)
-    expect(() => assertPathContained(baseDir, "alpha/../../etc/passwd")).toThrow(
-      /escapes/,
-    )
+    expect(() =>
+      assertPathContained(baseDir, "alpha/../../etc/passwd")
+    ).toThrow(/escapes/)
   })
 
   it("rejects an absolute path candidate", () => {
     if (process.platform === "win32") {
-      expect(() => assertPathContained(baseDir, "C:\\Windows")).toThrow(/escapes/)
+      expect(() => assertPathContained(baseDir, "C:\\Windows")).toThrow(
+        /escapes/
+      )
     } else {
-      expect(() => assertPathContained(baseDir, "/etc/passwd")).toThrow(/escapes/)
+      expect(() => assertPathContained(baseDir, "/etc/passwd")).toThrow(
+        /escapes/
+      )
     }
   })
 
   it("rejects an empty / non-string candidate", () => {
-    expect(() => assertPathContained(baseDir, "" as never)).toThrow(/valid string/)
-    expect(() => assertPathContained(baseDir, 42 as never)).toThrow(/valid string/)
-    expect(() => assertPathContained(baseDir, null as never)).toThrow(/valid string/)
+    expect(() => assertPathContained(baseDir, "" as never)).toThrow(
+      /valid string/
+    )
+    expect(() => assertPathContained(baseDir, 42 as never)).toThrow(
+      /valid string/
+    )
+    expect(() => assertPathContained(baseDir, null as never)).toThrow(
+      /valid string/
+    )
   })
 
   it("includes the supplied label in the error message", () => {
     expect(() => assertPathContained(baseDir, "../x", "Skill path")).toThrow(
-      /Skill path/,
+      /Skill path/
     )
   })
 

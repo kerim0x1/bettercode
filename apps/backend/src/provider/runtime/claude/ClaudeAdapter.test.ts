@@ -13,6 +13,7 @@ import {
   modelThinkingOptions,
   resolvePromptInjectedEffort,
 } from "@betterc0de/schema"
+import { deferred } from "../../../testUtils/deferred"
 
 const queryMock = vi.hoisted(() => vi.fn())
 
@@ -694,6 +695,82 @@ describe("ClaudeAdapter plan mode", () => {
     }
   )
 
+  it.each(["AskUserQuestion", "ExitPlanMode", "Bash"])(
+    "closes the open %s request when Claude Code withdraws it",
+    async (tool) => {
+      queryMock.mockReturnValueOnce(
+        makeQuery([{ type: "result", subtype: "success" }])
+      )
+      const adapter = new ClaudeAdapter()
+      const threadId = `withdrawn-${tool}` as ThreadId
+      const events: ProviderRuntimeEvent[] = []
+      adapter.subscribe((event) => events.push(event))
+      await adapter.sendTurn({
+        threadId,
+        message: "hello",
+        modelId: "claude-opus-4-7",
+        history: [],
+        permissionLevel: "default",
+      })
+      try {
+        const request = new AbortController()
+        const result = queryMock.mock.calls[0]?.[0]?.options.canUseTool(
+          tool,
+          { plan: "# Plan", questions: [{ id: "scope", question: "Scope?" }] },
+          { signal: request.signal }
+        )
+        const opened = events.find((event) => event.type === "request.opened")
+        expect(opened).toBeDefined()
+        request.abort()
+        await vi.waitFor(() =>
+          expect(
+            events.filter((event) => event.type === "request.resolved")
+          ).toMatchObject([{ requestId: opened?.requestId }])
+        )
+        await expect(result).resolves.toMatchObject({ behavior: "deny" })
+      } finally {
+        await adapter.stopAll()
+      }
+    }
+  )
+
+  it("tells Claude that a dismissed question was not answered", async () => {
+    queryMock.mockReturnValueOnce(
+      makeQuery([{ type: "result", subtype: "success" }])
+    )
+    const adapter = new ClaudeAdapter()
+    const threadId = "dismissed-question" as ThreadId
+    const events: ProviderRuntimeEvent[] = []
+    adapter.subscribe((event) => {
+      events.push(event)
+      if (event.type !== "request.opened") return
+      void adapter.respondToRequest(threadId, event.requestId as never, {
+        kind: "user_input_reject",
+      })
+    })
+    await adapter.sendTurn({
+      threadId,
+      message: "hello",
+      modelId: "claude-opus-4-7",
+      history: [],
+    })
+    try {
+      await expect(
+        queryMock.mock.calls[0]?.[0]?.options.canUseTool("AskUserQuestion", {
+          questions: [{ id: "scope", question: "Scope?" }],
+        })
+      ).resolves.toEqual({
+        behavior: "deny",
+        message: "The user dismissed the question without answering it.",
+      })
+      expect(
+        events.filter((event) => event.type === "request.resolved")
+      ).toHaveLength(1)
+    } finally {
+      await adapter.stopAll()
+    }
+  })
+
   it("does not start an SDK query after stop during asynchronous turn preparation", async () => {
     const repoPath = makeTempDir("betterc0de-claude-stop-startup-")
     let release!: () => void
@@ -736,6 +813,37 @@ describe("ClaudeAdapter plan mode", () => {
       await turn
       await adapter.stopAll()
       fs.rmSync(repoPath, { recursive: true, force: true })
+    }
+  })
+
+  it("does not start an SDK query after stop while the CLI is being located", async () => {
+    const adapter = new ClaudeAdapter()
+    const threadId = "stop-launch" as ThreadId
+    await adapter.startSession({ threadId })
+    const located = deferred<unknown>()
+    const locate = vi.fn(() => located.promise)
+    ;(
+      adapter as unknown as { claudeSdkLaunch(): Promise<unknown> }
+    ).claudeSdkLaunch = locate
+    queryMock.mockReturnValueOnce(
+      makeQuery([{ type: "result", subtype: "success" }])
+    )
+    const turn = adapter.sendTurn({
+      threadId,
+      message: "hello",
+      modelId: "claude-opus-4-7",
+      history: [],
+    })
+    try {
+      await vi.waitFor(() => expect(locate).toHaveBeenCalledOnce())
+      await adapter.stopSession(threadId)
+      located.resolve({ sdkOptions: {} })
+      await turn
+      expect(queryMock).not.toHaveBeenCalled()
+    } finally {
+      located.resolve({ sdkOptions: {} })
+      await turn
+      await adapter.stopAll()
     }
   })
 

@@ -253,6 +253,9 @@ function resolveCommandToAbsolute(command) {
   const pathExt = isWin
     ? (process.env.PATHEXT || ".COM;.EXE;.BAT;.CMD").split(";").map((e) => e.toLowerCase())
     : [""]
+  // `npx.cmd` names its file already. Not for a bare `npx`: npm puts a shell
+  // script of that name, which Windows cannot run, next to `npx.cmd`.
+  if (isWin && pathExt.includes(path.extname(trimmed).toLowerCase())) pathExt.unshift("")
   const dirs = (process.env.PATH || "")
     .split(pathSep)
     .map((entry) => entry.trim().replace(/^"(.*)"$/, "$1"))
@@ -609,11 +612,26 @@ function mcpDocumentStore() {
     maxItems: MAX_MCP_ENTRIES,
     maxBytes: MAX_MCP_STORE_BYTES,
     fromStored: (entries) =>
-      entries.map((entry) => mapMcpSecrets(entry, (value) => decryptMcpSecret(value))),
+      entries.map((entry) =>
+        withoutStaleHeaders(mapMcpSecrets(entry, (value) => decryptMcpSecret(value))),
+      ),
     toStored: (entries) =>
       entries.map((entry) => mapMcpSecrets(entry, (value) => encryptMcpSecret(value))),
   })
   return documentStore
+}
+
+/**
+ * A command server has no HTTP headers. A remote server replaced by a command
+ * of the same name kept its old ones, and `normalizeMcpConfig` then refused
+ * every later change of the list.
+ */
+function withoutStaleHeaders(entry) {
+  if (entry?.type !== "command") return entry
+  const next = { ...entry }
+  delete next.headers
+  delete next.headerEnv
+  return next
 }
 
 const mcpStore = {
@@ -629,7 +647,9 @@ const mcpStore = {
     let saved = null
     await mcpDocumentStore().replaceWith((items) => {
       const index = items.findIndex((item) => item.id === normalized.id)
-      const entry = index >= 0 ? { ...items[index], ...normalized } : { ...normalized }
+      const entry = withoutStaleHeaders(
+        index >= 0 ? { ...items[index], ...normalized } : { ...normalized },
+      )
       // The approval belongs to the command line being saved, never to the
       // one it replaces.
       if (!normalized.approval) delete entry.approval

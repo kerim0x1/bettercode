@@ -96,6 +96,24 @@ describe("composer @ mention state", () => {
     })
   })
 
+  it("reads the mention at the caret, not at the end of the text", () => {
+    const { checkMention } = composerMenuActions()
+    const text = "please fix @src in the login"
+    checkMention(text, "please fix @src".length)
+    expect(useComposerMenuStore.getState()).toMatchObject({
+      mentionActive: true,
+      mentionQuery: "src",
+    })
+    checkMention(text, text.length)
+    expect(useComposerMenuStore.getState().mentionActive).toBe(false)
+  })
+
+  it("does not take an e-mail address or a version for a mention", () => {
+    expect(detectMentionQuery("write to dev@example.com")).toBeNull()
+    expect(detectMentionQuery("npm i react@19")).toBeNull()
+    expect(detectMentionQuery("(@src/app")).toBe("src/app")
+  })
+
   it("closes and clears the query", () => {
     const { checkMention, closeMention } = composerMenuActions()
     checkMention("@readme")

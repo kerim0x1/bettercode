@@ -142,6 +142,7 @@ function windowsKnownPathsFor(bin: string): string[] {
   const appData =
     process.env.APPDATA || path.join(userProfile, "AppData", "Roaming")
   return [
+    path.join(userProfile, ".local", "bin", `${bin}.exe`),
     path.join(localAppData, "Programs", "Anthropic", "claude", `${bin}.exe`),
     path.join(localAppData, "Programs", bin, `${bin}.exe`),
     path.join(appData, "npm", `${bin}.cmd`),
@@ -232,9 +233,18 @@ async function uniqueExecutablePathsAsync(
   return out
 }
 
+/**
+ * volta, mise and snap link every tool to one program, which picks the tool by
+ * the name it was started with.
+ */
+function isSharedShim(realPath: string): boolean {
+  return /^(?:volta-shim|mise|snap)$/.test(path.basename(realPath))
+}
+
 async function canonicalExecutablePathAsync(value: string): Promise<string> {
   try {
     const realPath = await fs.promises.realpath(value)
+    if (isSharedShim(realPath)) return value
     return (await isExecutableAsync(realPath)) ? realPath : value
   } catch {
     return value
@@ -360,7 +370,8 @@ export async function isClaudeCliAuthenticatedAsync(): Promise<boolean> {
   ) {
     return true
   }
-  const claudeDir = path.join(HOME, ".claude")
+  const claudeDir =
+    process.env.CLAUDE_CONFIG_DIR?.trim() || path.join(HOME, ".claude")
   const credentialFiles = await Promise.all(
     ["credentials.json", "auth.json", ".credentials.json"].map((name) =>
       fs.promises
@@ -401,26 +412,23 @@ export async function isClaudeCliAuthenticatedAsync(): Promise<boolean> {
 }
 
 export async function isCodexCliAuthenticatedAsync(): Promise<boolean> {
+  const codexDir = process.env.CODEX_HOME?.trim() || path.join(HOME, ".codex")
   try {
-    await fs.promises.access(path.join(HOME, ".codex", "auth.json"))
+    await fs.promises.access(path.join(codexDir, "auth.json"))
     return true
   } catch {
     // On macOS Codex may keep the credential exclusively in Keychain.
   }
   if (process.platform !== "darwin") return false
   return cachedCredentialStoreProbe("codex:darwin", async () => {
-    const probes = await Promise.all(
-      ["codex-credentials", "OpenAI Codex"].map((service) =>
-        runProbe(
-          "security",
-          ["find-generic-password", "-s", service, "-w"],
-          2_000
-        )
-      )
+    // Without -w: Codex owns this entry, and reading its secret would make
+    // macOS ask the user for permission.
+    const probe = await runProbe(
+      "security",
+      ["find-generic-password", "-s", "Codex Auth"],
+      2_000
     )
-    return probes.some(
-      (probe) => probe.status === 0 && probe.stdout.trim().length > 0
-    )
+    return probe.status === 0
   })
 }
 
@@ -782,6 +790,10 @@ async function readVersionCachedAsync(
   let stat: fs.Stats
   try {
     stat = await fs.promises.stat(binaryPath)
+    // Its file stays the same when the tool behind it is updated.
+    if (isSharedShim(await fs.promises.realpath(binaryPath))) {
+      return readVersionAsync(binaryPath)
+    }
   } catch {
     return readVersionAsync(binaryPath)
   }
@@ -931,8 +943,11 @@ async function terminateProbeProcessTree(
   child: ChildProcess
 ): Promise<boolean> {
   if (hasChildExited(child)) return true
-  await signalProbeProcessTree(child, "SIGTERM")
-  if (await waitForProbeChildExit(child, 250)) return true
+  // Windows has no graceful request for a console process without a window.
+  if (!IS_WIN) {
+    await signalProbeProcessTree(child, "SIGTERM")
+    if (await waitForProbeChildExit(child, 250)) return true
+  }
   await signalProbeProcessTree(child, "SIGKILL")
   return await waitForProbeChildExit(child, 2_000)
 }
@@ -943,14 +958,11 @@ async function signalProbeProcessTree(
 ): Promise<void> {
   if (hasChildExited(child)) return
   if (IS_WIN && child.pid) {
-    const killed =
-      (
-        await runWindowsTaskkillDetailed(child.pid, signal === "SIGKILL", {
-          timeoutMs: 2_000,
-        })
-      ).status === "closed"
-    if (killed || hasChildExited(child)) return
-    if (signal !== "SIGKILL") return
+    const result = await runWindowsTaskkillDetailed(child.pid, true, {
+      timeoutMs: 2_000,
+    })
+    if (result.status === "closed" && result.code === 0) return
+    if (hasChildExited(child)) return
   } else if (child.pid) {
     try {
       process.kill(-child.pid, signal)

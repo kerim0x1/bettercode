@@ -10,6 +10,7 @@ import {
 import { Hono } from "hono"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { AppState } from "../../appState"
+import { ThreadTurnCoordinator } from "../../provider/threadTurnCoordinator"
 import { createCommandApprovalMarker } from "../../security/commandApproval"
 import { registerChatRoutes as registerChatRoutesUnfilled } from "./chat"
 import { deferred } from "../../testUtils/deferred"
@@ -47,6 +48,7 @@ async function desktopWithProject(
     storedPermissionLevel?: string
     /** Runs the hooks; without it every hook fails (no shell here). */
     runCommand?: (input: unknown) => Promise<unknown>
+    threadTurnCoordinator?: ThreadTurnCoordinator
   } = {}
 ) {
   vi.stubEnv("BETTERC0DE_HOME", "")
@@ -99,6 +101,9 @@ async function desktopWithProject(
     providers: { resolveProviderKind: vi.fn() },
     ...(options.runCommand
       ? { shellSessions: { runCommand: options.runCommand } }
+      : {}),
+    ...(options.threadTurnCoordinator
+      ? { threadTurnCoordinator: options.threadTurnCoordinator }
       : {}),
   } as unknown as AppState)
   const request = (
@@ -276,6 +281,35 @@ describe("message hooks", () => {
       }
     }
   )
+
+  it("do not run for a message a busy chat refuses", async () => {
+    const { hook } = failingHook()
+    const runCommand = vi.fn(async () => ({
+      success: true,
+      exitCode: 0,
+      stdout: "",
+      stderr: "",
+    }))
+    const threadTurnCoordinator = new ThreadTurnCoordinator()
+    const running = threadTurnCoordinator.reserveTurn("thread-1", "hub:claude")!
+    const { send } = await desktopWithProject([hook], {
+      runCommand,
+      threadTurnCoordinator,
+    })
+    const refused = await send({ userMessageId: "message-1" })
+    expect(refused.status).toBe(409)
+    expect(await refused.json()).toMatchObject({ code: "turn_active" })
+    expect(runCommand).not.toHaveBeenCalled()
+
+    // A turn that only finishes its checkpoint still lets the message wait.
+    threadTurnCoordinator.markTurnFinalizing("thread-1", running)
+    runCommand.mockImplementationOnce(async () => {
+      threadTurnCoordinator.releaseTurn("thread-1", running)
+      return { success: true, exitCode: 0, stdout: "", stderr: "" }
+    })
+    expect((await send({ userMessageId: "message-1" })).status).toBe(200)
+    expect(runCommand).toHaveBeenCalledOnce()
+  })
 
   it("run without prepareTurn too: no client can send around them", async () => {
     const { command, hook } = failingHook()

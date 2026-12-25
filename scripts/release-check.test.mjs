@@ -1,16 +1,22 @@
 import assert from "node:assert/strict"
+import { spawnSync } from "node:child_process"
 import fs from "node:fs"
+import os from "node:os"
 import path from "node:path"
 import test from "node:test"
 
 import {
   MOBILE_MODES,
+  SCOPES,
   STEP_IDS,
+  STEP_SCRIPTS,
   assessNodeVersion,
   detectMobileToolchains,
+  linkedPackagesProblem,
   parseOptions,
   parseVersion,
   planSteps,
+  runningAppProblem,
   satisfiesRange,
 } from "./release-check.mjs"
 
@@ -44,6 +50,7 @@ test("every npm script the release check calls exists", () => {
   for (const match of source.matchAll(/for \(const script of \[([^\]]+)\]\)/g)) {
     for (const name of match[1].matchAll(/"([^"]+)"/g)) called.add(name[1])
   }
+  for (const scripts of Object.values(STEP_SCRIPTS)) for (const name of scripts) called.add(name)
   const missing = [...called].filter((script) => !(script in manifest.scripts))
   assert.deepEqual(missing, [])
   assert.ok(called.has("format:check") && called.has("typecheck:shell") && called.has("test:mobile"))
@@ -167,6 +174,114 @@ test("--mobile names the platforms, and a named platform is not skipped for a mi
   assert.equal(none.find((step) => step.id === "mobile-android").reason, "--mobile none")
   assert.deepEqual(MOBILE_MODES, ["auto", "android", "ios", "all", "none"])
   assert.throws(() => parseOptions(["--mobile", "windows-phone"], {}), /--mobile must be one of/)
+})
+
+test("the scopes together are the whole gate, and each part belongs to one", () => {
+  const parts = STEP_IDS.filter((id) => !["preflight", "install", "mobile-android", "mobile-ios"].includes(id)).flatMap(
+    (id) => STEP_SCRIPTS[id] ?? [id]
+  )
+  assert.deepEqual(Object.values(SCOPES).flat().sort(), parts.sort())
+
+  const steps = (scope) =>
+    planSteps(parseOptions(["--scope", scope], { CI: "true" }), { android: null, ios: null })
+      .filter((step) => step.run)
+      .map((step) => step.id)
+  assert.deepEqual(steps("static"), ["preflight", "install", "versions", "format", "lint", "typecheck", "test", "build"])
+  assert.deepEqual(steps("tests"), ["preflight", "install", "test"])
+  assert.deepEqual(steps("platform"), ["preflight", "install", "build", "package", "smoke", "installers", "installer-smoke"])
+  assert.equal(parseOptions([], {}).scope, null)
+  assert.throws(() => parseOptions(["--scope", "half"], {}), /--scope must be one of/)
+})
+
+/** The npm commands a release:check runs, with a stand-in that only names them. */
+function npmCommands(...args) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "release-check-npm-"))
+  try {
+    const npmCli = path.join(dir, "npm-cli.js")
+    fs.writeFileSync(npmCli, 'console.log(process.argv[2] === "--version" ? "10.9.8" : `NPM ${process.argv.slice(2).join(" ")}`)')
+    const result = spawnSync(process.execPath, ["scripts/release-check.mjs", ...args], {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...process.env, npm_execpath: npmCli },
+    })
+    assert.equal(result.status, 0, result.stdout + result.stderr)
+    return [...result.stdout.matchAll(/^NPM (?:run )?(.*?)\r?$/gm)].map((match) => match[1])
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+test("the tests use a backend compiled in the same run, and compile it once", () => {
+  const builds = (commands) => commands.filter((command) => /^(?:build:backend|test:e2e:remote)\b/.test(command))
+  const tests = npmCommands("--scope", "tests", "--mobile", "none")
+  assert.deepEqual(tests, [
+    "ci --no-audit --no-fund",
+    "clean:buildinfo",
+    "build:backend",
+    "test:packaging",
+    "test",
+    "test:backend",
+    "test:e2e --workspace @betterc0de/mobile",
+  ])
+  for (const from of ["typecheck", "test"]) {
+    const commands = npmCommands("--from", from, "--until", "test", "--mobile", "none")
+    assert.deepEqual(builds(commands), ["build:backend"], `--from ${from}`)
+    assert.ok(commands.indexOf("build:backend") < commands.indexOf("test:packaging"), `--from ${from}`)
+  }
+})
+
+test("the first build of a run starts without tsc's records, and only the first", () => {
+  for (const [args, build] of [
+    [["--from", "typecheck", "--until", "build"], "build:backend"],
+    [["--from", "build", "--until", "build"], "build"],
+  ]) {
+    const commands = npmCommands(...args, "--mobile", "none")
+    const cleaned = commands.filter((command) => command === "clean:buildinfo")
+    assert.equal(cleaned.length, 1, args.join(" "))
+    assert.equal(commands.indexOf(build), commands.indexOf("clean:buildinfo") + 1, args.join(" "))
+  }
+})
+
+test("clean:buildinfo deletes the files that the two tsconfigs name", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "release-check-buildinfo-"))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const files = ["packages/schema/tsconfig.json", "apps/backend/tsconfig.build.json"].map((config) => {
+    const [, name] = fs.readFileSync(path.join(root, config), "utf8").match(/"tsBuildInfoFile": "([^"]+)"/)
+    const file = path.join(dir, path.dirname(config), name)
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, "{}")
+    return file
+  })
+  const result = spawnSync(manifest.scripts["clean:buildinfo"], { cwd: dir, shell: true, encoding: "utf8" })
+  assert.equal(result.status, 0, result.stderr)
+  for (const file of files) assert.equal(fs.existsSync(file), false, file)
+})
+
+test("preflight reports a running BetterC0de only when the packaged app will be started", async () => {
+  const plan = (...argv) => planSteps(parseOptions(argv, {}))
+  const running = async () => ({ port: 3774 })
+  assert.match(await runningAppProblem(plan(), running), /running \(port 3774\).*--until package/)
+  assert.match(await runningAppProblem(plan("--from", "installer-smoke", "--installer-smoke"), running), /port 3774/)
+  assert.equal(await runningAppProblem(plan(), async () => null), null)
+
+  const unexpected = () => assert.fail("no step starts the packaged app, so nothing may be probed")
+  for (const argv of [["--until", "package"], ["--scope", "tests"]]) {
+    assert.equal(await runningAppProblem(plan(...argv), unexpected), null)
+  }
+})
+
+test("packaging refuses packages that are links into another checkout", (t) => {
+  const modules = fs.mkdtempSync(path.join(os.tmpdir(), "bc-linked-"))
+  t.after(() => fs.rmSync(modules, { recursive: true, force: true }))
+  const plan = (...argv) => planSteps(parseOptions(argv, {}))
+  const packaging = plan("--skip-install", "--from", "package")
+  assert.equal(linkedPackagesProblem(packaging, modules), null)
+  const target = path.join(modules, "elsewhere")
+  fs.mkdirSync(target)
+  fs.symlinkSync(target, path.join(modules, "node-pty"), "junction")
+  assert.match(linkedPackagesProblem(packaging, modules), /npm ci/)
+  assert.equal(linkedPackagesProblem(plan(), modules), null, "`npm ci` replaces the links first")
+  assert.equal(linkedPackagesProblem(plan("--until", "build"), modules), null)
 })
 
 test("toolchains are only probed for the platforms asked for", () => {

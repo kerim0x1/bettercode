@@ -190,6 +190,19 @@ describe("buildMcpSavePayload for a new server", () => {
     expect(built.ok && "headers" in built.payload).toBe(false)
   })
 
+  it("keeps stored arguments the text field cannot write when another field changes", () => {
+    const args = ["-e", `print("it's here")`]
+    const { form, edit } = mcpFormFromServer(
+      server({ command: "python", args })
+    )
+    const saved = (next: typeof form) => {
+      const built = buildMcpSavePayload(next, edit)
+      return built.ok ? built.payload.args : built.error
+    }
+    expect(saved({ ...form, name: "Renamed" })).toEqual(args)
+    expect(saved({ ...form, args: "-e pass" })).toEqual(["-e", "pass"])
+  })
+
   it("adds a command server with its arguments and environment", () => {
     expect(
       buildMcpSavePayload(

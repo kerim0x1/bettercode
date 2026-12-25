@@ -9,6 +9,7 @@ import {
   encodeThreadActivityCursor,
 } from "../../persistence/projections"
 import { boundThreadActivity } from "../../provider/activity-projection"
+import { threadActivityState } from "../../provider/activity-projection/activity-state"
 import { readThreadActivityFullOutput } from "../../provider/activity-projection/full-output"
 import {
   cancelPendingApprovals,
@@ -237,7 +238,7 @@ export function registerThreadsRoutes(api: Hono, state: AppState): void {
     const limit = optionalThreadPageLimit(c.req.query("limit"))
     if (limit === false) {
       return c.json(
-        { error: "thread pagination limit must be an integer from 1 to 200" },
+        { error: "thread pagination limit must be an integer from 1 to 1000" },
         400
       )
     }
@@ -563,9 +564,14 @@ export function registerThreadsRoutes(api: Hono, state: AppState): void {
       )
     }
 
+    const kinds = c.req.query("kinds")
+    if (kinds !== undefined && kinds !== "state") {
+      return c.json({ error: 'activity kinds must be "state"' }, 400)
+    }
+
     const threadId = c.req.param("id")
     const changes = readTotalChanges()
-    const cacheKey = `act:${threadId}:${limit ?? ""}:${c.req.query("cursor") ?? ""}:${beforeSequence ?? ""}`
+    const cacheKey = `act:${threadId}:${limit ?? ""}:${c.req.query("cursor") ?? ""}:${beforeSequence ?? ""}:${kinds ?? ""}`
     const hit = getCachedResponse(cacheKey, changes)
     if (hit) return sendCachedJson(c, hit)
 
@@ -574,10 +580,20 @@ export function registerThreadsRoutes(api: Hono, state: AppState): void {
       before: cursor ?? undefined,
       beforeSequence,
     })
-    const nextCursor = page.next
-      ? encodeThreadActivityCursor(page.next)
-      : undefined
-    const payload = page.items.map(boundThreadActivity).map((activity) => ({
+    // The state of older rows does not replace them. Its cursor stays where the
+    // request started, so the caller can read the whole rows from there; a
+    // backend without `kinds` returns those at once, with the cursor after them.
+    const nextCursor =
+      kinds === "state"
+        ? c.req.query("cursor")
+        : page.next
+          ? encodeThreadActivityCursor(page.next)
+          : undefined
+    const items =
+      kinds === "state"
+        ? threadActivityState(page.items)
+        : page.items.map(boundThreadActivity)
+    const payload = items.map((activity) => ({
       id: activity.activity_id,
       threadId: activity.thread_id,
       turnId: activity.turn_id,
@@ -607,12 +623,17 @@ export function registerThreadsRoutes(api: Hono, state: AppState): void {
   })
 
   // The whole output of a tool activity whose payload carries a cut copy
-  // (`outputTruncated`), read back from the provider runtime journal while
-  // the journal still retains the event. `truncated` means the journal had
-  // to bound the event itself, so even this copy is incomplete.
+  // (`outputTruncated`), read back from the provider runtime journal, or
+  // from the row or the turn's message when one of them has it whole after
+  // the journal dropped the event. `truncated` means the journal had to
+  // bound the event itself, so even this copy is incomplete.
   api.get("/threads/:id/activities/:activityId/output", (c) => {
     const result = readThreadActivityFullOutput(
-      { activities: state.threadActivities, events: state.eventStore },
+      {
+        activities: state.threadActivities,
+        events: state.eventStore,
+        messages: state.threads,
+      },
       c.req.param("id"),
       c.req.param("activityId")
     )
@@ -1056,7 +1077,7 @@ function optionalThreadPageLimit(
 ): number | undefined | false {
   if (raw === undefined || raw.trim() === "") return undefined
   const value = Number(raw)
-  return Number.isSafeInteger(value) && value >= 1 && value <= 200
+  return Number.isSafeInteger(value) && value >= 1 && value <= 1_000
     ? value
     : false
 }

@@ -1,7 +1,11 @@
 import fs from "node:fs"
+import type { FileHandle } from "node:fs/promises"
+import http from "node:http"
+import type { AddressInfo } from "node:net"
 import os from "node:os"
 import path from "node:path"
-import { afterEach, describe, expect, it } from "vitest"
+import { serve } from "@hono/node-server"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { Hono } from "hono"
 import type { ServerConfig } from "../config"
 import {
@@ -13,6 +17,7 @@ import {
 const directories: string[] = []
 
 afterEach(() => {
+  vi.restoreAllMocks()
   for (const directory of directories.splice(0)) {
     fs.rmSync(directory, { recursive: true, force: true })
   }
@@ -111,5 +116,97 @@ describe("remote web host", () => {
     expect(await navigation.text()).toContain("baseUrl:window.location.origin")
 
     expect((await app.request("/assets/missing.js")).status).toBe(404)
+  })
+})
+
+describe("remote web host file handles", () => {
+  // Larger than what a read stream buffers before anyone reads from it: a
+  // smaller file is read to its end, and so closed, without a reader.
+  const LARGE_FILE_BYTES = 1024 * 1024
+
+  function largeFileFixture() {
+    const app = fixture()
+    fs.writeFileSync(
+      path.join(directories.at(-1)!, "assets", "large.js"),
+      "x".repeat(LARGE_FILE_BYTES)
+    )
+    return app
+  }
+
+  /** Every handle the host opens; `afterOpen` runs before it gets it. */
+  function trackHandles(afterOpen: () => Promise<void> = async () => {}) {
+    const handles: FileHandle[] = []
+    const open = fs.promises.open.bind(fs.promises)
+    vi.spyOn(fs.promises, "open").mockImplementation(async (...args) => {
+      const handle = await open(...args)
+      handles.push(handle)
+      await afterOpen()
+      return handle
+    })
+    return handles
+  }
+
+  const openCount = (handles: FileHandle[]) =>
+    handles.filter((handle) => handle.fd !== -1).length
+
+  it("closes the file after a HEAD request", async () => {
+    const app = largeFileFixture()
+    const handles = trackHandles()
+
+    const response = await app.request("/assets/large.js", { method: "HEAD" })
+
+    expect(response.status).toBe(200)
+    expect(response.headers.get("content-length")).toBe(
+      String(LARGE_FILE_BYTES)
+    )
+    expect(await response.text()).toBe("")
+    expect(handles).toHaveLength(1)
+    await vi.waitFor(() => expect(openCount(handles)).toBe(0))
+  })
+
+  it("closes the file when the client is gone before the answer starts", async () => {
+    const app = largeFileFixture()
+    const server = await new Promise<http.Server>((resolve) => {
+      const started = serve(
+        { fetch: app.fetch, hostname: "127.0.0.1", port: 0 },
+        () => resolve(started as http.Server)
+      )
+    })
+    try {
+      const disconnected = new Promise<void>((resolve) => {
+        server.once("connection", (socket) => socket.once("close", resolve))
+      })
+      const handles = trackHandles(async () => {
+        request.destroy()
+        await disconnected
+      })
+      const request = http.get({
+        host: "127.0.0.1",
+        port: (server.address() as AddressInfo).port,
+        path: "/assets/large.js",
+        agent: false,
+      })
+      request.on("error", () => {})
+
+      await vi.waitFor(() => expect(handles).toHaveLength(1))
+      await vi.waitFor(() => expect(openCount(handles)).toBe(0))
+    } finally {
+      server.close()
+    }
+  })
+
+  it("closes the file when the client leaves before the body is read", async () => {
+    const app = largeFileFixture()
+    const handles = trackHandles()
+    const client = new AbortController()
+
+    const response = await app.request("/assets/large.js", {
+      signal: client.signal,
+    })
+    expect(response.status).toBe(200)
+    client.abort()
+
+    expect(handles).toHaveLength(1)
+    await vi.waitFor(() => expect(openCount(handles)).toBe(0))
   })
 })

@@ -44,14 +44,23 @@ export type TaskkillSpawn = (
   args: string[],
   options: {
     env: NodeJS.ProcessEnv
-    stdio: "ignore"
+    stdio: ["ignore", "ignore", "pipe"]
     windowsHide: boolean
     shell: false
   }
 ) => ChildProcess
 
 export type TaskkillResult =
-  | { status: "closed"; code: number | null; signal: NodeJS.Signals | null }
+  | {
+      status: "closed"
+      code: number | null
+      signal: NodeJS.Signals | null
+      /**
+       * The PIDs in taskkill's error output: each process it could not end,
+       * with its parent. Its text is translated, the numbers are not.
+       */
+      errorPids?: readonly number[]
+    }
   | { status: "error"; message: string }
   | { status: "timeout" }
 
@@ -122,7 +131,7 @@ export function runWindowsTaskkillDetailed(
         ["/pid", String(pid), "/T", ...(force ? ["/F"] : [])],
         {
           env: restrictedChildEnvironment(),
-          stdio: "ignore",
+          stdio: ["ignore", "ignore", "pipe"],
           windowsHide: true,
           shell: false,
         }
@@ -134,6 +143,7 @@ export function runWindowsTaskkillDetailed(
 
     let settled = false
     let timedOut = false
+    let errorOutput = ""
     let spawnError: Error | null = null
     let killTimer: NodeJS.Timeout | null = null
     let exitConfirmationTimer: NodeJS.Timeout | null = null
@@ -160,7 +170,15 @@ export function runWindowsTaskkillDetailed(
         finish({ status: "error", message: spawnError.message })
         return
       }
-      finish({ status: "closed", code, signal })
+      const errorPids = [
+        ...new Set((errorOutput.match(/\d+/gu) ?? []).map(Number)),
+      ]
+      finish({
+        status: "closed",
+        code,
+        signal,
+        ...(errorPids.length > 0 ? { errorPids } : {}),
+      })
     }
     // Reserve a slice of the budget for the helper to acknowledge SIGKILL, so
     // the total stays within `timeoutMs` (or add an explicit close grace).
@@ -190,6 +208,9 @@ export function runWindowsTaskkillDetailed(
     }, killAtMs)
     killTimer.unref?.()
 
+    killer.stderr?.on("data", (chunk: Buffer) => {
+      errorOutput += chunk.toString("latin1")
+    })
     killer.once("error", onError)
     killer.once("close", onClose)
   })

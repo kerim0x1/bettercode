@@ -77,6 +77,51 @@ describe("workspace edits with an expected file hash", () => {
     expect(body.sha256).toBe(sha256(bytes))
   })
 
+  it("refuses to write decoded text over a file that is not UTF-8", async () => {
+    const { root, post } = await workspace()
+    const file = path.join(root, "windows-1252.txt")
+    // "gr\u00fc\u00dfe\nfoo\n" in Windows-1252
+    const bytes = Buffer.from([
+      0x67, 0x72, 0xfc, 0xdf, 0x65, 0x0a, 0x66, 0x6f, 0x6f, 0x0a,
+    ])
+    await fs.writeFile(file, bytes)
+    const { content } = (await (
+      await post("/workspace/read", { relativePath: "windows-1252.txt" })
+    ).json()) as { content: string }
+
+    const refused = await post("/workspace/write", {
+      relativePath: "windows-1252.txt",
+      contents: content.replace("foo", "bar"),
+    })
+    expect(refused.status).toBe(422)
+    expect(await refused.json()).toMatchObject({
+      code: "WORKSPACE_FILE_NOT_UTF8",
+      error: expect.stringContaining("not UTF-8 text"),
+    })
+    expect(await fs.readFile(file)).toEqual(bytes)
+    expect(await fs.readdir(root)).toEqual(["windows-1252.txt"])
+
+    // Text without a lost character is what the user means the file to hold.
+    const replaced = await post("/workspace/write", {
+      relativePath: "windows-1252.txt",
+      contents: "gr\u00fc\u00dfe\n",
+    })
+    expect(replaced.status).toBe(204)
+    expect(await fs.readFile(file, "utf8")).toBe("gr\u00fc\u00dfe\n")
+  })
+
+  it("keeps a replacement character that a UTF-8 file really contains", async () => {
+    const { root, post } = await workspace()
+    const file = path.join(root, "notes.md")
+    await fs.writeFile(file, "a \uFFFD b", "utf8")
+    const saved = await post("/workspace/write", {
+      relativePath: "notes.md",
+      contents: "a \uFFFD c",
+    })
+    expect(saved.status).toBe(204)
+    expect(await fs.readFile(file, "utf8")).toBe("a \uFFFD c")
+  })
+
   it("saves over the version it read and refuses to overwrite a newer one", async () => {
     const { root, post } = await workspace()
     const file = path.join(root, "app.ts")

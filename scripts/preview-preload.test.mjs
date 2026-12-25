@@ -61,6 +61,22 @@ test("only modifier keydowns are forwarded to the host", () => {
   assert.equal("keyCode" in sent[0][1], false)
 })
 
+test("clipboard, select all, undo and redo stay with the page", () => {
+  const { sent, listeners } = preload()
+  const keydown = listeners.get("keydown")
+  const blocked = []
+  const press = (key, modifiers) =>
+    keydown({ isTrusted: true, key, ctrlKey: true, ...modifiers, preventDefault: () => blocked.push(key) })
+  for (const key of ["c", "v", "x", "a", "z"]) press(key)
+  press("Z", { shiftKey: true })
+  assert.deepEqual(blocked, [])
+  assert.deepEqual(sent, [])
+  // The app's own shortcuts still win over the page.
+  press("r")
+  assert.deepEqual(blocked, ["r"])
+  assert.equal(sent[0][1].shortcut, "reload-page")
+})
+
 test("element selections reach the host only when the main process allows them", async () => {
   let allow = false
   const { bridge, sent, gateRequests } = preload({ gate: async () => allow })

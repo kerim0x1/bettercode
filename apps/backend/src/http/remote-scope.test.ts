@@ -3,8 +3,12 @@ import {
   routingTestServices,
 } from "../testUtils/routing-services"
 import fs from "node:fs/promises"
+import http from "node:http"
+import type { AddressInfo } from "node:net"
 import os from "node:os"
 import path from "node:path"
+import zlib from "node:zlib"
+import { serve } from "@hono/node-server"
 import { defaultSettings } from "@betterc0de/schema"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { AppState } from "../appState"
@@ -90,6 +94,86 @@ const LOCAL_HEADERS = {
   Authorization: "Bearer secret",
   "Content-Type": "application/json",
 }
+
+describe("remote answer compression", () => {
+  const activities = Array.from({ length: 200 }, (_, index) => ({
+    activity_id: `activity-${index}`,
+    thread_id: "thread-1",
+    turn_id: "turn-1",
+    provider_instance_id: "codex",
+    kind: "tool.completed",
+    tone: "tool",
+    summary: "Ran command",
+    payload: { toolId: `tool-${index}`, output: `line ${index} \u00e4\n` },
+    sequence: index,
+    created_at: "2026-10-07T00:00:00.000Z",
+  }))
+
+  // Over a socket from 127.0.0.1, as Tailscale Serve delivers a paired
+  // device's request: only the session tells it from the desktop window.
+  it("gives a gzip, a brotli and a plain client the same JSON", async () => {
+    const { app } = makeApp({
+      threadActivities: {
+        listByThreadPage: () => ({ items: activities, next: null }),
+      },
+    })
+    const server = await new Promise<http.Server>((resolve) => {
+      const started = serve(
+        { fetch: app.fetch, hostname: "127.0.0.1", port: 0 },
+        () => resolve(started as http.Server)
+      )
+    })
+    const load = (headers: Record<string, string>) =>
+      new Promise<{ headers: http.IncomingHttpHeaders; body: Buffer }>(
+        (resolve, reject) => {
+          const { port } = server.address() as AddressInfo
+          const target = "/api/v1/threads/thread-1/activities"
+          http
+            .get({ port, path: target, headers, agent: false }, (response) => {
+              const chunks: Buffer[] = []
+              response.on("data", (chunk: Buffer) => chunks.push(chunk))
+              response.on("end", () =>
+                resolve({
+                  headers: response.headers,
+                  body: Buffer.concat(chunks),
+                })
+              )
+            })
+            .on("error", reject)
+        }
+      )
+    try {
+      const plain = await load(REMOTE_HEADERS)
+      const gzip = await load({ ...REMOTE_HEADERS, "Accept-Encoding": "gzip" })
+      const brotli = await load({
+        ...REMOTE_HEADERS,
+        "Accept-Encoding": "gzip, deflate, br",
+      })
+      const desktop = await load({
+        ...LOCAL_HEADERS,
+        "Accept-Encoding": "gzip, deflate, br",
+      })
+
+      expect(JSON.parse(plain.body.toString())).toHaveLength(200)
+      expect(plain.headers["content-encoding"]).toBeUndefined()
+      expect(gzip.headers["content-encoding"]).toBe("gzip")
+      expect(zlib.gunzipSync(gzip.body)).toEqual(plain.body)
+      expect(brotli.headers["content-encoding"]).toBe("br")
+      expect(zlib.brotliDecompressSync(brotli.body)).toEqual(plain.body)
+      for (const answer of [plain, gzip, brotli]) {
+        expect(answer.headers.vary).toBe("Accept-Encoding")
+        expect(answer.headers["content-length"]).toBe(
+          String(answer.body.length)
+        )
+      }
+      expect(desktop.headers["content-encoding"]).toBeUndefined()
+      expect(desktop.headers.vary).toBeUndefined()
+      expect(desktop.body).toEqual(plain.body)
+    } finally {
+      server.close()
+    }
+  })
+})
 
 describe("remote access scope", () => {
   it("refuses desktop-only endpoints to a full-access remote session", async () => {

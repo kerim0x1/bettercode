@@ -35,6 +35,8 @@ import {
   startNodeBackend,
   type StartedBackend,
 } from "./inProcess"
+import type { ProviderKind, ThreadId } from "./provider/runtime/contracts"
+import { makeTestProviderAdapterHarness } from "./provider/runtime/testUtils/TestProviderAdapterHarness"
 
 /**
  * Black-box boot of the whole backend in this worker: every service layer is
@@ -476,6 +478,155 @@ describe("startNodeBackend", () => {
       await started.stop()
     }
   }, 30_000)
+
+  it("keeps running when one chat's folder disappears during its turn", async () => {
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync("git", args, { cwd, windowsHide: true, stdio: "pipe" })
+    const repository = path.join(tempRoot, "lost-folder-repo")
+    fs.mkdirSync(repository)
+    git(repository, "init", "--quiet")
+    fs.writeFileSync(path.join(repository, "main.txt"), "start\n")
+    git(repository, "add", ".")
+    git(
+      repository,
+      ...["-c", "user.name=Test", "-c", "user.email=test@example.com"],
+      ...["commit", "--quiet", "-m", "Start"]
+    )
+    const worktree = path.join(tempRoot, "lost-folder-worktree")
+    git(repository, "worktree", "add", "--quiet", "--detach", worktree)
+
+    const onFatal = vi.fn()
+    const started = await boot({
+      dataDir: makeDataDir("lost-folder"),
+      preferredPort: 0,
+      onFatal,
+    })
+    const { state } = started
+    const harness = makeTestProviderAdapterHarness()
+    state.providerHub.replaceInstances([
+      {
+        instanceId: "codex-test",
+        driver: "codex",
+        provider: "codex" as ProviderKind,
+        displayName: "Codex Test",
+        enabled: true,
+        adapter: harness.adapter,
+      },
+    ])
+    // The instances of the settings retire first.
+    await vi.waitFor(() =>
+      expect(state.providerHub.getInstance("codex-test")).toBeTruthy()
+    )
+    for (const workspacePath of [repository, worktree]) {
+      state.agentPermissions.setWorkspaceTrust({
+        workspacePath,
+        state: "trusted",
+      })
+    }
+    const send = (
+      thread: string,
+      cwd: string,
+      turn: number,
+      work: () => void | Promise<void>
+    ) => {
+      const threadId = thread as ThreadId
+      const response = {
+        events: [
+          {
+            type: "content.delta",
+            turnId: `${thread}-${turn}`,
+            streamKind: "assistant_text",
+            delta: `Answer ${turn}`,
+          },
+          {
+            type: "turn.completed",
+            turnId: `${thread}-${turn}`,
+            status: "completed",
+          },
+        ],
+        mutateWorkspace: work,
+      } satisfies Parameters<typeof harness.queueTurnResponse>[1]
+      if (turn === 1) {
+        const now = new Date().toISOString()
+        state.threads.upsertThreadMeta({
+          thread_id: thread,
+          project_name: "Test",
+          title: thread,
+          project_path: cwd,
+          created_at: now,
+          updated_at: now,
+          codex_thread_id: null,
+        })
+        harness.queueTurnResponseForNextSession(response)
+      } else harness.queueTurnResponse(threadId, response)
+      return state.providerHub.startTurn("codex" as ProviderKind, {
+        providerInstanceId: "codex-test",
+        threadId: thread,
+        message: `Message ${turn}`,
+        modelId: "gpt-5.5",
+        history: [],
+        projectPath: cwd,
+      }).settled
+    }
+
+    const file = path.join(worktree, "main.txt")
+    await send("lost", worktree, 1, () => fs.writeFileSync(file, "one\n"))
+    let finishOther!: () => void
+    const other = send("other", repository, 1, async () => {
+      await new Promise<void>((resolve) => (finishOther = resolve))
+      fs.writeFileSync(path.join(repository, "other.txt"), "other\n")
+    })
+    await vi.waitFor(() => expect(finishOther).toBeDefined())
+    await send("lost", worktree, 2, () =>
+      fs.rmSync(worktree, { recursive: true, maxRetries: 20, retryDelay: 50 })
+    )
+
+    expect(onFatal).not.toHaveBeenCalled()
+    expect(state.taintedRef()).toBe(false)
+    finishOther()
+    await other
+    expect(
+      state.checkpointDiffs
+        .listTurnDiffsByThread("other")
+        .map((turn) => [turn.turn_index, turn.files_changed])
+    ).toEqual([[1, 1]])
+
+    // The answer is there, and the chat says that its files can't be restored.
+    expect(state.threads.listMessages("lost")).toContainEqual(
+      expect.objectContaining({ content: "Answer 2" })
+    )
+    expect(
+      state.threadActivities
+        .listByThread("lost")
+        .filter((activity) => activity.kind === "runtime.warning")
+        .map((activity) => [activity.turn_id, activity.summary])
+    ).toEqual([
+      [
+        "lost-2",
+        "No file restore point for this turn. Git could not save the files of the project.",
+      ],
+    ])
+    expect(state.checkpointTurnSlots?.listAdmissions()).toEqual([])
+
+    // With the folder back, the next turn has its own checkpoint again.
+    git(repository, "worktree", "prune")
+    git(repository, "worktree", "add", "--quiet", "--detach", worktree)
+    await send("lost", worktree, 3, () => fs.writeFileSync(file, "three\n"))
+    expect(
+      state.checkpointDiffs
+        .listTurnDiffsByThread("lost")
+        .map((turn) => [turn.turn_index, turn.files_changed])
+    ).toEqual([
+      [1, 1],
+      [2, 0],
+      [3, 1],
+    ])
+    expect(state.checkpointDiffs.listCheckpointRefsByThread("lost")).toEqual([
+      checkpointRefForThreadTurn("lost", 1),
+      "checkpoint-unavailable:2",
+      checkpointRefForThreadTurn("lost", 5),
+    ])
+  }, 60_000)
 
   it("registers startup cleanup steps in the pinned order", async () => {
     const dataDir = makeDataDir("cleanup-order")

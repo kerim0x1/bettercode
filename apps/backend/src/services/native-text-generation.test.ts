@@ -11,6 +11,7 @@ import type {
 } from "../provider/runtime/acp/AcpRuntimeBase"
 import * as cursorBinaryResolution from "../provider/runtime/cursor/CursorBinaryResolution"
 import * as cursorRuntimeModule from "../provider/runtime/cursor/CursorAcpRuntime"
+import { trackedProcessTreeCount } from "./child-process-registry"
 import {
   NativeTextGenerationService,
   type NativeTextGenerationRunner,
@@ -60,6 +61,26 @@ function settingsWithInstance(input: {
   }
 }
 
+/** An executable that runs `script` with node, the way npm installs a CLI. */
+async function writeFakeCli(
+  root: string,
+  name: string,
+  script: string
+): Promise<string> {
+  const scriptPath = path.join(root, `${name}-cli.cjs`)
+  await fs.writeFile(scriptPath, script, "utf8")
+  const windows = process.platform === "win32"
+  const binaryPath = path.join(root, windows ? `${name}.cmd` : name)
+  await fs.writeFile(
+    binaryPath,
+    windows
+      ? `@echo off\r\n"${process.execPath}" "${scriptPath}" %*\r\n`
+      : `#!/usr/bin/env node\nrequire(${JSON.stringify(scriptPath)})\n`,
+    { mode: 0o755 }
+  )
+  return binaryPath
+}
+
 describe("native provider text generation", () => {
   it("retains an ACP runtime and its directory after failed close until shutdown retry succeeds", async () => {
     let directory = ""
@@ -102,14 +123,15 @@ describe("native provider text generation", () => {
     expect(() => nativeText.resumeAdmissions()).toThrow(
       "previous resources remain active"
     )
+    // One runtime that cannot be closed must not switch the feature off.
     await expect(
       nativeText.run({
         settings: defaultSettings(),
         modelSelection: null,
-        prompt: "blocked",
+        prompt: "another request",
         schemaName: "threadTitle",
       })
-    ).rejects.toMatchObject({ code: "NATIVE_TEXT_GENERATION_ADMISSION_CLOSED" })
+    ).resolves.toBeNull()
     await expect(nativeText.shutdownAll()).resolves.toBe(1)
     await expect(fs.stat(directory)).rejects.toMatchObject({ code: "ENOENT" })
     expect(close).toHaveBeenCalledTimes(2)
@@ -481,6 +503,50 @@ describe("native provider text generation", () => {
     }
   }, 15_000)
 
+  it.each([
+    ["rejects its options", 2],
+    ["answers without the prompt", 0],
+  ])(
+    "reports what a CLI that never reads its prompt says: %s",
+    async (_case, exitCode) => {
+      const root = await fs.realpath(
+        await fs.mkdtemp(path.join(os.tmpdir(), "betterc0de-native-stdin-"))
+      )
+      try {
+        const binaryPath = await writeFakeCli(
+          root,
+          "codex",
+          [
+            'process.stdout.write(\'{"title":"From the CLI"}\')',
+            'process.stderr.write("error: unexpected argument")',
+            "process.stdin.destroy()",
+            `process.exitCode = ${exitCode}`,
+          ].join("\n")
+        )
+        const running = nativeText.run({
+          settings: settingsWithInstance({
+            instanceId: "codex-stdin",
+            driver: "codex",
+            binaryPath,
+          }),
+          modelSelection: { instanceId: "codex-stdin", model: "gpt-5.4" },
+          // More than a pipe holds, so writing it fails when the CLI ends.
+          prompt: "x".repeat(1024 * 1024),
+          schemaName: "threadTitle",
+        })
+        if (exitCode === 0) {
+          await expect(running).resolves.toBe('{"title":"From the CLI"}')
+        } else {
+          await expect(running).rejects.toThrow("unexpected argument")
+        }
+        expect(nativeText.activeResourceCount()).toBe(0)
+      } finally {
+        await fs.rm(root, { recursive: true, force: true })
+      }
+    },
+    15_000
+  )
+
   it("terminates a running native provider process tree when shutdown aborts it", async () => {
     const root = await fs.realpath(
       await fs.mkdtemp(
@@ -494,6 +560,7 @@ describe("native provider text generation", () => {
         ? path.join(root, "codex.cmd")
         : path.join(root, "codex")
     let descendantPid: number | null = null
+    const trackedBefore = trackedProcessTreeCount()
     try {
       await fs.writeFile(
         scriptPath,
@@ -536,11 +603,14 @@ describe("native provider text generation", () => {
         descendantPid = Number.parseInt(await fs.readFile(pidFile, "utf8"), 10)
         expect(descendantPid).toBeGreaterThan(0)
       })
+      // A backend that starts after a crash ends the trees registered here.
+      expect(trackedProcessTreeCount()).toBe(trackedBefore + 1)
 
       await expect(nativeText.shutdownAll()).resolves.toBeGreaterThanOrEqual(2)
       await rejection
       expect(isProcessRunning(descendantPid!)).toBe(false)
       expect(nativeText.activeResourceCount()).toBe(0)
+      expect(trackedProcessTreeCount()).toBe(trackedBefore)
     } finally {
       if (descendantPid && isProcessRunning(descendantPid)) {
         try {
@@ -843,7 +913,7 @@ describe("native provider text generation", () => {
         "--model",
         "claude-opus-4-7",
         "--effort",
-        "max",
+        "xhigh",
         "--tools",
         "",
         "--disallowedTools",
@@ -852,6 +922,70 @@ describe("native provider text generation", () => {
     expect(calls[0].args).not.toContain("--dangerously-skip-permissions")
     expect(calls[0].cwd).not.toBe(process.cwd())
   })
+
+  it.skipIf(process.platform !== "win32")(
+    "runs Claude installed with npm through the script behind its .cmd shim",
+    async () => {
+      const root = await fs.realpath(
+        await fs.mkdtemp(path.join(os.tmpdir(), "betterc0de-native-claude-"))
+      )
+      try {
+        await fs.mkdir(path.join(root, "node_modules", "claude"), {
+          recursive: true,
+        })
+        await fs.writeFile(
+          path.join(root, "node_modules", "claude", "cli.js"),
+          [
+            "const args = process.argv.slice(2)",
+            'const schema = JSON.parse(args[args.indexOf("--json-schema") + 1])',
+            'const title = schema.required.join() + args[args.indexOf("--tools") + 1]',
+            "process.stdin.resume()",
+            'process.stdin.on("end", () => console.log(JSON.stringify({ structured_output: { title } })))',
+          ].join("\n")
+        )
+        const binaryPath = path.join(root, "claude.cmd")
+        await fs.writeFile(
+          binaryPath,
+          [
+            "@ECHO off",
+            "GOTO start",
+            ":find_dp0",
+            "SET dp0=%~dp0",
+            "EXIT /b",
+            ":start",
+            "SETLOCAL",
+            "CALL :find_dp0",
+            'IF EXIST "%dp0%\\node.exe" (',
+            '  SET "_prog=%dp0%\\node.exe"',
+            ") ELSE (",
+            '  SET "_prog=node"',
+            ")",
+            'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\claude\\cli.js" %*',
+            "",
+          ].join("\r\n")
+        )
+
+        await expect(
+          nativeText.run({
+            settings: settingsWithInstance({
+              instanceId: "claude-npm",
+              driver: "claude",
+              binaryPath,
+            }),
+            modelSelection: {
+              instanceId: "claude-npm",
+              model: "claude-sonnet-5",
+            },
+            prompt: "Generate title",
+            schemaName: "threadTitle",
+          })
+        ).resolves.toBe('{"title":"title"}')
+      } finally {
+        await fs.rm(root, { recursive: true, force: true })
+      }
+    },
+    15_000
+  )
 
   it("uses the packaged app's resolved Claude binary for a handoff", async () => {
     const installedClaude = path.join(os.tmpdir(), "installed-claude")
@@ -1088,7 +1222,7 @@ describe("native provider text generation", () => {
         },
         runner
       )
-    ).rejects.toThrow("external session delete failed")
+    ).resolves.toBe('{"title":"safe"}')
     expect(nativeText.activeResourceCount()).toBe(1)
     expect(sessionDelete).toHaveBeenCalledTimes(1)
 
@@ -1148,8 +1282,8 @@ describe("native provider text generation", () => {
       schemaName: "threadTitle" as const,
     }
 
-    await expect(nativeText.run(input, runner)).rejects.toThrow(
-      "delete unavailable"
+    await expect(nativeText.run(input, runner)).resolves.toBe(
+      '{"title":"safe"}'
     )
     await expect(nativeText.run(input, runner)).rejects.toMatchObject({
       code: "NATIVE_TEXT_GENERATION_CLEANUP_BACKLOG_FULL",
@@ -1286,6 +1420,58 @@ describe("native provider text generation", () => {
       vi.useRealTimers()
     }
   })
+
+  it("starts a new compatibility server when the shared one has died", async () => {
+    const root = await fs.realpath(
+      await fs.mkdtemp(path.join(os.tmpdir(), "betterc0de-native-died-"))
+    )
+    const trackedBefore = trackedProcessTreeCount()
+    try {
+      const binaryPath = await writeFakeCli(
+        root,
+        "betterc0de",
+        [
+          'const http = require("node:http")',
+          'const port = Number(process.argv.find((arg) => arg.startsWith("--port=")).slice(7))',
+          "http.createServer((request, response) => {",
+          "  request.resume()",
+          '  response.setHeader("content-type", "application/json")',
+          '  response.setHeader("connection", "close")',
+          '  if (request.method === "DELETE") return response.end("{}", () => process.exit(0))',
+          '  if (!request.url.includes("/message")) return response.end(JSON.stringify({ id: "session" }))',
+          `  response.end(JSON.stringify({ parts: [{ type: "text", text: '{"title":"safe"}' }] }))`,
+          '}).listen(port, "127.0.0.1", () => console.log("betterc0de server listening"))',
+        ].join("\n")
+      )
+      const generate = () =>
+        nativeText.run({
+          settings: settingsWithInstance({
+            instanceId: "betterc0de-died",
+            driver: "betterc0de",
+            binaryPath,
+          }),
+          modelSelection: {
+            instanceId: "betterc0de-died",
+            model: "openai/gpt-5",
+          },
+          prompt: "Generate title",
+          schemaName: "threadTitle",
+        })
+
+      for (let request = 0; request < 2; request += 1) {
+        await expect(generate()).resolves.toBe('{"title":"safe"}')
+        // Its process is gone once only the shared server's entry is left.
+        await vi.waitFor(
+          () => expect(nativeText.activeResourceCount()).toBe(1),
+          10_000
+        )
+      }
+      await nativeText.shutdownAll()
+      expect(trackedProcessTreeCount()).toBe(trackedBefore)
+    } finally {
+      await fs.rm(root, { recursive: true, force: true })
+    }
+  }, 30_000)
 
   it("serializes concurrent local compatibility server acquisition", async () => {
     vi.useFakeTimers()
@@ -1759,6 +1945,64 @@ describe("native provider text generation", () => {
     ])
     expect(runtime.onPermissionRequest).toHaveBeenCalledTimes(1)
     expect(runtime.close).toHaveBeenCalled()
+  })
+
+  it("keeps an ACP answer when its temporary folder is still in use", async () => {
+    let onEvent: (event: AcpEvent) => void = () => {}
+    let directory = ""
+    const runtime = {
+      start: vi.fn(async () => {}),
+      getModeState: () => null,
+      getConfigOptions: () => [],
+      setModel: vi.fn(async () => {}),
+      prompt: vi.fn(async () => {
+        onEvent({ type: "content.delta", text: '{"title":"safe"}' } as AcpEvent)
+        return { stopReason: "completed" }
+      }),
+      cancel: vi.fn(async () => {}),
+      close: vi.fn(async () => {}),
+      onEvent: (listener: (event: AcpEvent) => void) => {
+        onEvent = listener
+        return () => {}
+      },
+      onPermissionRequest: vi.fn(),
+    } as unknown as AcpRuntime
+    // What Windows answers while a process still runs in the folder.
+    const remove = vi
+      .spyOn(fs, "rm")
+      .mockRejectedValueOnce(
+        Object.assign(new Error("resource busy or locked"), { code: "EBUSY" })
+      )
+    try {
+      await expect(
+        nativeText.run(
+          {
+            settings: settingsWithInstance({
+              instanceId: "grok-busy-folder",
+              driver: "grok-cli",
+              binaryPath: "test-grok",
+            }),
+            modelSelection: {
+              instanceId: "grok-busy-folder",
+              model: "grok-4.6",
+            },
+            prompt: "Generate title",
+            schemaName: "threadTitle",
+          },
+          {
+            run: vi.fn(),
+            createGrokRuntime: (options) => {
+              directory = options.cwd
+              return runtime
+            },
+          }
+        )
+      ).resolves.toBe('{"title":"safe"}')
+      expect(remove).toHaveBeenCalledOnce()
+    } finally {
+      remove.mockRestore()
+      if (directory) await fs.rm(directory, { recursive: true, force: true })
+    }
   })
 
   it("fails closed when Cursor does not advertise ask mode", async () => {

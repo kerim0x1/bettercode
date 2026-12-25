@@ -6,6 +6,7 @@ import type {
 } from "../runtime/acp/AcpMcpServers"
 import type { ToolExecLimits, ToolExecResult } from "./tool-executor"
 import type { ShellCommandRunner } from "../../services/shell"
+import { logger } from "../../observability/logger"
 import { normalizeLevel } from "../permissions"
 import { normalizeChatMode } from "../shared/chat-mode-tools"
 
@@ -133,6 +134,11 @@ export class DirectMcpToolSession {
             tools: listed.tools.slice(0, MAX_MCP_TOOLS_PER_SERVER),
           }
         } catch {
+          // Without the error: its text may hold credentials.
+          logger.warn(
+            { serverId: server.id, transport: server.transport },
+            "MCP server unavailable for this turn"
+          )
           await client?.close().catch(() => undefined)
           return null
         }
@@ -640,13 +646,13 @@ function safeMcpHttpUrl(value: string): URL | null {
 function configuredSecretValues(
   server: PortableMcpServer
 ): ReadonlyArray<string> {
-  const values =
+  const entries =
     server.transport === "stdio"
-      ? Object.values(server.env)
-      : [...Object.values(server.headers), ...safeUrlSearchValues(server.url)]
+      ? Object.entries(server.env)
+      : [...Object.entries(server.headers), ...safeUrlSearchEntries(server.url)]
   const secrets = new Set<string>()
-  for (const value of values) {
-    if (!value) continue
+  for (const [name, value] of entries) {
+    if (!value || !mayBeSecret(name, value)) continue
     secrets.add(value)
     const authorizationValue = value.match(
       /^\s*(?:bearer|basic)\s+(.+?)\s*$/i
@@ -656,9 +662,20 @@ function configuredSecretValues(
   return [...secrets].sort((left, right) => right.length - left.length)
 }
 
-function safeUrlSearchValues(value: string): string[] {
+/**
+ * A plain setting such as DEBUG=1 or NODE_ENV=production is not a credential.
+ * Hiding it would replace every "1" or "production" in the tool's data.
+ */
+function mayBeSecret(name: string, value: string): boolean {
+  if (/key|token|secret|pass|pwd|auth|credential|cookie|session/i.test(name)) {
+    return value.length >= 4
+  }
+  return value.length >= 8 && !/^[a-z]+$/.test(value)
+}
+
+function safeUrlSearchEntries(value: string): Array<[string, string]> {
   try {
-    return [...new URL(value).searchParams.values()].filter(Boolean)
+    return [...new URL(value).searchParams.entries()]
   } catch {
     return []
   }

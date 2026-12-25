@@ -78,6 +78,28 @@ describe("parseDiffStats", () => {
     })
   })
 
+  it("counts changed lines that start with -- or ++ themselves", () => {
+    const diff = [
+      "diff --git a/query.sql b/query.sql",
+      "--- a/query.sql",
+      "+++ b/query.sql",
+      "@@ -1,2 +1,2 @@",
+      "--- old comment",
+      "+++i",
+      " select 1",
+      "diff --git a/next.lua b/next.lua",
+      "--- a/next.lua",
+      "+++ b/next.lua",
+      "@@ -1 +0,0 @@",
+      "--- comment",
+      "",
+    ].join("\n")
+    expect(parseDiffStats(diff)).toEqual({
+      "query.sql": { additions: 1, deletions: 1 },
+      "next.lua": { additions: 0, deletions: 1 },
+    })
+  })
+
   it("returns nothing for an empty diff", () => {
     expect(parseDiffStats("")).toEqual({})
   })

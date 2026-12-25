@@ -2,8 +2,20 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import zlib from "node:zlib"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import Database from "better-sqlite3"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+vi.mock("../../cli/detect", () => ({
+  detectCodexCliAsync: vi.fn(async () => ({
+    installed: true,
+    authenticated: true,
+    version: "0.1.0",
+  })),
+  isCodexCliAuthenticatedAsync: vi.fn(),
+}))
+
 import {
+  collectCodexUsage,
   findRollout,
   rateLimitsOf,
   rolloutPriceTallies,
@@ -326,5 +338,68 @@ describe("rateLimitsOf", () => {
         resetLabel: null,
       },
     ])
+  })
+
+  it("leaves out a window that does not say how much is used", () => {
+    const window = { window_minutes: 300, resets_at: FUTURE }
+    const { limits } = rateLimitsOf({
+      primary: window,
+      secondary: { ...window, used_percent: null },
+    })
+    expect(limits).toEqual([])
+    expect(
+      rateLimitsOf({ primary: { ...window, used_percent: 0 } }).limits
+    ).toMatchObject([{ id: "primary", usedPercent: 0 }])
+  })
+})
+
+describe("the Codex report", () => {
+  let home: string
+  beforeEach(() => {
+    home = fs.mkdtempSync(path.join(os.tmpdir(), "bc-codex-report-"))
+    vi.spyOn(os, "homedir").mockReturnValue(home)
+    vi.stubEnv("CODEX_HOME", "")
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllEnvs()
+    fs.rmSync(home, { recursive: true, force: true })
+  })
+
+  /** A Codex folder whose index names a rollout on disk and a deleted one. */
+  function writeCodexFolder(folder: string) {
+    fs.mkdirSync(folder, { recursive: true })
+    const kept = path.join(folder, "rollout-kept.jsonl")
+    fs.writeFileSync(kept, `${rollout}\n`)
+    const db = new Database(path.join(folder, "state_5.sqlite"))
+    db.exec(`CREATE TABLE threads (id TEXT, rollout_path TEXT, created_at INTEGER,
+      updated_at INTEGER, tokens_used INTEGER, model TEXT, reasoning_effort TEXT,
+      cli_version TEXT, cwd TEXT)`)
+    const insert = db.prepare(
+      "INSERT INTO threads VALUES (?, ?, 1793000000, 1793000000, 1050, 'gpt-5.4', NULL, NULL, NULL)"
+    )
+    insert.run("kept", kept)
+    insert.run("deleted", path.join(folder, "rollout-deleted.jsonl"))
+    db.close()
+  }
+
+  it("reads the folder CODEX_HOME names", async () => {
+    const moved = path.join(home, "moved")
+    writeCodexFolder(moved)
+    vi.stubEnv("CODEX_HOME", moved)
+    const report = await collectCodexUsage({ dataDir: null, refresh: true })
+    expect(report.summary.sessions).toBe(2)
+    expect(JSON.stringify(report)).not.toContain(path.basename(home))
+  })
+
+  it("says why the token split does not cover every token", async () => {
+    writeCodexFolder(path.join(home, ".codex"))
+    const report = await collectCodexUsage({ dataDir: null, refresh: true })
+    expect(report.summary.totalTokens).toBe(2100)
+    const note = report.notes.find((text) => text.includes("token split"))
+    expect(note).toContain("covers 50% of those tokens")
+    // Session logs are read whole, so no tail is to blame.
+    expect(note).toMatch(/missing, unreadable or too large/)
+    expect(note).not.toMatch(/tail/)
   })
 })

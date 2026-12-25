@@ -397,7 +397,9 @@ async function smokeDeb(deb) {
   }
 
   const aptEnv = { DEBIAN_FRONTEND: "noninteractive" }
-  if (process.env.CI) run("sudo", ["apt-get", "update", "-qq"], { env: aptEnv })
+  // One unreachable package source fails the update; the install then still
+  // works from the other lists, or fails by itself.
+  if (process.env.CI) run("sudo", ["apt-get", "update", "-qq"], { env: aptEnv, allowFailure: true })
   log(`Installing ${path.basename(deb)} with apt (declared dependencies are resolved from the archive)`)
   run("sudo", ["-E", "apt-get", "install", "-y", "--no-install-recommends", deb], { env: aptEnv })
 

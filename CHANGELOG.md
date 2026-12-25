@@ -17,15 +17,50 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 - **Privacy by default.** Automatic crash reports and the usage ping are off unless turned on in Settings → Privacy & Diagnostics. When enabled, uploads and logs are redacted, the ping is sent once per start, and the installation ID is deleted while the ping is off.
 - `full` and `full-access` permission levels now mean allow-edits for every provider; only an explicit Bypass grants bypass, and a session without a stored mode no longer falls back to bypass. Image generation asks for approval except at Bypass and runs without network or shared temporary-folder access.
 - The unused **Sign in with ChatGPT** option was removed, and leftover ChatGPT tokens (`auth.json`) are deleted at startup.
+- **The Marketplace only offers MCP servers their vendor publishes.** Ten entries started npm packages that do not exist, whose names anyone could have taken, and the GitHub entry an archived package without security fixes. Context7 and Notion now use the vendors' packages; the other entries are gone. Servers you installed from the old entries stay in your list: remove those that never started.
 
 ### Fixed
 
+- Opening or leaving a chat with many agents no longer draws every agent row in the sidebar again.
+- On a busy Windows PC, the app is more likely to find and end processes that a crash left behind.
+- **Cursor receives the answer you picked.** Questions from Cursor were asked a second time as an approval, and approving it chose the first option. A typed answer now reaches the model too, and dismissing a question tells Cursor it was cancelled.
+- **Forms from MCP servers work in Codex.** Titled choices, yes/no fields, numbers and lists were sent back as plain text, which a server that checks its form refused. Lists and yes/no fields now also show their choices.
+- **Two Cursor accounts work side by side.** A second account was shown as broken and without models whenever both were checked at the same time.
+- **Codex shows “Context compacted” again.** Current Codex versions report it in a new form that the chat ignored.
+- **Provider event traces hide more credentials.** The optional trace now removes GitHub and Google keys, passwords in URLs and `password=` or `token=` values, like the app log, and no longer leaves out repeated parts of an event.
+- **Outdated approval and question cards close.** A card left over from a restart or a stopped turn came back after every answer.
+- **Closing a question lets the agent continue.** The X on a question card from Codex, Cursor or Claude only hid it, and the turn kept waiting. The agent is now told that there is no answer.
+- **Opening the plugin marketplace no longer freezes the app for a moment.**
+- **An interrupted plugin update no longer lists a plugin twice or loses it.** Leftover folders are cleaned up at the next start, and a plugin whose only copy is the backup comes back.
+- **Files the agent edits again after you accepted them come back for review.** They stayed hidden for the rest of the turn.
+- **One unsuitable MCP server no longer stops the import from Claude and Codex.** It is named with the reason; all other servers, skills and agents are imported.
+- **The microphone settings open on pages without https.** They crashed there and now say what is missing. Plugging in a device no longer turns the microphone on for a moment.
+- **The folder picker opens on the window you used.** With several windows it always opened on the first one.
+- **HTML previews load files from a `vendor` folder.** Styles and scripts there were refused; `node_modules` and hidden files still are.
+- **A newly installed, moved or removed CLI is noticed without restarting the app.**
+- **CLIs started by the app use your own configuration folders, proxy and certificates.** With `CLAUDE_CONFIG_DIR` or `CODEX_HOME` set, plugins were changed in one folder and listed from another.
+- **Codex agents keep their instructions on import.** Instructions, names and descriptions written with single quotes or on one line were dropped.
+- **Claude settings no longer show up as broken MCP servers.** Account, project and hook entries of the Claude configuration were listed as servers that could not be imported.
+- **MCP servers can be edited again after one changed from a web address to a command.** Leftover HTTP headers made every later change to the list fail.
+- **MCP commands on Windows keep their file extension.** A server set up as `npx.cmd` was not found, and a bare name could resolve to a shell script Windows cannot run.
+- **MCP servers and plugins from Codex are read completely.** Server arguments written over several lines and section headers followed by a comment were skipped or misread, and switching such a plugin on or off could write a second section that Codex refuses.
+- **Code blocks and tool output always show their own text.** A file read again after a small change, or the new side of a diff, could show the older text when length, start and end were the same.
+- **Copy, paste, cut, undo and Select all work in the browser preview.** The preview took these keys from every page, so a password could not be pasted into a login field.
 - **Codex and Claude cost estimates.** Usage now accounts for model changes, service tiers and prompt size when recorded. Older Codex requests with no recorded tier use Standard rates. The report shows how much usage relies on that assumption.
 - **Desktop connection.** Running a development build or a startup test alongside the installed app no longer diverts its chat and Git requests to the wrong backend on Windows.
 - **Lower memory and CPU usage.** Chat updates reuse unchanged tool results and skip inactive conversations. CLI discovery and agent history keep smaller previews, the desktop and backend share validation rules, and Git counters request line counts without downloading full patches.
+- **Faster file list for code search.** The `file_map` tool answers in about half the time in a project with 3,000 files.
 - **Faster CLI selection on desktop.** Recently verified models are available while BetterC0de checks installed CLIs in the background. Opening a chat no longer loads a closed terminal or probes unused local speech models.
+- **Faster chats on the phone and in the browser.** Paired devices receive long chats, diffs and the web app compressed, which cuts the download of a long chat to a small part of its size. The desktop window is unchanged.
+- **More installed CLIs and logins are recognized.** Setup, settings and image generation find Claude Code from its own Windows installer, a Codex login in the macOS keychain, and logins in a folder set with `CODEX_HOME` or `CLAUDE_CONFIG_DIR`.
+- **Plugin switches work on macOS and Linux.** `BETTERC0DE_PURE`, `BETTERC0DE_DISABLE_DEFAULT_PLUGINS` and `BETTERC0DE_PLUGIN_META_FILE` were shown as active but had no effect there.
+- **CLIs installed with volta, mise or snap** show their real version on macOS and Linux, and image generation works with such a Codex.
 - **Long Antigravity tasks.** A delegated task can wait longer for its workers. A stalled session closes before retrying and repeated timeout messages collapse into one.
 - **Git and commit drafts.** Git refreshes recover after a backend restart and share slow status checks. Generate uses currently available CLI models and preserves your draft when generation fails.
+- **A failed file snapshot no longer stops every chat.** If Git can't save the files at the end of a turn, for example because the chat's folder was deleted, the answer is kept, the chat says that this turn has no restore point, and all chats go on. Before, the backend stopped and ended every running chat. Undo refuses to go back to such a turn instead of restoring the files of another one.
+- **Undoing the first turn keeps later edits.** After an undo of a chat's first turn, the next message takes a new snapshot of the files. Before, the next undo overwrote what you had edited in between, and a chat that moved to a worktree refused every message.
+- **Undo works after a late turn start.** When an agent reported the start of a turn after **Stop** had ended it, the next undo in that chat could fail halfway.
+- **Shell output with one very long line.** A command whose first output line is longer than the output limit now returns the start of that line instead of nothing.
 - **Sub-agents stay under their main chat in Folder list.** Workers no longer create separate projects named after temporary folders. The team panel shows the model, task, duration and status together. Select a named reply to open that worker’s chat.
 - **Agent chat supports natural requests for sub-agents.** With Orchestration set to Auto, the main model reads the message, checks available models including Gemini via Antigravity, and decides when to delegate. Only actual assignments appear in chat and Fleet. Custom selections still limit which models can work on a task.
 - **Codex cost history includes GPT-6.3 Astra, GPT-6.2 Astra and Sol, and GPT-6.1 Terra.** Usage recalculates estimates from retained token counts. Pricing coverage follows the selected date range, excludes empty sessions and lists any days still missing rates or token details.
@@ -38,58 +73,163 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 - Public Thinking summaries now keep distinct steps through corrections and reloads. Failed and interrupted replies keep their status, and long source lists expand within the chat.
 - Deepgram, provider and code search credentials survive a restart and unrelated settings edits. Failed saves leave the replacement available to retry. You can remove a saved Deepgram key from voice setup.
 - Desktop dictation now works with Deepgram keys that can transcribe speech but cannot issue temporary tokens. The saved key stays in the backend.
+- Cancelling the download of one speech model no longer stops the download of another.
+- Dictation on this device no longer ends with an error, and loses your sentence, when you speak again after five minutes of silence.
 - Voice setup releases the microphone even if permission arrives after closing the dialog or the level meter fails to start.
+- Remote Access closes a file of the web app again when a device asks only for its headers or disconnects before the download starts.
 - Saved Codex replies count the model requests in the current turn. Claude's reported USD amounts appear in usage statistics. Replies keep the original provider, model and elapsed time after a reload.
 - On Windows, closing an idle Codex chat or refreshing its model list gives short-lived helpers time to exit cleanly.
+- **Show full output** on a tool step in an older chat also works after its event record has expired, as long as the chat itself still holds the whole output.
 - **Agents and providers.**
+  - The models of Claude API, OpenAI and Grok stay in the model picker while the provider cannot be reached or a key waits out a rate limit.
+  - On macOS and Linux, a file that BetterC0de saves keeps its permissions, for example group write access.
+  - When Claude declines a request over the API, the chat says so instead of showing an empty reply.
+  - OpenAI-compatible models that support neither a reasoning setting nor tools now answer. The request was repeated without only one of the two.
+  - On API providers, plain settings of an MCP server such as `DEBUG=1` or `NODE_ENV=production` are no longer cut out of its tool results. Credentials stay hidden.
+  - Claude API replies keep the thinking of every step of a turn, not only that of the last one.
+  - The context display of Claude API and OpenAI-compatible chats shows the size of the last request. It added up every request of a turn, so a turn with several tool calls looked far too full.
+  - On API providers, Read, Write and Edit say why they failed (file not found, too large, not a regular file, not UTF-8), and a file change that finished just before Stop or a time limit is no longer reported as failed.
+  - On API providers, the Edit tool now works on several lines at once in files with Windows line endings, and keeps those endings.
   - The next message after Stop tells the provider that the previous turn was interrupted and includes available partial context. This also works when the next message changes the task or switches provider.
   - Claude API, OpenAI, OpenRouter, Grok API and LM Studio accept an approval or Stop as soon as a tool prompt appears. The legacy Claude SDK path releases pending approvals before waiting for the SDK to stop. Direct API dispatches report timeouts at the deadline and hold the workspace lease until the adapter has stopped.
   - Stop on BetterC0de compatibility prevents a prompt that has yet to be sent and waits for a submitted prompt before aborting it on the server. A remote session stays tracked if its active turn could not be aborted.
+  - After agents woke each other's chats several times, your own message in one of them can send to other chats right away again. The limit against endless loops used to stay for 15 minutes, and a wake refused because the chat was busy counted too.
   - Late provider approvals and Codex completion events stay with their original turn. Chat sends reach a healthy instance when the first instance is quarantined, and Stop works on live sessions without reopening saved ones.
   - Worktree reset and removal require confirmed provider cleanup. Approval replies stay with the session that asked, and Cursor and Grok become available again after a delayed stop is confirmed. Sending in one chat reads session bindings for that chat only.
+  - Agents that read another chat see the right provider when that chat uses a CLI instance with its own name.
+  - A turn with a very large amount of tool output no longer makes the agent forget the chat. When its history is handed to a new session or an API provider, the oldest tool output is shortened first, and the request, the answers and the latest tool calls stay.
+  - A chat on the Claude API keeps working after Claude wrote a file of more than 10,000 characters. Every later message in that chat was refused before.
+  - A chat whose latest answers used very many tools (more than 128 in one answer, or about 300 in total) no longer refuses the next message on desktop.
   - Slow Codex startup has its own deadline and closes the agent process if startup times out. A slow session configuration check no longer blocks other providers, and concurrent retries of a chat message share the same hook run.
   - On the Claude API and OpenAI-compatible providers, a Write or Edit cut off by the output limit is never run, so it can no longer empty a file. Tool turns get a larger output allowance.
+  - Stopping a chat on an API-key provider while a slow command runs no longer blocks every chat of that provider until the app restarts. New messages work again once the command has ended.
+  - Agents that search your chats now find words with a capital umlaut, branch names, and older matches that newer messages used to hide. Searching for common words or within one project is much faster.
   - Active agent turns are no longer cut off after 30 minutes (10 minutes for direct API turns); only a stretch without any activity ends a turn, and waiting for your approval or answer doesn't count. Approvals and questions no longer resolve or deny on their own after 5 minutes for Claude Code, API, Cursor or Grok agents. `BETTERC0DE_PROVIDER_TURN_TIMEOUT_MS`, `BETTERC0DE_PROVIDER_TURN_MAX_DURATION_MS` and `BETTERC0DE_PROVIDER_MAX_IDLE_SESSIONS` tune the limits.
+  - An Autonomous Work run with several tasks no longer ends when a reply says that one of them is completed, or that not all of them are.
+  - When an agent asks another chat, the answer sent back now reaches that agent too, with its next turn. Before, only you could see it in the chat.
+  - **Stop swarm** stops the agents' running turns; before, only the badges changed and the agents worked on. A swarm that is stopped or paused while its worktrees are created no longer starts anyway.
+  - Resuming a paused swarm no longer reports agents that are still working as failed, and answers that arrive during the pause count. Resume works after a restart, and a run ends when its last agent fails.
   - A single 429 or 529 from an API key is retried with backoff before the turn fails. A rate-limited key is set aside for at most 5 minutes, and **Retry now** in the key settings clears the wait.
+  - With several accounts of one provider, a chat that waits for a usage limit resumes when its own account resets, not another one.
+  - A chat that starts while all API keys wait after a rate limit now names that limit and its end, so it can resume by itself like the chat that ran into the limit.
   - Claude Code installed through npm on Windows works again: turns no longer fail with `EINVAL` while the provider status looks healthy.
+  - An Autonomous Work run pauses when the provider's usage or rate limit ends one of its turns, instead of sending its remaining follow-ups into the limit. Resume it after the reset.
+  - An agent that writes to another chat, stops waiting and tries again no longer starts a second turn there.
   - Image attachments reach Claude Code and Grok or Cursor agents that accept images; other attachments show a notice instead of being dropped silently.
+  - A provider plugin that offers a model of the same name no longer takes over Codex or Cursor chats. **Stop** did not reach the plugin there.
   - **Stop** works reliably on Grok and Cursor and right after sending on Codex, and one very large protocol message no longer ends a Codex, Grok or Cursor session.
+  - A note that an agent in another chat left stays unread when the message that would deliver it cannot start, and goes out with the next one.
+  - After **Edit and resend** or a revert, Cursor, Grok and Antigravity no longer remember the messages you removed. The next message starts a new session with the chat as it is now.
+  - Stopping a BetterC0de compatibility chat whose local server hangs takes about a second and no longer ends the other chats of that provider.
+  - Dismissing a question from Claude Code tells it so. It used to be told that you had answered, and went on without an answer.
+  - An approval or question from Claude Code closes when Claude Code withdraws it, for example because a hook decided it, instead of staying open until the turn ends.
+  - **Edit and resend** and a revert in a BetterC0de compatibility chat remove the whole turn from the agent's memory. Only the last step of a turn with tool calls was removed.
   - Agent CLIs keep your non-secret environment (SSH agent, locale, proxy and Windows system variables) while credentials of other tools are removed. On Windows the agent's Bash tool uses Git Bash when it is installed and rejects multi-line commands under `cmd.exe` instead of running only the first line. Stop and timeouts end the whole process tree.
+  - When a turn in another chat fails or is stopped, the agent waiting for its answer learns so at once instead of being told that it is still working.
   - On macOS, apps launched from Finder or the Dock find tools installed with Homebrew, nvm or volta.
+  - Names with accents or other special characters no longer break now and then in what the app reads from Claude Code, Cursor and Antigravity, such as connector names.
   - Claude Terminal finds its transcript on Windows and for project paths with special characters, and trims history so the command line stays within OS limits.
+  - “On message send” hooks no longer run for a message that is refused because its chat is still busy. A queued message ran them again on every try.
+  - On macOS and Linux, a Codex, Claude Code or Grok CLI installed with bun is updated with bun. Before, the update installed a second copy with npm and the old version stayed in use.
+  - A provider works again by itself when its old process needed longer to stop after a settings change. Before, it could refuse messages until BetterC0de was restarted.
+  - Updating a CLI while a chat is running no longer reports a failed update when the new version was installed. It is used once running chats have stopped. An update that changed nothing no longer shows an endless spinner.
+  - A long Codex plan keeps its beginning. When the turn ended, a plan streamed in more than 1,000 parts was replaced by its last part.
+  - Long answers stay complete when many chats or sub-agents with large tool results run at the same time. Before, the rest of the oldest answer could be missing after a reload.
+  - Tools of your own MCP servers show their name, such as "Create task" or "Merge pull request". Many were labelled "Subagent", "Read file" or "Changed files" because of letters inside the name.
   - Idle agent processes are released after 10 minutes, with at most 4 kept warm per provider instance. The provider status warns about an outdated Codex CLI.
 - **App lifecycle.**
+  - `/format` writes exactly what the project's Prettier prints, also for `package.json`, files with their own rules and ignored files. It leaves an already formatted file untouched and says when the workspace has to be trusted first.
+  - A project can turn off a formatter or language server that the global config enables, and an entry in the project config no longer resets the other global ones.
+  - Editing a message that was sent into a running turn no longer deletes the request before it when **Revert files too** is chosen. That option is now unavailable where it would remove earlier messages.
+  - A saved command output that another program holds open no longer makes commands and hooks fail with a permission error until the app restarts.
   - The backend restarts itself after a crash; after repeated crashes a banner offers **Restart backend**. A crashed window reloads, and a hung window offers **Wait** or **Reload** instead of a blocking error box.
   - Closing the window while the app starts no longer shows a failure dialog, and launching again while the app shuts down relaunches it.
+  - On Windows, a CLI check, Git command or formatter that hangs is ended in one step instead of two. A CLI check that Windows could not end that way is now killed directly.
+  - On Windows, an agent whose processes end by themselves while it is being stopped no longer counts as still running, which blocked Codex, ACP agents and generated titles until a restart.
   - Terminals and dev servers a window started end when that window crashes, reloads or closes, and windows reconnect to the backend right after the computer wakes from sleep.
   - The first window appears sooner: plugin loading, the settings key and CLI scans no longer block it, and the CLI scanner no longer reads files synchronously on the main thread.
   - Plugins load after the window appears. A plugin that throws from a timer or listener is disabled instead of quitting the app, and plugin calls time out after 120 seconds.
+  - The application log and bug reports show the backend's own level for each line. Every line used to be marked as an error.
+  - Long unbroken text in the log, such as a hash or encoded data, no longer holds up the desktop app while it is checked for secrets.
   - In development (`npm run dev`), a rebuilt shared schema package restarts the backend too, so a new setting is no longer rejected as invalid until the whole app is restarted.
 - **Chats, memory and performance.**
   - Opening a chat no longer downloads every diff and inline attachment; diffs load when expanded and attachments when shown. Very large tool output keeps its first and last part with the original size, and **Show full output** loads the rest while the backend still keeps it.
+  - The cards for reading, searching and listing chats say that they are still reading, or that the result is not available, instead of showing an empty result.
+  - Messages without a readable time show no time instead of "Invalid Date", and 999,999 tokens read 1m instead of 1000k.
+  - The error report you can copy contains the stack trace of errors that BetterC0de handled itself.
+  - Pictures in a chat stay downloadable after the agent changes their file, and also when many are open. On Linux, two pictures whose names differ only in case are no longer mixed up.
+  - An image in an answer that can't be loaded shows **Image unavailable** with **Retry** instead of a broken picture.
+  - After you open a subagent from the sidebar, the chat scrolls to it once. Every later tool event opened its group and scrolled back again.
+  - A Codex subagent, or a Claude agent started in the background, shows **Working** until its task ends. It showed Done right after the launch.
+  - Clicking a PDF, text or other non-image attachment of a sent message downloads it. The desktop app did nothing before.
+  - **Retry** and **Edit and resend** on older messages use the current model list. After the list had loaded or changed, they could say that it was still loading, and an edit could rewind the chat without sending.
   - Long chats offer **Show earlier messages** and load older history while you scroll up, so messages before the last turns can be read again and chats over 1,000 messages show their full history. Opening a chat reads the newest 100 messages.
+  - Deleting a chat right after sending several messages no longer brings it back with the last one.
   - A message sent during a reconnect refresh no longer disappears.
+  - A chat keeps its title when you send a message after its history failed to load.
+  - Queued messages survive when two windows are open. One window could overwrite the drafts queued in the other, and still offered drafts that the other had already sent.
   - **Autonomous Work runs in the backend.** A run keeps going after a window reload or with no window open, comes back paused after a backend restart, and its controls and state are shared across windows and paired devices with full access. Resume sends the next turn as soon as the chat is idle. A run needs conversation auto-save and a provider BetterC0de runs itself, and it can't start while a goal is active in the same chat (or the other way round). Follow-up turns use the model chosen at start or resume.
+  - A message relayed from a chat with `]` in its title shows its card and title instead of the raw header line.
   - A chat's permission level, model selection and orchestration are stored with the chat in the backend, so they survive restarts, appear on other devices and update other open windows right away. The remote web UI's turns now include your skills, MCP servers, subagents and rules, prepared by the backend exactly like desktop turns.
+  - Quitting the app no longer changes which session of a chat counts as the latest. In a chat that used two providers, approvals and checkpoints after a restart could refer to the one used earlier.
+  - **Goal** in the composer's add menu keeps the first word of a draft such as “Edit the README” or “Set the timeout”.
   - Phone plan approvals show the plan text, also when it arrives after the card opened.
+  - The phone uses much less data: after a reply it loads only the newest messages of the open chat instead of every message and tool step of whichever chat finished.
+  - The phone app says so when the desktop stops answering halfway through a download, instead of showing an empty list or “Invalid backend response”.
+  - A forked chat keeps which provider wrote each reply and the note on a shortened one, also after a restart.
+  - A chat no longer gets a piece of JSON as its title when the model's answer is cut off.
+  - A chat on the phone opens at its newest message, and you can scroll up and read while the agent writes.
+  - Tool durations on the phone read like the desktop's: "2m" instead of "1m 60s", and hours for long ones.
+  - The phone's file viewer stays at the same line when you come back from the editor.
+  - A file that changed on the desktop while you edited it on the phone no longer freezes the editor when it has thousands of lines.
+  - On the phone, a failed pairing attempt keeps the link you typed instead of putting an older one back, and a scanned code pairs once.
+  - Expanded file changes on the phone show blank lines and say how many lines they leave out.
+  - With two open approvals in a chat, answering the second on the phone no longer makes the first one's buttons active again.
+  - Code blocks inside numbered steps and empty lines in quotes read correctly in the phone's chat.
+  - Renaming a new chat on the phone keeps what you typed when the chat gets its automatic title meanwhile.
+  - The phone's file list no longer jumps back to an older search or folder when that answer arrives late.
+  - On the phone, leaving the terminal while it opens and coming back shows that same terminal instead of starting a second one.
+  - On a slow connection the phone no longer drops a finished reply, or a chat you just created, when an older answer from the desktop arrives late.
+  - Opening a chat on the phone selects the model of its last reply again. A message sent from there ran on the provider's first model.
   - Desktop and phone derive open approvals and questions from one shared rule. A question or plan approval closed by a resolution of another kind (for example a question the provider cancelled) no longer stays open on the desktop, a question request without questions offers a free-text answer on both, and the phone lists requests in the desktop's order.
+  - A chat whose tool history failed to load reads it again the next time you open it.
+  - Answering an agent's questions in the panel above the composer works in chats that run in a Git worktree. Every answer was refused there.
+  - When answers to an agent's questions can't be sent, the panel says why and keeps them for another try. Before, they were lost and the chat stayed on “Working”.
+  - An agent's questions no longer come back after you answered them in the panel or in the composer.
   - Memory stays bounded: the least recently used chats free their messages and activity, checkpoints, closed editor tabs, terminal output and canvas logs are capped, closed tabs release their Monaco models, off-screen canvas previews pause, and the right-panel browser releases its page after 5 minutes hidden.
+  - A new install returns the space of deleted chats to the disk when `BETTERC0DE_VACUUM_INTERVAL_MS` is set. The setting had no effect before; existing databases stay as they are.
   - Streaming no longer re-renders the composer, sidebars, title bar or right panel, and providers are polled once per window instead of once per pane.
+  - The running time of a chat counts from the start of its current turn. Rows shown later could count from an earlier turn or from zero.
   - `/undo` no longer downloads every diff of the thread, and Git status no longer blocks the backend with synchronous `git config` calls.
+  - A checkpoint restore that is refused because a file Git ignores is in the way no longer locks the chat and the project. The message names the file.
+  - Changed SQL and Lua comment lines and other lines that start with `--` or `++` count in the change map, `/diff` and the exported statistics.
   - Rules, skills, MCP servers and hooks are kept in one place owned by the backend, with locked, atomic saves; older values from `settings.json` are moved there automatically without losing anything. A custom data folder no longer loses hooks, skills or rules, the prompt names exactly the MCP servers a turn attaches, and Settings → Hooks shows the last run of message hooks again. A paired browser on a full session shows your global rules read-only in Settings → Rules; read-only sessions are told why they're hidden.
+  - One rule file with a long list of file patterns no longer switches off all rules of the project, including `AGENTS.md`.
   - Settings → Skills → **Sync from CLI** no longer erases your MCP servers or imported Claude plugins, and no longer counts project skills it doesn't import; onboarding import adds to the existing list.
+  - Chats imported from Claude Code keep the output of every tool the agent ran at the same time, not only of the last one.
+  - **Install** in the onboarding's Marketplace step installs the entry. It only showed a check mark before. The step lists only entries it can install.
+  - When the import at the end of the onboarding fails, BetterC0de says so and names Sync from CLI as the way to try again. Before, the failure was hidden.
   - **Reject** in the review bar now restores a file to its state before the turn, using the turn's Git checkpoint; it appears once the turn has finished. Before, it wrote the edited content back and reported success. Outside Git repositories Reject is no longer offered.
   - Typing a `/` command or `@` mention, console output and opening dialogs no longer re-render the whole window.
   - The copy, retry and revert actions under an answer are always visible instead of appearing only on hover, and they and the turn duration use the full muted text contrast.
 - Claude Code turns in Agent mode, and the implementation after you approve a plan, no longer stop after 50 steps with "Reached maximum number of turns (50)" and no final answer. Like the Claude Code CLI, they run until the work is done, you press Stop, or nothing happens for 30 minutes. Asking and planning keep their limits, and agent loops BetterC0de runs itself with an API key stop after 200 steps instead of 50. A failed turn's error now shows once instead of twice.
 - On Windows, agent CLIs, shell commands and dev servers left running by a crashed backend are ended at the next start even while the computer is busy. The check that confirms they are still the same processes gave up after 5 seconds, and starting PowerShell can take longer than that while the app starts. It now waits up to 15 seconds in the background.
+- Agent CLIs and dev servers that could not be ended in time when the app closed are ended at the next start.
 - **The Usage page opens at once.** It shows the last reports right away, also after a restart, and reads newer ones in the background while the header says Updating…. **Refresh** no longer waits for `claude /usage`: the Claude limits follow a few seconds later, and that check no longer starts your MCP servers. Claude Code transcripts are read about twice as fast, and later visits read only what was added since.
 - **Usage figures are right.** Claude Code writes one row per part of a reply (thinking, text, every tool call), and each row repeats the reply's usage. The Usage page counted every row, and so does Claude Code's own `stats-cache.json`, which supplies the totals for days whose transcripts Claude has deleted, so Claude tokens and cost read about 2.2× too high. A reply now counts once, and the older totals are scaled by the factor measured on the transcripts still on disk, per model and token type, after checking that the stats cache really counts rows. Codex now compresses finished session logs to `.jsonl.zst` and moves archived ones, so Codex showed no token split, no cost and no limits; those logs are read again (decompressed once, in the background, then cached), and a Codex limit window that has reset since Codex last reported it is no longer shown with its old share. Models show their names (Claude Opus 4.5, GPT-5.6 Sol) instead of ids, a dated id counts with its model, and Claude Fable 5.2, Claude Sonnet 5.5, Claude Opus 4.5, Claude Sonnet 4.5 and GPT-6.1 Sol are priced at their published rates. The first visit after updating reads all transcripts and Codex logs again, which can take a minute on a large history.
 - Codex context usage reaches the app. The app-server reports usage as `total`, `last` and `modelContextWindow`, which BetterC0de read as empty, so Codex chats showed no context fill and BetterC0de could compact them on top of Codex's own automatic compaction.
+- The context display goes down right after a compaction. It kept the old value until the next answer had finished.
+- The usage page no longer shows a Codex limit as 0 % used when Codex did not say how much is used.
+- The usage page names the real reason when Codex's token split does not cover every token: session logs that are missing, unreadable or too large to unpack.
+- The usage page reads Claude Code's and Codex's data from the folders named by `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, like chats and the import do. It showed no usage when they were set.
+- Forked Claude chats no longer count twice on the usage page. A fork starts with a copy of the earlier replies, and both files were added up. The page reads the transcripts anew once after the update.
 - Claude is greyed out with a lock in the model menu when Claude Code is not installed or not signed in. Without a `claude` of its own the desktop app falls back to the Agent SDK's bundled binary, which starts but has no login, and BetterC0de took that as a ready provider. The hover hint now says to install Claude Code or run `claude auth login`.
 - Gemini 4 Neon and other Antigravity models can now lead orchestrated chats. Choose Claude Code, Codex and Grok CLI subagents together or separately. BetterC0de remembers all three selections when you reopen the chat.
 - Grok CLI models now work as orchestration workers. The worker catalog missed the runtime's `grok-cli` driver spelling, so every orchestrated turn with Grok selected failed with “No available Grok worker models” even though Grok worked as the main model.
+- A second Grok CLI instance can send messages. Every request to it was refused with “Unknown provider kind: grok-cli”.
 - Orchestration workers no longer offer or run Ultracode. It starts Claude Code's own multi-agent run, which conflicts with a worker's assignment; a saved Ultracode selection now falls back to Auto. The main chat keeps Ultracode.
+- You can write into the chat of a finished sub-agent. The message used to fail with “This worker task was cancelled before dispatch.” until the app was restarted.
+- A sub-agent that could not be stopped still shows that it waits for your answer, and its 15-minute limit applies again.
 - **Orchestration controls.** Use the icon beside permissions to turn on delegation. The menu shows the main model once and explains which providers can delegate if the current choice is unsupported. Expand a provider under **Subagents** to select models and adjust their thinking levels. Collapse it to see the selected names. Above the composer, hover or focus a model for its name and thinking level, or click it to adjust the level. With more than five models, **+N** opens the remaining choices. Escape returns focus to the control that opened the menu.
 - Claude Code keeps the Ultracode prompt mode when SDK model discovery refreshes its native effort levels, including Opus 5.5. The mode remains separate from the SDK effort value.
 - **Reasoning selection stability.** The slider keeps its selected value while preferences catch up, retains keyboard focus, and discards stale previews when switching models or threads. Offered effort levels survive preference reconciliation and use the provider's actual option ID and value in requests, including Cursor reasoning, Grok efforts, and Claude Extra High. Models with a boolean Thinking capability expose On/Off; Claude Haiku now honours that toggle in SDK settings.
@@ -97,16 +237,84 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 - Models in Cursor's and OpenRouter's model menus show their maker's logo (Claude, OpenAI, Grok, Gemini and others) instead of repeating the provider's; Auto and Composer keep the Cursor cube.
 - The composer's **Model** menu row shows the active provider's logo, matching the selected model chip and respecting the current theme. **Reasoning** uses a larger ascending level icon, which the compact composer's model chip also shows before the level name (and keeps when a narrow column hides the name), and a compact picker with the selected level and model centred above a rounded slider with snap points and a prominent thumb. High uses orange, Extra High red, Max blue, and Ultra/UltraThink/Ultracode purple across the level name, icon, and slider fill, with light/dark contrast variants. Reset stays in the header; click, drag, and keyboard selection remain available. While Fast mode is on, the model chip leads with a filled purple bolt.
 - **Large project file trees.** The Explorer loads the workspace root and opened folders directly instead of stopping at a recursive search limit. Very large folders offer **Load more files**, expanded folders keep their contents when refreshed, and revealing a file loads its ancestors and any required continuation pages. The header count identifies loaded entries rather than claiming a project-wide total.
+- **Regular expressions in the Editor search.** Open files are searched in the background, so a pattern that never finishes no longer freezes the window; it stops after 3 seconds with a message.
+- **The file tree stays still while an agent works.** Background refreshes redraw it only when files were added, removed or renamed, and open folders no longer flash “Loading folder…” above their files.
+- **Large chat lists appear sooner in a remote browser.** The list loads up to 1,000 chats per request instead of 200, so 3,000 chats need 3 round trips instead of 16.
+- **The phone shows every waiting approval after a lost connection.** On reconnect it reads the chat list first, so an approval of a turn that started meanwhile appears, also in chats you never opened there, and one answered on the desktop disappears even while many chats run.
+- **Long chats open sooner.** A chat shows with its newest 200 activities plus every open approval, question, plan, sub-agent and tool call; the full text of older tool calls follows in the background. A chat with 1,000 large tool results shows after about 3 MB instead of 13 MB.
 - OpenRouter models read like the others: "Gemini 4 Argon" instead of "google/gemini-4-argon" in the model picker, the composer chip, the message header and the model-switch line, with the maker's logo (the exact id stays under the name in the picker). Their thinking shows in the chat: BetterC0de now asks OpenRouter for reasoning through its own `reasoning` setting, at the level chosen in the composer.
+- An open image tab such as an SVG no longer hides that file from the editor search and from Find references.
 - MCP servers saved without arguments or environment variables (an HTTP server, or a command with no options) are no longer left out of turns the backend prepares or of agents it starts directly, and the prompt lists them again.
+- Changing the name or another field of an MCP server no longer breaks its arguments. Empty arguments and arguments with quotes, such as JSON, were rewritten on every save.
 - Switching a chat to another provider no longer fails when the previous one can't run (for example a Grok CLI that quits on start because one of its MCP servers needs a sign-in). Instead of blocking with "The previous provider could not prepare the handoff summary", the most recent part of the stored conversation is passed on as recorded, and the handoff says so.
+- Commands such as `/security-review`, `/plan-feature` or `/build-android` run again. They were read as `/security`, `/plan` and `/build`, which changed the chat's mode and sent only the rest of the name or nothing.
 - Sending to OpenRouter and the other API-key providers no longer crashes the local backend ("Error: chat send failed" and an automatic restart). The model picker sends an instance with the model, which the durable send record kept while the accepted turn was bound without one; the two now agree.
 - In Editor mode, Settings and Usage sit in the same rounded card as in Agent and Canvas mode instead of running edge to edge against the sidebar.
+- Go to symbol, the outline and the breadcrumbs no longer list function calls as methods, and opening `file#symbol` goes to the definition instead of an earlier call.
+- After renaming or moving an open file or its folder on Windows, clicking it in the Explorer returns to its tab. A second tab with its own copy opened before, and saving one could overwrite the other.
 - The Usage activity calendar steps by calendar days. It added fixed 24-hour steps from midnight, so across a daylight-saving change two cells landed on the same date (React warned about the duplicate key `2025-10-26`) and a day went missing.
 - The Usage tab loads in well under a second once its cache exists. Claude transcripts that grew since the last visit are read on from where the last scan stopped instead of from the start, which for an active chat's 100 MB transcript took several seconds on every visit; a transcript that was rewritten is still read in full.
 - Windows provider cleanup allows busy process-tree termination to finish and retries a partial Codex tree traversal once while its root is still alive, avoiding unnecessary cleanup quarantine under load.
+- **Commit, push & PR** no longer commits files you left out when the push is tried again. After a failed push the next attempt, also in a reopened dialog, only pushes the finished commit and says how many changed files stay uncommitted.
+- **Files that are not UTF-8 keep their characters.** Saving such a file, for example an older Windows source with umlauts, is refused with a message instead of replacing every umlaut with “�”, and **Replace all** leaves these files alone and names them.
+- In a chat with its own worktree, Quick Open, symbol search, the command palette and the file and Git dialogs use that worktree instead of the main checkout.
+- **Replace all** in Editor search no longer cuts text at the wrong place in lines with a letter such as “İ”, and search marks the right characters there.
+- **Replace all** with a regular expression changes the matches the list shows: `^` and `$` work on every line instead of only at the start and end of the file, and `\s+$` no longer joins lines.
+- In Canvas, style edits made in one project's preview go to that project's chat. With several previews they could be sent to the chat of whichever preview was selected last.
+- The project card starts empty when the active chat belongs to another project. A typed commit message, the branch list and the scripts of the last project stayed and could be used in the next one.
+- The project card can publish a new branch. The button appeared only for a branch that was already on the remote.
+- Staged renames can be unstaged. The Changes panel shows a renamed file as the removed and the added file; before, unstaging a part always ended in “Diff changed”, and a pure rename was not listed at all.
+- “Execute Plan” sends the whole plan again. Before, only the title, the description and the checklist reached the agent; assumptions, code blocks and notes were dropped without a hint. An edited checklist is added to the plan.
+- Escape while editing a step of a plan cancels that edit only. Before, it closed the dialog and dropped every change to the checklist.
+- Editing the command of a hook that is switched off no longer switches it on, and “Add Hook” starts with an empty form after another hook was edited.
+- A half-written pull request review stays when you look at “Files changed” and come back. The diff is also no longer loaded again on each visit.
+- Opening Autonomous Work again lists only the unfinished tasks. Before, Start sent the finished ones as open and the agent did them again.
+- The Pull Requests page no longer lists a pull request as open after it was merged or closed in BetterC0de.
+- An MCP server that was added and then removed can be added again without reopening the page.
+- The “Pull request created” panel stays open when the dialog was opened from the chat header.
+- Colours in the browser preview's style panel: opening the picker no longer changes a black, grey or unset colour, and it no longer flickers until it is closed. The marker shows the current colour.
+- “@” file mentions work anywhere in a message, and choosing a file no longer deletes the text after it. E-mail addresses do not open the file menu any more.
+- The command palette, Quick Open and both symbol lists scroll to the entry that the arrow keys highlight.
+- The command palette offers the editor's own commands (split, definition, references, rename, format, preview) only in Editor mode. Elsewhere they did nothing.
+- Plans show their code blocks unchanged. Before, a comment in a shell block could become the title, addresses disappeared from commands, and indentation was lost, also in nested lists.
+- Folder browser (used where no system dialog exists, such as a paired browser): “Open folder” opens the folder on screen instead of its first subfolder, Retry works, going up from a top-level folder works, and the arrow keys no longer clear the search.
+- Canvas: clicking the caption of the inspected device keeps the selected element after a redirect or a click inside the page.
+- Canvas: the location of a task card (“Space / List”) can be edited.
+- Canvas: keys in an open format or note menu no longer move, add or open objects on the board, and Enter works on the format bar's buttons.
+- Canvas: a new note or object no longer lands at the spot of an earlier right-click.
+- Editor: edits by the agent are marked in files with more than about 1,400 lines too, and typing in a marked file is faster.
+- The file preview says when a file no longer exists, and a backend restart reloads it once instead of up to three times.
+- Chat search shows the text around the match instead of the start of the message, and opens the existing chat of a project whose path is spelled differently.
+- Changes panel: after staging a collapsed change the next one is no longer collapsed, and the “Diff changed” notice goes away when you switch the file, the side or the project.
+- Editor: undo keeps working in an open file after you looked at an image, a comparison or a file that was still loading, or opened the split view.
+- Title bar menus: New Chat opens the same dialog as Ctrl+N and no longer creates a chat when you cancel, Report Issue opens this project's issues, and About shows the version.
+- Setup: the CLI Tools page no longer shows spinning marks forever when the check fails.
+- The warning about unavailable secure storage comes back when the keyring fails again after it had worked, even if you dismissed an earlier warning.
+- Marketplace: an icon that could not be loaded no longer replaces the icon of the next item you open.
+- Setup: when Claude and Codex both have an MCP server with the same name, you can now import only one of them.
+- Editor image preview: Fit now also fits tall images, zooming in works for small images, and you can scroll to the left edge of a zoomed image.
+- Resizing the left sidebar, the right panel, the console, the Editor chat or the Canvas chat no longer sticks to the mouse after you release it over an embedded page.
 - **Cursor CLI detection and models.** Native Windows installs are found without adding the CLI to `PATH`. Cursor's available models and options come from its signed-in ACP session, with account-specific cached results; provider refresh rechecks them. Model selection uses the exact ACP value, and stable CLI channels are no longer rejected by a fixed gate.
 - **Slow Cursor ACP starts no longer immediately disable the provider.** Cursor and Grok ACP session starts and stops use longer bounded deadlines, and stopping a provider cancels a session that is still starting before it can leave a late process behind.
+- With a tag or a single commit checked out, new worktrees and automations start from it instead of failing with "thread worktree create failed", and the branch list no longer shows "(HEAD detached at …)" as a branch.
+- Reverting to a checkpoint works in a project without commits. Files the turn created were removed, but the app reported a failure and offered no undo.
+- Checkpoints of two projects in one repository no longer share a snapshot: the second one could miss new files, and restoring it removed them.
+- A commit whose title contains words like "nothing to commit" is no longer reported as failed after it was made.
+- Unstaging files, one by one or all at once, works before the first commit of a project.
+- Failed pushes and pulls name the real cause: no network, a missing HTTPS sign-in, diverged branches and merge conflicts have their own message, and a branch name with 404 in it no longer reads as a missing repository.
+- An invalid remote URL, remote name or branch name says what is wrong instead of "git remotes/add failed".
+- On Windows, **Open in → Terminal** and **WSL** work with Windows Terminal installed. Both ended with "launcher validation failed" before anything started.
+- Installed editors no longer disappear from **Open in** for minutes when the computer is busy during the first check, and the check reads far fewer files.
+- A CLI that ends right away no longer switches off commit messages, chat titles and summaries until the app restarts. With a long prompt on Windows its own error message is shown now, too.
+- Commit messages, chat titles and summaries work with Claude Code installed through npm on Windows. Every request failed before.
+- CLIs that write titles, commit messages and summaries no longer keep running after BetterC0de has crashed. The next start ends them.
+- When the helper server for titles and commit messages ends on its own, the next request starts a new one instead of failing again and again.
+- A finished title, commit message or summary is no longer replaced by an error when only the clean-up after it failed.
+- Summaries with Claude use the chosen **Extra High** effort. They ran at **Max**, which takes longer and uses more of the plan.
+- Turning pull request wake-ups off while a check is running no longer sends one more message to the chat.
+- A repository no longer counts as one without a GitHub remote for a minute because Git was too busy to answer.
+- The search in the folder picker shows a link to a file as a file, not as a folder.
+- When only a restart brings image generation back, the message says so instead of "try again shortly".
 - **Every setting does what it says.** Each settings row has an icon and a description of what it changes; settings without an effect are gone.
   - **Chat → Text:** Message Text Size now sizes the messages themselves; before, it only changed the space around them, so its 14px default never showed. The default stays at the 13px messages had, and a size you picked carries over. Compact Messages, moved here from Layout, now tightens the space between messages. Reasoning Summaries is disabled while Thinking Blocks is off.
   - **Layout:** Workspace Sidebar, Terminal, Chat UI Style, Chat Width and Chat Scale are removed; none of them changed anything. Sidebar Width now sets the real sidebar width, the same one dragging its edge changes. Files View and Review / Diff follow the mode: the right panel in Agent, the left sidebar in Editor and Canvas. In Agent mode, Review / Diff opens the right panel's Diff view and shows whether it is open; before, it switched an inline panel that never appeared.
@@ -117,6 +325,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
   - **Rules:** if your rules file can't be read, the editor stays read-only with a Retry button so saving can't overwrite it; save errors are shown; "Use starter rules" asks before replacing your rules. The prompt preview is labelled as approximate, and rule files show which tool reads them (Claude Code, Codex, Cursor). Rules and Compatibility use the chat's worktree when it has one, matching what the agent sees.
   - **Docs:** "API Reference" (a dead link) is now "Product guide"; Getting Started points to Settings → Providers and corrects its slash command and Diff panel steps.
   - **Hooks:** event descriptions say exactly when each hook runs, deleting a hook asks first, paired browsers say hooks are managed on the desktop, and an unreadable hooks file shows an error instead of an empty list.
+  - **Hooks:** moving old hooks out of `settings.json` keeps up to 1,000 of them, as many as a message can run, instead of 256.
   - **Compatibility:** one failed request no longer blanks the page; developer reference tables are removed, and instruction, skill and provider rows show tool logos.
   - **Experimental:** clearer Orchestration and Jev code search descriptions with the providers they apply to, and plainer save errors.
   - **Skills, MCP and Plugins:** MCP servers, skills and subagents imported from Claude Code or Codex stay removed or hidden; only "Sync from CLI" brings them back. HTTP and SSE MCP servers can be edited without losing their URL or headers, imported servers show where they came from, and "Sync from CLI" lists what it imported and skipped. "Sync from CLI" also imports Claude Code agents and reports failures instead of saving empty copies; skills managed by Claude Code or Codex can be opened or hidden. Plugin config fields no longer drop characters while typing, and install, toggle and remove failures show the reason. All three confirm deletions, warn before replacing an item with the same name, and say in a paired browser that they're managed in the desktop app.

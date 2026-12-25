@@ -59,6 +59,13 @@ backend/src/
 │   │   ├── worktrees.ts  checkpoints.ts  profile.ts
 │   │   └── index.ts
 │   ├── workspace/             Files, search, MCP, plugins, trust, authorization
+│   ├── orchestrator/          Teams: the lead's delegation tools, workers, context (README.md)
+│   ├── chat-bridge/           Tools with which one chat reads or messages another
+│   ├── automations/           Scheduled, manual and webhook runs; definitions in the runtime home
+│   ├── provider-usage/        Tokens, costs and limits read from the CLIs' own logs; pricing
+│   ├── conversation-import/   Claude Code, Codex and T3 Code sessions → chats
+│   ├── code-search/           Repository search for agents (README.md)
+│   ├── themes/                Imported themes, one JSON file each
 │   ├── checkpoint-recovery-fence.ts, checkpoint-revert-saga.ts
 │   ├── shell.ts  terminalPty.ts  text-generation.ts  …
 ├── provider/
@@ -86,6 +93,7 @@ backend/src/
 │   └── permissions.ts, agent-permission-*.ts, project-tool-policy.ts
 ├── persistence/               SQLite: db.ts, migrations, projections, eventStore
 ├── remote/                    Pairing, sessions, LAN/tailnet policy, Tailscale
+│   ├── compression.ts         brotli/gzip for paired devices and web files
 │   ├── http.ts                Identity, transport predicates, pairing limiter
 │   ├── privateNetwork.ts      `isPrivateLanAddress`, `forwardedClientAddress`
 │   └── service.ts  tailscale.ts  web.ts  terminalGrant.ts
@@ -99,7 +107,11 @@ backend/src/
 ```
 ui/src/
 ├── main.tsx, App.tsx          Bootstraps hooks/use-app-shell*
+├── preview/                   Views of the design that ships (live-*.tsx, shell) and the dev-only demo
 ├── lib/                       Pure logic and zustand stores (no React components)
+│   ├── ui-preview.ts          `affectUI`: true in every build. The other branch, the classic UI, shows
+│   │                          only in development with `?ui=classic`, and in unit tests: mock this
+│   │                          module to test what users see
 │   ├── chat-store.ts, chat/   Thread + streaming state, selectors, types
 │   │   ├── send-message.ts    Turn orchestration (stores, plugins, goals, autonomy)
 │   │   ├── request-builders.ts  Request shaping; no store or network access
@@ -204,7 +216,7 @@ exist for lean consumers; `index.ts` re-exports everything else.
   `runtime-records.ts` — the stored hook and MCP server records with their
   approval markers.
 
-## Remaining large units (2026-09-17)
+## Remaining large units
 
 Kept deliberately or not yet split. Complexity is allowed at the adapter
 boundary; the inland ones are the candidates.
@@ -214,9 +226,11 @@ The slash runtime's ~3,800-line `runSlashLadder` left this list on
 dispatcher of about 600 lines. In `apps/ui`, `max-lines-per-function` warns
 above 300 lines.
 
-| File | Unit | Lines | Note |
-| --- | --- | --- | --- |
-| `apps/backend/src/provider/runtime/claude/ClaudeAdapter.ts` | `query` wrapper, `sendTurn` | ~1400 / ~665 | SDK boundary |
-| `apps/backend/src/provider/runtime/betterc0deCompat/BetterC0deCompatAdapter.ts` | `handleWorkspaceEvent` | ~450 | Was one 1330-line method; now five family methods |
-| `apps/backend/src/provider/runtime/ProviderRuntimeIngestion.ts` | `processEvent` | large | The journal lane; not transactional on purpose |
-| `apps/ui/src/lib/provider-events/activities/` | four family projectors | ~1000 | Twin of backend `activity-projection`, cut the same way; folding the two is the real fix |
+| File | Unit | Note |
+| --- | --- | --- |
+| `apps/backend/src/provider/runtime/claude/ClaudeAdapter.ts` | the class | SDK boundary |
+| `apps/backend/src/provider/runtime/betterc0deCompat/BetterC0deCompatAdapter.ts` | the class | Its events are split into family methods |
+| `apps/backend/src/provider/runtime/ProviderRuntimeIngestion.ts` | the class | The journal lane; not transactional on purpose |
+| `apps/ui/src/lib/provider-events/activities/` | four family projectors | Twin of backend `activity-projection`, cut the same way; folding the two is the real fix |
+| `apps/ui/src/components/design/design-canvas.tsx` | one component | Canvas mode |
+| `apps/ui/src/lib/chat-store.ts` | one store | Threads and streaming state |

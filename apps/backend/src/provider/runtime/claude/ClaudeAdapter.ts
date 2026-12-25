@@ -251,12 +251,15 @@ interface SessionPermissionState {
   sdkMode: SdkPermissionMode | null
 }
 
+/** The user's answers, or null when they dismissed the question. */
+type UserInputAnswers = Record<string, unknown> | null
+
 interface SessionContext {
   query: SdkQuery | null
   /** Cancels the current read loop, not the resumable conversation. */
   abort: AbortController
   pendingApprovals: Map<string, (resolution: ToolApprovalResolution) => void>
-  pendingUserInputs: Map<string, (answers: Record<string, unknown>) => void>
+  pendingUserInputs: Map<string, (answers: UserInputAnswers) => void>
   pendingPlanApprovals: Map<
     string,
     (resolution: PlanApprovalResolution) => void
@@ -315,6 +318,12 @@ interface ActiveClaudeTurn {
   capturedProposedPlanKeys: Set<string>
 }
 
+/** How the SDK starts the Claude Code CLI on this machine. */
+interface ClaudeSdkLaunch {
+  readonly sdkOptions: { pathToClaudeCodeExecutable?: string }
+  readonly nodeRuntime?: string
+}
+
 /**
  * What `sendTurn` resolves before it starts the SDK query
  * (`prepareClaudeTurn`) and the later steps read.
@@ -365,6 +374,7 @@ interface PreparedClaudeTurn {
   readonly fullPrompt: ReturnType<typeof prependProviderHistoryForFreshSession>
   readonly resumeSessionId: ProviderSession["providerThreadId"]
   readonly resumeSessionAt: string | undefined
+  readonly launch: ClaudeSdkLaunch
 }
 
 /** The SDK's permission callback, as `createClaudeCanUseTool` builds it. */
@@ -1012,7 +1022,7 @@ function resolveOptions(
   return out
 }
 
-function mapAdaptiveEffort(
+export function mapAdaptiveEffort(
   raw: string | null | undefined,
   modelId: string
 ): ClaudeAgentSdk.EffortLevel | undefined {
@@ -2594,11 +2604,17 @@ export class ClaudeAdapter implements ProviderAdapterShape {
         .planApprovalMode ?? "interactive"
     const interactivePlan = isPlanMode && planApprovalMode === "interactive"
     const [
+      launch,
       projectToolPolicy,
       codeSearchServer,
       orchestratorServer,
       chatBridgeServer,
     ] = await Promise.all([
+      // Path forwarded from the shell process — see
+      // `apps/shell/shared/claude-binary-path.cjs` for the resolution rationale.
+      // Resolved to the same launch the probes use (claudeLaunch.ts), so an npm
+      // `claude.cmd` shim no longer fails every turn with EINVAL on Windows.
+      this.claudeSdkLaunch(),
       loadBetterC0deProjectToolPolicy(cwd),
       cwd
         ? (this.options.resolveCodeSearchServer?.(cwd) ?? Promise.resolve(null))
@@ -2710,6 +2726,7 @@ export class ClaudeAdapter implements ProviderAdapterShape {
       fullPrompt,
       resumeSessionId,
       resumeSessionAt,
+      launch,
     }
   }
 
@@ -2738,15 +2755,20 @@ export class ClaudeAdapter implements ProviderAdapterShape {
       const cancelled = () =>
         loopAbort.signal.aborted || ctx.sessionExited || ctx.abort !== loopAbort
       const interrupted = { behavior: "deny" as const, message: "Interrupted" }
-      if (cancelled()) return interrupted
+      if (cancelled() || opts?.signal?.aborted) return interrupted
+      // Claude Code withdraws a request on its own signal, for example when a
+      // hook decided it or the sub-agent that asked has ended.
+      const waitSignal = opts?.signal
+        ? AbortSignal.any([loopAbort.signal, opts.signal])
+        : loopAbort.signal
       if (toolName === "AskUserQuestion") {
         const requestId = randomUUID()
         const questions = normalizeClaudeUserInputQuestions(toolInput)
-        const answers = await awaitPendingClaudeRequest(
+        const answers = await awaitPendingClaudeRequest<UserInputAnswers>(
           ctx.pendingUserInputs,
           requestId,
-          loopAbort.signal,
-          {},
+          waitSignal,
+          null,
           () =>
             this.emitEvent({
               ...eventBase(key),
@@ -2758,12 +2780,20 @@ export class ClaudeAdapter implements ProviderAdapterShape {
             })
         )
         if (cancelled()) return interrupted
+        // "answer" is what marks the request as a question for the clients;
+        // any other decision would show up as a denied tool approval.
         this.emitEvent({
           ...eventBase(key),
           type: "request.resolved",
           requestId,
           decision: "answer",
         })
+        if (!answers) {
+          return {
+            behavior: "deny" as const,
+            message: "The user dismissed the question without answering it.",
+          }
+        }
         return {
           behavior: "allow" as const,
           input: { ...asRecord(toolInput), answers },
@@ -2803,7 +2833,7 @@ export class ClaudeAdapter implements ProviderAdapterShape {
           await awaitPendingClaudeRequest<PlanApprovalResolution>(
             ctx.pendingPlanApprovals,
             requestId,
-            loopAbort.signal,
+            waitSignal,
             { decision: "deny", message: "Interrupted" },
             () =>
               this.emitEvent({
@@ -3014,7 +3044,7 @@ export class ClaudeAdapter implements ProviderAdapterShape {
         await awaitPendingClaudeRequest<ToolApprovalResolution>(
           ctx.pendingApprovals,
           requestId,
-          loopAbort.signal,
+          waitSignal,
           { decision: "deny", message: "Interrupted" },
           () =>
             this.emitEvent({
@@ -3109,12 +3139,8 @@ export class ClaudeAdapter implements ProviderAdapterShape {
       fullPrompt,
       resumeSessionId,
       resumeSessionAt,
+      launch,
     } = turn
-    // Path forwarded from the shell process — see
-    // `apps/shell/shared/claude-binary-path.cjs` for the resolution rationale.
-    // Resolved to the same launch the probes use (claudeLaunch.ts), so an npm
-    // `claude.cmd` shim no longer fails every turn with EINVAL on Windows.
-    const launch = await this.claudeSdkLaunch()
     ctx.claudeStderr = null
     ctx.rateLimitRejection = null
     // Per-turn controller passed to the SDK. `ctx.abort` only stops our loop;
@@ -3760,7 +3786,7 @@ export class ClaudeAdapter implements ProviderAdapterShape {
         throw new StalePendingProviderRequestError("user-input", requestId)
       }
       ctx.pendingUserInputs.delete(requestId as string)
-      resolver(decision.kind === "user_input" ? decision.answers : {})
+      resolver(decision.kind === "user_input" ? decision.answers : null)
       return
     }
     if (decision.kind === "plan_approval") {
@@ -4002,10 +4028,7 @@ export class ClaudeAdapter implements ProviderAdapterShape {
    * runtime *name* as `executable`, so a node.exe found next to an npm shim
    * is applied by our spawn hook instead.
    */
-  private async claudeSdkLaunch(): Promise<{
-    readonly sdkOptions: { pathToClaudeCodeExecutable?: string }
-    readonly nodeRuntime?: string
-  }> {
+  private async claudeSdkLaunch(): Promise<ClaudeSdkLaunch> {
     const binaryPath = this.claudeBinaryPath()
     if (!binaryPath) return { sdkOptions: {} }
     const resolved = await resolveClaudeSdkExecutable(binaryPath)
@@ -5217,7 +5240,8 @@ function normalizeExactClaudeConfigDir(configDir: string): string {
  * is deliberately no timer: a request must never resolve on its own (a timed
  * out question used to count as answered with `{}` and a plan as rejected).
  * It settles only on the user response, or with `fallback` when the turn is
- * interrupted or the session stops, which the caller reports as interrupted.
+ * interrupted or the session stops, which the caller reports as interrupted,
+ * or when Claude Code withdraws the request, which closes it as denied.
  */
 function awaitPendingClaudeRequest<T>(
   pending: Map<string, (value: T) => void>,

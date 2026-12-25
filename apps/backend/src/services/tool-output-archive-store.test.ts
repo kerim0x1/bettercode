@@ -66,10 +66,7 @@ describe("ToolOutputArchiveStore", () => {
       store.openForRead(committed.id, "remote:owner-b")
     ).resolves.toBeNull()
 
-    const opened = await store.openForRead(
-      committed.id,
-      "remote:owner-a"
-    )
+    const opened = await store.openForRead(committed.id, "remote:owner-a")
     expect(opened).not.toBeNull()
     expect(opened?.size).toBe(Buffer.byteLength("complete retained output"))
     await expect(readStream(opened!.stream)).resolves.toBe(
@@ -145,6 +142,51 @@ describe("ToolOutputArchiveStore", () => {
       code: "TOOL_OUTPUT_ARCHIVE_DIRECTORY",
     })
     await expect(fs.readdir(outside)).resolves.toEqual([])
+  })
+
+  it("keeps working while an old file cannot be deleted", async () => {
+    const { store, directory } = await createStore({
+      maxFiles: 2,
+      maxFilesPerOwner: 2,
+    })
+    // unlink refuses a directory on every platform, as Windows refuses a file
+    // that another program holds open.
+    const stuck = ["B", "C"].map((letter) =>
+      path.join(directory, `${letter.repeat(32)}.txt`)
+    )
+    await fs.mkdir(stuck[0]!)
+
+    const reservation = await store.reserve("local-owner")
+    await fs.writeFile(reservation.filePath, "output", { flag: "wx" })
+    const committed = await store.commit(reservation)
+    const opened = await store.openForRead(committed.id, "local-owner")
+    await expect(readStream(opened!.stream)).resolves.toBe("output")
+
+    // Files that stay still take their place in the quota.
+    await fs.mkdir(stuck[1]!)
+    await expect(store.reserve("local-owner")).rejects.toMatchObject({
+      code: "TOOL_OUTPUT_ARCHIVE_QUOTA",
+    })
+    await fs.rmdir(stuck[1]!)
+    await store.discard(await store.reserve("local-owner"))
+  })
+
+  it("starts once its folder becomes usable", async () => {
+    const root = await fs.mkdtemp(
+      path.join(os.tmpdir(), "betterc0de-tool-output-retry-")
+    )
+    temporaryDirectories.push(root)
+    const directory = path.join(root, "archives")
+    await fs.writeFile(directory, "in the way")
+    const store = new ToolOutputArchiveStore({
+      directory,
+      cleanupIntervalMs: 0,
+    })
+    stores.push(store)
+    await expect(store.start()).rejects.toThrow()
+
+    await fs.rm(directory)
+    await store.discard(await store.reserve("local-owner"))
   })
 
   it("reserves worst-case capacity and evicts older owner data first", async () => {

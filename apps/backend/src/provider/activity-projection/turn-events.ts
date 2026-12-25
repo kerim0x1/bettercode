@@ -2,6 +2,7 @@ import { readString } from "@betterc0de/schema"
 import type { ThreadActivityProjection } from "../../persistence/projections"
 import type { ProjectionContext } from "./context"
 import {
+  CHECKPOINT_FAILED_WARNING,
   publicRuntimeDiagnosticPayload,
   payloadTurnId,
   truncateDetail,
@@ -17,7 +18,15 @@ import {
 export function projectTurnEvents(
   ctx: ProjectionContext
 ): ThreadActivityProjection | null {
-  const { eventType, threadId, payload, providerKind, providerInstanceId, createdAt, sequence } = ctx
+  const {
+    eventType,
+    threadId,
+    payload,
+    providerKind,
+    providerInstanceId,
+    createdAt,
+    sequence,
+  } = ctx
 
   if (eventType === "files.persisted" || eventType === "files_persisted") {
     const files = Array.isArray(payload.files) ? payload.files : []
@@ -103,8 +112,7 @@ export function projectTurnEvents(
     })
   }
   if (eventType === "thread.realtime.error") {
-    const message =
-      readString(payload, "message", "error") ?? "Realtime error"
+    const message = readString(payload, "message", "error") ?? "Realtime error"
     return makeActivity({
       eventType,
       threadId,
@@ -206,11 +214,7 @@ export function projectTurnEvents(
         ...(planMarkdown ? { detail: planMarkdown } : {}),
       },
       sequence,
-      idParts: [
-        threadId,
-        "turn.proposed.completed",
-        planId ?? sequence,
-      ],
+      idParts: [threadId, "turn.proposed.completed", planId ?? sequence],
       createdAt,
     })
   }
@@ -324,7 +328,10 @@ export function projectTurnEvents(
       threadId,
       kind: "runtime.warning",
       tone: "info",
-      summary: "Provider runtime warning",
+      summary:
+        payload.code === CHECKPOINT_FAILED_WARNING.code
+          ? CHECKPOINT_FAILED_WARNING.message
+          : "Provider runtime warning",
       payload: publicRuntimeDiagnosticPayload(
         payload,
         providerKind,

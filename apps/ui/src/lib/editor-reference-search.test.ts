@@ -23,7 +23,8 @@ function tab(
     documentVersion: 0,
     aiBaselineContent: input.aiBaselineContent ?? null,
     isDirty: input.isDirty ?? false,
-    isLoading: false,
+    fileKind: input.fileKind,
+    isLoading: input.isLoading ?? false,
     isPinned: input.isPinned ?? false,
     isPreview: input.isPreview ?? false,
     cursorLine: input.cursorLine ?? 1,
@@ -78,6 +79,20 @@ describe("editor reference search", () => {
       },
     ])
     expect(results.searchedPathKeys.has("src/users.ts")).toBe(true)
+  })
+
+  it("leaves the disk result of a file whose tab does not hold its text", () => {
+    const openEditors = buildOpenEditorReferenceSearch({
+      projectPath: "/repo/app",
+      symbol: "loadUser",
+      tabs: [
+        tab({ filePath: "/repo/app/logo.svg", content: "", fileKind: "image" }),
+        tab({ filePath: "/repo/app/src/a.ts", content: "", isLoading: true }),
+        tab({ filePath: "/repo/app/src/b.ts", content: "", fileKind: "text" }),
+      ],
+    })
+
+    expect([...openEditors.searchedPathKeys]).toEqual(["src/b.ts"])
   })
 
   it("overlays open editor results over stale disk results", () => {

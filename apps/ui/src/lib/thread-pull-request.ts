@@ -3,6 +3,7 @@ import {
   gitListPullRequests,
   type GitPullRequest,
 } from "@/services/backend/gitApi"
+import { usePullRequestsStore } from "@/lib/pull-requests-store"
 import {
   createSharedResourceFamily,
   jsonEqual,
@@ -31,9 +32,11 @@ export const pullRequestsStore = createSharedResourceFamily<GitPullRequest[]>({
 /**
  * Reloads every workspace's list now, after a pull request was created,
  * merged or closed here, so the sidebar follows without waiting for the
- * next poll. The backend drops its own cached list for that repository.
+ * next poll. The backend drops its own cached list for that repository. The
+ * Pull Requests page asks again when it shows its list next.
  */
 export function refreshPullRequests(): void {
+  usePullRequestsStore.setState({ loadedAt: null })
   for (const [, resource] of pullRequestsStore.entries()) resource.invalidate()
 }
 

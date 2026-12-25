@@ -29,10 +29,17 @@ export function parseCliArgs(input: string): string[] {
   return args
 }
 
-/** Inverse of {@link parseCliArgs}. Quotes any arg containing whitespace. */
+/**
+ * Inverse of {@link parseCliArgs}, which knows quotes but no escapes. An
+ * argument that needs quotes and contains both kinds cannot be written.
+ */
 export function stringifyCliArgs(args: string[] | undefined): string {
   return (args || [])
-    .map((arg) => (/\s/.test(arg) ? `"${arg.replace(/"/g, '\\"')}"` : arg))
+    .map((arg) => {
+      if (arg && !/\s|^["']/.test(arg)) return arg
+      const quote = arg.includes('"') ? "'" : '"'
+      return quote + arg + quote
+    })
     .join(" ")
 }
 

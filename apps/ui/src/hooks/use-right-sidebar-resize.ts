@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react"
+import { ignoreEmbeddedPages } from "@/lib/embedded-pages"
 
 /**
  * Drag-to-resize logic for the right (workspace) sidebar.
@@ -26,6 +27,7 @@ export function useRightSidebarResize({
     (e: React.MouseEvent) => {
       e.preventDefault()
       setIsResizingRight(true)
+      const restorePages = ignoreEmbeddedPages()
       const startX = e.clientX
       const startWidth = rightSidebarWidth
       let rafId = 0
@@ -50,6 +52,7 @@ export function useRightSidebarResize({
       }
 
       const handleMouseUp = () => {
+        restorePages()
         if (rafId) {
           window.cancelAnimationFrame(rafId)
           rafId = 0

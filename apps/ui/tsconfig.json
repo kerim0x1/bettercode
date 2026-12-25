@@ -22,6 +22,9 @@
     "paths": {
       "@/*": ["./src/*"]
     },
+    // Only for `tsc -p`, which compares file contents. `tsc -b` would trust
+    // this file after a change outside `include`, such as in packages/schema.
+    "incremental": true,
     "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.ui.tsbuildinfo"
   },
   "include": ["src", "vite.config.ts", "vitest.config.ts"]

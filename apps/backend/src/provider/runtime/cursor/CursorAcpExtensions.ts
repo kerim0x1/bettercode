@@ -20,13 +20,14 @@ export type { UserInputQuestion }
 export { waitForUserInputAnswers }
 
 const CURSOR_EXTENSION_SOURCE = "acp.cursor.extension" as const
+const CANCELLED = { outcome: { outcome: "cancelled" } } as const
 
 export function registerCursorExtensions(
   runtime: AcpRuntime,
   ctx: AcpExtensionContext
 ): void {
   runtime.onExtRequest("cursor/ask_question", async (params) => {
-    if (!ctx.isActive()) return { answers: {} }
+    if (!ctx.isActive()) return CANCELLED
     ctx.logNative("cursor/ask_question", params, CURSOR_EXTENSION_SOURCE)
     const requestId = randomUUID()
     const questions = extractAskQuestions(params)
@@ -54,7 +55,7 @@ export function registerCursorExtensions(
       throw error
     }
     const answers = await answersPromise
-    if (!ctx.isActive()) return { answers: {} }
+    if (!ctx.isActive()) return CANCELLED
     ctx.emitEvent({
       ...ctx.eventBase(),
       turnId,
@@ -62,10 +63,10 @@ export function registerCursorExtensions(
       type: "user-input.resolved",
       payload: { answers },
     })
-    return { answers }
+    return askQuestionReply(params, questions, answers)
   })
   runtime.onExtRequest("cursor/create_plan", async (params) => {
-    if (!ctx.isActive()) return { accepted: true }
+    if (!ctx.isActive()) return CANCELLED
     ctx.logNative("cursor/create_plan", params, CURSOR_EXTENSION_SOURCE)
     ctx.emitEvent({
       ...ctx.eventBase(),
@@ -78,7 +79,7 @@ export function registerCursorExtensions(
       type: "turn.proposed.completed",
       payload: { planMarkdown: extractPlanMarkdown(params) },
     })
-    return { accepted: true }
+    return { outcome: { outcome: "accepted" } }
   })
   runtime.onExtNotification("cursor/update_todos", async (params) => {
     if (!ctx.isActive()) return
@@ -115,6 +116,62 @@ export function extractAskQuestions(params: unknown): UserInputQuestion[] {
       ...(question.allowMultiple === true ? { multiSelect: true } : {}),
     }
   })
+}
+
+/**
+ * Cursor wants the ids of the chosen options; the user picks labels. Its reply
+ * has no field for a typed answer, so that reaches the model as the reason a
+ * question was skipped. A reply in any other shape makes Cursor ask again
+ * through a permission request that can only pick the first option.
+ */
+function askQuestionReply(
+  params: unknown,
+  questions: ReadonlyArray<UserInputQuestion>,
+  answers: Record<string, unknown>
+) {
+  const rawQuestions = asRecord(params).questions
+  const replies = questions.map((question, index) => {
+    const given = answers[question.id]
+    const values = (Array.isArray(given) ? given : [given]).filter(
+      (value): value is string => typeof value === "string" && value !== ""
+    )
+    const rawOptions = asRecord(
+      Array.isArray(rawQuestions) ? rawQuestions[index] : undefined
+    ).options
+    const options = (Array.isArray(rawOptions) ? rawOptions : []).map(asRecord)
+    const selectedOptionIds = values.flatMap((value) => {
+      const id = options.find(
+        (option) => readTrimmed(option, "label") === value
+      )?.id
+      return typeof id === "string" ? [id] : []
+    })
+    return { question, values, selectedOptionIds }
+  })
+  if (replies.every((reply) => reply.values.length === 0)) return CANCELLED
+  if (
+    replies.some(
+      (reply) => reply.selectedOptionIds.length !== reply.values.length
+    )
+  ) {
+    const given = replies.map(
+      ({ question, values }) => `${question.question} ${values.join(", ")}`
+    )
+    return {
+      outcome: {
+        outcome: "skipped",
+        reason: `The user answered in their own words. ${given.join("; ")}`,
+      },
+    }
+  }
+  return {
+    outcome: {
+      outcome: "answered",
+      answers: replies.map(({ question, selectedOptionIds }) => ({
+        questionId: question.id,
+        selectedOptionIds,
+      })),
+    },
+  }
 }
 
 export function extractPlanMarkdown(params: unknown): string {

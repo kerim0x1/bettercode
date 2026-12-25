@@ -67,6 +67,37 @@ describe("ProviderMaintenance", () => {
     ).toBeNull()
   })
 
+  it("updates a CLI that bun linked into its bin directory with bun", () => {
+    // Outside Windows ~/.bun/bin only holds links into bun's global packages.
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "bc0de-bun-home-"))
+    try {
+      const bin = path.join(home, ".bun", "bin")
+      const packageBin = path.join(
+        home,
+        ".bun/install/global/node_modules/@openai/codex/bin"
+      )
+      fs.mkdirSync(bin, { recursive: true })
+      fs.mkdirSync(packageBin, { recursive: true })
+      const script = path.join(packageBin, "codex.js")
+      fs.writeFileSync(script, "#!/usr/bin/env node\n", { mode: 0o755 })
+      const link = path.join(bin, "codex")
+      fs.symlinkSync(path.relative(bin, script), link)
+
+      const command = (binaryPath: string) =>
+        resolveProviderMaintenanceCapabilities({
+          driver: "codex",
+          binaryPath,
+          env: { PATH: bin },
+        }).update?.command
+      expect(command(link)).toBe("bun i -g @openai/codex@latest")
+      if (process.platform !== "win32") {
+        expect(command("codex")).toBe("bun i -g @openai/codex@latest")
+      }
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true })
+    }
+  })
+
   it("selects Claude native and package-manager update commands", () => {
     expect(
       resolveProviderMaintenanceCapabilities({

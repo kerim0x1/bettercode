@@ -4,10 +4,17 @@ export default defineConfig({
   test: {
     include: ["src/**/*.test.ts"],
     environment: "node",
+    // At the default level a full run prints about 2.5 MB of `info` lines,
+    // most of them "Running migration", and failures drown in them. Warnings
+    // stay because they often explain a failure. Set LOG_LEVEL=info to get the
+    // rest back.
+    env: { LOG_LEVEL: process.env.LOG_LEVEL || "warn" },
     // Tests open real SQLite files in temp dirs — parallelism is fine, but
     // keep the fork pool so each worker has its own better-sqlite3 binding
     // (avoids "database is locked" flakes from shared WAL handles).
     pool: "forks",
+    // Same limit as in apps/ui/vitest.config.ts, for the same reason.
+    maxWorkers: process.env.CI ? undefined : "50%",
     // Well above the default 5s. A large part of this suite spawns real
     // processes (git, the ACP stdio client, shell helpers), and on Windows a
     // spawn under parallel load routinely takes several seconds — long enough

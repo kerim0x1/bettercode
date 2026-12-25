@@ -5,6 +5,7 @@ import { Readable } from "node:stream"
 import path from "node:path"
 import type { Hono } from "hono"
 import type { ServerConfig } from "../config"
+import { acceptedEncoding, CompressedAssetCache } from "./compression"
 
 const CONTENT_TYPES: Record<string, string> = {
   ".css": "text/css; charset=utf-8",
@@ -29,6 +30,19 @@ const CONTENT_TYPES: Record<string, string> = {
   ".woff": "font/woff",
   ".woff2": "font/woff2",
 }
+/** Images, sound and woff files are compressed already. */
+const COMPRESSIBLE_EXTENSIONS: ReadonlySet<string> = new Set([
+  ".css",
+  ".js",
+  ".json",
+  ".mjs",
+  ".svg",
+  ".ttf",
+  ".wasm",
+])
+const COMPRESSED_ASSET_MIN_BYTES = 1024
+/** Larger files are streamed as they are instead of held in memory. */
+const COMPRESSED_ASSET_MAX_BYTES = 8 * 1024 * 1024
 const MAX_INDEX_HTML_BYTES = 2 * 1024 * 1024
 const MAX_STATIC_ASSET_BYTES = 512 * 1024 * 1024
 const NO_FOLLOW_FLAG =
@@ -131,8 +145,12 @@ export function registerRemoteWebRoutes(
   }
   const indexPath = path.join(root, "index.html")
   if (!isFile(indexPath)) return
+  const compressedAssets = new CompressedAssetCache()
 
   app.get("*", async (c, next) => {
+    // Read before any await: the server only reports a disconnect to a signal
+    // that was asked for by then.
+    const { signal } = c.req.raw
     const requestPath = c.req.path
     if (
       requestPath === "/health" ||
@@ -192,8 +210,39 @@ export function registerRemoteWebRoutes(
       "Content-Type",
       CONTENT_TYPES[extension] ?? "application/octet-stream"
     )
+    if (COMPRESSIBLE_EXTENSIONS.has(extension)) {
+      c.header("Vary", "Accept-Encoding", { append: true })
+      const encoding =
+        c.req.method === "HEAD" || c.req.header("Range")
+          ? null
+          : acceptedEncoding(c.req.header("Accept-Encoding"))
+      if (
+        encoding &&
+        opened.size >= COMPRESSED_ASSET_MIN_BYTES &&
+        opened.size <= COMPRESSED_ASSET_MAX_BYTES
+      ) {
+        try {
+          const body = await compressedAssets.get(
+            `${opened.size}:${opened.mtimeMs}:${realFilePath}`,
+            encoding,
+            () => opened.handle.readFile()
+          )
+          c.header("Content-Encoding", encoding)
+          c.header("Content-Length", String(body.length))
+          return c.body(body)
+        } finally {
+          await opened.handle.close()
+        }
+      }
+    }
     c.header("Content-Length", String(opened.size))
-    const stream = opened.handle.createReadStream({ autoClose: true })
+    // Hono answers HEAD through this route and drops the body, and nobody
+    // reads one for a client that is gone: an unread stream never closes.
+    if (c.req.method === "HEAD" || signal.aborted) {
+      await opened.handle.close()
+      return c.body(null)
+    }
+    const stream = opened.handle.createReadStream({ autoClose: true, signal })
     return c.body(Readable.toWeb(stream) as ReadableStream)
   })
 }
@@ -204,6 +253,7 @@ async function openRegularFileNoFollow(
 ): Promise<{
   readonly handle: FileHandle
   readonly size: number
+  readonly mtimeMs: number
 } | null> {
   let handle: FileHandle | null = null
   try {
@@ -224,7 +274,7 @@ async function openRegularFileNoFollow(
       await handle.close()
       return null
     }
-    return { handle, size: opened.size }
+    return { handle, size: opened.size, mtimeMs: opened.mtimeMs }
   } catch {
     await handle?.close().catch(() => undefined)
     return null

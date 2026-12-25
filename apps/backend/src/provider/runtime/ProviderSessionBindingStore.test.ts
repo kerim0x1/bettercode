@@ -3,12 +3,12 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { openDatabase } from "../../persistence/db"
-import { runMigrations } from "../../persistence/migrations"
 import {
   isProviderSessionContinuationCompatible,
   ProviderSessionBindingStore,
   type ProviderSessionBinding,
 } from "./ProviderSessionBindingStore"
+import { openMigratedDatabase } from "../../testUtils/migrated-db"
 
 function tmpDbPath(label: string): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `bc0de-bindings-${label}-`))
@@ -69,8 +69,7 @@ describe("ProviderSessionBindingStore", () => {
   })
 
   it("clears stale active lifecycle state after a process restart without losing resume data", () => {
-    const db = openDatabase(tmpDbPath("restart-recovery"))
-    runMigrations(db)
+    const db = openMigratedDatabase(tmpDbPath("restart-recovery"))
     insertThread(db, "thread-1")
 
     const store = new ProviderSessionBindingStore(db)
@@ -117,8 +116,7 @@ describe("ProviderSessionBindingStore", () => {
   })
 
   it("rotates a provider session generation without losing runtime context", () => {
-    const db = openDatabase(tmpDbPath("rotate-generation"))
-    runMigrations(db)
+    const db = openMigratedDatabase(tmpDbPath("rotate-generation"))
     insertThread(db, "thread-1")
 
     const store = new ProviderSessionBindingStore(db)
@@ -173,8 +171,7 @@ describe("ProviderSessionBindingStore", () => {
   })
 
   it("atomically retires all native continuations when switching providers", () => {
-    const db = openDatabase(tmpDbPath("provider-switch-generation"))
-    runMigrations(db)
+    const db = openMigratedDatabase(tmpDbPath("provider-switch-generation"))
     insertThread(db, "thread-1")
 
     const store = new ProviderSessionBindingStore(db)
@@ -262,8 +259,7 @@ describe("ProviderSessionBindingStore", () => {
   })
 
   it("keeps provider thread ids isolated per provider instance", () => {
-    const db = openDatabase(tmpDbPath("isolated"))
-    runMigrations(db)
+    const db = openMigratedDatabase(tmpDbPath("isolated"))
     insertThread(db, "thread-1")
 
     const store = new ProviderSessionBindingStore(db)
@@ -298,8 +294,7 @@ describe("ProviderSessionBindingStore", () => {
   })
 
   it("updates an existing binding instead of adding another row", () => {
-    const db = openDatabase(tmpDbPath("upsert"))
-    runMigrations(db)
+    const db = openMigratedDatabase(tmpDbPath("upsert"))
     insertThread(db, "thread-1")
 
     const store = new ProviderSessionBindingStore(db)
@@ -327,8 +322,7 @@ describe("ProviderSessionBindingStore", () => {
   })
 
   it("persists provider-specific resume cursors when supplied", () => {
-    const db = openDatabase(tmpDbPath("resume-cursor"))
-    runMigrations(db)
+    const db = openMigratedDatabase(tmpDbPath("resume-cursor"))
     insertThread(db, "thread-1")
 
     const store = new ProviderSessionBindingStore(db)
@@ -362,8 +356,7 @@ describe("ProviderSessionBindingStore", () => {
   })
 
   it("returns latest bindings for a thread and provider kind", () => {
-    const db = openDatabase(tmpDbPath("latest"))
-    runMigrations(db)
+    const db = openMigratedDatabase(tmpDbPath("latest"))
     insertThread(db, "thread-1")
 
     const store = new ProviderSessionBindingStore(db)
@@ -405,8 +398,7 @@ describe("ProviderSessionBindingStore", () => {
   })
 
   it("persists runtime lifecycle without dropping provider resume data", () => {
-    const db = openDatabase(tmpDbPath("lifecycle"))
-    runMigrations(db)
+    const db = openMigratedDatabase(tmpDbPath("lifecycle"))
     insertThread(db, "thread-1")
 
     const store = new ProviderSessionBindingStore(db)
@@ -450,8 +442,7 @@ describe("ProviderSessionBindingStore", () => {
   })
 
   it("persists runtime context without dropping provider resume data", () => {
-    const db = openDatabase(tmpDbPath("runtime-context"))
-    runMigrations(db)
+    const db = openMigratedDatabase(tmpDbPath("runtime-context"))
     insertThread(db, "thread-1")
 
     const store = new ProviderSessionBindingStore(db)
@@ -507,8 +498,7 @@ describe("ProviderSessionBindingStore", () => {
   })
 
   it("lists bindings for maintenance sweeps", () => {
-    const db = openDatabase(tmpDbPath("list"))
-    runMigrations(db)
+    const db = openMigratedDatabase(tmpDbPath("list"))
     insertThread(db, "thread-1")
     insertThread(db, "thread-2")
 

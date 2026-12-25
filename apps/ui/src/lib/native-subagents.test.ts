@@ -263,6 +263,48 @@ describe("extractNativeSubagents", () => {
     })
   })
 
+  it.each([
+    ["a Codex spawn", "spawnAgent", {}, { agentId: "child" }],
+    [
+      "a Claude background launch",
+      "Agent",
+      { run_in_background: true },
+      { parentToolId: "launch" },
+    ],
+  ])("shows %s as working until its task ends", (_, name, input, link) => {
+    const row = (parentTurnRunning: boolean, ...kinds: string[]) =>
+      extractNativeSubagents({
+        threadId: "lead",
+        parentTurnRunning,
+        streamingTools: [
+          tool({
+            id: "launch",
+            name,
+            input: { description: "Audit routes", ...input },
+            state: "output-available",
+            startedAt: "2026-04-01T10:00:00.000Z",
+            completedAt: "2026-04-01T10:00:01.000Z",
+            durationMs: 1000,
+            output: name === "spawnAgent" ? { agent_id: "child" } : "Launched",
+          }),
+        ],
+        activities: kinds.map((kind, index) =>
+          activity({
+            id: kind,
+            kind,
+            createdAt: `2026-04-01T10:00:0${index + 1}.000Z`,
+            payload: { taskId: "task", ...link },
+          })
+        ),
+      })[0]
+    expect(row(true, "task.started")).toMatchObject({
+      signal: "working",
+      durationMs: null,
+    })
+    expect(row(true, "task.started", "task.completed")!.signal).toBe("done")
+    expect(row(false, "task.started")!.signal).toBe("done")
+  })
+
   it("resolves stale in-progress subagents when the parent turn has finished and surfaces errors", () => {
     const subagents = extractNativeSubagents({
       threadId: "lead",

@@ -179,6 +179,12 @@ export function boundDisplayDiff(
 const inFlightDiff = new Map<string, Promise<DisplayDiffResult>>()
 const inFlightDiffStaged = new Map<string, Promise<DisplayDiffResult>>()
 
+/**
+ * A hunk is applied against the diff of its one path, where Git cannot see a
+ * rename. The diff it is picked from must show the same two files.
+ */
+const PER_PATH = "--no-renames"
+
 export async function diff(
   cwd: string,
   format: "patch" | "numstat" = "patch"
@@ -189,7 +195,9 @@ export async function diff(
   // Polling for line counts must not generate binary patches or transfer
   // source code. Review and commit generation still request full patches.
   const stats = format === "numstat"
-  const args = stats ? ["diff", "--numstat", "-z"] : ["diff", ...TEXT_DIFF_ARGS]
+  const args = stats
+    ? ["diff", "--numstat", "-z"]
+    : ["diff", PER_PATH, ...TEXT_DIFF_ARGS]
   const promise = gitRun(cwd, args, READ_ONLY_GIT_OPTS)
     .then(({ stdout }) => boundDisplayDiff(stdout, stats ? "\0" : "\n"))
     .finally(() => {
@@ -205,7 +213,7 @@ export async function diffStaged(cwd: string): Promise<DisplayDiffResult> {
   if (existing) return existing
   const promise = gitRun(
     cwd,
-    ["diff", "--cached", ...TEXT_DIFF_ARGS],
+    ["diff", "--cached", PER_PATH, ...TEXT_DIFF_ARGS],
     READ_ONLY_GIT_OPTS
   )
     .then(({ stdout }) => boundDisplayDiff(stdout))

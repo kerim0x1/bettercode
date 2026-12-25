@@ -1,3 +1,5 @@
+import fs from "node:fs"
+import os from "node:os"
 import path from "node:path"
 import { describe, expect, it, vi } from "vitest"
 import {
@@ -195,6 +197,64 @@ describe("detectOpenTargets", () => {
       false
     )
     expect(lookup).not.toHaveBeenCalled()
+  })
+})
+
+describe("detection results", () => {
+  it("looks again soon after a scan that hit its deadline", async () => {
+    let now = 1_000
+    let slow = true
+    const lookup = vi.fn(async () =>
+      slow
+        ? await new Promise<Map<string, string>>(() => {})
+        : new Map([["zed", "/opt/zed"]])
+    )
+    const deps = winDeps({
+      deadlineMs: 10,
+      now: () => now,
+      lookupPathNames: lookup,
+    })
+    const zedAvailable = async () =>
+      (await detectOpenTargets({}, deps)).find((entry) => entry.id === "zed")
+        ?.available
+
+    expect(await zedAvailable()).toBe(false)
+    slow = false
+    now += 1_000
+    expect(await zedAvailable()).toBe(false)
+    expect(lookup).toHaveBeenCalledTimes(1)
+    now += 5_000
+    expect(await zedAvailable()).toBe(true)
+    // A complete result is kept.
+    now += 60_000
+    expect(await zedAvailable()).toBe(true)
+    expect(lookup).toHaveBeenCalledTimes(2)
+  })
+
+  it("finds a tool in the first PATH folder that has it", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "betterc0de-path-"))
+    const folders = ["empty", "first", "second"].map((name) =>
+      path.join(root, name)
+    )
+    const file = process.platform === "win32" ? "Zed.EXE" : "zed"
+    for (const folder of folders) fs.mkdirSync(folder)
+    for (const folder of folders.slice(1)) {
+      fs.writeFileSync(path.join(folder, file), "", { mode: 0o755 })
+    }
+    vi.stubEnv("LOCALAPPDATA", root)
+    vi.stubEnv("PATHEXT", ".COM;.EXE")
+    vi.stubEnv(
+      "PATH",
+      [path.join(root, "missing"), ...folders].join(path.delimiter)
+    )
+    try {
+      const { command } = await buildLaunchInvocation("zed", root)
+      expect(path.dirname(command)).toBe(folders[1])
+      expect(path.basename(command).toLowerCase()).toBe(file.toLowerCase())
+    } finally {
+      vi.unstubAllEnvs()
+      fs.rmSync(root, { recursive: true, force: true })
+    }
   })
 })
 

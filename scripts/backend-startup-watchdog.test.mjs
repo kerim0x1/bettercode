@@ -69,6 +69,7 @@ function createShellFixture(timers, {
   isQuitting = () => false,
   resolveClaudeCodeBinaryPathAsync,
   verifyBackendHealth,
+  shellConsole = { debug() {}, log() {}, info() {}, warn() {}, error() {} },
 } = {}) {
   const child = new EventEmitter()
   child.pid = 4242
@@ -106,7 +107,7 @@ function createShellFixture(timers, {
       },
     },
     process: { env, platform },
-    console: { log() {}, warn() {}, error() {} },
+    console: shellConsole,
     fs: { accessSync() {} },
     shellDir: "/fixture/apps/shell",
     readline: { createInterface: ({ input }) => input },
@@ -384,6 +385,40 @@ test("an exit during startup rejects with the backend stderr attached for the di
     return true
   })
   assert.equal(shell.backend.getConnection(), null)
+})
+
+test("a backend stderr line keeps its own level, and a line without one is an error", async () => {
+  const lines = []
+  const record = (level) => (text) => lines.push([level, text])
+  const shell = startShellFixture(fakeTimers(), {
+    shellConsole: {
+      debug: record("debug"),
+      log() {},
+      info: record("info"),
+      warn: record("warn"),
+      error: record("error"),
+    },
+  })
+  const expected = [
+    ["debug", "debug cache warm"],
+    ["info", "info request done status=200"],
+    ["warn", "warn slow query ms=900"],
+    ["error", "error send failed"],
+    ["error", "    Error: boom"],
+    ["error", "fatal database is locked"],
+    ["error", "Error: Cannot find module 'better-sqlite3'"],
+    ["error", "information without a level"],
+    ["debug", '{"level":20,"time":1,"msg":"m"}'],
+    ["info", '{"level":30,"time":1,"msg":"m"}'],
+    ["warn", '{"level":40,"time":1,"msg":"m"}'],
+    ["error", '{"level":50,"time":1,"msg":"m"}'],
+    ["error", '{"level":60,"time":1,"msg":"m"}'],
+    ["error", '{"status":"ready"}'],
+  ]
+  for (const [, line] of expected) shell.stderrLine(line)
+  assert.deepEqual(lines, expected.map(([level, line]) => [level, `[backend] ${line}`]))
+  shell.ready()
+  await shell.result
 })
 
 test("only well-formed startup frames from the IPC channel are accepted", () => {

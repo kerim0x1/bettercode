@@ -190,7 +190,8 @@ const threadCheckpointRecoverySchema = z
 
 /**
  * The whole output of a tool activity whose stored payload carries a cut
- * copy, read back from the provider journal while it still holds the event.
+ * copy, read back from the provider journal while it still holds the event,
+ * then from the stored activity or message if one of them has it whole.
  */
 export interface ThreadActivityFullOutput {
   activityId: string

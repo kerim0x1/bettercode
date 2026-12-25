@@ -1,4 +1,5 @@
 import type { LegacyProviderEvent } from "../provider/types"
+import { CHECKPOINT_FAILED_WARNING } from "../provider/activity-projection/shared"
 import {
   captureCheckpoint,
   deleteCheckpointRefs,
@@ -22,12 +23,11 @@ import type { CheckpointRefCleanupIntent } from "./CheckpointRefCleanupStore"
 import type { CheckpointRefOperationGate } from "./CheckpointRefOperationGate"
 
 /**
- * The reactor observes the `"projected"` lane: the legacy view ingestion
- * publishes after it has processed an event — journaled first whenever
- * journaling applies (with auto-save off, or for transcript-lane deltas,
- * there is no journal row, but the reactor still needs `turn_started`). Its
- * own emissions (`turn.diff.updated`, `checkpoint.captured`) go out on the
- * raw `"event"` lane and come back through ingestion like any other event.
+ * The reactor does not listen: `prepareTurn` and `finalizeTurn` are awaited by
+ * the owner of the turn. A turn start that only the bus reports has no owner,
+ * so nothing would ever close its admission. The reactor's own emissions
+ * (`turn.diff.updated`, `checkpoint.captured`) go out on the raw `"event"` lane
+ * and come back through ingestion like any other event.
  */
 export interface ProviderRuntimeEventBusLike {
   on(
@@ -124,6 +124,8 @@ export interface CheckpointReactorOptions {
     readonly turnCount: number
     readonly checkpointRef: string
   }) => void
+  /** Closes an admitted turn that ends without a checkpoint. */
+  readonly abandonTurnAdmission?: (threadId: string, turnKey: string) => void
   readonly failTurnAdmission?: (
     threadId: string,
     turnKey: string,
@@ -148,16 +150,6 @@ interface PendingCheckpoint {
 
 const MAX_FORGOTTEN_THREAD_TOMBSTONES = 4_096
 const MAX_TERMINAL_FAILURES = 4_096
-/** The only event types `ingestSerial` acts on; everything else is a no-op. */
-const CHECKPOINT_REACTOR_EVENT_TYPES: ReadonlySet<string> = new Set([
-  "turn_started",
-  "turn_completed",
-  "turn_interrupted",
-  "turn.aborted",
-  "session.exited",
-  "turn_error",
-])
-
 export class CheckpointReactor {
   private readonly pending = new Map<string, PendingCheckpoint>()
   private readonly skippedBaselines = new Map<string, string>()
@@ -171,7 +163,6 @@ export class CheckpointReactor {
   private readonly forgottenThreads = new Set<string>()
   private readonly terminalFailures = new Map<string, unknown>()
   private generation = 0
-  private unsubscribe: (() => void) | null = null
   private stopped = false
   private stopPromise: Promise<void> | null = null
 
@@ -237,32 +228,6 @@ export class CheckpointReactor {
           })
   }
 
-  start(): () => void {
-    if (this.unsubscribe) {
-      return () => {
-        void this.stop()
-      }
-    }
-    this.stopped = false
-    this.stopPromise = null
-    const listener = (event: LegacyProviderEvent) => {
-      void this.observe(event).catch((err) => {
-        this.options.logger.error(
-          { err, event_type: event.event_type, thread: event.thread_id },
-          "checkpoint reactor failed to ingest provider event"
-        )
-      })
-    }
-    this.options.eventBus.on("projected", listener)
-    this.unsubscribe = () => {
-      this.options.eventBus.off("projected", listener)
-      this.unsubscribe = null
-    }
-    return () => {
-      void this.stop()
-    }
-  }
-
   async stop(): Promise<void> {
     if (this.stopPromise) return this.stopPromise
     this.stopPromise = this.stopInternal()
@@ -271,7 +236,6 @@ export class CheckpointReactor {
 
   private async stopInternal(): Promise<void> {
     this.stopped = true
-    this.unsubscribe?.()
     this.generation += 1
     this.threadTokens.clear()
     await Promise.allSettled([...this.queuesByThread.values()])
@@ -468,42 +432,32 @@ export class CheckpointReactor {
   }
 
   async ingest(event: LegacyProviderEvent): Promise<void> {
-    await this.enqueueEvent(event, false, false, false)
+    await this.enqueueEvent(event, false, false)
   }
 
   /**
    * Awaited admission hook used immediately before a provider is allowed to
-   * mutate the workspace. Unlike the event-bus observer, capture failures
-   * propagate to the caller and prevent provider dispatch.
+   * mutate the workspace. Capture failures propagate to the caller and prevent
+   * provider dispatch.
    */
   async prepareTurn(event: LegacyProviderEvent): Promise<void> {
-    await this.enqueueEvent(event, true, false, false)
+    await this.enqueueEvent(event, true, false)
   }
 
   /**
-   * Awaited terminal hook. Event-bus ingestion may have observed the same
-   * terminal event first, so completion failures are retained long enough for
-   * this durability barrier to report the original failure to the turn owner.
+   * Awaited terminal hook. A failure is retained, so that a repeated call for
+   * the same turn reports it again.
    */
   async finalizeTurn(event: LegacyProviderEvent): Promise<void> {
-    await this.enqueueEvent(event, false, true, false)
-  }
-
-  private async observe(event: LegacyProviderEvent): Promise<void> {
-    await this.enqueueEvent(event, false, false, true)
+    await this.enqueueEvent(event, false, true)
   }
 
   private async enqueueEvent(
     event: LegacyProviderEvent,
     requireBaseline: boolean,
-    propagateTerminalFailure: boolean,
-    deferTerminalCapture: boolean
+    propagateTerminalFailure: boolean
   ): Promise<void> {
     if (this.stopped || this.forgottenThreads.has(event.thread_id)) return
-    // Every provider event reaches this observer, including each streamed
-    // token. Only lifecycle events do any work in ingestSerial, so bail before
-    // allocating a token, two map writes and a promise link per delta.
-    if (!CHECKPOINT_REACTOR_EVENT_TYPES.has(event.event_type)) return
     const generation = this.generation
     const threadToken =
       this.threadTokens.get(event.thread_id) ?? Symbol(event.thread_id)
@@ -518,8 +472,7 @@ export class CheckpointReactor {
           generation,
           threadToken,
           requireBaseline,
-          propagateTerminalFailure,
-          deferTerminalCapture
+          propagateTerminalFailure
         )
       )
     this.queuesByThread.set(event.thread_id, queued)
@@ -540,8 +493,7 @@ export class CheckpointReactor {
     generation: number,
     threadToken: symbol,
     requireBaseline: boolean,
-    propagateTerminalFailure: boolean,
-    deferTerminalCapture: boolean
+    propagateTerminalFailure: boolean
   ): Promise<void> {
     if (!this.isCurrentGeneration(event.thread_id, generation, threadToken)) {
       return
@@ -557,7 +509,6 @@ export class CheckpointReactor {
     }
 
     if (event.event_type === "turn_completed") {
-      if (deferTerminalCapture) return
       await this.captureCompletion(
         event,
         isFailedTurnStatus(event.payload) ? "error" : "ready",
@@ -573,7 +524,6 @@ export class CheckpointReactor {
       event.event_type === "turn.aborted" ||
       event.event_type === "session.exited"
     ) {
-      if (deferTerminalCapture) return
       await this.captureCompletion(event, "error", generation, threadToken)
       if (propagateTerminalFailure) this.throwTerminalFailure(event)
       return
@@ -581,7 +531,6 @@ export class CheckpointReactor {
 
     if (event.event_type === "turn_error") {
       if (isFailedTurnStatus(event.payload)) {
-        if (deferTerminalCapture) return
         await this.captureCompletion(event, "error", generation, threadToken)
         if (propagateTerminalFailure) this.throwTerminalFailure(event)
       }
@@ -687,35 +636,29 @@ export class CheckpointReactor {
       event.thread_id,
       slot * 2 + 1
     )
-    const retainedBaseline =
+    // Left from an undo of the first turn. The files, and even the folder, may
+    // have changed since, so this turn needs a baseline of its own.
+    const oldBaseline =
       checkpointTurnCount === 1
         ? this.options.cleanupJournal?.getBaseline?.(event.thread_id)
         : null
-    if (
-      retainedBaseline &&
-      (retainedBaseline.cwd !== cwd ||
-        retainedBaseline.checkpointRef !== baseCheckpointRef)
-    ) {
-      throw new Error(
-        `Thread '${event.thread_id}' has an incompatible retained checkpoint baseline.`
-      )
-    }
-    const baseline =
-      retainedBaseline != null
-        ? Promise.resolve([] as readonly CheckpointRefCleanupIntent[])
-        : this.withCheckpointRefLocks(cwd, [baseCheckpointRef], async () => {
-            const intents =
-              this.options.cleanupJournal?.enqueue({
-                threadId: event.thread_id,
-                cwd,
-                checkpointRefs: [baseCheckpointRef],
-              }) ?? []
-            await this.captureCheckpointFn({
-              cwd,
-              checkpointRef: baseCheckpointRef,
-            })
-            return intents
-          })
+    const baseline = this.withCheckpointRefLocks(
+      cwd,
+      [baseCheckpointRef],
+      async () => {
+        const intents =
+          this.options.cleanupJournal?.enqueue({
+            threadId: event.thread_id,
+            cwd,
+            checkpointRefs: [baseCheckpointRef],
+          }) ?? []
+        await this.captureCheckpointFn({
+          cwd,
+          checkpointRef: baseCheckpointRef,
+        })
+        return intents
+      }
+    )
 
     const pending: PendingCheckpoint = {
       key,
@@ -729,7 +672,10 @@ export class CheckpointReactor {
       baseCheckpointRef,
       checkpointRef,
       baseline,
-      baselineRetained: retainedBaseline != null,
+      // Until the new one is recorded, a failure must not delete the old one.
+      baselineRetained:
+        oldBaseline?.cwd === cwd &&
+        oldBaseline.checkpointRef === baseCheckpointRef,
       admissionRecorded: false,
     }
     this.terminalFailures.delete(mapKey)
@@ -746,7 +692,6 @@ export class CheckpointReactor {
         return
       }
       if (
-        !pending.baselineRetained &&
         pending.checkpointTurnCount === 1 &&
         this.options.cleanupJournal?.retainBaseline
       ) {
@@ -802,6 +747,7 @@ export class CheckpointReactor {
     if (!pending) return
 
     let outputAttempted = false
+    let gitFinished = false
     let completed = false
     const failures: unknown[] = []
     try {
@@ -836,6 +782,7 @@ export class CheckpointReactor {
           fallbackFromToHead: false,
           ignoreWhitespace: false,
         })
+      gitFinished = true
       if (!this.isCurrentGeneration(event.thread_id, generation, threadToken)) {
         return
       }
@@ -861,9 +808,23 @@ export class CheckpointReactor {
       pending.admissionRecorded = false
       completed = true
     } catch (err) {
-      failures.push(err)
-      const admissionFailure = this.markAdmissionFailed(pending, err)
-      if (admissionFailure) failures.push(admissionFailure)
+      let abandoned = false
+      if (
+        outputAttempted &&
+        !gitFinished &&
+        this.isCurrentGeneration(event.thread_id, generation, threadToken)
+      ) {
+        try {
+          abandoned = this.abandonCheckpoint(event, pending, err)
+        } catch (abandonError) {
+          failures.push(abandonError)
+        }
+      }
+      if (!abandoned) {
+        failures.push(err)
+        const admissionFailure = this.markAdmissionFailed(pending, err)
+        if (admissionFailure) failures.push(admissionFailure)
+      }
       this.options.logger.warn(
         { err, thread: pending.threadId, cwd: pending.cwd },
         "failed to capture turn checkpoint completion"
@@ -987,6 +948,41 @@ export class CheckpointReactor {
       turnCount: pending.checkpointTurnCount,
       checkpointRef: pending.checkpointRef,
     })
+  }
+
+  /**
+   * Git could not capture the end of an admitted turn: end the turn without a
+   * checkpoint, so that this chat and all others can go on. Returns false when
+   * that is not safe and the failure has to reach the owner of the turn.
+   */
+  private abandonCheckpoint(
+    event: LegacyProviderEvent,
+    pending: PendingCheckpoint,
+    error: unknown
+  ): boolean {
+    if (!pending.admissionRecorded || !this.options.abandonTurnAdmission) {
+      return false
+    }
+    // Its Git process may still be writing to this workspace.
+    if ((error as { survivor?: unknown } | null)?.survivor === true) {
+      return false
+    }
+    this.options.abandonTurnAdmission(pending.threadId, pending.key)
+    pending.admissionRecorded = false
+    const turnId =
+      payloadString(event.payload, "turn_id", "turnId") ?? pending.turnId
+    this.emit({
+      event_type: "runtime.warning",
+      thread_id: pending.threadId,
+      payload: {
+        ...providerPayloadFields(event.payload),
+        ...CHECKPOINT_FAILED_WARNING,
+        source: "checkpoint_reactor",
+        event_id: `${CHECKPOINT_FAILED_WARNING.code}:${pending.key}`,
+        ...(turnId ? { turn_id: turnId } : {}),
+      },
+    })
+    return true
   }
 
   private markAdmissionFailed(

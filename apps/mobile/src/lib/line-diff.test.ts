@@ -46,4 +46,31 @@ describe("unified diffs", () => {
     expect(hunks([3, 10])).toBe(1)
     expect(hunks([3, 11])).toBe(2)
   })
+
+  it("finds one changed line in a very long file", () => {
+    const lines = Array.from({ length: 100_000 }, (_, index) => `${index}`)
+    const text = `${lines.join("\n")}\n`
+    const [file] = parseGitDiff(
+      unifiedFileDiff("f.txt", text, text.replace("\n500\n", "\nchanged\n"))
+    )
+    expect(file!.hunks).toHaveLength(1)
+    expect(
+      file!.lines
+        .filter(({ type }) => type === "add" || type === "remove")
+        .map(({ type, content }) => `${type} ${content}`)
+    ).toEqual(["remove 500", "add changed"])
+  })
+
+  it("replaces everything when two long texts have little in common", () => {
+    const lines = (word: string) =>
+      Array.from({ length: 5_000 }, (_, index) => `${word} ${index}`)
+    const text = (word: string) => `same\n${lines(word).join("\n")}\n`
+    const diff = unifiedFileDiff("f.txt", text("old"), text("new"))
+    expect(diff.split("\n").slice(3, -1)).toEqual([
+      "@@ -1,5001 +1,5001 @@",
+      " same",
+      ...lines("old").map((line) => `-${line}`),
+      ...lines("new").map((line) => `+${line}`),
+    ])
+  })
 })

@@ -179,11 +179,13 @@ describe("Claude history coverage", () => {
   beforeEach(() => {
     home = fs.mkdtempSync(path.join(os.tmpdir(), "usage-history-"))
     vi.spyOn(os, "homedir").mockReturnValue(home)
+    vi.stubEnv("CLAUDE_CONFIG_DIR", "")
     fs.mkdirSync(path.join(home, ".claude", "projects"), { recursive: true })
   })
 
   afterEach(() => {
     vi.restoreAllMocks()
+    vi.unstubAllEnvs()
     fs.rmSync(home, { recursive: true, force: true })
   })
 
@@ -199,6 +201,66 @@ describe("Claude history coverage", () => {
       )
     return collectClaudeUsage({ dataDir: null, refresh: false })
   }
+
+  it("reads the folder CLAUDE_CONFIG_DIR names", async () => {
+    const moved = path.join(home, "moved")
+    fs.mkdirSync(path.join(moved, "projects"), { recursive: true })
+    fs.writeFileSync(
+      path.join(moved, "projects", "chat.jsonl"),
+      `${reply("moved", 7)}\n`
+    )
+    vi.stubEnv("CLAUDE_CONFIG_DIR", moved)
+    const result = await collect([reply("default", 5)])
+    expect(result.summary.totalTokens).toBe(117)
+    expect(JSON.stringify(result)).not.toContain(path.basename(home))
+  })
+
+  describe("a forked chat, which starts with a copy of the transcript", () => {
+    const projects = () => path.join(home, ".claude", "projects")
+    const write = (name: string, session: string, rows: string[]) =>
+      fs.writeFileSync(
+        path.join(projects(), `${name}.jsonl`),
+        `${rows.join("\n").replaceAll("session-1", session)}\n`
+      )
+    const shared = [reply("a", 5), reply("b", 3), reply("b", 7)]
+    const collectAgain = () =>
+      collectClaudeUsage({ dataDir: path.join(home, "data"), refresh: true })
+
+    it("counts the copied replies once", async () => {
+      write("1-original", "original", [...shared, reply("c", 1)])
+      write("2-fork", "fork", [...shared, reply("d", 2)])
+      const result = await collectAgain()
+      // Four replies of 110 tokens, plus their output.
+      expect(result.summary.totalTokens).toBe(4 * 110 + 5 + 7 + 1 + 2)
+      expect(result.summary.messages).toBe(4)
+      expect(result.summary.sessions).toBe(2)
+      expect(result.models).toMatchObject([{ id: MODEL, value: 455 }])
+      expect((await collectAgain()).summary).toEqual(result.summary)
+    })
+
+    it("follows the fork as it grows and when the original is pruned", async () => {
+      write("1-original", "original", shared)
+      write("2-fork", "fork", shared)
+      expect((await collectAgain()).summary.totalTokens).toBe(232)
+      // Further rows of a copied reply add nothing, a new reply does.
+      fs.appendFileSync(
+        path.join(projects(), "2-fork.jsonl"),
+        `${reply("b", 7)}\n${reply("e", 9)}\n`
+      )
+      expect((await collectAgain()).summary.totalTokens).toBe(351)
+      fs.rmSync(path.join(projects(), "1-original.jsonl"))
+      const alone = await collectAgain()
+      expect(alone.summary.totalTokens).toBe(351)
+      expect(alone.summary.messages).toBe(3)
+    })
+
+    it("keeps different replies that share an id", async () => {
+      // Some proxies number the replies of each session from one.
+      write("1-one", "one", [reply("1", 5)])
+      write("2-two", "two", [reply("1", 6)])
+      expect((await collectAgain()).summary.totalTokens).toBe(231)
+    })
+  })
 
   it("counts a missing model ID without assigning a price", async () => {
     const unknown = JSON.parse(reply("unknown", 5))

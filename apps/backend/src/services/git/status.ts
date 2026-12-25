@@ -435,7 +435,7 @@ export async function status(cwd: string): Promise<GitStatusResult> {
 async function readBranchesUncached(cwd: string): Promise<GitBranchesResult> {
   const { stdout } = await gitRun(
     cwd,
-    ["branch", "--list", "--format=%(HEAD)%09%(refname:short)"],
+    ["for-each-ref", "--format=%(HEAD)%09%(refname:short)", "refs/heads"],
     READ_ONLY_GIT_OPTS
   )
   const branches: string[] = []
@@ -444,11 +444,6 @@ async function readBranchesUncached(cwd: string): Promise<GitBranchesResult> {
     const trimmed = line.replace(/\r$/, "")
     if (!trimmed) continue
     const tab = trimmed.indexOf("\t")
-    if (tab === -1) {
-      const name = trimmed.trim()
-      if (name) branches.push(name)
-      continue
-    }
     const marker = trimmed.slice(0, tab)
     const name = trimmed.slice(tab + 1).trim()
     if (!name) continue

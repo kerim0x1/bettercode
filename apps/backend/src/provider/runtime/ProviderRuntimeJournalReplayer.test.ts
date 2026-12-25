@@ -2,18 +2,16 @@ import { describe, expect, it, vi } from "vitest"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { openDatabase } from "../../persistence/db"
 import { EventStore } from "../../persistence/eventStore"
-import { runMigrations } from "../../persistence/migrations"
 import type { LegacyProviderEvent } from "../types"
 import type { ProviderRuntimeJournalEntry } from "./journalEntry"
 import { ProviderRuntimeJournalReplayer } from "./ProviderRuntimeJournalReplayer"
 import { ProviderRuntimeProjectionReceiptStore } from "./ProviderRuntimeProjectionReceiptStore"
+import { openMigratedDatabase } from "../../testUtils/migrated-db"
 
 function setup() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bc0de-provider-replay-"))
-  const db = openDatabase(path.join(dir, "test.sqlite"))
-  runMigrations(db)
+  const db = openMigratedDatabase(path.join(dir, "test.sqlite"))
   const events = new EventStore(db)
   const receipts = new ProviderRuntimeProjectionReceiptStore(db)
   const logger = {

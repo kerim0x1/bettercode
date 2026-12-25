@@ -777,6 +777,10 @@ export function handleProviderEvent(
 
     case "turn_warning": {
       const message = readString(payload, "message", "error")
+      // Comes after the end of its turn, unlike the notice below.
+      if (payload.code === "checkpoint_failed" && message) {
+        toast.warning(message, { id: `checkpoint-failed:${threadId}` })
+      }
       if (
         payload.code === "checkpoint_too_large" &&
         message &&

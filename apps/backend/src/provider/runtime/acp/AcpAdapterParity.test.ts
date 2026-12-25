@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { CursorAcpAdapter } from "../cursor/CursorAcpAdapter"
 import { GrokAcpAdapter } from "../grok-cli/GrokAcpAdapter"
 import { HubApprovalRequests } from "../HubApprovalRequests"
+import { ProviderHub } from "../ProviderHub"
+import { logger } from "../../../observability/logger"
 import { canonicalToLegacy } from "../legacyBridge"
 import {
   AgentPermissionRuntime,
@@ -201,6 +203,60 @@ describe("ACP adapter parity (Cursor vs Grok)", () => {
     }
   )
 
+  it.each(PROFILES)(
+    "$name reports no rollback, so a rewind replaces the ACP session that still holds the removed turns",
+    async (profile) => {
+      const runtimes: FakeAcpRuntime[] = []
+      const adapter = profile.make(() => {
+        const runtime = new FakeAcpRuntime()
+        runtimes.push(runtime)
+        return runtime
+      })
+      const hub = new ProviderHub({
+        instances: [
+          {
+            instanceId: profile.instanceId,
+            driver: profile.kind,
+            provider: profile.kind,
+            enabled: true,
+            adapter,
+          },
+        ],
+      })
+      const threadId = "rewound-thread"
+      const send = (
+        message: string,
+        history: Array<{ role: "user" | "assistant"; content: string }>
+      ) =>
+        hub.startTurn(profile.kind, {
+          threadId,
+          message,
+          modelId: "default",
+          history,
+        }).completion
+      try {
+        await send("A", [])
+        await send("B", [])
+
+        await expect(
+          hub.rollbackConversation(profile.kind, threadId as ThreadId, 1)
+        ).resolves.toBe(false)
+
+        await hub.stopSession(profile.kind, threadId as ThreadId)
+        await send("B edited", [
+          { role: "user", content: "A" },
+          { role: "assistant", content: "Answer A" },
+        ])
+        expect(runtimes).toHaveLength(2)
+        const [prompt] = runtimes[1]?.prompts[0]?.prompt ?? []
+        expect(prompt?.text).toContain("Answer A")
+        expect(prompt?.text).toContain("B edited")
+      } finally {
+        await hub.stopAll()
+      }
+    }
+  )
+
   it("offers idle shutdown only for a successful disposable model probe, never a retry or chat session", async () => {
     const runtime: AcpRuntime = new FakeAcpRuntime()
     const close = vi.spyOn(runtime, "close")
@@ -223,6 +279,23 @@ describe("ACP adapter parity (Cursor vs Grok)", () => {
     await adapter.startSession({ threadId: "ordinary-session" as ThreadId })
     await adapter.stopAll()
     expect(close.mock.calls.at(-1)).toEqual([])
+  })
+
+  it("logs why the models of an agent could not be read", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined)
+    const runtime = new FakeAcpRuntime()
+    const err = new Error("not available")
+    vi.spyOn(runtime, "start").mockRejectedValueOnce(err)
+    const adapter = PROFILES[0].make(() => runtime)
+    await adapter.availableModels()
+    expect(warn.mock.calls).toEqual([
+      [
+        { err, label: "Cursor" },
+        "acp model probe failed; using the fallback list",
+      ],
+    ])
+    warn.mockRestore()
+    await adapter.stopAll()
   })
 
   it.each(PROFILES)(
@@ -940,7 +1013,13 @@ describe("ACP adapter parity (Cursor vs Grok)", () => {
     expect(grokRuntime.extRequestHandlers.size).toBe(0)
 
     const question = cursorRuntime.triggerExtRequest("cursor/ask_question", {
-      questions: [{ id: "scope", prompt: "Which scope?" }],
+      questions: [
+        {
+          id: "scope",
+          prompt: "Which scope?",
+          options: [{ id: "opt-1", label: "Workspace" }],
+        },
+      ],
     })
     await flushAsync()
     const requested = cursorEvents.find(
@@ -953,15 +1032,18 @@ describe("ACP adapter parity (Cursor vs Grok)", () => {
     await cursor.respondToRequest(
       "cursor-ui" as ThreadId,
       requested?.requestId as ApprovalRequestId,
-      { kind: "user_input", answers: { scope: "workspace" } }
+      { kind: "user_input", answers: { scope: "Workspace" } }
     )
     await expect(question).resolves.toEqual({
-      answers: { scope: "workspace" },
+      outcome: {
+        outcome: "answered",
+        answers: [{ questionId: "scope", selectedOptionIds: ["opt-1"] }],
+      },
     })
     expect(
       cursorEvents.find((event) => event.type === "user-input.resolved")
         ?.payload
-    ).toEqual({ answers: { scope: "workspace" } })
+    ).toEqual({ answers: { scope: "Workspace" } })
 
     await expect(
       grok.respondToRequest(

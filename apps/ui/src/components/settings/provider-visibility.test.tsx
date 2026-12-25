@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest"
 import { getSettings, updateSettings } from "@/services/backend/coreApi"
 import {
   listLmStudioModels,
+  listProviderInstances,
   listProviderSettingsModels,
 } from "@/services/backend/providersApi"
 import { SettingsProvidersSection } from "./providers-section"
@@ -65,9 +66,9 @@ vi.mock("@/services/backend/providersApi", () => ({
   listProviderCatalog: async () => providers,
   listProviderSettingsModels: vi.fn(async () => []),
   listLmStudioModels: vi.fn(async () => ({ data: [] })),
-  listProviderInstances: async () => [
+  listProviderInstances: vi.fn(async () => [
     { instanceId: "local", driver: "lmstudio", displayName: "Local instance" },
-  ],
+  ]),
   getCliStatus: async () => ({ cli: {} }),
 }))
 vi.mock("@/lib/chat-store", () => ({
@@ -144,3 +145,41 @@ it("shows only CLI connections throughout Settings without changing stored conne
     await act(async () => root.unmount())
   }
 })
+
+it.each([
+  ["running", true],
+  ["unchanged", false],
+])(
+  "shows the %s state of a provider update (spinner: %s)",
+  async (status, spinning) => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+    vi.mocked(listProviderInstances).mockResolvedValue([
+      {
+        instanceId: "work",
+        driver: "grok_cli",
+        displayName: "Work CLI",
+        updateState: {
+          status,
+          startedAt: null,
+          finishedAt: null,
+          message: "Provider still appears outdated.",
+          output: null,
+        },
+      },
+    ] as never)
+    const host = document.createElement("main")
+    const root = createRoot(host)
+    try {
+      await act(async () => root.render(<SettingsProvidersSection />))
+      const line = Array.from(host.querySelectorAll("p")).find((element) =>
+        element.textContent?.startsWith(`Update ${status}`)
+      )
+      expect(line).toBeDefined()
+      expect(line!.querySelector('[class*="animate-spin"]') !== null).toBe(
+        spinning
+      )
+    } finally {
+      await act(async () => root.unmount())
+    }
+  }
+)

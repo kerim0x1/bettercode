@@ -13,6 +13,8 @@ import { replaceLiteralInContent } from "@/lib/workspace-replace"
 export interface WorkspaceSearchReplaceOutcome {
   replacements: number
   changedFiles: number
+  /** Files left alone because writing their text back would lose characters. */
+  notUtf8: string[]
 }
 
 export interface WorkspaceSearchReplaceInput {
@@ -53,9 +55,14 @@ export async function replaceWorkspaceSearchResults(
     content: string
     replacements: number
   }> = []
+  const notUtf8: string[] = []
 
   for (const target of targets) {
     const loaded = await readFile(target.filePath, { silent404: true })
+    if (loaded.isUtf8 === false) {
+      notUtf8.push(target.relativePath)
+      continue
+    }
     const replaced = replaceLiteralInContent(
       loaded.content,
       input.query,
@@ -93,6 +100,7 @@ export async function replaceWorkspaceSearchResults(
 
   return {
     changedFiles: changes.length,
+    notUtf8,
     replacements: changes.reduce(
       (total, change) => total + change.replacements,
       0

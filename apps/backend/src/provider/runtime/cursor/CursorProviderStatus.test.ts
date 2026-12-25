@@ -87,6 +87,25 @@ describe("CursorProviderStatus", () => {
     expect(second.auth.email).toBe("second@example.com")
   })
 
+  it("probes two accounts that are checked at the same time", async () => {
+    const binaryPath = await makeProbe(
+      "two-accounts",
+      'console.log(JSON.stringify({cliVersion:"2026.04.08",userEmail:process.env.CURSOR_TEST_EMAIL}))'
+    )
+    const results = await Promise.all(
+      ["first@example.com", "second@example.com"].map((email) =>
+        probeCursorProviderStatus({
+          binaryPath,
+          env: { ...process.env, CURSOR_TEST_EMAIL: email },
+        })
+      )
+    )
+    expect(results).toMatchObject([
+      { status: "ready", auth: { email: "first@example.com" } },
+      { status: "ready", auth: { email: "second@example.com" } },
+    ])
+  })
+
   it("rejects probe output that exceeds the shared byte budget", async () => {
     const binaryPath = await makeProbe(
       "large",

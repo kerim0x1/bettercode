@@ -71,6 +71,12 @@ import {
   withFullMessagePayloads,
 } from "./chat/message-payloads"
 import { readVisualThreadOrder } from "./chat/visual-order-bridge"
+import {
+  loadOpeningActivities,
+  showsOpeningActivities,
+  withOlderActivities,
+  type OpeningActivities,
+} from "./chat/activity-loading"
 
 const log = createLogger("chat-store")
 
@@ -554,12 +560,16 @@ function persistMessage(threadId: string, message: ChatMessage) {
   // Saves for one thread are queued behind each other, so two quick
   // messages reach the server (and its sequence order) in the order they
   // were added. An empty queue starts the save synchronously.
-  const save = () =>
-    upsertThreadMetaDb(
-      useChatStore.getState().threads.find((t) => t.id === threadId) ?? thread
-    )
+  const save = () => {
+    const current = useChatStore
+      .getState()
+      .threads.find((t) => t.id === threadId)
+    // Deleted while this save was queued; the upsert would create it again.
+    if (!current) return Promise.resolve()
+    return upsertThreadMetaDb(current)
       .then(() => withPersistablePayloads(threadId, message))
       .then((persistable) => saveThreadMessageDb(threadId, persistable))
+  }
   const previous = persistQueues.get(threadId)
   const saved = previous ? previous.then(save, save) : save()
   const settled: Promise<void> = saved.then(
@@ -616,46 +626,23 @@ function modelSettingsForNewThread(
   return Object.keys(inherited).length > 0 ? inherited : undefined
 }
 
+/** Everything but the message's place and delivery state in its own chat. */
 function cloneMessageForFork(message: ChatMessage): ChatMessage {
-  const cloned: ChatMessage = {
-    id: generateId(),
-    role: message.role,
-    content: message.content,
-    createdAt: message.createdAt,
-    turnId: null,
-  }
-
-  if (message.turnStatus !== undefined) cloned.turnStatus = message.turnStatus
-  if (message.reasoning !== undefined) cloned.reasoning = message.reasoning
-  if (message.reasoningDurationMs !== undefined) {
-    cloned.reasoningDurationMs = message.reasoningDurationMs
-  }
-  if (message.toolCalls !== undefined) {
-    cloned.toolCalls = clonePlain(message.toolCalls).map((tool) => ({
+  const {
+    sequence: _sequence,
+    dispatchStatus: _dispatchStatus,
+    dispatchFailed: _dispatchFailed,
+    ...cloned
+  } = clonePlain(message)
+  cloned.id = generateId()
+  cloned.turnId = null
+  if (cloned.toolCalls) {
+    cloned.toolCalls = cloned.toolCalls.map((tool) => ({
       ...tool,
       id: generateId(),
       turnId: undefined,
     }))
   }
-  if (message.questions !== undefined) {
-    cloned.questions = clonePlain(message.questions)
-  }
-  if (message.answeredQuestions !== undefined) {
-    cloned.answeredQuestions = clonePlain(message.answeredQuestions)
-  }
-  if (message.diffs !== undefined) cloned.diffs = clonePlain(message.diffs)
-  if (message.attachments !== undefined) {
-    cloned.attachments = clonePlain(message.attachments)
-  }
-  if (message.usage !== undefined) cloned.usage = clonePlain(message.usage)
-  if (message.modelId !== undefined) cloned.modelId = message.modelId
-  if (message.compactedContext === true) cloned.compactedContext = true
-  if (message.internalContext === "provider-handoff")
-    cloned.internalContext = "provider-handoff"
-  if (message.compactionGeneration !== undefined) {
-    cloned.compactionGeneration = message.compactionGeneration
-  }
-
   return cloned
 }
 
@@ -690,6 +677,13 @@ let pendingNeighbourPrefetchTimer: ReturnType<typeof setTimeout> | null = null
 const NEIGHBOUR_PREFETCH_DELAY_MS = 80
 const threadPinCounts = new Map<string, number>()
 const activityHydrationInFlight = new Map<string, Promise<void>>()
+/**
+ * Threads whose last activity read failed. They count as loaded, so nothing
+ * waits for them, but the next opening reads them again.
+ */
+const failedActivityReads = new Set<string>()
+/** What a chat was opened with while its older activities are still read. */
+const openingActivities = new Map<string, ReadonlySet<ThreadActivity>>()
 const forcedMessageHydrationQueued = new Map<string, Promise<void>>()
 const forcedActivityHydrationQueued = new Map<string, Promise<void>>()
 
@@ -782,6 +776,9 @@ function applyQuestionsToThread(threadId: string, text: string) {
  * single atomic store update when both are unloaded. This avoids the 2-phase
  * transcript render (messages paint first, then activities arrive a few ms
  * later and insert ToolCallGroups with a full layout shift).
+ *
+ * The result settles with that update. The whole rows of a long chat's older
+ * activities follow in one more, which `hydrateThreadActivities` waits for.
  */
 function hydrateThreadAtomic(
   threadId: string,
@@ -797,7 +794,8 @@ function hydrateThreadAtomic(
   const needMessages =
     !s.messagesLoadedByThread[threadId] ||
     Boolean(s.messageHydrationErrorsByThread[threadId])
-  const needActivities = !s.activitiesLoadedByThread[threadId]
+  const needActivities =
+    !s.activitiesLoadedByThread[threadId] || failedActivityReads.has(threadId)
   if (!needMessages && !needActivities) return null
 
   if (
@@ -808,6 +806,7 @@ function hydrateThreadAtomic(
   ) {
     const initialActivities = s.activitiesByThread[threadId] ?? []
     const watcher = watchLocalMessages(threadId)
+    let loadOlder: OpeningActivities["loadOlder"]
     const promise = (async () => {
       try {
         const [messagesResult, activitiesResult] = await Promise.allSettled([
@@ -815,7 +814,7 @@ function hydrateThreadAtomic(
             limit: INITIAL_MESSAGE_PAGE_SIZE,
             light: true,
           }) as Promise<ChatMessage[] | null>,
-          loadThreadActivities(threadId),
+          loadOpeningActivities(threadId),
         ])
 
         // A replay can outrun the thread list, or the chat can be deleted
@@ -840,11 +839,15 @@ function hydrateThreadAtomic(
           )
         }
 
-        const activities =
+        const opening =
           activitiesResult.status === "fulfilled"
             ? activitiesResult.value
             : null
-        if (activitiesResult.status === "rejected") {
+        loadOlder = opening?.loadOlder
+        if (activitiesResult.status === "fulfilled") {
+          failedActivityReads.delete(threadId)
+        } else {
+          failedActivityReads.add(threadId)
           log.error(
             "[chat-store] Failed to hydrate thread activities",
             threadId,
@@ -865,7 +868,7 @@ function hydrateThreadAtomic(
             },
             activitiesLoadedByThread: {
               ...state.activitiesLoadedByThread,
-              [threadId]: true,
+              [threadId]: !loadOlder,
             },
           }
 
@@ -900,13 +903,13 @@ function hydrateThreadAtomic(
             }
           }
 
-          if (activitiesResult.status === "fulfilled") {
+          if (opening) {
             patch.activitiesByThread = {
               ...state.activitiesByThread,
-              [threadId]: Array.isArray(activities)
+              [threadId]: Array.isArray(opening.rows)
                 ? capThreadActivities(
                     mergeHandoffSnapshot(
-                      activities,
+                      opening.rows,
                       state.activitiesByThread[threadId] ?? [],
                       initialActivities
                     )
@@ -917,14 +920,59 @@ function hydrateThreadAtomic(
 
           return patch
         })
+        if (loadOlder) {
+          openingActivities.set(
+            threadId,
+            new Set(get().activitiesByThread[threadId])
+          )
+        }
       } finally {
         watcher.stop()
         hydrationInFlight.delete(threadId)
+      }
+    })()
+    const activitiesPromise = (async () => {
+      try {
+        await promise
+        const opened = openingActivities.get(threadId)
+        if (!loadOlder || !opened) return
+        const stillShown = () =>
+          showsOpeningActivities(get().activitiesByThread[threadId], opened)
+        const older = await loadOlder(stillShown).catch((err: unknown) => {
+          // The outlines stay; the next opening reads the whole rows again.
+          if (stillShown()) failedActivityReads.add(threadId)
+          log.error(
+            "[chat-store] Failed to load older thread activities",
+            threadId,
+            describeError(err)
+          )
+          return []
+        })
+        // The chat was rewound, evicted or deleted while they were read.
+        if (!stillShown()) return
+        set((state) => ({
+          activitiesByThread: {
+            ...state.activitiesByThread,
+            [threadId]: capThreadActivities(
+              withOlderActivities(
+                state.activitiesByThread[threadId] ?? [],
+                opened,
+                older
+              )
+            ),
+          },
+          activitiesLoadedByThread: {
+            ...state.activitiesLoadedByThread,
+            [threadId]: true,
+          },
+        }))
+      } finally {
+        openingActivities.delete(threadId)
         activityHydrationInFlight.delete(threadId)
       }
     })()
     hydrationInFlight.set(threadId, promise)
-    activityHydrationInFlight.set(threadId, promise)
+    activityHydrationInFlight.set(threadId, activitiesPromise)
     return promise
   }
 
@@ -1300,10 +1348,20 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   hydrateThreadActivities: async (threadId, force = false) => {
     const s = get()
-    if (s.activitiesLoadedByThread[threadId] && !force) return
+    if (
+      s.activitiesLoadedByThread[threadId] &&
+      !failedActivityReads.has(threadId) &&
+      !force
+    )
+      return
     const existing = activityHydrationInFlight.get(threadId)
     if (existing) {
-      if (!force) return existing
+      // A rewind dropped what the running load was completing: start over.
+      const opened = openingActivities.get(threadId)
+      const dropped =
+        opened !== undefined &&
+        !showsOpeningActivities(s.activitiesByThread[threadId], opened)
+      if (!force && !dropped) return existing
       return queueHydration(
         forcedActivityHydrationQueued,
         threadId,
@@ -1312,9 +1370,14 @@ export const useChatStore = create<ChatState>((set, get) => ({
       )
     }
 
+    const listed = s.threads.some((thread) => thread.id === threadId)
+    const deletedMeanwhile = () =>
+      listed && !get().threads.some((thread) => thread.id === threadId)
     const promise = (async () => {
       try {
         const activities = await loadThreadActivities(threadId)
+        if (deletedMeanwhile()) return
+        failedActivityReads.delete(threadId)
         set((state) => ({
           activitiesByThread: {
             ...state.activitiesByThread,
@@ -1334,6 +1397,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
           },
         }))
       } catch (err) {
+        if (deletedMeanwhile()) return
+        failedActivityReads.add(threadId)
         log.error(
           "[chat-store] Failed to hydrate thread activities",
           threadId,
@@ -1713,8 +1778,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
     const thread = snap.threads.find((t) => t.id === threadId)
     // Check after hydration, including when a replay arrived during startup.
     if (thread?.messages.some((saved) => saved.id === message.id)) return
+    // A chat whose history could not be read is empty here, not new.
     const isFirstUserMessage =
-      thread && thread.messages.length === 0 && message.role === "user"
+      thread &&
+      thread.messages.length === 0 &&
+      message.role === "user" &&
+      !snap.messageHydrationErrorsByThread[threadId]
 
     noteLocalMessage(threadId, message.id)
     set((state) => ({
@@ -2345,6 +2414,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
           delete restSettings[threadId]
           unsyncedMessageIds.delete(threadId)
           awaitingServerMessages.delete(threadId)
+          failedActivityReads.delete(threadId)
           persistThreadSettings(
             restSettings as Record<string, Record<string, unknown>>
           )

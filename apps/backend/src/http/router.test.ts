@@ -18,6 +18,7 @@ import {
   type ApiKeyPoolView,
   type ApiKeyProvider,
 } from "@betterc0de/schema"
+import { settlesPendingRequest } from "@betterc0de/schema/pending-requests"
 import * as git from "../services/git"
 import { buildApp as buildAppUnfilled } from "./router"
 import { recoverPendingCheckpointReverts as recoverPendingCheckpointRevertsUnfilled } from "../services/checkpoint-revert-saga"
@@ -31,6 +32,7 @@ import {
   getSessionPermission,
   setSessionPermission,
 } from "../provider/permissions"
+import { StalePendingProviderRequestError } from "../provider/runtime/pendingRequestErrors"
 import { ThreadTurnCoordinator } from "../provider/threadTurnCoordinator"
 import { WorkspaceRecoveryGate } from "../services/workspace-recovery-gate"
 import { openDatabase } from "../persistence/db"
@@ -1461,6 +1463,46 @@ describe("buildApp HTTP metrics", () => {
         }),
       })
     )
+  })
+
+  it("settles a question the provider no longer knows", async () => {
+    const upsert = vi.fn()
+    const app = buildApp(makeConfig(), {
+      ...makeState(),
+      providerHub: {
+        has: vi.fn(() => true),
+        respondToRequest: vi.fn(async () => {
+          throw new StalePendingProviderRequestError("user-input", "question-1")
+        }),
+      },
+      providerSessionBindings: {
+        getLatestForThreadProvider: vi.fn(() => ({
+          providerInstanceId: "cursor",
+        })),
+      },
+      threadActivities: { upsert },
+    } as unknown as AppState)
+
+    const response = await app.request("/api/v1/chat/user-input/reject", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer secret",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        threadId: "thread-1",
+        providerKind: "cursor",
+        requestId: "question-1",
+      }),
+    })
+
+    expect(response.status).toBe(502)
+    expect(await response.json()).toMatchObject({
+      error: expect.stringContaining("Stale pending user-input request"),
+    })
+    // Clients keep a request open unless the failure says it is gone.
+    expect(upsert).toHaveBeenCalledOnce()
+    expect(settlesPendingRequest(upsert.mock.calls[0]![0])).toBe(true)
   })
 
   it("defers source proposed plan implementation until the provider turn starts", async () => {
@@ -3993,9 +4035,22 @@ describe("thread recovery fencing and pagination", () => {
       beforeThreadId: "thread-b",
     })
 
+    listThreadsPage.mockReturnValueOnce({ items: [], next: null })
     expect(
-      (await app.request("/api/v1/threads?limit=0", { headers })).status
-    ).toBe(400)
+      (await app.request("/api/v1/threads?limit=1000", { headers })).status
+    ).toBe(200)
+    expect(listThreadsPage).toHaveBeenNthCalledWith(3, {
+      limit: 1000,
+      beforeUpdatedAt: undefined,
+      beforeThreadId: undefined,
+    })
+
+    for (const limit of ["0", "1001", "1.5"]) {
+      expect(
+        (await app.request(`/api/v1/threads?limit=${limit}`, { headers }))
+          .status
+      ).toBe(400)
+    }
     expect(
       (
         await app.request("/api/v1/threads?cursor=not-base64-json", {
@@ -4003,7 +4058,7 @@ describe("thread recovery fencing and pagination", () => {
         })
       ).status
     ).toBe(400)
-    expect(listThreadsPage).toHaveBeenCalledTimes(2)
+    expect(listThreadsPage).toHaveBeenCalledTimes(3)
   })
 
   it("paginates thread activities with an opaque compound cursor", async () => {
@@ -4106,6 +4161,72 @@ describe("thread recovery fencing and pagination", () => {
       expect((await app.request(path, { headers })).status).toBe(400)
     }
     expect(listByThreadPage).toHaveBeenCalledTimes(3)
+  })
+
+  it("answers kinds=state in brief and leaves the cursor where it was", async () => {
+    const output = "An invented line of output.\n".repeat(600)
+    const listByThreadPage = vi.fn().mockReturnValue({
+      items: [
+        {
+          activity_id: "approval",
+          thread_id: "thread-1",
+          turn_id: "turn-1",
+          kind: "approval.requested",
+          tone: "approval",
+          summary: "Allow this?",
+          payload: { requestId: "request-1" },
+          sequence: 1,
+          created_at: "2026-07-23T00:00:01.000Z",
+        },
+        {
+          activity_id: "tool",
+          thread_id: "thread-1",
+          turn_id: "turn-1",
+          kind: "tool.completed",
+          tone: "tool",
+          summary: "Ran a command",
+          payload: { toolId: "tool-1", toolName: "Bash", output },
+          sequence: 2,
+          created_at: "2026-07-23T00:00:02.000Z",
+        },
+      ],
+      next: {
+        sequence: 1,
+        createdAt: "2026-07-23T00:00:01.000Z",
+        activityId: "approval",
+      },
+    })
+    const app = buildApp(makeConfig(), {
+      ...makeState(),
+      // Nothing is written in between, so answers come from the route's cache
+      // where one fits: the brief one must not be taken for the whole one.
+      db: { prepare: () => ({ get: () => ({ count: 1 }) }) },
+      threadActivities: { listByThreadPage },
+    } as unknown as AppState)
+    const headers = { Authorization: "Bearer secret" }
+    const url = "/api/v1/threads/thread-1/activities?limit=2"
+
+    const first = await app.request(url, { headers })
+    const cursor = first.headers.get("x-next-cursor")!
+    const older = `${url}&cursor=${encodeURIComponent(cursor)}`
+    const whole = await app.request(older, { headers })
+    const state = await app.request(`${older}&kinds=state`, { headers })
+
+    expect(state.status).toBe(200)
+    expect(state.headers.get("x-next-cursor")).toBe(cursor)
+    expect(await whole.json()).toMatchObject([{}, { payload: { output } }])
+    const rows = (await state.json()) as Array<{ id: string; payload: unknown }>
+    expect(rows.map((row) => row.id)).toEqual(["approval", "tool"])
+    expect(rows[0]?.payload).toEqual({ requestId: "request-1" })
+    expect(rows[1]?.payload).toMatchObject({
+      toolId: "tool-1",
+      outputTruncated: true,
+    })
+    expect(JSON.stringify(rows).length).toBeLessThan(1_500)
+
+    expect(
+      (await app.request(`${url}&kinds=everything`, { headers })).status
+    ).toBe(400)
   })
 })
 

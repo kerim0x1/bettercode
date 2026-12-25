@@ -52,6 +52,33 @@ describe("thread message codec", () => {
     }
   )
 
+  it("keeps who wrote a reply when saving a fork", () => {
+    const noted = {
+      providerKind: "codex",
+      systemInstructionCharacters: 1200,
+      transcriptTruncated: true,
+      automatic: "restart",
+    }
+    const row = {
+      message_id: "reply",
+      turn_id: "turn-1",
+      role: "assistant",
+      created_at: "2026-07-11T05:00:00.000Z",
+    }
+    const reply = chatMessageResponseSchema.parse(
+      hydrateMessageRow({
+        ...row,
+        content_json: serializeMessage({ ...row, content: "", extra: noted }),
+      })
+    )
+    const fork = parseThreadSaveMessage(
+      threadSaveMessageSchema.parse({ ...reply, id: "fork-1", turnId: null })
+    )
+    expect(
+      hydrateMessageRow({ ...fork, content_json: serializeMessage(fork) })
+    ).toMatchObject(noted)
+  })
+
   it.each([
     { role: "assistant", status: "streaming" },
     { role: "assistant", status: undefined },

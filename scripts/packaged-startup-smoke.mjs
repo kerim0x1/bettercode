@@ -5,7 +5,10 @@ import { constants as fsConstants } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import {
+  DEFAULT_BACKEND_PORTS,
+  findHealthyBackend,
   findPackagedExecutableFiles,
+  packagedProcesses,
   parseDevToolsWebSocketUrl,
   removeDirectoryWithRetries,
   selectRendererTarget,
@@ -31,8 +34,9 @@ const startupTimeoutMs = 30_000
 const stabilityWindowMs = 2_000
 const childExitTimeoutMs = 5_000
 const gracefulExitTimeoutMs = 10_000
+// On CI's macOS x64 the app was still there 15 s after SIGKILL, twice.
+const killedExitTimeoutMs = 30_000
 const taskkillTimeoutMs = 5_000
-const defaultBackendPorts = [3773, 3774, 3775, 3776]
 const packaged = explicitExecutable
   ? await describePackagedExecutable(explicitExecutable)
   : await findPackagedApplication(releaseDir)
@@ -42,7 +46,7 @@ let successMessage = null
 
 if (packaged.resourcesDir) await validatePackageStructure(packaged)
 
-const preexistingBackend = await findHealthyBackend(defaultBackendPorts)
+const preexistingBackend = await findHealthyBackend(DEFAULT_BACKEND_PORTS)
 if (preexistingBackend) {
   throw new Error(
     `Refusing a false-positive package smoke: BetterC0de health already responds on port ${preexistingBackend.port}.`
@@ -260,8 +264,8 @@ async function waitForPackagedReady(processHandle, diagnostics) {
     assertProcessHealthy(processHandle, diagnostics())
     const readyPort = parseReadyPort(diagnostics())
     const candidates = readyPort
-      ? [readyPort, ...defaultBackendPorts.filter((port) => port !== readyPort)]
-      : defaultBackendPorts
+      ? [readyPort, ...DEFAULT_BACKEND_PORTS.filter((port) => port !== readyPort)]
+      : DEFAULT_BACKEND_PORTS
     const health = await findHealthyBackend(candidates)
     if (health) return health
     await delay(250)
@@ -448,22 +452,6 @@ function parseReadyPort({ stdout: out, stderr: err }) {
   return null
 }
 
-async function findHealthyBackend(ports) {
-  for (const port of ports) {
-    try {
-      const response = await fetch(`http://127.0.0.1:${port}/health`, {
-        signal: AbortSignal.timeout(750),
-      })
-      if (!response.ok) continue
-      const body = await response.json()
-      if (body?.status === "ok" && body?.db === "ok") return { port, body }
-    } catch {
-      // Not ready on this candidate port yet.
-    }
-  }
-  return null
-}
-
 // release:check hands the verified unpacked build to the installer step
 // through this file; CI jobs use the GITHUB_OUTPUT value below.
 async function writeSmokeResult({ executable, packageRoot }) {
@@ -482,19 +470,7 @@ function packageProcessIds({ packageRoot, executable }) {
   const listing = spawnSync("ps", ["-eo", "pid=,args="], { encoding: "utf8" })
   if (listing.status !== 0) return []
   const markers = [packageRoot, executable, "/tmp/appimage_extracted_", "/tmp/.mount_"]
-  const processes = []
-  for (const line of listing.stdout.split("\n")) {
-    const match = line.trim().match(/^(\d+)\s+(.*)$/)
-    if (!match) continue
-    const [, pid, args] = match
-    // The display server and its wrapper go last, after the app has quit.
-    if (/\bxvfb-run\b|\bXvfb\b/.test(args)) continue
-    if (Number(pid) === process.pid || args.includes("packaged-startup-smoke")) continue
-    if (markers.some((marker) => args.includes(marker))) {
-      processes.push({ pid: Number(pid), args: args.slice(0, 200) })
-    }
-  }
-  return processes
+  return packagedProcesses(listing.stdout, markers, process.pid)
 }
 
 function isPidAlive(pid) {
@@ -536,9 +512,7 @@ async function waitForPidsExit(pids, timeoutMs) {
  */
 async function stopPackageProcesses(packaged) {
   if (process.platform === "win32") return // taskkill /T covers the whole tree.
-  const mains = packageProcessIds(packaged).filter(
-    (entry) => entry.args.includes("--remote-debugging-port") && !entry.args.includes("--type=")
-  )
+  const mains = packageProcessIds(packaged).filter((entry) => entry.main)
   if (mains.length > 0) {
     signalPids(mains.map((entry) => entry.pid), "SIGTERM")
     const deadline = Date.now() + gracefulExitTimeoutMs
@@ -556,7 +530,7 @@ async function stopPackageProcesses(packaged) {
   signalPids(pids, "SIGTERM")
   const stubborn = await waitForPidsExit(pids, childExitTimeoutMs)
   signalPids(stubborn, "SIGKILL")
-  const survivors = await waitForPidsExit(stubborn, childExitTimeoutMs)
+  const survivors = await waitForPidsExit(stubborn, killedExitTimeoutMs)
   if (survivors.length > 0) {
     throw new Error(`Processes from the package survived SIGKILL: ${survivors.join(", ")}`)
   }
@@ -643,7 +617,7 @@ async function stopChildTree(processHandle) {
     } catch {
       processHandle.kill("SIGKILL")
     }
-    await waitForChildExit(processHandle, childExitTimeoutMs)
+    await waitForChildExit(processHandle, killedExitTimeoutMs)
   }
 }
 

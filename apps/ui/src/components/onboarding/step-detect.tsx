@@ -7,7 +7,7 @@ import { CheckIcon, Loader2Icon, TerminalIcon } from "lucide-react"
 import { StepHeader, NavFooter } from "./shared"
 
 export function DetectStep() {
-  const { cliStatus, scanning, nextStep, prevStep } = useOnboardingStore()
+  const { cliStatus, cliScanning, nextStep, prevStep } = useOnboardingStore()
 
   return (
     <div className="w-full max-w-lg">
@@ -27,7 +27,7 @@ export function DetectStep() {
             />
           }
           status={cliStatus?.claude}
-          scanning={scanning}
+          scanning={cliScanning}
         />
 
         <CliCard
@@ -40,7 +40,7 @@ export function DetectStep() {
             />
           }
           status={cliStatus?.codex}
-          scanning={scanning}
+          scanning={cliScanning}
         />
 
         <CliCard
@@ -53,7 +53,7 @@ export function DetectStep() {
             />
           }
           status={cliStatus?.antigravity}
-          scanning={scanning}
+          scanning={cliScanning}
         />
 
         <CliCard
@@ -66,7 +66,7 @@ export function DetectStep() {
             />
           }
           status={cliStatus?.["grok-cli"]}
-          scanning={scanning}
+          scanning={cliScanning}
         />
 
         {/* Cursor ships no logo asset — the generic terminal glyph is the
@@ -75,7 +75,7 @@ export function DetectStep() {
           name="Cursor"
           icon={<TerminalIcon className="size-5 text-muted-foreground" />}
           status={cliStatus?.cursor}
-          scanning={scanning}
+          scanning={cliScanning}
         />
       </div>
 
@@ -118,9 +118,9 @@ function CliCard({
           </p>
         )}
       </div>
-      {!status || scanning ? (
+      {scanning ? (
         <Loader2Icon className="size-4 animate-spin text-muted-foreground" />
-      ) : status.installed ? (
+      ) : !status ? null : status.installed ? (
         <Badge
           variant="outline"
           className="gap-1 border-emerald-500/30 text-emerald-500"

@@ -16,6 +16,7 @@ import {
   openWorkspace,
 } from "@/services/backend/runtime"
 import { resolveProviderTarget } from "@/lib/resolve-provider-target"
+import { resolveThreadRuntimePath } from "@/lib/thread-context"
 import type { UiProvider } from "@/lib/provider-types"
 import type { EditorSidebarView } from "@/lib/preferences-store"
 import type { ChatSubmitPayload } from "@/hooks/use-chat-submit"
@@ -147,8 +148,8 @@ const SystemBrowserDialog = lazy(() =>
  * from the app UI store.
  */
 export interface AppModalsProps {
-  /** The focused chat; only its id and project root are used. */
-  activeThread: Pick<ChatThread, "id" | "projectPath"> | null
+  /** The focused chat; only its id and checkout are used. */
+  activeThread: Pick<ChatThread, "id" | "projectPath" | "worktreePath"> | null
   minimalChat: boolean
   providers: UiProvider[]
   handleSubmit: (payload: ChatSubmitPayload) => void
@@ -203,6 +204,8 @@ function AppModalsImpl({
   setVoiceModalOpen,
   startVoice,
 }: AppModalsProps) {
+  // Like the editor and the sidebar: a chat with its own worktree works there.
+  const projectPath = resolveThreadRuntimePath(activeThread) ?? undefined
   const {
     planModalContent,
     planModalSourceProposedPlan,
@@ -429,7 +432,7 @@ function AppModalsImpl({
           open={true}
           onClose={() => setEditingFile(null)}
           filePath={editingFile}
-          cwd={activeThread?.projectPath || undefined}
+          cwd={projectPath}
         />
       )}
 
@@ -527,7 +530,7 @@ function AppModalsImpl({
         <FileExplorerDialog
           open={true}
           onOpenChange={setFileExplorerModal}
-          projectPath={activeThread?.projectPath}
+          projectPath={projectPath}
           minimalChat={minimalChat}
           onFileSelect={(path: string) => {
             setEditingFile(path)
@@ -540,7 +543,7 @@ function AppModalsImpl({
         <SourceControlDialog
           open={true}
           onOpenChange={setGitModal}
-          projectPath={activeThread?.projectPath}
+          projectPath={projectPath}
           minimalChat={minimalChat}
         />
       )}
@@ -565,7 +568,7 @@ function AppModalsImpl({
         <EditorCommandPaletteDialog
           open={true}
           onOpenChange={setCommandPaletteOpen}
-          projectPath={activeThread?.projectPath}
+          projectPath={projectPath}
           appMode={appMode}
           setAppMode={setAppMode}
           setSidebarOpen={setSidebarOpen}
@@ -592,7 +595,7 @@ function AppModalsImpl({
         <EditorQuickOpenDialog
           open={true}
           onOpenChange={setQuickOpenOpen}
-          projectPath={activeThread?.projectPath}
+          projectPath={projectPath}
           onOpenFolder={() => {
             setSystemBrowserIntent("editor-open-folder")
             setSystemBrowserOpen(true)
@@ -615,7 +618,7 @@ function AppModalsImpl({
         <EditorWorkspaceSymbolsDialog
           open={true}
           onOpenChange={setWorkspaceSymbolsOpen}
-          projectPath={activeThread?.projectPath}
+          projectPath={projectPath}
           onOpenFolder={() => {
             setSystemBrowserIntent("editor-open-folder")
             setSystemBrowserOpen(true)

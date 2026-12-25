@@ -7,12 +7,9 @@
 
 /** HH:MM (locale-aware). Returns empty string if the input is unparseable. */
 export function formatTime(iso: string): string {
-  try {
-    const d = new Date(iso)
-    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-  } catch {
-    return ""
-  }
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ""
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
 }
 
 /** Short human-readable token count: 1234 → "1.2k", 1_500_000 → "1.5m". */
@@ -21,7 +18,7 @@ export function formatTokens(value: number | null): string {
   if (value < 1_000) return `${Math.round(value)}`
   if (value < 10_000)
     return `${(value / 1_000).toFixed(1).replace(/\.0$/, "")}k`
-  if (value < 1_000_000) return `${Math.round(value / 1_000)}k`
+  if (value < 999_500) return `${Math.round(value / 1_000)}k`
   return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, "")}m`
 }
 

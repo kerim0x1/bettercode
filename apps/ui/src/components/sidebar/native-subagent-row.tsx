@@ -48,16 +48,17 @@ export const NativeSubagentRow = memo(function NativeSubagentRow({
     subagent.signal === "working",
     1000
   )
-  const parentActive = useChatStore(
-    (s) => s.activeThreadId === subagent.parentThreadId
-  )
   const focused = useSubagentFocusStore(
     (s) =>
       s.target?.threadId === subagent.parentThreadId &&
       ((!!subagent.toolId && s.target.toolId === subagent.toolId) ||
         (!!subagent.agentId && s.target.agentId === subagent.agentId))
   )
-  const highlighted = parentActive && focused
+  // Only the focused row asks for the open chat. Otherwise every row of a chat
+  // is drawn again whenever that chat is opened or left.
+  const highlighted = useChatStore(
+    (s) => focused && s.activeThreadId === subagent.parentThreadId
+  )
 
   const timeText =
     elapsed !== null

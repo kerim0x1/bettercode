@@ -20,4 +20,6 @@ module.exports = {
   // Native and Expo through Babel. On a CI runner with a cold transform
   // cache that alone can take longer than Jest's default of 5 s.
   testTimeout: 30_000,
+  // Same limit as in apps/ui/vitest.config.ts, for the same reason.
+  ...(process.env.CI ? {} : { maxWorkers: "50%" }),
 }

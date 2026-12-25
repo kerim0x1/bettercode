@@ -25,6 +25,7 @@ import {
   approvalRequestId as toApprovalRequestId,
   threadId as toThreadId,
 } from "../../provider/runtime"
+import { StalePendingProviderRequestError } from "../../provider/runtime/pendingRequestErrors"
 import type { ThreadActivityProjection } from "../../persistence/projections"
 import { broadcastThreadActivity } from "../../ws/threadActivityBroadcast"
 import { withCheckpointRecoveryMutation } from "../checkpoint-recovery-fence"
@@ -194,6 +195,12 @@ function providerRequestFailure(
     readonly cause: unknown
   }
 ): HttpError {
+  // Clients close a request only when the failure says that it is gone. The
+  // message names just the request, so it is safe to pass on.
+  const detail =
+    input.cause instanceof StalePendingProviderRequestError
+      ? input.cause.message
+      : input.detail
   logger.error(
     {
       err: input.cause,
@@ -213,11 +220,11 @@ function providerRequestFailure(
       providerInstanceId: input.providerInstanceId ?? undefined,
       requestId: input.requestId,
       requestKind: input.requestKind,
-      detail: input.detail,
+      detail,
       sequence: nextRouteActivitySequence(),
     })
   )
-  return toProviderRequestHttpError(input.cause, input.detail)
+  return toProviderRequestHttpError(input.cause, detail)
 }
 
 function toProviderRequestHttpError(cause: unknown, detail: string): HttpError {

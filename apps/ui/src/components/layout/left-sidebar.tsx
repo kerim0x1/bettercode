@@ -17,6 +17,7 @@ import {
   SearchIcon,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { ignoreEmbeddedPages } from "@/lib/embedded-pages"
 import { isRemoteRuntime } from "@/services/backend/runtime"
 import { hasElectronApi } from "@/services/ipc-facade"
 import { ModePicker, SampleActions, SampleHistory } from "@/preview/sidebar"
@@ -305,6 +306,7 @@ function LeftSidebarImpl({
         className="absolute inset-y-0 right-0 z-10 w-1 cursor-col-resize hover:bg-primary/20 active:bg-primary/30"
         onMouseDown={(e) => {
           e.preventDefault()
+          const restorePages = ignoreEmbeddedPages()
           const startX = e.clientX
           const startW = sidebarWidth
           // Widths are stored against the 1920px reference. Convert the
@@ -334,6 +336,7 @@ function LeftSidebarImpl({
             }
           }
           const onUp = () => {
+            restorePages()
             if (rafId) {
               window.cancelAnimationFrame(rafId)
               rafId = 0

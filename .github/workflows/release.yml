@@ -44,6 +44,9 @@ concurrency:
 env:
   BETTERC0DE_DISABLE_PING: "1"
   BETTERC0DE_DISABLE_CRASH_REPORTS: "1"
+  # onnxruntime-node comes with the speech models, which run in the browser.
+  # Its install script would load 236 MB of Nvidia files on Linux x64.
+  ONNXRUNTIME_NODE_INSTALL: "skip"
 
 permissions:
   contents: read
@@ -104,6 +107,8 @@ jobs:
 
       - name: Prepare
         uses: ./.github/actions/prepare
+        with:
+          save-caches: "false"
 
       # The DMG is laid out on a mounted disk image, which is then ejected.
       # While Spotlight indexes the freshly mounted volume, the eject fails
@@ -142,7 +147,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025, macos-15]
+        # Not macos-15 like the packaging leg: that image often has no free runner.
+        os: [ubuntu-24.04, windows-2025, macos-26]
         node: ["24.21.0"]
     steps:
       - name: Checkout
@@ -155,6 +161,7 @@ jobs:
       - name: Prepare
         uses: ./.github/actions/prepare
         with:
+          save-caches: "false"
           node-version: ${{ matrix.node }}
 
       - name: release:check up to the production build
@@ -178,6 +185,7 @@ jobs:
       - name: Prepare
         uses: ./.github/actions/prepare
         with:
+          save-caches: "false"
           desktop: "false"
 
       - name: Install
@@ -185,6 +193,8 @@ jobs:
 
       - name: Prepare Android
         uses: ./.github/actions/prepare-android
+        with:
+          save-caches: "false"
 
       - name: Build and check the APK with the release key
         env:
@@ -239,6 +249,7 @@ jobs:
       - name: Prepare
         uses: ./.github/actions/prepare
         with:
+          save-caches: "false"
           desktop: "false"
 
       - name: Install
@@ -257,13 +268,36 @@ jobs:
     name: Publish the release
     needs: [tag, release-check, node-compat, mobile-android, mobile-ios]
     # The phone app's jobs are skipped until it joins releases; a skipped
-    # job does not hold the desktop release back, a failed one does.
-    if: startsWith(github.ref, 'refs/tags/v') && !cancelled() && !failure()
+    # job does not hold the desktop release back, a failed one does. A job
+    # that never got a runner ends as "cancelled", which is neither a failure
+    # nor a cancelled run, so the results are named too.
+    if: >-
+      startsWith(github.ref, 'refs/tags/v') && !cancelled() && !failure() &&
+      needs.tag.result == 'success' &&
+      needs.release-check.result == 'success' &&
+      needs.node-compat.result == 'success' &&
+      contains(fromJSON('["success", "skipped"]'), needs.mobile-android.result) &&
+      contains(fromJSON('["success", "skipped"]'), needs.mobile-ios.result)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
+      actions: read
       contents: write
     steps:
+      # A matrix has one result for all its legs, and GitHub does not document
+      # which one when a single leg is cancelled. This looks at every leg.
+      - name: Every job of this run passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          jobs="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" \
+            --jq '.jobs[] | select(.status == "completed" and .conclusion != "success" and .conclusion != "skipped") | "\(.name): \(.conclusion)"')"
+          if [ -n "$jobs" ]; then
+            echo "::error::Not every job passed. Re-run the failed jobs."
+            echo "$jobs"
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -273,7 +307,6 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: .nvmrc
-          cache: npm
 
       - name: Install the release tooling
         # Only JavaScript dependencies are needed here (yaml).
@@ -344,6 +377,7 @@ jobs:
       - name: Prepare
         uses: ./.github/actions/prepare
         with:
+          save-caches: "false"
           desktop: "false"
 
       - name: Install

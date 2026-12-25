@@ -1,4 +1,6 @@
 import assert from "node:assert/strict"
+import { spawn } from "node:child_process"
+import { once } from "node:events"
 import fs from "node:fs"
 import { createRequire } from "node:module"
 import os from "node:os"
@@ -19,6 +21,7 @@ import {
   parseEnvFile,
   readReleaseCertificate,
   releaseSigningSettings,
+  waitForBoot,
 } from "./mobile-android.mjs"
 import { EXPECTED_ANDROID_ABIS } from "./mobile-checks.mjs"
 
@@ -223,6 +226,35 @@ test("boots the test emulator on a port no other emulator uses", () => {
   assert.equal(freeEmulatorPort([]), 5554)
   assert.equal(freeEmulatorPort(["emulator-5554", "R5CT12345"]), 5556)
   assert.equal(freeEmulatorPort(["emulator-5556"]), 5554)
+})
+
+test("an emulator that does not boot is stopped, not left running without a window", async () => {
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" })
+  const exited = once(child, "exit")
+  const calls = []
+  const adb = (args) => {
+    calls.push(args.join(" "))
+    return "List of devices attached\n"
+  }
+  try {
+    await assert.rejects(
+      waitForBoot(child, { avd: "Test", serial: "emulator-5554", logFile: "emulator.log", adb, appearMs: 100, quitMs: 100 }),
+      /Timed out after 0s waiting for Test to appear in adb/
+    )
+    assert.equal(calls.at(-1), "-s emulator-5554 emu kill")
+    await exited
+  } finally {
+    child.kill("SIGKILL")
+  }
+})
+
+test("an emulator that ends before it has booted is reported at once", async () => {
+  const child = spawn(process.execPath, ["-e", "process.exit(3)"], { stdio: "ignore" })
+  await once(child, "exit")
+  await assert.rejects(
+    waitForBoot(child, { avd: "Test", serial: "emulator-5554", logFile: "emulator.log", adb: () => "" }),
+    /The emulator ended \(3\) before it had booted; see .*emulator\.log/
+  )
 })
 
 test("lists the devices adb can use", () => {

@@ -53,6 +53,14 @@ function makeStream(message: {
         .map((b) => b.text as string)
         .join("")
       if (text) for (const cb of handlers.text ?? []) cb(text)
+      for (const block of message.content) {
+        if (block.type !== "thinking") continue
+        const delta = { type: "thinking_delta", thinking: block.thinking }
+        for (const cb of handlers.streamEvent ?? []) {
+          cb({ type: "content_block_delta", delta })
+        }
+        for (const cb of handlers.contentBlock ?? []) cb(block)
+      }
       return message
     },
   }
@@ -322,6 +330,107 @@ describe("ClaudeApiAdapter agent loop", () => {
         )
     )
     expect(toolResultMsg).toBeTruthy()
+  })
+
+  it("reports billed tokens as a sum and context use of the last request", async () => {
+    streamMock
+      .mockReturnValueOnce(
+        makeStream({
+          content: [{ type: "tool_use", id: "tu_1", name: "Read", input: {} }],
+          usage: {
+            input_tokens: 100,
+            output_tokens: 20,
+            cache_creation_input_tokens: 1_000,
+          },
+        })
+      )
+      .mockReturnValueOnce(
+        makeStream({
+          content: [{ type: "text", text: "done" }],
+          usage: {
+            input_tokens: 50,
+            output_tokens: 30,
+            cache_creation_input_tokens: 70,
+            cache_read_input_tokens: 1_000,
+          },
+        })
+      )
+    const adapter = new ClaudeApiAdapter("sk-test")
+    const events: LegacyProviderEvent[] = []
+    adapter
+      .subscribeEvents()
+      .on("event", (e: LegacyProviderEvent) => events.push(e))
+
+    await adapter.sendMessage(baseInput())
+
+    const usage = events
+      .filter((e) => e.event_type === "token_usage")
+      .map((e) => e.payload)
+    expect(usage).toEqual([
+      {
+        usage: {
+          inputTokens: 100,
+          outputTokens: 20,
+          usedTokens: 1_120,
+          cacheCreationTokens: 1_000,
+          cacheReadTokens: 0,
+        },
+      },
+      {
+        usage: {
+          inputTokens: 150,
+          outputTokens: 50,
+          usedTokens: 1_150,
+          cacheCreationTokens: 1_070,
+          cacheReadTokens: 1_000,
+        },
+      },
+    ])
+  })
+
+  it("keeps the thinking of every step of a turn", async () => {
+    streamMock
+      .mockReturnValueOnce(
+        makeStream({
+          content: [
+            { type: "thinking", thinking: "First look. ", signature: "s1" },
+            { type: "tool_use", id: "tu_1", name: "Read", input: {} },
+          ],
+          usage: USAGE,
+        })
+      )
+      .mockReturnValueOnce(
+        makeStream({
+          content: [
+            { type: "thinking", thinking: "Now answer.", signature: "s2" },
+            { type: "text", text: "done" },
+          ],
+          usage: USAGE,
+        })
+      )
+    const adapter = new ClaudeApiAdapter("sk-test")
+    // What a reader of the events holds: a replacement covers the whole turn.
+    let reasoning = ""
+    adapter.subscribeEvents().on("event", (e: LegacyProviderEvent) => {
+      const payload = e.payload as { delta?: string; text?: string }
+      if (e.event_type === "reasoning_delta") reasoning += payload.delta
+      if (e.event_type === "reasoning_replace") reasoning = payload.text ?? ""
+    })
+
+    await adapter.sendMessage(baseInput())
+
+    expect(reasoning).toBe("First look. Now answer.")
+  })
+
+  it("ends a refused request with a reason instead of an empty answer", async () => {
+    streamMock.mockReturnValueOnce(
+      makeStream({ content: [], usage: USAGE, stop_reason: "refusal" })
+    )
+    const adapter = new ClaudeApiAdapter("sk-test")
+    await expect(adapter.sendMessage(baseInput())).rejects.toThrow(
+      "Claude declined this request"
+    )
+    expect(streamMock).toHaveBeenCalledTimes(1)
   })
 
   it("advances the prompt-cache breakpoint onto the newest tool_result", async () => {
@@ -985,5 +1094,42 @@ describe("ClaudeApiAdapter agent loop", () => {
         )
     )
     expect(toolResult).toBeTruthy()
+  })
+
+  it("sends an object for a tool input that was cut or is no object", async () => {
+    streamMock.mockReturnValueOnce(
+      makeStream({ content: [{ type: "text", text: "ok" }], usage: USAGE })
+    )
+    const adapter = new ClaudeApiAdapter("sk-test")
+    await adapter.sendMessage(
+      baseInput({
+        history: [
+          { role: "user", content: "write it" },
+          {
+            role: "assistant",
+            content: "",
+            tool_calls: [
+              {
+                id: "c1",
+                name: "Write",
+                input: '{"path":"a.txt","content":"x',
+              },
+              { id: "c2", name: "Read", input: null },
+            ],
+          },
+          { role: "tool", tool_call_id: "c1", content: "written" },
+          { role: "tool", tool_call_id: "c2", content: "FILE BODY" },
+        ],
+      })
+    )
+
+    const messages = streamMock.mock.calls[0][0].messages as Array<{
+      content: Array<{ type: string; input?: unknown }>
+    }>
+    expect(
+      messages[1]!.content
+        .filter((block) => block.type === "tool_use")
+        .map((block) => block.input)
+    ).toEqual([{ input: '{"path":"a.txt","content":"x' }, {}])
   })
 })

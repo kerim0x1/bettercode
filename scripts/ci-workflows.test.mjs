@@ -5,6 +5,7 @@ import test from "node:test"
 
 import YAML from "yaml"
 
+import { SCOPES, parseOptions } from "./release-check.mjs"
 import { DEFAULT_AVD, MINIMUM_XCODE, androidRequirements } from "./mobile-toolchain.mjs"
 
 const root = path.resolve(import.meta.dirname, "..")
@@ -110,9 +111,21 @@ test("publishing waits for every platform, the Node compatibility leg and the ph
   // desktop release; a failed one must.
   assert.match(release.jobs.publish.if, /!failure\(\)/)
   assert.match(release.jobs.publish.if, /!cancelled\(\)/)
+  // Neither function sees a job that got no runner: it ends as "cancelled".
+  for (const name of ["tag", "release-check", "node-compat"]) {
+    assert.ok(release.jobs.publish.if.includes(`needs.${name}.result == 'success'`), name)
+  }
+  for (const name of ["mobile-android", "mobile-ios"]) {
+    assert.ok(
+      release.jobs.publish.if.includes(`contains(fromJSON('["success", "skipped"]'), needs.${name}.result)`),
+      name
+    )
+  }
+  const [first] = release.jobs.publish.steps
+  assert.match(first.run, /actions\/runs\/\$GITHUB_RUN_ID\/jobs\?filter=latest/, "every matrix leg is checked first")
   assert.equal(release.jobs["release-check"].strategy["fail-fast"], false)
   assert.deepEqual(release.permissions, { contents: "read" })
-  assert.deepEqual(release.jobs.publish.permissions, { contents: "write" })
+  assert.deepEqual(release.jobs.publish.permissions, { actions: "read", contents: "write" })
 })
 
 test("the phone app joins releases only when switched on, and only tags reach its secrets", () => {
@@ -146,6 +159,45 @@ test("the desktop legs leave the phone app to its own jobs", () => {
   for (const name of ["ci.yml", "release.yml"]) {
     const command = runs(readWorkflow(name).jobs["release-check"]).find((run) => run.includes("release:check"))
     assert.match(command, /--mobile none\b/, name)
+  }
+})
+
+/** Every `release:check` a job runs, as "<runner>: <scope>" for each matrix leg. */
+function scopesPerRunner(job) {
+  const matrix = job.strategy.matrix
+  const legs = matrix.include ?? matrix.os.map((os) => ({ os }))
+  return legs.flatMap((leg) =>
+    job.steps
+      .filter((step) => String(step.run ?? "").startsWith("npm run release:check"))
+      .filter((step) => !step.if || step.if === `matrix.os == '${leg.os}'`)
+      .map((step) => {
+        const command = step.run.replace(/\$\{\{ matrix\.(\w+) \}\}/g, (_, key) => leg[key]).replace(/\$\{\{.*?\}\}/g, "")
+        const args = command.replace("npm run release:check --", "").trim().split(/\s+/)
+        return { os: leg.os, ...parseOptions(args, {}) }
+      })
+  )
+}
+
+test("CI splits the release gate without leaving a part or a platform out", () => {
+  const { jobs } = readWorkflow("ci.yml")
+  const platforms = ["ubuntu-24.04", "windows-2025", "macos-15", "macos-15-intel"]
+  const runs = [...scopesPerRunner(jobs["source-check"]), ...scopesPerRunner(jobs["release-check"])]
+  const ran = (scope) => runs.filter((run) => run.scope === scope && !run.from && !run.until).map((run) => run.os)
+  assert.deepEqual(ran("tests").sort(), [...platforms].sort(), "the tests run on every platform")
+  assert.deepEqual(ran("platform").sort(), [...platforms].sort(), "the build and installers run on every platform")
+  assert.ok(ran("static").includes("ubuntu-24.04"), "the checks of tracked files run")
+  assert.deepEqual([...new Set(runs.map((run) => run.scope))].sort(), Object.keys(SCOPES).sort())
+
+  const next = scopesPerRunner(jobs["node-compat"])
+  for (const os of new Set(next.map((run) => run.os))) {
+    assert.deepEqual(next.filter((run) => run.os === os).map((run) => [run.scope, run.until]), [["tests", null], ["platform", "build"]], os)
+  }
+})
+
+test("a release runs the gate in one piece", () => {
+  const { jobs } = readWorkflow("release.yml")
+  for (const name of ["release-check", "node-compat"]) {
+    for (const command of runs(jobs[name])) assert.doesNotMatch(command, /--(scope|from|skip-install)\b/, name)
   }
 })
 
@@ -183,6 +235,33 @@ test("checkouts that never push keep the token out of .git/config", () => {
         assert.equal(step.with?.["persist-credentials"], false, `${name} ${jobName}`)
       }
     }
+  }
+})
+
+test("releases read caches and never save one, which only their own tag could read", () => {
+  const { jobs } = readWorkflow("release.yml")
+  for (const [name, job] of Object.entries(jobs)) {
+    for (const step of job.steps) {
+      const uses = String(step.uses ?? "")
+      if (uses.startsWith("./.github/actions/prepare")) assert.equal(step.with?.["save-caches"], "false", name)
+      assert.doesNotMatch(uses, /^actions\/cache@/, name)
+      if (uses.startsWith("actions/setup-node@")) assert.equal(step.with?.cache, undefined, name)
+    }
+  }
+  for (const action of ["prepare", "prepare-android"]) {
+    const { runs: composite } = YAML.parse(
+      fs.readFileSync(path.join(root, ".github", "actions", action, "action.yml"), "utf8")
+    )
+    // Maestro's key names its version, not the lockfile: a release finds main's
+    // cache under it, and a cache that was found is not saved again.
+    const saving = composite.steps.filter((step) => /^actions\/cache@/.test(step.uses ?? "") && !/Maestro/.test(step.name))
+    for (const step of saving) assert.match(step.if ?? "", /inputs\.save-caches == 'true'/, `${action}: ${step.name}`)
+    const reading = composite.steps.filter((step) => /^actions\/cache\/restore@/.test(step.uses ?? ""))
+    assert.deepEqual(
+      reading.map((step) => step.with),
+      saving.map((step) => step.with),
+      `${action}: both name the same cache`
+    )
   }
 })
 

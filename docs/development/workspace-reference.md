@@ -733,12 +733,13 @@ testing CI builds or a specific Claude Code binary.
 
 `npm run verify:source` runs the fast source gate (workspace versions,
 schema build, Desktop/Backend/Mobile typechecks, lint, packaging tests, and all three test suites).
-CI runs the full `npm run release:check`; see [ci.md](ci.md).
+CI runs the steps of `npm run release:check`, split over jobs; see [ci.md](ci.md).
 Individually:
 
 - `npm run typecheck` / `npm run typecheck:backend` — renderer / backend types
 - `npm run typecheck:shell` — Electron main and preload syntax (the gate); `npm run typecheck:shell:checkjs` type-checks them from JSDoc and is not clean yet, so no gate runs it
 - `npm test` / `npm run test:backend` — renderer / backend test suites
+- `npm run test:gates` — only the backend's static gates (line limits, module structure, contracts); takes seconds
 - `npm run lint` — some rules are warnings while existing code is fixed; see [ci.md](ci.md#lint-rules-and-ratchets)
 - `npm run smoke:multichat` — real composer, model-dropdown and file-review interactions in
   an isolated Electron profile, covering pane ownership, provider changes,

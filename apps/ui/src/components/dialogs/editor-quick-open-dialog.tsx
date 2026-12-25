@@ -21,6 +21,7 @@ import {
   type EditorQuickOpenItem,
 } from "@/lib/editor-quick-open"
 import { dispatchEditorGotoLine } from "@/lib/editor-go-to-line"
+import { useSelectedOptionInView } from "@/hooks/use-selected-option-in-view"
 import { cn } from "@/lib/utils"
 import {
   quickOpenFiles,
@@ -151,6 +152,8 @@ export function EditorQuickOpenDialog({
       })
   }
 
+  const listRef = useSelectedOptionInView<HTMLDivElement>(selectedIndex)
+
   const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "ArrowDown") {
       event.preventDefault()
@@ -239,6 +242,7 @@ export function EditorQuickOpenDialog({
           </div>
         ) : (
           <div
+            ref={listRef}
             className="max-h-[420px] overflow-y-auto p-1.5"
             role="listbox"
             aria-label="Quick open editors and files"
@@ -249,7 +253,7 @@ export function EditorQuickOpenDialog({
                 type="button"
                 role="option"
                 aria-selected={index === selectedIndex}
-                onMouseEnter={() => setSelectedIndex(index)}
+                onMouseMove={() => setSelectedIndex(index)}
                 onClick={() => openItem(item)}
                 className={cn(
                   "flex w-full items-center gap-2 rounded-2xl px-3 py-2 text-left text-sm transition-colors outline-none",

@@ -2,19 +2,22 @@ import { useState } from "react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
+import { ConfirmActionDialog } from "@/components/confirm-action-dialog"
+import { useMarketplaceCatalog } from "@/components/marketplace/use-marketplace-catalog"
 import { useOnboardingStore } from "@/lib/onboarding-store"
 import {
   CheckIcon,
   ChevronRightIcon,
   ChevronLeftIcon,
   DownloadIcon,
+  Loader2Icon,
   SearchIcon,
 } from "lucide-react"
 import { StepHeader, ItemIcon, MARKETPLACE } from "./shared"
 
 export function MarketplaceStep() {
   const { nextStep, prevStep } = useOnboardingStore()
-  const [installed, setInstalled] = useState<Set<string>>(new Set())
+  const catalog = useMarketplaceCatalog()
   const [search, setSearch] = useState("")
   const [tab, setTab] = useState<"all" | "provider" | "mcp" | "skill">("all")
 
@@ -71,7 +74,8 @@ export function MarketplaceStep() {
         ) : (
           <div className="grid grid-cols-3 gap-2.5">
             {filtered.map((item) => {
-              const isInstalled = installed.has(item.id)
+              const isInstalled = catalog.isInstalled(item)
+              const isBusy = catalog.busy.has(item.id)
               return (
                 <div
                   key={item.id}
@@ -134,15 +138,15 @@ export function MarketplaceStep() {
                         variant="outline"
                         size="sm"
                         className="h-7 w-full gap-1.5 text-[10px]"
-                        onClick={() =>
-                          setInstalled((p) => {
-                            const n = new Set(p)
-                            n.add(item.id)
-                            return n
-                          })
-                        }
+                        disabled={isBusy}
+                        onClick={() => catalog.install(item)}
                       >
-                        <DownloadIcon className="size-3" /> Install
+                        {isBusy ? (
+                          <Loader2Icon className="size-3 animate-spin" />
+                        ) : (
+                          <DownloadIcon className="size-3" />
+                        )}
+                        {isBusy ? "Installing" : "Install"}
                       </Button>
                     )}
                   </div>
@@ -163,7 +167,8 @@ export function MarketplaceStep() {
 
       <div className="mt-3 flex items-center gap-2">
         <p className="text-[10px] text-muted-foreground/40">
-          {filtered.length} items · {installed.size} installed
+          {filtered.length} items ·{" "}
+          {MARKETPLACE.filter(catalog.isInstalled).length} installed
         </p>
         <div className="flex-1" />
         <Button variant="outline" size="sm" onClick={prevStep}>
@@ -174,6 +179,10 @@ export function MarketplaceStep() {
           Next <ChevronRightIcon className="size-3.5" />
         </Button>
       </div>
+      <ConfirmActionDialog
+        request={catalog.confirmRequest}
+        onClose={() => catalog.setConfirmRequest(null)}
+      />
     </div>
   )
 }

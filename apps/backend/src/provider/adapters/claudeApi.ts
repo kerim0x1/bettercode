@@ -20,6 +20,7 @@ import { anthropicThinkingAlwaysOn } from "./modelFamilies"
 import { ApiModelCatalog } from "./apiModelCatalog"
 import {
   anthropicRequiresExplicitThinkingDisplay,
+  isRecord,
   parseAnthropicModelId,
 } from "@betterc0de/schema"
 import { BaseProviderAdapter } from "./baseAdapter"
@@ -209,13 +210,7 @@ export class ClaudeApiAdapter extends BaseProviderAdapter {
     const refresh = force || this.forceCatalogRefresh
     this.forceCatalogRefresh = false
     if (this.apiKeyPool) {
-      if (!this.apiKeyPool.isReady("anthropic")) return []
-      return this.apiKeyPool
-        .snapshot("anthropic")
-        .run((key) =>
-          this.modelCatalog.list("anthropic", key.key, refresh, true)
-        )
-        .catch(() => [])
+      return this.modelCatalog.discover("anthropic", this.apiKeyPool, refresh)
     }
     return this.modelCatalog.list("anthropic", this.apiKey, refresh)
   }
@@ -419,16 +414,6 @@ export class ClaudeApiAdapter extends BaseProviderAdapter {
               })
             }
           })
-          stream.on("contentBlock", (block) => {
-            started()
-            if (block.type === "thinking") {
-              this.emit({
-                event_type: "reasoning_replace",
-                thread_id: input.thread_id,
-                payload: { text: block.thinking ?? "" },
-              })
-            }
-          })
           stream.on("streamEvent", (event) => {
             started()
             if (event.type !== "content_block_delta") return
@@ -489,8 +474,14 @@ export class ClaudeApiAdapter extends BaseProviderAdapter {
               usage: {
                 inputTokens: cumInput,
                 outputTokens: cumOutput,
+                // Every request repeats the conversation, so the context in
+                // use is what the last one held, not the sum. input_tokens
+                // leaves the cached part out.
                 usedTokens:
-                  cumInput + cumOutput + cumCacheCreate + cumCacheRead,
+                  (u.input_tokens ?? 0) +
+                  (u.output_tokens ?? 0) +
+                  (u.cache_creation_input_tokens ?? 0) +
+                  (u.cache_read_input_tokens ?? 0),
                 cacheCreationTokens: cumCacheCreate,
                 cacheReadTokens: cumCacheRead,
               },
@@ -557,6 +548,13 @@ export class ClaudeApiAdapter extends BaseProviderAdapter {
               truncatedToolCall: truncatedBlock?.type === "tool_use",
             },
             "Claude API response stopped at the output token limit"
+          )
+        }
+
+        // A refusal arrives as a normal message, often without any text.
+        if (final.stop_reason === "refusal") {
+          throw new Error(
+            "Claude declined this request for safety reasons. Rephrase it or choose another model."
           )
         }
 
@@ -753,7 +751,14 @@ export class ClaudeApiAdapter extends BaseProviderAdapter {
             type: "tool_use",
             id: tc.id,
             name: tc.name,
-            input: (tc.input ?? {}) as Record<string, unknown>,
+            // Claude refuses the whole request for anything but an object. The
+            // history cuts a long input to text, and other providers' tools
+            // may take plain text.
+            input: isRecord(tc.input)
+              ? tc.input
+              : tc.input == null
+                ? {}
+                : { input: tc.input },
           })
         }
         out.push({ role: "assistant", content: blocks })

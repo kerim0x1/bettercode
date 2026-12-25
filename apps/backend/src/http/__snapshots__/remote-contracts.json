@@ -7295,6 +7295,9 @@
                 "timedOut": {
                   "type": "boolean"
                 },
+                "unchanged": {
+                  "type": "boolean"
+                },
                 "skippedReason": {
                   "type": "string"
                 }

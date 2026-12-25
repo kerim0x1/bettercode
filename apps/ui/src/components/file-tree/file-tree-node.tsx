@@ -416,7 +416,7 @@ export function FileTreeNode({
               onCancel={onCancelCreate}
             />
           )}
-          {loadingDirectoryPaths.has(item.path) ? (
+          {loadingDirectoryPaths.has(item.path) && !item.children?.length ? (
             <p
               className="py-1 text-[10px] text-muted-foreground/55"
               style={{ paddingLeft: indentPx + 28 }}

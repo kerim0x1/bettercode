@@ -3,6 +3,7 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { MARKETPLACE_CATALOG } from "@/lib/marketplace-data"
+import { installDomStubs } from "@/test-utils/dom"
 import { Skills } from "./skills"
 import { useStudio } from "./studio-store"
 
@@ -11,14 +12,7 @@ describe("browser skill library", () => {
   let root: Root
   beforeEach(() => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      }
-    )
+    installDomStubs()
     host = document.createElement("div")
     document.body.append(host)
     root = createRoot(host)

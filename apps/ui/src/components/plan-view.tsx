@@ -25,7 +25,6 @@ import {
 import { MessageResponse } from "@/components/ai-elements/message"
 import { useAppearanceStore } from "@/lib/appearance-store"
 import {
-  buildBetterC0dePlanJson,
   parseBetterC0dePlanJson,
   unwrapPlanContent,
   type ParsedPlan,
@@ -69,10 +68,25 @@ function extractLinksFromText(text: string): { text: string; href: string }[] {
   return links
 }
 
+/** Tells for each line in turn whether it belongs to a fenced code block. */
+function createFenceReader(): (line: string) => boolean {
+  let fence = ""
+  return (line) => {
+    const mark = /^\s*(`{3,}(?!.*`)|~{3,})/.exec(line)?.[1]
+    if (!fence) {
+      fence = mark ?? ""
+      return fence !== ""
+    }
+    if (mark?.startsWith(fence) && line.trim() === mark) fence = ""
+    return true
+  }
+}
+
+/** Addresses are listed under "Links"; in inline code they are part of it. */
 function stripInlineLinks(text: string): string {
   return text
     .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, "$1")
-    .replace(/https?:\/\/[^\s)\]]+/g, "")
+    .replace(/(`[^`]*`)|https?:\/\/[^\s)\]]+/g, (_, code) => code ?? "")
     .replace(/\s{2,}/g, " ")
     .trimEnd()
 }
@@ -131,14 +145,17 @@ function isTaskSectionName(sectionName: string): boolean {
   )
 }
 
-function formatPreviewLine(line: string): string {
+function formatPreviewLine(source: string): string {
+  // The indentation holds nested lists together.
+  const line = source.trimStart()
+  const indent = source.slice(0, source.length - line.length)
   const stripped = stripInlineLinks(line)
     .replace(/\[Image\s*\d+\]/gi, "")
     .replace(/\s{2,}/g, " ")
     .trimEnd()
 
   const taggedMatch = stripped.match(/^\[([^\]]+)\]\s*(.+)$/)
-  if (!taggedMatch) return stripped
+  if (!taggedMatch) return indent + stripped
 
   const tag = taggedMatch[1].trim()
   const text = taggedMatch[2].trim()
@@ -149,8 +166,14 @@ function buildPlanPreviewContent(text: string): string {
   const lines = text.split("\n")
   const normalized: string[] = []
   let inTaskSection = false
+  const inCode = createFenceReader()
 
   for (const line of lines) {
+    if (inCode(line)) {
+      if (!inTaskSection) normalized.push(line)
+      continue
+    }
+
     const headingMatch = line.trim().match(/^#{2,3}\s+(.+)$/)
     if (headingMatch) {
       const sectionName = headingMatch[1].replace(/\*\*/g, "").trim()
@@ -215,7 +238,7 @@ export function parsePlan(text: string): ParsedPlan {
   if (jsonPlan) return jsonPlan
 
   const lines = planText.split("\n")
-  let title = "Plan"
+  let title: string | null = null
   const sections: PlanSection[] = []
   let currentSection: PlanSection | null = null
   let inTaskSection = false
@@ -259,18 +282,15 @@ export function parsePlan(text: string): ParsedPlan {
     })
   }
 
+  const inCode = createFenceReader()
   for (const line of lines) {
     const trimmed = line.trim()
-    if (!trimmed) continue
+    if (inCode(line) || !trimmed) continue
 
     collectLinks(trimmed)
 
-    if (
-      trimmed.startsWith("# ") &&
-      !trimmed.startsWith("## ") &&
-      !trimmed.startsWith("### ")
-    ) {
-      title = trimmed.slice(2).trim().replace(/\*\*/g, "")
+    if (trimmed.startsWith("# ")) {
+      title ??= trimmed.slice(2).trim().replace(/\*\*/g, "")
       continue
     }
 
@@ -339,7 +359,7 @@ export function parsePlan(text: string): ParsedPlan {
   )
 
   return {
-    title,
+    title: title ?? "Plan",
     description,
     sections: normalizedSections,
     links,
@@ -600,28 +620,27 @@ export function PlanModal({
     return names
   }, [sections, activeSection])
 
+  // The agent gets the plan as it was written: the checklist is only an
+  // extract, without assumptions, code blocks and notes.
   const buildCurrentPlanContent = () => {
-    const serializableSections = sections
-      .map((section) => ({
-        name: section.name,
-        steps: section.steps.map((step) => ({
-          id: step.id,
-          text: step.text,
-          completed: step.done,
-        })),
-      }))
-      .filter((section) => section.steps.some((step) => step.text.trim()))
-
-    if (serializableSections.length === 0) {
-      return unwrapPlanContent(content).trim()
-    }
-
-    return buildBetterC0dePlanJson({
-      title: parsed.title,
-      description: parsed.description,
-      sections: serializableSections,
-      links: parsed.links,
-    })
+    const plan = unwrapPlanContent(content).trim()
+    if (sections === parsed.sections) return plan
+    const checklist = sections
+      .filter((section) => section.steps.length > 0)
+      .map((section) =>
+        [
+          `### ${section.name}`,
+          ...section.steps.map(
+            (step) => `- [${step.done ? "x" : " "}] ${step.text}`
+          ),
+        ].join("\n")
+      )
+    if (checklist.length === 0) return plan
+    return [
+      plan,
+      "## Checklist (edited by the user, replaces the steps above)",
+      ...checklist,
+    ].join("\n\n")
   }
 
   if (!open) return null
@@ -652,6 +671,11 @@ export function PlanModal({
       >
         <DialogContent
           showCloseButton={false}
+          onEscapeKeyDown={(event) => {
+            if (!editingTask) return
+            event.preventDefault()
+            cancelEditTask()
+          }}
           className={cn(
             // `gap-0` + `p-0`: the dialog primitive ships a 6-unit grid gap and
             // padding meant for simple prose dialogs — this one owns its own
@@ -870,7 +894,6 @@ export function PlanModal({
                               }
                               onKeyDown={(e) => {
                                 if (e.key === "Enter") saveEditTask()
-                                if (e.key === "Escape") cancelEditTask()
                               }}
                               className="h-7 rounded-lg border border-border bg-background/70 text-xs"
                             />

@@ -57,12 +57,12 @@ function nothingToCommit(): Error {
 }
 
 export async function commit(cwd: string, message: string) {
-  let result: { stdout: string; stderr: string }
+  let result: { stdout: string }
   try {
     result = await gitRun(cwd, ["commit", "-F", "-"], { input: message })
   } catch (error) {
-    // Git exits with status 1 when there is nothing to commit, so gitRun
-    // rejects before the check below can see the output.
+    // Git exits with status 1 when there is nothing to commit. Look only
+    // here: the output of a finished commit contains its title.
     const failed = error as { stdout?: string; stderr?: string }
     const output = `${failed.stdout ?? ""}\n${failed.stderr ?? ""}`
     if (NO_COMMIT_PATTERNS.some((re) => re.test(output))) {
@@ -70,98 +70,92 @@ export async function commit(cwd: string, message: string) {
     }
     throw error
   }
-  const combined = `${result.stdout}\n${result.stderr}`
-  if (NO_COMMIT_PATTERNS.some((re) => re.test(combined))) {
-    throw nothingToCommit()
-  }
   await invalidateStatusCache(cwd)
   return { output: result.stdout }
 }
+
+/**
+ * What git prints when a push, pull or fetch fails, and what to tell the
+ * user. The first match wins: git adds "Could not read from remote
+ * repository" to almost every SSH failure, so causes come before it, and
+ * branch names appear in the output, so patterns must not match a bare word.
+ */
+const REMOTE_GIT_ERRORS: ReadonlyArray<
+  readonly [pattern: RegExp, status: number, message: string]
+> = [
+  [
+    /could not resolve host|failed to connect|connection (?:timed out|refused|reset)|operation timed out|network is unreachable/i,
+    502,
+    "Could not reach the remote — check your network connection and the remote URL.",
+  ],
+  [
+    /does not appear to be a git repository/i,
+    400,
+    "Remote repository not reachable.",
+  ],
+  [
+    /no configured push destination|no remote repository|no such remote/i,
+    400,
+    "No remote configured — add one in Settings → Remotes.",
+  ],
+  [
+    /\((?:non-fast-forward|fetch first)\)|updates were rejected because the remote contains work/i,
+    409,
+    "Remote has new commits — pull first, then push again.",
+  ],
+  [
+    /repository not found|repository '[^']*' not found|returned error: 404/i,
+    404,
+    "Remote repository not found (404).",
+  ],
+  [
+    /authentication failed|permission denied|could not read (?:username|password)|could not read from remote repository/i,
+    401,
+    "Remote authentication failed — check your git credentials (HTTPS PAT, SSH key, or `gh auth login`).",
+  ],
+  [
+    /CONFLICT \(|automatic merge failed|because you have unmerged files/i,
+    409,
+    "Merge conflict with the remote changes — resolve the conflicted files, then commit.",
+  ],
+  [
+    /would be overwritten by merge|local changes|you have unmerged paths/i,
+    409,
+    "Local changes would be overwritten — commit or stash before pulling.",
+  ],
+  [
+    /need to specify how to reconcile divergent branches|not possible to fast-forward/i,
+    409,
+    "Local and remote branches have diverged — merge or rebase in a terminal, or set `pull.rebase` in your git config.",
+  ],
+  [
+    /refusing to merge unrelated histories/i,
+    409,
+    "Local and remote histories don't share a common ancestor — manual resolution required.",
+  ],
+]
 
 /**
  * Map a raw `git push` / `git pull` stderr to a user-friendly error +
  * HTTP status. Returns `null` when no known pattern matches, so the
  * caller falls through to the generic "<operation> failed" 500 path
  * (sanitizeError will log the original message via pino).
- *
- * Known pattern → user-facing copy lives in one place so adding a new
- * case (e.g. signed-commit failures) is a one-line edit.
  */
 function classifyRemoteGitError(
   message: string,
   op: "push" | "pull" | "fetch"
 ): { status: number; message: string } | null {
-  const m = message.toLowerCase()
-  if (
-    m.includes("has no upstream branch") ||
-    m.includes("no tracking information")
-  ) {
-    return op === "push"
-      ? {
-          status: 400,
-          message: "Branch has no upstream — use Publish instead.",
-        }
-      : {
-          status: 400,
-          message: "Branch has no upstream — set one before pulling.",
-        }
-  }
-  if (m.includes("does not appear to be a git repository")) {
-    return { status: 400, message: "Remote repository not reachable." }
-  }
-  if (
-    m.includes("no configured push destination") ||
-    m.includes("no remote repository") ||
-    m.includes("no such remote")
-  ) {
+  if (/has no upstream branch|no tracking information/i.test(message)) {
     return {
       status: 400,
-      message: "No remote configured — add one in Settings → Remotes.",
-    }
-  }
-  if (m.includes("repository not found") || m.includes("404")) {
-    return { status: 404, message: "Remote repository not found (404)." }
-  }
-  if (
-    m.includes("authentication failed") ||
-    m.includes("permission denied") ||
-    m.includes("could not read from remote repository")
-  ) {
-    return {
-      status: 401,
       message:
-        "Remote authentication failed — check your git credentials (HTTPS PAT, SSH key, or `gh auth login`).",
+        op === "push"
+          ? "Branch has no upstream — use Publish instead."
+          : "Branch has no upstream — set one before pulling.",
     }
   }
-  if (
-    m.includes("non-fast-forward") ||
-    m.includes("fetch first") ||
-    m.includes("updates were rejected because the remote contains work")
-  ) {
-    return {
-      status: 409,
-      message: "Remote has new commits — pull first, then push again.",
-    }
-  }
-  if (
-    m.includes("would be overwritten by merge") ||
-    m.includes("local changes") ||
-    m.includes("you have unmerged paths")
-  ) {
-    return {
-      status: 409,
-      message:
-        "Local changes would be overwritten — commit or stash before pulling.",
-    }
-  }
-  if (m.includes("refusing to merge unrelated histories")) {
-    return {
-      status: 409,
-      message:
-        "Local and remote histories don't share a common ancestor — manual resolution required.",
-    }
-  }
-  return null
+  const known = REMOTE_GIT_ERRORS.find(([pattern]) => pattern.test(message))
+  return known ? { status: known[1], message: known[2] } : null
 }
 
 function rethrowAsRemoteGitError(err: unknown, op: "push" | "pull"): never {
@@ -280,9 +274,12 @@ export async function stage(cwd: string, paths: string[]) {
 }
 
 export async function unstage(cwd: string, paths: string[]) {
+  // `git reset` works before the first commit too, unlike `git restore`, but
+  // without a path it would unstage everything.
+  if (paths.length === 0) return
   await gitRun(
     cwd,
-    ["restore", "--staged", "--pathspec-from-file=-", "--pathspec-file-nul"],
+    ["reset", "--quiet", "--pathspec-from-file=-", "--pathspec-file-nul"],
     { input: nulDelimitedPathspec(paths) }
   )
   await invalidateStatusCache(cwd)
@@ -303,7 +300,7 @@ export async function stageAll(cwd: string) {
 }
 
 export async function unstageAll(cwd: string) {
-  await gitRun(cwd, ["restore", "--staged", "."])
+  await gitRun(cwd, ["reset", "--quiet", "--", "."])
   await invalidateStatusCache(cwd)
 }
 
@@ -314,7 +311,7 @@ export async function log(cwd: string, count: number) {
       "log",
       `-n`,
       String(count),
-      "--pretty=format:%H\t%s\t%an\t%ad",
+      "--pretty=format:%H%x00%s%x00%an%x00%ad",
       "--date=iso",
     ],
     READ_ONLY_GIT_OPTS
@@ -323,7 +320,7 @@ export async function log(cwd: string, count: number) {
     .split("\n")
     .filter(Boolean)
     .map((line) => {
-      const [hash, message, author, date] = line.split("\t")
+      const [hash, message, author, date] = line.split("\0")
       return { hash, message, author, date }
     })
   return { commits }

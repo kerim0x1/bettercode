@@ -167,7 +167,6 @@ class ProviderInterruptTimeoutError extends Error {
 export class ProviderService {
   private readonly modelCache = new Map<ProviderKind, ModelCacheEntry>()
   private readonly activeTurns = new Map<string, ActiveProviderTurn>()
-  private readonly quarantinedAdapters = new Map<ProviderAdapter, unknown>()
   private readonly maintenanceByThread = new Set<string>()
   private readonly turnTimeoutMs: number
   private readonly turnMaxDurationMs: number
@@ -788,10 +787,7 @@ export class ProviderService {
               await this.hardStopAdapter(active.adapter)
             } catch (stopError) {
               hardStopFailure = stopError
-              this.quarantineAdapter(
-                active,
-                combineLegacyProviderFailures([error, stopError])
-              )
+              active.backendQuarantined = true
             }
           }
         }
@@ -822,12 +818,8 @@ export class ProviderService {
         try {
           await this.waitForInterruptBoundary(active.dispatchQuiesced)
         } catch (error) {
-          const failure = combineLegacyProviderFailures([
-            finalizationFailure,
-            error,
-          ])
-          this.quarantineAdapter(active, failure)
-          throw failure
+          active.backendQuarantined = true
+          throw combineLegacyProviderFailures([finalizationFailure, error])
         }
         await this.waitForInterruptBoundary(active.settled)
       })()
@@ -1010,23 +1002,15 @@ export class ProviderService {
     this.acceptingWork = false
   }
 
+  /** Refuses new turns until every turn that would not stop has ended. */
   private assertAdapterNotQuarantined(adapter: ProviderAdapter): void {
-    const failure = this.quarantinedAdapters.get(adapter)
-    if (failure === undefined) return
-    throw new HttpError(
-      503,
-      "Provider backend is temporarily unavailable.",
-      "provider_backend_quarantined"
-    )
-  }
-
-  private quarantineAdapter(
-    active: ActiveProviderTurn,
-    failure: unknown
-  ): void {
-    active.backendQuarantined = true
-    if (!this.quarantinedAdapters.has(active.adapter)) {
-      this.quarantinedAdapters.set(active.adapter, failure)
+    for (const active of this.activeTurns.values()) {
+      if (active.adapter !== adapter || !active.backendQuarantined) continue
+      throw new HttpError(
+        503,
+        "Provider backend is temporarily unavailable.",
+        "provider_backend_quarantined"
+      )
     }
   }
 

@@ -59,7 +59,7 @@ vi.mock("@/lib/plugin-store", () => ({
             id: "my-plugin",
             name: "My plugin",
             type: "provider",
-            models: [{ id: "plugin-model" }],
+            models: [{ id: "plugin-model" }, { id: "gpt-6" }],
           },
         },
       ],
@@ -163,6 +163,17 @@ describe("a provider plugin's turn", () => {
       })
     )
   })
+
+  it.each(["cursor", "betterc0de", "openrouter"])(
+    "leaves a %s chat to the backend when a plugin offers the same model",
+    async (providerKind) => {
+      await sendChatMessage("chat", "Plan the change", "gpt-6", providerKind)
+      expect(mocks.pluginSend).not.toHaveBeenCalled()
+      expect(mocks.postChatSend).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ providerKind, modelId: "gpt-6" })
+      )
+    }
+  )
 
   it("is not sent again when the plugin takes it", async () => {
     mocks.postChatPersistUser.mockResolvedValue({

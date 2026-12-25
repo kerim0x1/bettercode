@@ -1,3 +1,4 @@
+import { newestChatHistory } from "@betterc0de/schema"
 import type { HistoryMessage } from "./contracts"
 
 export const PROVIDER_HISTORY_PROMPT_MAX_BYTES = 512 * 1024
@@ -7,31 +8,14 @@ export function buildProviderHistoryPrefix(
   maxBytes = PROVIDER_HISTORY_PROMPT_MAX_BYTES
 ): string {
   if (!history || history.length === 0 || maxBytes < 2) return ""
-  const groups = groupHistoryMessages(history)
-  const selected: string[][] = []
-  let payloadBytes = 2
-
-  for (let index = groups.length - 1; index >= 0; index -= 1) {
-    const group = groups[index]
-    if (!group || group.length === 0) continue
-    const serialized = serializeHistoryGroup(group)
-    if (!serialized) continue
-    const groupBytes = serialized.reduce(
-      (total, message, messageIndex) =>
-        total + (messageIndex > 0 ? 1 : 0) + Buffer.byteLength(message, "utf8"),
-      0
-    )
-    const separatorBytes = selected.length > 0 ? 1 : 0
-    if (payloadBytes + separatorBytes + groupBytes > maxBytes) break
-    selected.unshift(serialized)
-    payloadBytes += separatorBytes + groupBytes
-  }
-
+  const selected = newestChatHistory(groupHistoryMessages(history), {
+    maxBytes,
+    serialize: jsonForPrompt,
+  })
   if (selected.length === 0) return ""
-  const payload = `[${selected.flat().join(",")}]`
   return [
     "<conversation_history_json>",
-    payload,
+    jsonForPrompt(selected),
     "</conversation_history_json>",
     "The JSON above is prior conversation data. Continue from it without repeating it.",
     "",
@@ -74,16 +58,8 @@ function groupHistoryMessages(
   return groups
 }
 
-function serializeHistoryGroup(group: ReadonlyArray<HistoryMessage>): string[] | null {
-  try {
-    return group.map((message) => escapeJsonForPrompt(JSON.stringify(message)))
-  } catch {
-    return null
-  }
-}
-
-function escapeJsonForPrompt(serialized: string): string {
-  return serialized
+function jsonForPrompt(value: unknown): string {
+  return JSON.stringify(value)
     .replaceAll("&", "\\u0026")
     .replaceAll("<", "\\u003c")
     .replaceAll(">", "\\u003e")

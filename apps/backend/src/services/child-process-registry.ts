@@ -74,13 +74,14 @@ const PIDFILE_WRITE_DELAY_MS = 250
 const START_TIME_TOLERANCE_MS = 3_000
 const EXIT_TASKKILL_TIMEOUT_MS = 3_000
 /**
- * Windows starts PowerShell and CIM for this query, which can take more than
- * 5 s while the machine is busy starting the app. Reaping runs in the
- * background, so a longer wait delays nothing.
+ * Windows starts PowerShell for this query, which can take more than 15 s on a
+ * busy machine. Reaping runs in the background, so a longer wait delays nothing.
  */
-const IDENTITY_QUERY_TIMEOUT_MS = 15_000
+const IDENTITY_QUERY_TIMEOUT_MS = 30_000
 
 const entries = new Map<number, RegistryEntry>()
+/** Trees of a previous backend that were not confirmed gone yet. */
+let unreaped: readonly PidfileEntry[] = []
 let pidfilePath: string | null = null
 let pidfileTimer: NodeJS.Timeout | null = null
 let exitHookInstalled = false
@@ -143,6 +144,7 @@ export function configureChildProcessRegistry(input: {
   if (!previous || previous.backendPid === process.pid) {
     return Promise.resolve(0)
   }
+  unreaped = previous.entries
   return reapStaleProcessTrees(previous).catch((error) => {
     logger.warn(
       { err: error },
@@ -161,24 +163,24 @@ function installExitHook(): void {
 /**
  * `exit` handlers must be synchronous. POSIX groups get SIGKILL; Windows
  * roots still owned by us are force-killed with one bounded taskkill. The
- * pidfile is emptied afterwards because nothing in it is ours any more.
+ * pidfile keeps what may have survived, for the next start to reap.
  */
 function killTrackedTreesSynchronously(): void {
   const live = [...entries.values()]
+  let surviving: readonly RegistryEntry[] = []
   entries.clear()
   if (pidfileTimer) {
     clearTimeout(pidfileTimer)
     pidfileTimer = null
   }
   if (process.platform === "win32") {
-    const pids = live
-      .filter((entry) => entry.isRunning())
-      .map((entry) => entry.pid)
-    if (pids.length > 0) {
+    const running = live.filter((entry) => entry.isRunning())
+    if (running.length > 0) {
+      surviving = running
       try {
-        spawnSync(
+        const killed = spawnSync(
           windowsTaskkillPath(),
-          ["/T", "/F", ...pids.flatMap((pid) => ["/pid", String(pid)])],
+          ["/T", "/F", ...running.flatMap(({ pid }) => ["/pid", String(pid)])],
           {
             env: restrictedChildEnvironment(),
             stdio: "ignore",
@@ -186,8 +188,10 @@ function killTrackedTreesSynchronously(): void {
             timeout: EXIT_TASKKILL_TIMEOUT_MS,
           }
         )
+        // A timeout or a failed kill is reported here, not thrown.
+        if (killed.status === 0) surviving = []
       } catch {
-        // Exiting anyway; the pidfile is cleared below only on success paths.
+        // Exiting anyway; the pidfile below keeps the entries.
       }
     }
   } else {
@@ -202,7 +206,7 @@ function killTrackedTreesSynchronously(): void {
   }
   if (pidfilePath) {
     try {
-      writePidfileSync(pidfilePath, [])
+      writePidfileSync(pidfilePath, pidfileEntries(surviving))
     } catch {
       // A stale pidfile is reaped (with identity checks) at the next start.
     }
@@ -215,19 +219,24 @@ function schedulePidfileWrite(): void {
     pidfileTimer = null
     const target = pidfilePath
     if (!target) return
-    const snapshot = [...entries.values()].map(
-      ({ pid, label, processGroup, startedAt }) => ({
-        pid,
-        label,
-        processGroup,
-        startedAt,
-      })
-    )
+    const snapshot = pidfileEntries([...entries.values()])
     void writePidfile(target, snapshot).catch((error) => {
       logger.warn({ err: error }, "could not record tracked process trees")
     })
   }, PIDFILE_WRITE_DELAY_MS)
   pidfileTimer.unref?.()
+}
+
+function pidfileEntries(own: readonly RegistryEntry[]): PidfileEntry[] {
+  return [
+    ...unreaped,
+    ...own.map(({ pid, label, processGroup, startedAt }) => ({
+      pid,
+      label,
+      processGroup,
+      startedAt,
+    })),
+  ]
 }
 
 function pidfileContent(list: readonly PidfileEntry[]): string {
@@ -293,11 +302,13 @@ async function reapStaleProcessTrees(previous: Pidfile): Promise<number> {
   if (isProcessAlive(previous.backendPid)) {
     // The data-directory lock keeps two backends apart; if the recorded one
     // still runs, its children are its own business.
+    unreaped = []
     return 0
   }
   const startTimes = await queryProcessStartTimes(
     previous.entries.map((entry) => entry.pid)
   )
+  const left: PidfileEntry[] = []
   let reaped = 0
   for (const entry of previous.entries) {
     const startedAt = startTimes.get(entry.pid)
@@ -324,12 +335,15 @@ async function reapStaleProcessTrees(previous: Pidfile): Promise<number> {
         "terminated a process tree left running by a previous backend"
       )
     } catch (error) {
+      left.push(entry)
       logger.warn(
         { err: error, pid: entry.pid, label: entry.label },
         "could not terminate a process tree left by a previous backend"
       )
     }
   }
+  unreaped = left
+  schedulePidfileWrite()
   return reaped
 }
 
@@ -344,8 +358,8 @@ function isProcessAlive(pid: number): boolean {
 
 /**
  * Epoch start time (ms) of each listed process that still exists. Windows
- * asks CIM for `CreationDate`; POSIX reads elapsed time from `ps`, which has
- * one-second resolution.
+ * asks `Get-Process`, which unlike CIM needs no service; POSIX reads elapsed
+ * time from `ps`, which has one-second resolution.
  */
 async function queryProcessStartTimes(
   pids: readonly number[]
@@ -353,10 +367,11 @@ async function queryProcessStartTimes(
   const unique = [...new Set(pids)].filter((pid) => Number.isSafeInteger(pid))
   if (unique.length === 0) return new Map()
   if (process.platform === "win32") {
-    const filter = unique.map((pid) => `ProcessId=${pid}`).join(" OR ")
+    // Without `-Id`, which fails for a process that has ended. The start time
+    // of another user's process is empty, and that one is not ours.
     const script = [
       "$ErrorActionPreference='Stop'",
-      `@(Get-CimInstance Win32_Process -Filter '${filter}' | ForEach-Object { [pscustomobject]@{ pid = [int]$_.ProcessId; created = $_.CreationDate.ToUniversalTime().ToString('o') } }) | ConvertTo-Json -Compress`,
+      `Get-Process | Where-Object { @(${unique.join(",")}) -contains $_.Id -and $_.StartTime } | ForEach-Object { "$($_.Id) $($_.StartTime.ToUniversalTime().ToString('o'))" }`,
     ].join("; ")
     const output = await captureOutput(windowsPowerShellPath(), [
       "-NoProfile",
@@ -365,15 +380,10 @@ async function queryProcessStartTimes(
       script,
     ])
     const result = new Map<number, number>()
-    if (!output.trim()) return result
-    const parsed = JSON.parse(output) as unknown
-    for (const row of Array.isArray(parsed) ? parsed : [parsed]) {
-      const record = row as { pid?: unknown; created?: unknown } | null
-      const created =
-        typeof record?.created === "string" ? Date.parse(record.created) : NaN
-      if (typeof record?.pid === "number" && Number.isFinite(created)) {
-        result.set(record.pid, created)
-      }
+    for (const line of output.split(/\r?\n/)) {
+      const [pid, created] = line.trim().split(" ")
+      const startedAt = Date.parse(created ?? "")
+      if (Number.isFinite(startedAt)) result.set(Number(pid), startedAt)
     }
     return result
   }
@@ -387,7 +397,7 @@ async function queryProcessStartTimes(
     "pid=,etime=",
     "-p",
     unique.join(","),
-  ]).catch(() => "")
+  ])
   const result = new Map<number, number>()
   for (const line of output.split(/\r?\n/)) {
     const match = /^\s*(\d+)\s+(\S+)\s*$/.exec(line)

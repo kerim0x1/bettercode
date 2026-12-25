@@ -26,6 +26,7 @@ import {
 } from "@betterc0de/schema/tool-activity"
 import type { ChatMessage } from "@/types/remote"
 import { colors, font, radius, spacing, type } from "@/design/theme"
+import { formatDuration } from "@/lib/format"
 
 type ToolCall = NonNullable<ChatMessage["toolCalls"]>[number]
 
@@ -97,7 +98,10 @@ function ToolRow({ tool }: { tool: ToolCall }) {
   // whole, exactly as the desktop row does.
   const detail = presentation.path
     ? lastPathSegment(presentation.path)
-    : (presentation.pattern ?? presentation.command ?? presentation.detail ?? "")
+    : (presentation.pattern ??
+      presentation.command ??
+      presentation.detail ??
+      "")
   const preview = toolPreview(tool)
   const Icon = toolStepIcon(tool.name, presentation.action)
   const isError = tool.state === "output-error"
@@ -115,10 +119,7 @@ function ToolRow({ tool }: { tool: ToolCall }) {
           pressed && preview ? styles.pressed : null,
         ]}
       >
-        <Icon
-          size={13}
-          color={isError ? colors.danger : colors.textMuted}
-        />
+        <Icon size={13} color={isError ? colors.danger : colors.textMuted} />
         <Text
           style={[styles.toolSummary, isError && styles.toolSummaryError]}
           numberOfLines={1}
@@ -231,16 +232,6 @@ function toolPreview(tool: ToolCall): string {
     }
   }
   return ""
-}
-
-/** Desktop formatDuration: 812ms → "812ms", 8100 → "8.1s", 95000 → "1m 35s". */
-function formatDuration(ms: number): string {
-  if (ms < 1000) return `${ms}ms`
-  const seconds = ms / 1000
-  if (seconds < 60) return `${seconds.toFixed(seconds < 10 ? 1 : 0)}s`
-  const minutes = Math.floor(seconds / 60)
-  const rest = Math.round(seconds % 60)
-  return `${minutes}m ${rest}s`
 }
 
 /** Wall-clock span of the turn's tool activity, like the desktop group. */

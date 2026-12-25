@@ -52,12 +52,17 @@ export function createBetterC0deCompatHttpClient<TClient = unknown>(
       "BetterC0de compatibility request timed out."
     )
     try {
-      const response = await fetch(buildUrl(baseUrl, options.path, options.query), {
-        method: options.method,
-        headers: buildHeaders(input, Boolean(options.body)),
-        body: options.body ? JSON.stringify(stripUndefined(options.body)) : undefined,
-        signal: deadline.signal,
-      })
+      const response = await fetch(
+        buildUrl(baseUrl, options.path, options.query),
+        {
+          method: options.method,
+          headers: buildHeaders(input, Boolean(options.body)),
+          body: options.body
+            ? JSON.stringify(stripUndefined(options.body))
+            : undefined,
+          signal: deadline.signal,
+        }
+      )
       return await readJsonResponse<T>(response, deadline.signal)
     } finally {
       deadline.cleanup()
@@ -96,10 +101,7 @@ export function createBetterC0deCompatHttpClient<TClient = unknown>(
 
   return {
     session: {
-      create: (
-        parameters?: Record<string, unknown>,
-        options?: CallOptions
-      ) => {
+      create: (parameters?: Record<string, unknown>, options?: CallOptions) => {
         const { query, body } = splitRouting(parameters)
         return request({
           method: "POST",
@@ -141,29 +143,13 @@ export function createBetterC0deCompatHttpClient<TClient = unknown>(
           signal: options?.signal,
         })
       },
-      abort: (parameters: Record<string, unknown>) => {
+      abort: (parameters: Record<string, unknown>, options?: CallOptions) => {
         const { query } = splitRouting(parameters)
         return request({
           method: "POST",
           path: sessionPath(parameters.sessionID, "/abort"),
           query,
-        })
-      },
-      messages: (parameters: Record<string, unknown>) => {
-        const { query, body } = splitRouting(parameters)
-        return request({
-          method: "GET",
-          path: sessionPath(parameters.sessionID, "/message"),
-          query: { ...query, ...omit(body, ["sessionID"]) },
-        })
-      },
-      revert: (parameters: Record<string, unknown>) => {
-        const { query, body } = splitRouting(parameters)
-        return request({
-          method: "POST",
-          path: sessionPath(parameters.sessionID, "/revert"),
-          query,
-          body: omit(body, ["sessionID"]),
+          signal: options?.signal,
         })
       },
     },
@@ -220,7 +206,10 @@ export function createBetterC0deCompatHttpClient<TClient = unknown>(
     v2: {
       model: {
         list: (parameters?: {
-          readonly location?: { readonly directory?: string; readonly workspace?: string }
+          readonly location?: {
+            readonly directory?: string
+            readonly workspace?: string
+          }
         }) =>
           request({
             method: "GET",
@@ -230,7 +219,10 @@ export function createBetterC0deCompatHttpClient<TClient = unknown>(
       },
       provider: {
         list: (parameters?: {
-          readonly location?: { readonly directory?: string; readonly workspace?: string }
+          readonly location?: {
+            readonly directory?: string
+            readonly workspace?: string
+          }
         }) =>
           request({
             method: "GET",
@@ -399,7 +391,10 @@ async function* streamSseEvents(
         // A malformed frame is dropped rather than surfaced as a string the
         // event loop would try to read `.type` off.
         logger.warn(
-          { bytes: Buffer.byteLength(data, "utf8"), preview: data.slice(0, 120) },
+          {
+            bytes: Buffer.byteLength(data, "utf8"),
+            preview: data.slice(0, 120),
+          },
           "BetterC0de compatibility SSE frame was not valid JSON; skipped"
         )
         return
@@ -425,7 +420,8 @@ async function* streamSseEvents(
       let newlineIndex = findNewlineIndex(buffer)
       while (newlineIndex >= 0) {
         const line = buffer.slice(0, newlineIndex).replace(/\r$/u, "")
-        skipNextLf = buffer[newlineIndex] === "\r" && newlineIndex === buffer.length - 1
+        skipNextLf =
+          buffer[newlineIndex] === "\r" && newlineIndex === buffer.length - 1
         buffer = buffer.slice(
           buffer[newlineIndex] === "\r" && buffer[newlineIndex + 1] === "\n"
             ? newlineIndex + 2
@@ -569,9 +565,7 @@ function readWithIdleTimeout(
     const timer = setTimeout(
       () =>
         finish(() =>
-          reject(
-            new Error("BetterC0de compatibility response idle timeout.")
-          )
+          reject(new Error("BetterC0de compatibility response idle timeout."))
         ),
       timeoutMs
     )
@@ -585,13 +579,18 @@ function readWithIdleTimeout(
 }
 
 function locationQuery(
-  location: { readonly directory?: string; readonly workspace?: string } | undefined,
+  location:
+    | { readonly directory?: string; readonly workspace?: string }
+    | undefined,
   fallback: RoutingQuery
 ): Record<string, string> {
   return {
     "location[directory]": location?.directory ?? fallback.directory ?? "",
-    ...(location?.workspace ?? fallback.workspace
-      ? { "location[workspace]": location?.workspace ?? fallback.workspace ?? "" }
+    ...((location?.workspace ?? fallback.workspace)
+      ? {
+          "location[workspace]":
+            location?.workspace ?? fallback.workspace ?? "",
+        }
       : {}),
   }
 }
@@ -623,7 +622,9 @@ function omit<T extends Record<string, unknown>>(
   )
 }
 
-type ParsedJson = { readonly ok: true; readonly value: unknown } | { readonly ok: false }
+type ParsedJson =
+  | { readonly ok: true; readonly value: unknown }
+  | { readonly ok: false }
 
 /**
  * Never hands the raw text back as if it were the parsed document: a caller

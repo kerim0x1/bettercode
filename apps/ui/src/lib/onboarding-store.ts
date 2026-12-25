@@ -3,6 +3,8 @@ import {
   getCliStatus,
   type CliStatusResponse,
 } from "@/services/backend/providersApi"
+import { handleError } from "@/lib/errors/handle"
+import { toast } from "@/lib/toast"
 import { getElectronApi } from "@/services/ipc-facade"
 
 export interface McpServer {
@@ -96,6 +98,10 @@ export interface CliStatusMap {
   cursor?: CliStatusInfo
 }
 
+/** Claude and Codex can have entries with the same id, so select by both. */
+export const importKey = (item: { id: string; source: string }) =>
+  `${item.source}:${item.id}`
+
 interface OnboardingState {
   step: number
   cliStatus: CliStatusMap | null
@@ -105,16 +111,18 @@ interface OnboardingState {
   selectedAgents: Set<string>
   selectedPlugins: Set<string>
   scanning: boolean
+  /** The CLI probe runs on its own and may end without a result. */
+  cliScanning: boolean
   importing: boolean
   done: boolean
   checked: boolean
 
   checkDone: () => Promise<void>
   startScan: () => Promise<void>
-  toggleMcp: (id: string) => void
-  toggleSkill: (id: string) => void
-  toggleAgent: (id: string) => void
-  togglePlugin: (id: string) => void
+  toggleMcp: (key: string) => void
+  toggleSkill: (key: string) => void
+  toggleAgent: (key: string) => void
+  togglePlugin: (key: string) => void
   selectAllMcp: () => void
   selectAllSkills: () => void
   selectAllAgents: () => void
@@ -149,6 +157,7 @@ export const useOnboardingStore = create<OnboardingState>((set, get) => ({
   selectedAgents: new Set(),
   selectedPlugins: new Set(),
   scanning: false,
+  cliScanning: false,
   importing: false,
   done: false,
   checked: false,
@@ -168,7 +177,7 @@ export const useOnboardingStore = create<OnboardingState>((set, get) => ({
   },
 
   startScan: async () => {
-    set({ scanning: true })
+    set({ scanning: true, cliScanning: true })
     // CLI binary detection (backend spawns `claude --version` etc.) is the
     // slow half of this scan — it used to run BEFORE the config scan, so
     // the "Import from CLI" list sat on a spinner for the full probe
@@ -176,7 +185,12 @@ export const useOnboardingStore = create<OnboardingState>((set, get) => ({
     // resolve on its own; `scanning` now gates the config scan alone.
     void getCliStatus()
       .catch(() => null)
-      .then((res) => set({ cliStatus: res ? toCliStatusMap(res) : null }))
+      .then((res) =>
+        set({
+          cliStatus: res ? toCliStatusMap(res) : null,
+          cliScanning: false,
+        })
+      )
     try {
       // Config file scanning via Electron IPC (MCP servers, plugins, skills)
       const bridge = api()
@@ -203,18 +217,19 @@ export const useOnboardingStore = create<OnboardingState>((set, get) => ({
             ...(scan.claude?.mcpServers || []),
             ...(scan.codex?.mcpServers || []),
           ])
-            mcpIds.add(s.id)
+            mcpIds.add(importKey(s))
           for (const s of [
             ...(scan.claude?.skills || []),
             ...(scan.codex?.skills || []),
           ])
-            skillIds.add(s.id)
+            skillIds.add(importKey(s))
           for (const agent of [
             ...(scan.claude?.agents || []),
             ...(scan.codex?.agents || []),
           ])
-            agentIds.add(agent.id)
-          for (const p of scan.claude?.plugins || []) pluginIds.add(p.id)
+            agentIds.add(importKey(agent))
+          for (const p of scan.claude?.plugins || [])
+            pluginIds.add(importKey(p))
           set({
             scanResult: scan,
             selectedMcp: mcpIds,
@@ -230,35 +245,35 @@ export const useOnboardingStore = create<OnboardingState>((set, get) => ({
     set({ scanning: false })
   },
 
-  toggleMcp: (id) =>
+  toggleMcp: (key) =>
     set((s) => {
       const next = new Set(s.selectedMcp)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
       return { selectedMcp: next }
     }),
 
-  toggleSkill: (id) =>
+  toggleSkill: (key) =>
     set((s) => {
       const next = new Set(s.selectedSkills)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
       return { selectedSkills: next }
     }),
 
-  toggleAgent: (id) =>
+  toggleAgent: (key) =>
     set((s) => {
       const next = new Set(s.selectedAgents)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
       return { selectedAgents: next }
     }),
 
-  togglePlugin: (id) =>
+  togglePlugin: (key) =>
     set((s) => {
       const next = new Set(s.selectedPlugins)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
       return { selectedPlugins: next }
     }),
 
@@ -269,33 +284,34 @@ export const useOnboardingStore = create<OnboardingState>((set, get) => ({
       ...(scan.claude?.mcpServers || []),
       ...(scan.codex?.mcpServers || []),
     ]
-    set({ selectedMcp: new Set(all.map((s) => s.id)) })
+    set({ selectedMcp: new Set(all.map(importKey)) })
   },
 
   selectAllSkills: () => {
     const scan = get().scanResult
     if (!scan) return
     const all = [...(scan.claude?.skills || []), ...(scan.codex?.skills || [])]
-    set({ selectedSkills: new Set(all.map((s) => s.id)) })
+    set({ selectedSkills: new Set(all.map(importKey)) })
   },
 
   selectAllAgents: () => {
     const scan = get().scanResult
     if (!scan) return
     const all = [...(scan.claude?.agents || []), ...(scan.codex?.agents || [])]
-    set({ selectedAgents: new Set(all.map((a) => a.id)) })
+    set({ selectedAgents: new Set(all.map(importKey)) })
   },
 
   selectAllPlugins: () => {
     const scan = get().scanResult
     if (!scan) return
     set({
-      selectedPlugins: new Set((scan.claude?.plugins || []).map((p) => p.id)),
+      selectedPlugins: new Set((scan.claude?.plugins || []).map(importKey)),
     })
   },
 
   importSelected: async () => {
-    if (!api()?.onboardingImport) return
+    const bridge = api()
+    if (!bridge?.onboardingImport) return
     const {
       scanResult,
       selectedMcp,
@@ -320,19 +336,25 @@ export const useOnboardingStore = create<OnboardingState>((set, get) => ({
       ]
       const allPlugins = scanResult.claude?.plugins || []
 
-      const bridge = api()
-      if (bridge?.onboardingImport) {
-        await bridge.onboardingImport({
-          mcpServers: allMcp.filter((s) => selectedMcp.has(s.id)),
-          skills: allSkills.filter((s) => selectedSkills.has(s.id)),
-          agents: allAgents.filter((a) => selectedAgents.has(a.id)),
-          plugins: allPlugins.filter((p) => selectedPlugins.has(p.id)),
-        })
-      }
-    } catch {
-      // Import failures are surfaced by the onboarding completion state.
+      const result = (await bridge.onboardingImport({
+        mcpServers: allMcp.filter((s) => selectedMcp.has(importKey(s))),
+        skills: allSkills.filter((s) => selectedSkills.has(importKey(s))),
+        agents: allAgents.filter((a) => selectedAgents.has(importKey(a))),
+        plugins: allPlugins.filter((p) => selectedPlugins.has(importKey(p))),
+      })) as { ok?: boolean; error?: string } | undefined
+      if (!result?.ok) throw new Error(result?.error || "The import failed.")
+    } catch (err) {
+      const { message } = handleError(err, {
+        source: "onboarding-import",
+        silent: true,
+      })
+      toast.error("Couldn't import everything from Claude Code and Codex", {
+        description: `${message} Try again with Sync from CLI in the settings.`,
+        duration: 15_000,
+      })
+    } finally {
+      set({ importing: false })
     }
-    set({ importing: false })
   },
 
   complete: async () => {

@@ -70,7 +70,9 @@ export function FilePreview({
   const [previewRevision, setPreviewRevision] = useState(0)
 
   useEffect(() => {
-    return getElectronApi()?.onBackendStatus?.(() => {
+    // A restart also reports "restarting" while nothing can answer a read.
+    return getElectronApi()?.onBackendStatus?.((event) => {
+      if ((event as { status?: string } | null)?.status !== "ready") return
       setPreviewRevision((current) => current + 1)
     })
   }, [])
@@ -93,7 +95,7 @@ export function FilePreview({
         if (!disposed) {
           setError(
             reason instanceof HttpError && reason.status === 404
-              ? "The development backend is older than the editor. Restart BetterC0de once to enable previews."
+              ? "This file no longer exists. It may have been moved, renamed or deleted."
               : reason instanceof Error
                 ? reason.message
                 : "Preview could not be loaded"
@@ -205,7 +207,16 @@ export function FilePreview({
           </Button>
         </div>
         <div className="min-h-0 flex-1 overflow-auto p-8">
-          <div className="flex min-h-full min-w-full items-center justify-center">
+          {/* A percentage max-height needs a parent with a height. A zoomed image
+              is centred by its margins: `justify-center` would push its left
+              part out of the scrollable area. */}
+          <div
+            className={
+              zoom === "fit"
+                ? "flex h-full items-center justify-center"
+                : "flex min-h-full min-w-full"
+            }
+          >
             <img
               src={preview.url}
               alt={tab.fileName}
@@ -213,7 +224,7 @@ export function FilePreview({
               className={
                 zoom === "fit"
                   ? "max-h-full max-w-full object-contain shadow-2xl shadow-black/25"
-                  : "max-w-none object-contain shadow-2xl shadow-black/25"
+                  : "m-auto max-w-none shrink-0 object-contain shadow-2xl shadow-black/25"
               }
               style={zoom === "fit" ? undefined : { width: `${zoom}%` }}
             />

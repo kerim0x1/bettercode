@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
+import { randomUUID } from "node:crypto"
+import fs, { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import os from "node:os"
 import path from "node:path"
@@ -103,4 +104,36 @@ test("an uncaught error is attributed to the plugin whose code is on its stack",
   assert.equal(unloaded, true)
   assert.equal(disabled, false)
   assert.equal(manager.containPluginFault(fromApp), null)
+})
+
+test("folders an interrupted install left are never listed and are cleaned up at startup", async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "bc0de-plugin-leftovers-"))
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }))
+  const manager = load(false, { BETTERC0DE_HOME: home })
+  const write = (folder, id, version) => {
+    fs.mkdirSync(path.join(manager.pluginsDir, folder), { recursive: true })
+    fs.writeFileSync(
+      path.join(manager.pluginsDir, folder, "manifest.json"),
+      JSON.stringify({ id, name: id, version, entry: "index.cjs" }),
+    )
+  }
+  const listed = () =>
+    [...manager.listPlugins()].map(({ manifest }) => `${manifest.id}@${manifest.version}`)
+  write("kept", "kept", "2")
+  write(`.plugin-backup-kept-${randomUUID()}`, "kept", "1")
+  write(`.plugin-stage-kept-${randomUUID()}`, "kept", "3")
+  // The app ended after the old version was moved away.
+  write(`.plugin-backup-lost-${randomUUID()}`, "lost", "1")
+  write(`.plugin-stage-lost-${randomUUID()}`, "lost", "2")
+  assert.deepEqual(listed(), ["kept@2"])
+
+  await manager.installDefaults(path.join(home, "no-catalog"))
+  assert.deepEqual(fs.readdirSync(manager.pluginsDir).sort(), ["kept", "lost"])
+  assert.deepEqual(listed(), ["kept@2", "lost@1"])
+
+  // A backup that could not be deleted must not undo a removal.
+  write(`.plugin-backup-kept-${randomUUID()}`, "kept", "1")
+  await manager.removePlugin("kept")
+  await manager.installDefaults(path.join(home, "no-catalog"))
+  assert.deepEqual(listed(), ["lost@1"])
 })

@@ -386,7 +386,10 @@ function failedCommandError(flowDebugDir) {
  * device dropping out rather than anything the flow checks.
  */
 export function maestroFailures(outputDir) {
-  const report = fs.readFileSync(path.join(outputDir, "maestro-junit.xml"), "utf8")
+  const file = path.join(outputDir, "maestro-junit.xml")
+  // Maestro can end before it writes one: a broken flow file, no Java.
+  if (!fs.existsSync(file)) return []
+  const report = fs.readFileSync(file, "utf8")
   const failures = []
   for (const match of report.matchAll(/<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g)) {
     const attributes = Object.fromEntries(

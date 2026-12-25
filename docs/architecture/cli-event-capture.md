@@ -44,7 +44,10 @@ reviewed for this change. BetterC0de has no runtime dependency on T3 Code.
    turn. Its resolution continues the same message. Parallel calls with
    identical arguments keep distinct IDs. Activity IDs include the turn so
    reuse of a provider call ID in a later turn cannot overwrite the first.
-   Full output lookup also understands older activity IDs. Detached tools
+   Full output lookup also understands older activity IDs. When the journal no
+   longer holds the event, it answers from the stored activity or the turn's
+   message if one of them has the output whole, otherwise with
+   `activity_output_not_retained`. Detached tools
    can finish after the answer. Their results stay on the original turn.
    Repeated completion frames and stale text cannot finalize the next reply.
 5. [The shared reducer](../../packages/schema/src/activity-tools.ts) handles

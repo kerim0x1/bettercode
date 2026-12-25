@@ -24,6 +24,15 @@ function formatPrefix(module: string, level: LogLevel): string {
   return `[${new Date().toISOString()}] [${level}] [${module}]`
 }
 
+/** Logging must never throw, also not for a value that refers to itself. */
+function asText(value: unknown): string {
+  try {
+    return JSON.stringify(value) ?? String(value)
+  } catch {
+    return String(value)
+  }
+}
+
 function emit(module: string, level: LogLevel, args: unknown[]) {
   if (!shouldLog(level)) return
   const prefix = formatPrefix(module, level)
@@ -40,7 +49,7 @@ function emit(module: string, level: LogLevel, args: unknown[]) {
   if (level === "warn" || level === "error") {
     const message = args
       .map((a) =>
-        a instanceof Error ? a.message : typeof a === "string" ? a : JSON.stringify(a)
+        a instanceof Error ? a.message : typeof a === "string" ? a : asText(a)
       )
       .join(" ")
     const stack = args.find((a): a is Error => a instanceof Error)?.stack

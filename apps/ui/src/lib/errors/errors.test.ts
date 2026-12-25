@@ -1,6 +1,14 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
-import { AppError, HttpError, IpcError, ValidationError, TimeoutError } from "./types"
+import {
+  AppError,
+  HttpError,
+  IpcError,
+  ValidationError,
+  TimeoutError,
+} from "./types"
 import { handleError } from "./handle"
+import { useErrorLogStore } from "../error-log-store"
+import { createLogger } from "../logger"
 import { registerErrorToastBridge } from "../toast"
 import { toast as sonnerToast } from "sonner"
 import { useSettingsStore } from "@/lib/settings-store"
@@ -63,7 +71,26 @@ describe("error types", () => {
 
 describe("handleError normalisation", () => {
   beforeEach(() => {
-    delete (globalThis as { __BETTERC0DE_TOAST__?: unknown }).__BETTERC0DE_TOAST__
+    delete (globalThis as { __BETTERC0DE_TOAST__?: unknown })
+      .__BETTERC0DE_TOAST__
+  })
+
+  it("keeps the origin's stack in the error log", () => {
+    const original = new HttpError("No answer", 500, "/x")
+    handleError(original, { source: "test", silent: true })
+    expect(useErrorLogStore.getState().entries[0]).toMatchObject({
+      message: "test No answer",
+      stack: original.stack,
+    })
+  })
+
+  it("logs a value that refers to itself without throwing", () => {
+    const loop: Record<string, unknown> = {}
+    loop.self = loop
+    expect(() => createLogger("test").error("Failed", loop)).not.toThrow()
+    expect(() =>
+      handleError(loop, { source: "test", silent: true })
+    ).not.toThrow()
   })
 
   it("returns the same AppError when one is thrown", () => {
@@ -73,7 +100,10 @@ describe("handleError normalisation", () => {
   })
 
   it("wraps a plain Error into AppError preserving message", () => {
-    const result = handleError(new Error("boom"), { source: "test", silent: true })
+    const result = handleError(new Error("boom"), {
+      source: "test",
+      silent: true,
+    })
     expect(result).toBeInstanceOf(AppError)
     expect(result.message).toBe("boom")
   })
@@ -85,7 +115,10 @@ describe("handleError normalisation", () => {
   })
 
   it("coerces unknown values into AppError('Unknown error')", () => {
-    const result = handleError({ weird: true }, { source: "test", silent: true })
+    const result = handleError(
+      { weird: true },
+      { source: "test", silent: true }
+    )
     expect(result).toBeInstanceOf(AppError)
     expect(result.message).toBe("Unknown error")
     expect(result.cause).toEqual({ weird: true })
@@ -93,14 +126,16 @@ describe("handleError normalisation", () => {
 
   it("invokes the toast bridge when silent is false", () => {
     const spy = vi.fn()
-    ;(globalThis as { __BETTERC0DE_TOAST__?: unknown }).__BETTERC0DE_TOAST__ = spy
+    ;(globalThis as { __BETTERC0DE_TOAST__?: unknown }).__BETTERC0DE_TOAST__ =
+      spy
     handleError(new Error("boom"), { source: "scope" })
     expect(spy).toHaveBeenCalledWith("boom", "scope")
   })
 
   it("skips the toast bridge when silent is true", () => {
     const spy = vi.fn()
-    ;(globalThis as { __BETTERC0DE_TOAST__?: unknown }).__BETTERC0DE_TOAST__ = spy
+    ;(globalThis as { __BETTERC0DE_TOAST__?: unknown }).__BETTERC0DE_TOAST__ =
+      spy
     handleError(new Error("boom"), { source: "scope", silent: true })
     expect(spy).not.toHaveBeenCalled()
   })

@@ -83,8 +83,11 @@ export interface StreamState {
 /** Messages are loaded newest first, this many at a time. */
 export const MESSAGE_PAGE_SIZE = 200
 
-/** At most this many chats have their activities loaded to catch up on requests. */
-export const ATTENTION_REFRESH_LIMIT = 8
+/** After a turn only this many of the newest are read again. */
+export const TURN_PAGE_SIZE = 10
+
+/** Catching up on requests loads the activities of this many chats at a time. */
+export const ATTENTION_REFRESH_PARALLEL = 4
 
 /** Why a message is not sent: it is larger than one request to the desktop may be. */
 export const MESSAGE_TOO_LARGE =
@@ -159,6 +162,10 @@ interface AppStore {
   messagesErrorByThread: Record<string, string | null>
   activitiesByThread: Record<string, ThreadActivity[]>
   streamsByThread: Record<string, StreamState>
+  /** The chat on screen, which is kept up to date. */
+  openThreadId: string | null
+  /** Loaded chats that may miss something; read again when they are shown. */
+  staleThreads: Record<string, true>
   requestsByThread: Record<string, PendingRequest[]>
   selectedModels: Record<string, ModelOption>
   turnOptionsByThread: Record<string, TurnOptions>
@@ -176,19 +183,45 @@ interface AppStore {
   /** Fetches one chat that is not in the loaded pages (a deep link, a notification). */
   ensureThread: (api: RemoteApi, threadId: string) => Promise<ChatThread | null>
   refreshProjects: (api: RemoteApi) => Promise<void>
+  /**
+   * Loads the newest `limit` messages. A small page that does not reach the
+   * loaded ones is replaced by a page of the usual size.
+   */
   loadMessages: (
     api: RemoteApi,
     threadId: string,
-    clearCompletedStream?: boolean
+    clearCompletedStream?: boolean,
+    limit?: number
   ) => Promise<void>
   loadEarlierMessages: (api: RemoteApi, threadId: string) => Promise<void>
   loadActivities: (api: RemoteApi, threadId: string) => Promise<void>
+  /** The chat is on screen: loads it when `reload` is set or it may be out of date. */
+  showThread: (
+    api: RemoteApi,
+    threadId: string,
+    reload: boolean
+  ) => Promise<void>
+  hideThread: (threadId: string) => void
+  /**
+   * After a turn: reads the newest messages of a chat in use again. Any
+   * other chat is only marked, so work elsewhere on the desktop does not
+   * download chats nobody looks at.
+   */
+  refreshAfterTurn: (api: RemoteApi, threadId: string) => Promise<void>
+  /** Live frames were missed: every loaded chat may be out of date. */
+  markThreadsStale: () => void
+  /** Loads the chats in use again and returns their ids at once. */
+  reloadThreadsInUse: (api: RemoteApi) => Set<string>
   /**
    * Loads the activities of the chats that may wait for the user: those a
-   * turn runs in, and those with an open request. Live activity frames are
-   * not replayed after a reconnect, so this catches up on what they missed.
+   * turn runs in, and those with an open request, except the ones the caller
+   * loads itself. Live activity frames are not replayed after a reconnect, so
+   * this catches up on what they missed.
    */
-  refreshAttention: (api: RemoteApi) => Promise<void>
+  refreshAttention: (
+    api: RemoteApi,
+    alreadyLoaded?: ReadonlySet<string>
+  ) => Promise<void>
   createThread: (api: RemoteApi, project: ProjectSummary) => Promise<ChatThread>
   /**
    * Starts a chat in its own git worktree, on a new branch from
@@ -289,6 +322,8 @@ const initialState = {
   messagesErrorByThread: {} as Record<string, string | null>,
   activitiesByThread: {} as Record<string, ThreadActivity[]>,
   streamsByThread: {} as Record<string, StreamState>,
+  openThreadId: null as string | null,
+  staleThreads: {} as Record<string, true>,
   requestsByThread: {} as Record<string, PendingRequest[]>,
   selectedModels: {} as Record<string, ModelOption>,
   turnOptionsByThread: {} as Record<string, TurnOptions>,
@@ -299,8 +334,18 @@ const initialState = {
   error: null as string | null,
 }
 
+/** Counts the newest-page loads; an older one never replaces a newer one's. */
+let messageLoads = 0
+const shownMessageLoads = new Map<string, number>()
+
 // Reset retires all awaited writes owned by the previous session.
 let generation = 0
+
+/** Running activity loads, with what the desktop pushed meanwhile. */
+const activityLoads = new Set<{
+  threadId: string
+  arrived: ThreadActivity[]
+}>()
 
 export const useAppStore = create<AppStore>((set, get) => ({
   ...initialState,
@@ -330,11 +375,14 @@ export const useAppStore = create<AppStore>((set, get) => ({
             : thread
         })
         // Chats from later pages stay, so a refresh never drops the pages
-        // the user already scrolled through.
+        // the user already scrolled through. Without later pages only a chat
+        // added since the request started can be missing from the answer.
         const firstIds = new Set(first.map((thread) => thread.id))
-        const beyond = page.nextCursor
-          ? state.threads.filter((thread) => !firstIds.has(thread.id))
-          : []
+        const beyond = state.threads.filter(
+          (thread) =>
+            !firstIds.has(thread.id) &&
+            (page.nextCursor !== null || !beforeLoad.has(thread.id))
+        )
         // A replay gap may hide a terminal event. Retire only streams that
         // were idle on the host's fresh page and have not received live data
         // since this request started. Later pages are cached, not evidence.
@@ -357,7 +405,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
           streamsByThread,
           threads: sortByUpdated([...first, ...beyond]),
           nextThreadsCursor:
-            beyond.length > 0
+            page.nextCursor && beyond.length > 0
               ? (state.nextThreadsCursor ?? page.nextCursor)
               : page.nextCursor,
           loadingThreads: false,
@@ -429,8 +477,16 @@ export const useAppStore = create<AppStore>((set, get) => ({
     }
   },
 
-  loadMessages: async (api, threadId, clearCompletedStream = false) => {
+  loadMessages: async (
+    api,
+    threadId,
+    clearCompletedStream = false,
+    limit = MESSAGE_PAGE_SIZE
+  ) => {
     const owner = generation
+    const load = ++messageLoads
+    const outdated = () =>
+      owner !== generation || load < (shownMessageLoads.get(threadId) ?? 0)
     set((state) => ({
       loadingMessages: { ...state.loadingMessages, [threadId]: true },
       messagesErrorByThread: {
@@ -439,17 +495,27 @@ export const useAppStore = create<AppStore>((set, get) => ({
       },
     }))
     try {
-      const newest = await api.listMessages(threadId, {
-        limit: MESSAGE_PAGE_SIZE,
-      })
-      if (owner !== generation) return
+      let pageSize = limit
+      let newest = await api.listMessages(threadId, { limit })
+      if (outdated()) return
+      if (
+        limit < MESSAGE_PAGE_SIZE &&
+        newest.length >= limit &&
+        !reachesLoaded(newest, get().messagesByThread[threadId] ?? [])
+      ) {
+        pageSize = MESSAGE_PAGE_SIZE
+        newest = await api.listMessages(threadId, { limit: pageSize })
+        if (outdated()) return
+      }
+      shownMessageLoads.set(threadId, load)
       set((state) => {
         const loaded = state.messagesByThread[threadId] ?? []
         const stream = state.streamsByThread[threadId]
         const page = clearCompletedStream
           ? recoverPartialReply(stream, newest)
           : newest
-        const merged = mergeNewestPage(loaded, page)
+        const merged =
+          newest.length < pageSize ? page : mergeNewestPage(loaded, page)
         let streamsByThread = state.streamsByThread
         if (
           clearCompletedStream &&
@@ -475,17 +541,17 @@ export const useAppStore = create<AppStore>((set, get) => ({
             // A full page from a desktop that numbers its messages may have
             // more before it; earlier pages the user loaded keep their answer.
             [threadId]:
-              merged.length > newest.length
+              newest.length >= pageSize &&
+              (merged.length > newest.length || pageSize < MESSAGE_PAGE_SIZE
                 ? (state.earlierMessagesByThread[threadId] ?? false)
-                : newest.length >= MESSAGE_PAGE_SIZE &&
-                  messageSequence(newest[0]) !== null,
+                : messageSequence(newest[0]) !== null),
           },
           loadingMessages: { ...state.loadingMessages, [threadId]: false },
           streamsByThread,
         }
       })
     } catch (error) {
-      if (owner !== generation) return
+      if (outdated()) return
       set((state) => ({
         loadingMessages: { ...state.loadingMessages, [threadId]: false },
         messagesErrorByThread: {
@@ -528,34 +594,102 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   loadActivities: async (api, threadId) => {
     const owner = generation
-    const activities = await api.listActivities(threadId)
+    const load = { threadId, arrived: [] as ThreadActivity[] }
+    activityLoads.add(load)
+    let activities: ThreadActivity[]
+    try {
+      activities = await api.listActivities(threadId)
+    } finally {
+      activityLoads.delete(load)
+    }
     if (owner !== generation) return
-    set((state) => ({
-      activitiesByThread: {
-        ...state.activitiesByThread,
-        [threadId]: activities,
-      },
-      requestsByThread: {
-        ...state.requestsByThread,
-        [threadId]: pendingRequestsFromActivities(activities),
-      },
-    }))
+    set((state) => {
+      let next: AppStore = {
+        ...state,
+        activitiesByThread: {
+          ...state.activitiesByThread,
+          [threadId]: activities,
+        },
+        requestsByThread: {
+          ...state.requestsByThread,
+          [threadId]: pendingRequestsFromActivities(activities),
+        },
+      }
+      // The desktop may have read the list before these happened.
+      for (const activity of load.arrived) {
+        next = { ...next, ...applyActivity(next, activity) }
+      }
+      return next
+    })
   },
 
-  refreshAttention: async (api) => {
+  showThread: async (api, threadId, reload) => {
+    set({ openThreadId: threadId })
+    if (reload || !isUpToDate(get(), threadId))
+      await reloadThread(api, threadId)
+  },
+
+  hideThread: (threadId) => {
+    if (get().openThreadId === threadId) set({ openThreadId: null })
+  },
+
+  refreshAfterTurn: async (api, threadId) => {
+    const state = get()
+    const { loadMessages, loadActivities } = state
+    const requests = state.requestsByThread[threadId]?.length
+      ? [loadActivities(api, threadId)]
+      : []
+    if (!threadsInUse(state).has(threadId)) {
+      if (isLoaded(state, threadId))
+        set({ staleThreads: { ...state.staleThreads, [threadId]: true } })
+      await Promise.allSettled(requests)
+    } else if (isUpToDate(state, threadId)) {
+      await Promise.allSettled([
+        loadMessages(api, threadId, true, TURN_PAGE_SIZE),
+        ...requests,
+      ])
+    } else await reloadThread(api, threadId)
+  },
+
+  markThreadsStale: () =>
+    set((state) => ({
+      staleThreads: Object.fromEntries(
+        [
+          ...Object.keys(state.messagesByThread),
+          ...Object.keys(state.activitiesByThread),
+        ].map((threadId) => [threadId, true as const])
+      ),
+    })),
+
+  reloadThreadsInUse: (api) => {
+    const inUse = threadsInUse(get())
+    for (const threadId of inUse) void reloadThread(api, threadId)
+    return inUse
+  },
+
+  refreshAttention: async (api, alreadyLoaded) => {
+    const owner = generation
     const state = get()
     const ids = new Set([
-      ...state.threads
-        .filter((thread) => thread.session?.activeTurnId)
-        .map((thread) => thread.id),
+      // First what the phone shows as waiting: it may be answered by now.
       ...Object.entries(state.requestsByThread)
         .filter(([, requests]) => requests.length > 0)
         .map(([threadId]) => threadId),
+      ...state.threads
+        .filter((thread) => thread.session?.activeTurnId)
+        .map((thread) => thread.id),
     ])
-    await Promise.allSettled(
-      [...ids]
-        .slice(0, ATTENTION_REFRESH_LIMIT)
-        .map((threadId) => get().loadActivities(api, threadId))
+    const queue = [...ids].filter((id) => !alreadyLoaded?.has(id))
+    const loadNext = async (): Promise<void> => {
+      const threadId = queue.shift()
+      if (!threadId || owner !== generation) return
+      await get()
+        .loadActivities(api, threadId)
+        .catch(() => undefined)
+      return loadNext()
+    }
+    await Promise.all(
+      Array.from({ length: ATTENTION_REFRESH_PARALLEL }, loadNext)
     )
   },
 
@@ -614,6 +748,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   },
 
   restoreCheckpoint: async (api, threadId, turnCount) => {
+    const owner = generation
     const result = await api.revertCheckpoint(threadId, turnCount)
     if (!result.reverted) {
       throw new Error(
@@ -621,6 +756,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
           `The checkpoint after turn ${turnCount} could not be restored.`
       )
     }
+    if (owner !== generation) return
     // The messages after the checkpoint are gone on the desktop; none of
     // the loaded pages may keep them.
     set((state) => ({
@@ -936,6 +1072,9 @@ export const useAppStore = create<AppStore>((set, get) => ({
   applyFrame: (frame) => {
     const activity = decodeActivityFrame(frame)
     if (activity) {
+      for (const load of activityLoads) {
+        if (load.threadId === activity.threadId) load.arrived.push(activity)
+      }
       set((state) => applyActivity(state, activity))
       return null
     }
@@ -1023,6 +1162,49 @@ export const useAppStore = create<AppStore>((set, get) => ({
     set({ ...initialState })
   },
 }))
+
+/** The chat on screen, and those whose queue sends their history next. */
+function threadsInUse(state: AppStore): Set<string> {
+  const inUse = new Set(
+    useQueueStore.getState().messages.map((message) => message.threadId)
+  )
+  if (state.openThreadId) inUse.add(state.openThreadId)
+  return inUse
+}
+
+function isLoaded(state: AppStore, threadId: string): boolean {
+  return Boolean(
+    state.messagesByThread[threadId] || state.activitiesByThread[threadId]
+  )
+}
+
+function isUpToDate(state: AppStore, threadId: string): boolean {
+  return Boolean(
+    state.messagesByThread[threadId] &&
+    state.activitiesByThread[threadId] &&
+    !state.staleThreads[threadId]
+  )
+}
+
+/** Loads a chat again; it stays marked when that fails or it is marked meanwhile. */
+async function reloadThread(api: RemoteApi, threadId: string): Promise<void> {
+  const owner = generation
+  const { loadMessages, loadActivities } = useAppStore.getState()
+  useAppStore.setState((state) => ({
+    staleThreads: omitKey(state.staleThreads, threadId),
+  }))
+  const results = await Promise.allSettled([
+    loadMessages(api, threadId, true),
+    loadActivities(api, threadId),
+  ])
+  if (
+    owner === generation &&
+    results.some((result) => result.status === "rejected")
+  )
+    useAppStore.setState((state) => ({
+      staleThreads: { ...state.staleThreads, [threadId]: true },
+    }))
+}
 
 function applyStreamEvent(
   existing: StreamState | undefined,
@@ -1300,6 +1482,7 @@ function forgetThread(state: AppStore, threadId: string): Partial<AppStore> {
     messagesErrorByThread: omitKey(state.messagesErrorByThread, threadId),
     activitiesByThread: omitKey(state.activitiesByThread, threadId),
     streamsByThread: omitKey(state.streamsByThread, threadId),
+    staleThreads: omitKey(state.staleThreads, threadId),
     requestsByThread: omitKey(state.requestsByThread, threadId),
     selectedModels: omitKey(state.selectedModels, threadId),
     turnOptionsByThread: omitKey(state.turnOptionsByThread, threadId),
@@ -1496,8 +1679,26 @@ function messageSequence(message: ChatMessage | undefined): number | null {
 }
 
 /**
+ * Whether a page holds a message the desktop sent before, so none is missing
+ * between the page and the loaded ones. A desktop that does not number its
+ * messages cannot say.
+ */
+function reachesLoaded(page: ChatMessage[], loaded: ChatMessage[]): boolean {
+  const known = new Set(
+    loaded
+      .filter((message) => messageSequence(message) !== null)
+      .map((message) => message.id)
+  )
+  return page.some(
+    (message) => messageSequence(message) !== null && known.has(message.id)
+  )
+}
+
+/**
  * The newest page replaces the newest part of what is loaded; earlier pages
- * the user already fetched stay in front of it.
+ * the user already fetched stay in front of it. A message inserted or removed
+ * on the desktop shifts the numbers after it, so the page's place is where
+ * its first message is loaded, and only without that where its number is.
  */
 function mergeNewestPage(
   loaded: ChatMessage[],
@@ -1505,9 +1706,12 @@ function mergeNewestPage(
 ): ChatMessage[] {
   const first = messageSequence(newest[0])
   if (first === null) return newest
-  const earlier = loaded.filter((message) => {
+  const listed = new Set(newest.map((message) => message.id))
+  const place = loaded.findIndex((message) => message.id === newest[0]!.id)
+  const earlier = loaded.filter((message, index) => {
     const sequence = messageSequence(message)
-    return sequence !== null && sequence < first
+    if (sequence === null || listed.has(message.id)) return false
+    return place === -1 ? sequence < first : index < place
   })
   return [...earlier, ...newest]
 }

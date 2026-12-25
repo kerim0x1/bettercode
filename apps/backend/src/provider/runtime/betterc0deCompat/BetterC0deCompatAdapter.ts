@@ -28,7 +28,6 @@ import {
   type ProviderSkill,
   type ProviderSlashCommand,
   type ProviderTool,
-  type ProviderThreadSnapshot,
   type ThreadId,
   type TurnId,
 } from "../contracts"
@@ -81,6 +80,7 @@ const BETTERC0DE_SERVER_READY_PREFIXES = [
 ] as const
 const DEFAULT_HOSTNAME = "127.0.0.1"
 const DEFAULT_SERVER_TIMEOUT_MS = 5_000
+const UNCONFIRMED_ABORT_TIMEOUT_MS = 1_000
 const METADATA_CACHE_TTL_MS = 5 * 60 * 1000
 const METADATA_ERROR_CACHE_TTL_MS = 10 * 1000
 const BETTERC0DE_EMPTY_CONFIG_CONTENT = "{}"
@@ -258,16 +258,10 @@ interface BetterC0deClient {
       input: Record<string, unknown>
     ): Promise<BetterC0deResult<{ id: string }>>
     promptAsync(input: Record<string, unknown>): Promise<unknown>
-    abort(input: { sessionID: string }): Promise<unknown>
-    messages(input: { sessionID: string }): Promise<
-      BetterC0deResult<
-        Array<{
-          info: { id: string; role: string }
-          parts: unknown[]
-        }>
-      >
-    >
-    revert(input: Record<string, unknown>): Promise<unknown>
+    abort(
+      input: { sessionID: string },
+      options?: { readonly signal?: AbortSignal }
+    ): Promise<unknown>
   }
   readonly event: {
     subscribe(
@@ -2159,48 +2153,6 @@ export class BetterC0deCompatAdapter implements ProviderAdapterShape {
       requestID: key,
       answers: toBetterC0deQuestionAnswers(request, decision.answers) as never,
     })
-  }
-
-  async readThread(threadId: ThreadId): Promise<ProviderThreadSnapshot> {
-    const context = this.ensureContext(threadId as string)
-    const messages = await context.client.session.messages({
-      sessionID: context.betterC0deSessionId,
-    })
-    const data = (messages.data ?? []) as Array<{
-      info: { id: string; role: string }
-      parts: unknown[]
-    }>
-    return {
-      threadId,
-      turns: data
-        .filter((entry) => entry.info.role === "assistant")
-        .map((entry) => ({
-          id: entry.info.id as TurnId,
-          items: [entry.info, ...entry.parts],
-        })),
-    }
-  }
-
-  async rollbackThread(
-    threadId: ThreadId,
-    numTurns: number
-  ): Promise<ProviderThreadSnapshot> {
-    const context = this.ensureContext(threadId as string)
-    const messages = await context.client.session.messages({
-      sessionID: context.betterC0deSessionId,
-    })
-    const assistantMessages = (
-      (messages.data ?? []) as Array<{
-        info: { id: string; role: string }
-      }>
-    ).filter((entry) => entry.info.role === "assistant")
-    const targetIndex = assistantMessages.length - numTurns - 1
-    const target = targetIndex >= 0 ? assistantMessages[targetIndex] : null
-    await context.client.session.revert({
-      sessionID: context.betterC0deSessionId,
-      ...(target ? { messageID: target.info.id } : {}),
-    })
-    return this.readThread(threadId)
   }
 
   async stopSession(threadId: ThreadId): Promise<void> {
@@ -4162,9 +4114,15 @@ export class BetterC0deCompatAdapter implements ProviderAdapterShape {
           ? context.promptSubmission
           : null
       if (remoteSubmission) await remoteSubmission.catch(() => {})
-      const abort = context.client.session.abort({
-        sessionID: context.betterC0deSessionId,
-      })
+      // Unless it has to be confirmed, a server that no longer answers must
+      // not use up the hub's stop deadline: missing that ends every chat of
+      // the provider.
+      const abort = context.client.session.abort(
+        { sessionID: context.betterC0deSessionId },
+        remoteSubmission
+          ? undefined
+          : { signal: AbortSignal.timeout(UNCONFIRMED_ABORT_TIMEOUT_MS) }
+      )
       // Closing an external connection cannot stop a running server turn.
       if (remoteSubmission) await abort
       else await abort.catch(() => {})

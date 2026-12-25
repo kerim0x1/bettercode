@@ -1,4 +1,5 @@
 import type { GitStatus } from "@betterc0de/schema"
+import { countDiffTotals } from "@/lib/diff-totals"
 
 export interface FileDiffStats {
   additions: number
@@ -70,14 +71,7 @@ export function parseDiffStats(
   for (const chunk of chunks) {
     const pathMatch = chunk.match(/a\/(.+?)\s+b\//)
     if (!pathMatch) continue
-    const filePath = pathMatch[1]
-    let additions = 0
-    let deletions = 0
-    for (const line of chunk.split("\n")) {
-      if (line.startsWith("+") && !line.startsWith("+++")) additions++
-      else if (line.startsWith("-") && !line.startsWith("---")) deletions++
-    }
-    result[filePath] = { additions, deletions }
+    result[pathMatch[1]] = countDiffTotals(chunk)
   }
   return result
 }

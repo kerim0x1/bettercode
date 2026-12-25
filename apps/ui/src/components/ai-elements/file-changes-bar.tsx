@@ -50,6 +50,14 @@ type FileChangeStatus = "pending" | "accepted" | "rejected"
 const BADGE_MS = 550
 const EXIT_MS = 300
 
+/**
+ * A verdict is about the change that was on screen. When the agent edits the
+ * file again its line counts change, and the file is up for review again. The
+ * text is no part of this: a saved copy of the same turn may leave it out.
+ */
+const reviewKey = (file: FileDiff) =>
+  `${file.path}\0${file.additions}:${file.deletions}`
+
 type TurnGitCheckpoint = Checkpoint & {
   projectPath: string
   checkpointRef: string
@@ -240,9 +248,10 @@ function ThreadFileChanges({
   // respect an explicit choice while more files stream into this turn.
   const showFiles = !affectUI || (expanded ?? files.length <= 2)
   const diffSource = messageId ? { threadId, messageId } : null
-  const visibleFiles = files.filter((f) => !gone.has(f.path))
-  const pendingFiles = files.filter((f) => !resolved[f.path])
-  const allResolved = files.length > 0 && files.every((f) => gone.has(f.path))
+  const visibleFiles = files.filter((f) => !gone.has(reviewKey(f)))
+  const pendingFiles = files.filter((f) => !resolved[reviewKey(f)])
+  const allResolved =
+    files.length > 0 && files.every((f) => gone.has(reviewKey(f)))
 
   const handleDismiss = () => {
     // Dismissing UI must not erase provider diffs needed for finalization/replay.
@@ -251,28 +260,30 @@ function ThreadFileChanges({
 
   if (dismissed || allResolved) return null
 
-  const resolve = (path: string, verdict: "accepted" | "rejected") => {
-    if (resolved[path]) return
-    setResolved((prev) => ({ ...prev, [path]: verdict }))
+  const resolve = (file: FileDiff, verdict: "accepted" | "rejected") => {
+    const key = reviewKey(file)
+    if (resolved[key]) return
+    setResolved((prev) => ({ ...prev, [key]: verdict }))
     timersRef.current.push(
       window.setTimeout(() => {
-        setLeaving((prev) => new Set(prev).add(path))
+        setLeaving((prev) => new Set(prev).add(key))
       }, BADGE_MS)
     )
     timersRef.current.push(
       window.setTimeout(() => {
-        setGone((prev) => new Set(prev).add(path))
+        setGone((prev) => new Set(prev).add(key))
       }, BADGE_MS + EXIT_MS)
     )
   }
 
-  const handleAcceptFile = (path: string) => {
-    if (pendingReverts.current.has(path)) return
-    resolve(path, "accepted")
+  const handleAcceptFile = (file: FileDiff) => {
+    if (pendingReverts.current.has(file.path)) return
+    resolve(file, "accepted")
   }
 
-  const handleRejectFile = async (path: string) => {
-    if (resolved[path] || pendingReverts.current.has(path)) return
+  const handleRejectFile = async (file: FileDiff) => {
+    const { path } = file
+    if (resolved[reviewKey(file)] || pendingReverts.current.has(path)) return
     pendingReverts.current.add(path)
     setError(null)
     try {
@@ -342,7 +353,7 @@ function ThreadFileChanges({
           before.content
         )
       }
-      if (mountedRef.current) resolve(path, "rejected")
+      if (mountedRef.current) resolve(file, "rejected")
     } catch (e) {
       log.warn("Failed to revert file change:", path, e)
       if (mountedRef.current)
@@ -355,11 +366,11 @@ function ThreadFileChanges({
   }
 
   const handleAcceptAll = () => {
-    pendingFiles.forEach((f) => handleAcceptFile(f.path))
+    pendingFiles.forEach((f) => handleAcceptFile(f))
   }
 
   const handleRejectAll = () => {
-    pendingFiles.forEach((f) => handleRejectFile(f.path))
+    pendingFiles.forEach((f) => handleRejectFile(f))
   }
 
   const handleReview = (path: string) => {
@@ -371,7 +382,9 @@ function ThreadFileChanges({
     })
   }
 
-  const allLeaving = files.every((f) => leaving.has(f.path) || gone.has(f.path))
+  const allLeaving = files.every(
+    (f) => leaving.has(reviewKey(f)) || gone.has(reviewKey(f))
+  )
 
   return (
     <div
@@ -448,20 +461,19 @@ function ThreadFileChanges({
               key={f.path}
               className={cn(
                 "grid [grid-template-rows:1fr] transition-all duration-300",
-                leaving.has(f.path) && "[grid-template-rows:0fr] opacity-0"
+                leaving.has(reviewKey(f)) &&
+                  "[grid-template-rows:0fr] opacity-0"
               )}
             >
               <div className="min-h-0 overflow-hidden">
                 <FileChangeItem
                   diff={f}
                   source={diffSource}
-                  status={resolved[f.path] ?? "pending"}
+                  status={resolved[reviewKey(f)] ?? "pending"}
                   onOpen={() => handleReview(f.path)}
-                  onAccept={() => handleAcceptFile(f.path)}
+                  onAccept={() => handleAcceptFile(f)}
                   onReject={
-                    revertCheckpoint
-                      ? () => handleRejectFile(f.path)
-                      : undefined
+                    revertCheckpoint ? () => handleRejectFile(f) : undefined
                   }
                 />
               </div>

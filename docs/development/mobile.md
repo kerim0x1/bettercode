@@ -8,7 +8,7 @@ The phone app, BetterC0de Remote, lives in `apps/mobile` (Expo SDK 56, React Nat
 | iOS app for the simulator, signed ad hoc to run there | macOS and CI | `npm run mobile:ios:sim -- build` |
 | iOS app for TestFlight | EAS (Expo's build service) | not automated yet; the release workflow will run it |
 
-`npm run release:check` builds and device-tests the app on every platform whose toolchain it finds (`--mobile auto`), and says which it skipped and why. `--mobile android`, `ios` or `all` make a missing toolchain an error; `--mobile none` leaves the app out. CI builds the app in its own jobs (`mobile-android`, `mobile-ios` in `.github/workflows/ci.yml`), so the desktop legs pass `--mobile none`.
+`npm run release:check` builds and device-tests the app on every platform whose toolchain it finds (`--mobile auto`), and says which it skipped and why. `--mobile android`, `ios` or `all` make a missing toolchain an error; `--mobile none` leaves the app out. CI builds the app in its own jobs (`mobile-android`, `mobile-ios` in `.github/workflows/ci.yml`; see [ci.md](ci.md) for when they run), so the desktop legs pass `--mobile none`.
 
 ## Toolchain
 

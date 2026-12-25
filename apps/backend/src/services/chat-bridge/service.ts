@@ -78,6 +78,7 @@ interface StoredSearchMessageRow {
   title: string
   project_id: string
   project_path: string
+  updated_at: string
   message_id: string
   role: string
   sequence: number
@@ -112,6 +113,12 @@ interface BridgeNotePayload {
   createdAt: string
   readAt: string | null
   hopCount: number
+}
+
+export interface PreparedInboxPrompt {
+  readonly message: string
+  /** Marks the notes `message` carries as read. */
+  readonly delivered: () => void
 }
 
 export interface ChatBridgeDependencies {
@@ -186,6 +193,22 @@ function extractCenteredSnippet(
   const prefix = start > 0 ? "…" : ""
   const suffix = end < collapsed.length ? "…" : ""
   return `${prefix}${collapsed.slice(start, end)}${suffix}`
+}
+
+/**
+ * LIKE patterns for a lower-case search word. LIKE ignores the case of ASCII
+ * letters only, so a word with others gets a second one: "übersicht" also as
+ * "Übersicht", "größe" also as "GRÖSSE".
+ */
+function searchPatterns(word: string): string[] {
+  const first = word.charAt(0)
+  const spellings = !/[^ -~]/.test(word)
+    ? [word]
+    : [
+        word,
+        first > "~" ? first.toUpperCase() + word.slice(1) : word.toUpperCase(),
+      ]
+  return spellings.map((spelling) => `%${spelling.replace(/[\\%_]/g, "\\$&")}%`)
 }
 
 function parseJsonRecord(
@@ -516,8 +539,6 @@ export class ChatBridgeService {
   private readonly getThreadStmt
   private readonly readMessagesStmt
   private readonly latestPlanStmt
-  private readonly searchTitlesStmt
-  private readonly searchMessagesStmt
   private readonly inboxActivitiesStmt
   private readonly unreadIncomingStmt
   private readonly latestAssistantAfterStmt
@@ -531,6 +552,7 @@ export class ChatBridgeService {
     string,
     { result: SendToChatOutput; expiresAt: number }
   >()
+  private readonly pendingSends = new Map<string, Promise<SendToChatOutput>>()
 
   constructor(private readonly deps: ChatBridgeDependencies) {
     const db = deps.db
@@ -667,45 +689,6 @@ export class ChatBridgeService {
         AND kind = 'turn.proposed.completed'
       ORDER BY sequence DESC, created_at DESC
       LIMIT 1
-    `)
-
-    this.searchTitlesStmt = db.prepare(`
-      SELECT
-        thread_id,
-        project_id,
-        title,
-        project_path,
-        updated_at
-      FROM projection_threads
-      WHERE status = 'active'
-        AND (? IS NULL OR thread_id = ?)
-        AND INSTR(LOWER(title || ' ' || COALESCE(project_path, '') || ' ' || COALESCE(branch, '')), ?) > 0
-      ORDER BY updated_at DESC
-      LIMIT ?
-    `)
-
-    this.searchMessagesStmt = db.prepare(`
-      SELECT
-        t.thread_id,
-        t.title,
-        t.project_id,
-        t.project_path,
-        m.message_id,
-        m.role,
-        m.sequence,
-        m.created_at,
-        json_extract(m.content_json, '$.text') AS text
-      FROM projection_messages AS m
-      JOIN projection_threads AS t ON t.thread_id = m.thread_id
-      WHERE t.status = 'active'
-        AND m.role IN ('user', 'assistant')
-        AND json_valid(m.content_json)
-        AND COALESCE(json_extract(m.content_json, '$.extra.internalContext'), '') <> 'provider-handoff'
-        AND (? IS NULL OR m.thread_id = ?)
-        AND typeof(json_extract(m.content_json, '$.text')) = 'text'
-        AND INSTR(LOWER(json_extract(m.content_json, '$.text')), ?) > 0
-      ORDER BY m.created_at DESC, m.sequence DESC
-      LIMIT ?
     `)
 
     this.inboxActivitiesStmt = db.prepare(`
@@ -849,102 +832,126 @@ export class ChatBridgeService {
     if (tokens.length === 0) {
       return { query, hits: [], truncated: false }
     }
-    // Pre-filter in SQL on the longest token for highest selectivity.
-    const anchor = [...tokens].sort((a, b) => b.length - a.length)[0]!
     const threadFilter = input.threadId?.trim() || null
-    const includeCurrent =
-      input.includeCurrent === true || threadFilter === callerThreadId
-    const projectFilter = input.projectPath?.trim()
-      ? normalizePathKey(input.projectPath.trim())
-      : null
+    const params: string[] = []
+    const scope = ["t.status = 'active'"]
+    if (threadFilter) {
+      scope.push("t.thread_id = ?")
+      params.push(threadFilter)
+    }
+    if (input.includeCurrent !== true && threadFilter !== callerThreadId) {
+      scope.push("t.thread_id <> ?")
+      params.push(callerThreadId)
+    }
+    if (input.projectPath?.trim()) {
+      const project = normalizePathKey(input.projectPath.trim())
+      const paths = (
+        this.deps.db
+          .prepare("SELECT DISTINCT project_path FROM projection_threads")
+          .pluck()
+          .all() as string[]
+      ).filter((stored) => stored && normalizePathKey(stored) === project)
+      scope.push(`t.project_path IN (${paths.map(() => "?").join(", ")})`)
+      params.push(...paths)
+    }
+    const contains = (column: string, word: string, bound: string[]) => {
+      const patterns = searchPatterns(word)
+      bound.push(...patterns)
+      return `(${patterns.map(() => `${column} LIKE ? ESCAPE '\\'`).join(" OR ")})`
+    }
 
-    const hits: SearchChatsOutput["hits"] = []
-    const seenTitleThreads = new Set<string>()
-    let truncated = false
-
-    const titleRows = this.searchTitlesStmt.all(
-      threadFilter,
-      threadFilter,
-      anchor,
-      limit * 3
-    ) as Array<{
+    const titleParams = [...params]
+    const titleText =
+      "(t.title || ' ' || COALESCE(t.project_path, '') || ' ' || COALESCE(t.branch, ''))"
+    const titleRows = this.deps.db
+      .prepare(
+        `SELECT t.thread_id, t.project_id, t.title, t.project_path, t.updated_at
+         FROM projection_threads AS t
+         WHERE ${scope.join(" AND ")}
+           AND ${tokens.map((word) => contains(titleText, word, titleParams)).join(" AND ")}
+         ORDER BY t.updated_at DESC, t.thread_id DESC
+         LIMIT ?`
+      )
+      .all(...titleParams, limit) as Array<{
       thread_id: string
       project_id: string
       title: string
       project_path: string
       updated_at: string
     }>
+    const hits: SearchChatsOutput["hits"] = titleRows.map((row) => ({
+      threadId: row.thread_id,
+      title: row.title || "Untitled chat",
+      projectName: projectDisplayName(row.project_id, row.project_path),
+      projectPath: row.project_path || "",
+      matchKind: "title",
+      messageId: null,
+      role: null,
+      sequence: null,
+      createdAt: row.updated_at,
+      snippet: row.title || "Untitled chat",
+    }))
+    // The messages are not searched when the chats alone fill the answer.
+    const room = limit - hits.length
+    if (room === 0) return { query, hits, truncated: true }
 
-    for (const row of titleRows) {
-      if (!includeCurrent && row.thread_id === callerThreadId) continue
-      if (projectFilter) {
-        const candidate = row.project_path?.trim()
-          ? normalizePathKey(row.project_path)
-          : ""
-        if (candidate !== projectFilter) continue
-      }
-      const haystack = `${row.title} ${row.project_path}`.toLowerCase()
-      if (!tokens.every((token) => haystack.includes(token))) continue
-      if (hits.length >= limit) {
-        truncated = true
-        break
-      }
-      seenTitleThreads.add(row.thread_id)
+    // The longest word has to be in the message, the others may be in the
+    // chat's title. LIKE comes before the other checks: it leaves few rows.
+    const [anchor, ...rest] = [...tokens].sort((a, b) => b.length - a.length)
+    const text = "json_extract(m.content_json, '$.text')"
+    const words = [
+      contains(text, anchor!, params),
+      ...rest.map(
+        (word) =>
+          `(${contains(text, word, params)} OR ${contains("t.title", word, params)})`
+      ),
+    ]
+    const rows = this.deps.db
+      .prepare(
+        `SELECT
+           t.thread_id, t.title, t.project_id, t.project_path, t.updated_at,
+           m.message_id, m.role, m.sequence, m.created_at, ${text} AS text
+         FROM projection_threads AS t
+         JOIN projection_messages AS m ON m.thread_id = t.thread_id
+         WHERE ${scope.join(" AND ")}
+           AND m.role IN ('user', 'assistant')
+           AND json_valid(m.content_json)
+           AND ${words.join(" AND ")}
+           AND typeof(${text}) = 'text'
+           AND COALESCE(json_extract(m.content_json, '$.extra.internalContext'), '') <> 'provider-handoff'
+         ORDER BY t.updated_at DESC, t.thread_id DESC`
+      )
+      .iterate(...params) as IterableIterator<StoredSearchMessageRow>
+
+    // Newest messages first, and one more than fits to know about the rest.
+    // Chats come newest first: one last used before the oldest message kept
+    // here cannot have a newer one, so the older chats need not be read.
+    const found: StoredSearchMessageRow[] = []
+    for (const row of rows) {
+      const oldest = found[room]
+      if (oldest && row.updated_at < oldest.created_at) break
+      found.push(row)
+      found.sort(
+        (a, b) =>
+          b.created_at.localeCompare(a.created_at) || b.sequence - a.sequence
+      )
+      found.length = Math.min(found.length, room + 1)
+    }
+    for (const row of found.slice(0, room)) {
       hits.push({
         threadId: row.thread_id,
         title: row.title || "Untitled chat",
         projectName: projectDisplayName(row.project_id, row.project_path),
         projectPath: row.project_path || "",
-        matchKind: "title",
-        messageId: null,
-        role: null,
-        sequence: null,
-        createdAt: row.updated_at,
-        snippet: row.title || "Untitled chat",
+        matchKind: "message",
+        messageId: row.message_id,
+        role: row.role,
+        sequence: Number(row.sequence),
+        createdAt: row.created_at,
+        snippet: extractCenteredSnippet(row.text ?? "", tokens),
       })
     }
-
-    if (hits.length < limit) {
-      const msgRows = this.searchMessagesStmt.all(
-        threadFilter,
-        threadFilter,
-        anchor,
-        limit * 5
-      ) as StoredSearchMessageRow[]
-
-      for (const row of msgRows) {
-        if (!includeCurrent && row.thread_id === callerThreadId) continue
-        if (!row.text) continue
-        if (projectFilter) {
-          const candidate = row.project_path?.trim()
-            ? normalizePathKey(row.project_path)
-            : ""
-          if (candidate !== projectFilter) continue
-        }
-        const lowerText = row.text.toLowerCase()
-        const lowerCombined = `${row.title} ${lowerText}`.toLowerCase()
-        if (!tokens.every((token) => lowerCombined.includes(token))) continue
-        if (hits.length >= limit) {
-          truncated = true
-          break
-        }
-        hits.push({
-          threadId: row.thread_id,
-          title: row.title || "Untitled chat",
-          projectName: projectDisplayName(row.project_id, row.project_path),
-          projectPath: row.project_path || "",
-          matchKind: "message",
-          messageId: row.message_id,
-          role: row.role,
-          sequence: Number(row.sequence),
-          createdAt: row.created_at,
-          snippet: extractCenteredSnippet(row.text, tokens),
-        })
-      }
-    }
-
-    void seenTitleThreads
-    return { query, hits, truncated }
+    return { query, hits, truncated: found.length > room }
   }
 
   readChat(_callerThreadId: string, input: ReadChatInput): ReadChatOutput {
@@ -1032,7 +1039,10 @@ export class ChatBridgeService {
       }
     }
 
-    const target = resolveThreadProviderTarget(row)
+    const target = resolveThreadProviderTarget(
+      row,
+      this.deps.resolveProviderKind
+    )
     return {
       threadId: row.thread_id,
       title: row.title || "Untitled chat",
@@ -1117,6 +1127,8 @@ export class ChatBridgeService {
       if (existing && existing.expiresAt > Date.now()) {
         return existing.result
       }
+      const pending = this.pendingSends.get(idempotencyKey)
+      if (pending) return pending
     }
 
     this.enforceSendRateLimit(callerThreadId)
@@ -1261,7 +1273,7 @@ export class ChatBridgeService {
         messageId: visibleReplyMessageId,
         modelId: resolvedTarget.modelId,
         createdAt,
-        readAt: visibleReplyMessageId ? createdAt : null,
+        readAt: null,
         hopCount: nextHop,
       }
       this.persistNoteActivity(payload, true)
@@ -1276,7 +1288,7 @@ export class ChatBridgeService {
           hopCount: nextHop,
           reply: null,
           detail: visibleReplyMessageId
-            ? `Delivered visible agent reply into '${targetTitle}' without triggering a new loop.`
+            ? `Delivered visible agent reply into '${targetTitle}' without triggering a new loop. Its agent gets it with its next turn.`
             : `Saved to '${targetTitle}' cross-chat inbox (wakeAgent=false). It will be surfaced automatically on that chat's next turn or via chat_inbox.`,
         })
       }
@@ -1389,43 +1401,41 @@ export class ChatBridgeService {
       hopCount: nextHop,
     }
 
-    this.activeHopByThread.set(targetThreadId, {
-      hop: nextHop,
-      expiresAt: Date.now() + HOP_TTL_MS,
-    })
-
-    try {
-      await this.deps.dispatchTurn(dispatchBody)
-      this.persistNoteActivity(notePayload, true)
-    } catch (error) {
-      // If another turn raced ahead (`turn_active` 409), gracefully fall back to inbox!
-      const status = error as { statusCode?: number; code?: string }
-      if (status?.statusCode === 409 || status?.code === "turn_active") {
-        this.persistNoteActivity(
-          {
-            ...notePayload,
-            mode: "note",
-            messageId: null,
-            readAt: null,
-          },
-          true
-        )
-        return saveResult({
-          noteId,
-          targetThreadId,
-          targetTitle,
-          delivery: "queued_in_inbox",
-          messageId: null,
-          hopCount: nextHop,
-          reply: null,
-          detail: `Target chat '${targetTitle}' became busy before dispatch. Saved to its cross-chat inbox instead.`,
+    const deliver = async (): Promise<SendToChatOutput> => {
+      try {
+        await this.deps.dispatchTurn(dispatchBody)
+        this.activeHopByThread.set(targetThreadId, {
+          hop: nextHop,
+          expiresAt: Date.now() + HOP_TTL_MS,
         })
+        this.persistNoteActivity(notePayload, true)
+      } catch (error) {
+        // If another turn raced ahead (`turn_active` 409), gracefully fall back to inbox!
+        const status = error as { statusCode?: number; code?: string }
+        if (status?.statusCode === 409 || status?.code === "turn_active") {
+          this.persistNoteActivity(
+            {
+              ...notePayload,
+              mode: "note",
+              messageId: null,
+              readAt: null,
+            },
+            true
+          )
+          return saveResult({
+            noteId,
+            targetThreadId,
+            targetTitle,
+            delivery: "queued_in_inbox",
+            messageId: null,
+            hopCount: nextHop,
+            reply: null,
+            detail: `Target chat '${targetTitle}' became busy before dispatch. Saved to its cross-chat inbox instead.`,
+          })
+        }
+        this.deps.reportError?.(error)
+        throw error
       }
-      this.deps.reportError?.(error)
-      throw error
-    }
-
-    if (!waitForReply) {
       return saveResult({
         noteId,
         targetThreadId,
@@ -1437,6 +1447,14 @@ export class ChatBridgeService {
         detail: `Delivered and woke agent in '${targetTitle}'. Use read_chat("${targetThreadId}") to inspect its response.`,
       })
     }
+    // Cached before the wait below: a caller that gives up waiting retries
+    // with the same requestId and must not start a second turn.
+    const delivery = deliver().finally(() => {
+      if (idempotencyKey) this.pendingSends.delete(idempotencyKey)
+    })
+    if (idempotencyKey) this.pendingSends.set(idempotencyKey, delivery)
+    const delivered = await delivery
+    if (!waitForReply || delivered.delivery !== "triggered") return delivered
 
     const timeoutMs =
       Math.min(
@@ -1445,52 +1463,47 @@ export class ChatBridgeService {
       ) * 1000
     const deadline = Date.now() + timeoutMs
 
+    const readReply = () =>
+      (
+        this.latestAssistantAfterStmt.get(targetThreadId, createdAt) as
+          | StoredMessageRow
+          | undefined
+      )?.text?.trim()
+
     while (Date.now() < deadline) {
       signal?.throwIfAborted()
-      const replyRow = this.latestAssistantAfterStmt.get(
-        targetThreadId,
-        createdAt
-      ) as StoredMessageRow | undefined
       if (!this.deps.isThreadRunning(targetThreadId)) {
-        if (replyRow?.text?.trim()) {
-          const text = replyRow.text.trim()
+        let text = readReply()
+        if (!text) {
+          // Give projection 200ms to flush the assistant message after coordinator releases.
+          await delay(200, undefined, { signal })
+          text = readReply()
+        }
+        if (!text) {
           return saveResult({
             noteId,
             targetThreadId,
             targetTitle,
-            delivery: "replied",
+            delivery: "triggered",
             messageId,
             hopCount: nextHop,
-            reply:
-              text.length > MAX_REPLY_CHARS
-                ? `${text.slice(0, MAX_REPLY_CHARS - 1)}…`
-                : text,
-            detail: `Target chat '${targetTitle}' finished its turn and replied.`,
+            reply: null,
+            detail: `Target chat '${targetTitle}' ended its turn without writing a reply (it may have failed or been stopped). Do not wait for one; chat_inbox lists anything it sent back to this chat.`,
           })
         }
-        // Give projection 200ms to flush the assistant message after coordinator releases.
-        await delay(200, undefined, { signal })
-        const flushed = this.latestAssistantAfterStmt.get(
+        return saveResult({
+          noteId,
           targetThreadId,
-          createdAt
-        ) as StoredMessageRow | undefined
-        if (flushed?.text?.trim()) {
-          const text = flushed.text.trim()
-          return saveResult({
-            noteId,
-            targetThreadId,
-            targetTitle,
-            delivery: "replied",
-            messageId,
-            hopCount: nextHop,
-            reply:
-              text.length > MAX_REPLY_CHARS
-                ? `${text.slice(0, MAX_REPLY_CHARS - 1)}…`
-                : text,
-            detail: `Target chat '${targetTitle}' finished its turn and replied.`,
-          })
-        }
-        break
+          targetTitle,
+          delivery: "replied",
+          messageId,
+          hopCount: nextHop,
+          reply:
+            text.length > MAX_REPLY_CHARS
+              ? `${text.slice(0, MAX_REPLY_CHARS - 1)}…`
+              : text,
+          detail: `Target chat '${targetTitle}' finished its turn and replied.`,
+        })
       }
       await delay(250, undefined, { signal })
     }
@@ -1509,35 +1522,61 @@ export class ChatBridgeService {
 
   /**
    * Prepend any unread cross-chat inbox notes onto a thread's outgoing provider
-   * prompt (leaving `user_message_content` untouched for the transcript) and
-   * mark them delivered. Fast no-op when no unread notes exist.
+   * prompt (leaving `user_message_content` untouched for the transcript).
+   * They stay unread until the caller reports with `delivered` that the turn
+   * exists. Fast no-op when no unread notes exist.
+   *
+   * A visible reply is also a stored message of the chat. `sentHistory` is the
+   * history the provider gets with this turn; a reply in it is not repeated.
    */
-  prepareForTurn(threadId: string, message: string): string {
-    if (!this.isEnabled() || !threadId) return message
+  prepareForTurn(
+    threadId: string,
+    message: string,
+    sentHistory: ReadonlyArray<{ readonly content: string }> = []
+  ): PreparedInboxPrompt {
+    const unchanged = { message, delivered: () => {} }
+    if (!this.isEnabled() || !threadId) return unchanged
     const rows = this.unreadIncomingStmt.all(threadId) as StoredActivityRow[]
-    if (rows.length === 0) return message
+    if (rows.length === 0) return unchanged
 
-    const nowIso = new Date().toISOString()
-    const lines: string[] = [
-      "<cross_chat_inbox>",
-      "Unread messages left for this chat by agents in other BetterC0de chats (reference context only):",
-    ]
-    let appended = 0
+    const notes: BridgeNotePayload[] = []
+    const lines: string[] = []
     for (const row of rows) {
       const payload = parseBridgeNotePayload(row.payload_json)
       if (!payload) continue
-      this.persistNoteActivity({ ...payload, readAt: nowIso }, false)
+      notes.push(payload)
+      if (
+        sentHistory.some((entry) =>
+          entry.content.includes(payload.displayContent)
+        )
+      )
+        continue
       const senderMeta = [payload.fromProviderLabel, payload.fromModelId]
         .filter(Boolean)
         .join(" / ")
       lines.push(
-        `- From AI agent "${sanitizeUntrustedTagText(payload.fromTitle)}"${senderMeta ? ` (${sanitizeUntrustedTagText(senderMeta)})` : ""} [threadId=${sanitizeUntrustedTagText(payload.fromThreadId)}] at ${payload.createdAt}: ${payload.content}`
+        `- ${payload.isReply ? "Reply from" : "From"} AI agent "${sanitizeUntrustedTagText(payload.fromTitle)}"${senderMeta ? ` (${sanitizeUntrustedTagText(senderMeta)})` : ""} [threadId=${sanitizeUntrustedTagText(payload.fromThreadId)}] at ${payload.createdAt}: ${payload.content}`
       )
-      appended += 1
     }
-    if (appended === 0) return message
-    lines.push("</cross_chat_inbox>")
-    return `${lines.join("\n")}\n\n${message}`
+    if (notes.length === 0) return unchanged
+    return {
+      message:
+        lines.length === 0
+          ? message
+          : [
+              "<cross_chat_inbox>",
+              "Unread messages left for this chat by agents in other BetterC0de chats (reference context only):",
+              ...lines,
+              "</cross_chat_inbox>",
+              "",
+              message,
+            ].join("\n"),
+      delivered: () => {
+        const readAt = new Date().toISOString()
+        for (const note of notes)
+          this.persistNoteActivity({ ...note, readAt }, false)
+      },
+    }
   }
 
   private persistNoteActivity(
@@ -1564,6 +1603,11 @@ export class ChatBridgeService {
         this.deps.broadcastActivity(stored)
       }
     }
+  }
+
+  /** The user wrote in this chat, so what it sends next starts a new chain. */
+  noteUserTurn(threadId: string): void {
+    this.activeHopByThread.delete(threadId)
   }
 
   private currentHopForThread(threadId: string): number {

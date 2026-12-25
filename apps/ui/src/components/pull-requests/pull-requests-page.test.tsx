@@ -2,6 +2,7 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { installDomStubs } from "@/test-utils/dom"
 import { PullRequestsPage } from "./pull-requests-page"
 
 const api = vi.hoisted(() => ({
@@ -78,14 +79,7 @@ describe("pull request views", () => {
   const change = vi.fn()
   beforeEach(() => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      }
-    )
+    installDomStubs()
     api.detail.mockResolvedValue(request)
     api.confirm.mockResolvedValue(false)
     api.diff.mockResolvedValue({ diff: "", truncated: false })
@@ -185,6 +179,32 @@ describe("pull request views", () => {
     expect(host.textContent).toContain("No file changes.")
     await tab("Conversation")
     expect(host.textContent).toContain("Add to the conversation")
+  })
+
+  it("keeps a half-written review and the loaded diff while tabs change", async () => {
+    await render()
+    const review = () => host.querySelector("textarea")!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value"
+      )!.set!.call(review(), "The second hunk")
+      review().dispatchEvent(new Event("input", { bubbles: true }))
+    })
+    await tab("Files changed")
+    const shown = () =>
+      [...host.querySelectorAll<HTMLElement>('[role="tabpanel"]')].filter(
+        (panel) => !panel.hidden && !panel.classList.contains("hidden")
+      )
+    expect(shown()).toHaveLength(1)
+    expect(shown()[0]!.textContent).toContain("No file changes.")
+
+    await tab("Conversation")
+    expect(shown()).toHaveLength(1)
+    expect(shown()[0]!.contains(review())).toBe(true)
+    expect(review().value).toBe("The second hunk")
+    await tab("Files changed")
+    expect(api.diff).toHaveBeenCalledTimes(1)
   })
 
   it.each([

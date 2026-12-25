@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createLiveApi } from "@/transport/live/api"
-import type { ChatThread } from "@/types/remote"
+import type { ChatMessage, ChatThread, ProjectSummary } from "@/types/remote"
 import type { ThreadActivity } from "@/types/remote"
 import { RemoteApiError } from "@/transport/live/http"
 import type { RemoteApi } from "@/transport/types"
@@ -52,6 +52,76 @@ describe("mobile app runtime state", () => {
     ).toEqual([])
   })
   beforeEach(() => useAppStore.getState().reset())
+
+  it("does not put an older page of messages over a newer one", async () => {
+    const answers: Array<(messages: ChatMessage[]) => void> = []
+    const api = {
+      listMessages: () =>
+        new Promise<ChatMessage[]>((resolve) => answers.push(resolve)),
+    } as unknown as RemoteApi
+    const message = (id: string, sequence: number) =>
+      ({
+        id,
+        role: "assistant",
+        content: id,
+        createdAt: "2026-07-21T10:00:00.000Z",
+        sequence,
+      }) as ChatMessage
+    const { loadMessages } = useAppStore.getState()
+    const opened = loadMessages(api, "thread-1")
+    const finished = loadMessages(api, "thread-1", true)
+    answers[1]!([message("question", 1), message("reply", 2)])
+    await finished
+    answers[0]!([message("question", 1)])
+    await opened
+    expect(
+      useAppStore.getState().messagesByThread["thread-1"]!.map(({ id }) => id)
+    ).toEqual(["question", "reply"])
+  })
+
+  it("keeps a chat created while the list was on its way", async () => {
+    const old = { ...goalThread(), id: "old" }
+    let answer!: (page: { threads: ChatThread[]; nextCursor: null }) => void
+    const api = {
+      listThreadsPage: () => new Promise((resolve) => (answer = resolve)),
+      createThread: async () => undefined,
+    } as unknown as RemoteApi
+    useAppStore.setState({ threads: [old, { ...old, id: "deleted" }] })
+    const refreshing = useAppStore.getState().refreshThreads(api)
+    const created = await useAppStore
+      .getState()
+      .createThread(api, { name: "Repo", path: "/repo" } as ProjectSummary)
+    answer({ threads: [old], nextCursor: null })
+    await refreshing
+    expect(
+      useAppStore
+        .getState()
+        .threads.map(({ id }) => id)
+        .sort()
+    ).toEqual([created.id, "old"].sort())
+    expect(useAppStore.getState().nextThreadsCursor).toBeNull()
+  })
+
+  it("leaves the next desktop's chats alone when a restore ends late", async () => {
+    let answer!: (result: { reverted: boolean }) => void
+    const listMessages = vi.fn(async () => [])
+    const old = {
+      revertCheckpoint: () => new Promise((resolve) => (answer = resolve)),
+      listMessages,
+      listActivities: async () => [],
+      listThreadsPage: async () => ({ threads: [], nextCursor: null }),
+    } as unknown as RemoteApi
+    const restoring = useAppStore
+      .getState()
+      .restoreCheckpoint(old, "thread-1", 1)
+    useAppStore.getState().reset()
+    const messagesByThread = { "thread-1": [] }
+    useAppStore.setState({ messagesByThread })
+    answer({ reverted: true })
+    await restoring
+    expect(listMessages).not.toHaveBeenCalled()
+    expect(useAppStore.getState().messagesByThread).toBe(messagesByThread)
+  })
 
   it.each([
     "refreshThreads",

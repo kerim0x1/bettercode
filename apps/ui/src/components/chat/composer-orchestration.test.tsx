@@ -6,6 +6,7 @@ import type { ChatOrchestration } from "@betterc0de/schema"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { useOrchestrationDraft } from "@/lib/orchestration-composer-store"
 import type { UiProvider } from "@/lib/provider-types"
+import { installDomStubs } from "@/test-utils/dom"
 import {
   ComposerOrchestrationBadge,
   ComposerOrchestrationMenu,
@@ -130,14 +131,7 @@ describe("orchestration panel", () => {
   let root: Root
   beforeEach(() => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      }
-    )
+    installDomStubs()
     state.settings.orchestratorEnabled = true
     state.threads = {}
     state.update.mockReset().mockImplementation(async () => {
@@ -217,6 +211,11 @@ describe("orchestration panel", () => {
         new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })
       )
       await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+    // A closing menu gives the focus back in a timer that starts once the menu
+    // is gone, which takes more than the wait above on a busy machine.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5))
     })
   }
   async function open() {

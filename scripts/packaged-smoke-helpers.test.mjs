@@ -1,7 +1,9 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import {
+  findHealthyBackend,
   findPackagedExecutableFiles,
+  packagedProcesses,
   parseDevToolsWebSocketUrl,
   removeDirectoryWithRetries,
   selectRendererTarget,
@@ -186,6 +188,50 @@ test("preserves terminal directory removal failures", async () => {
   assert.equal(attempts, 1)
 })
 
+test("the app's main process is found behind macOS's long paths, and its helpers are not taken for it", () => {
+  const app = "/Users/runner/work/bettercode/bettercode/release/mac/BetterC0de.app"
+  const profile = "/var/folders/kv/x00mssp103lc4kl5y1j8gn_h0000gn/T/betterc0de-package-smoke-abcdef"
+  const flags = `--user-data-dir=${profile} --remote-debugging-address=127.0.0.1 --remote-debugging-port=0`
+  const listing = [
+    `  501 ${app}/Contents/MacOS/BetterC0de ${flags}`,
+    `  502 ${app}/Contents/Frameworks/BetterC0de Helper (Renderer).app/Contents/MacOS/BetterC0de Helper (Renderer) --type=renderer ${flags}`,
+    `  503 ${app}/Contents/Frameworks/BetterC0de Helper.app/Contents/MacOS/BetterC0de Helper ${app}/Contents/Resources/app.asar/apps/backend/dist/index.js`,
+    `  504 /usr/bin/xvfb-run -a ${app}/Contents/MacOS/BetterC0de ${flags}`,
+    `  505 node scripts/packaged-startup-smoke.mjs ${app}`,
+    "  506 /usr/sbin/unrelated",
+    `  507 ${app}/Contents/MacOS/BetterC0de`,
+  ].join("\n")
+  const found = packagedProcesses(listing, [app], 507)
+  assert.deepEqual(found.map(({ pid, main }) => [pid, main]), [
+    [501, true],
+    [502, false],
+    [503, false],
+  ])
+  assert.ok(found.every(({ args }) => args.length <= 200))
+  assert.ok(!found[0].args.includes("--remote-debugging-port"), "the shortened line would not say so")
+})
+
+test("an AppImage's runtime is not asked to quit in place of the app it started", () => {
+  const appImage = "/home/runner/work/bettercode/bettercode/release/BetterC0de-0.1.0-beta.13.AppImage"
+  const extracted = "/tmp/appimage_extracted_428ceb12f8b58da6266e76d4f364ad69"
+  const flags = "--user-data-dir=/tmp/betterc0de-package-smoke-abcdef --remote-debugging-port=0"
+  const listing = [
+    `  600 /bin/sh /usr/bin/xvfb-run -a ${appImage} ${flags}`,
+    `  601 ${appImage} ${flags}`,
+    `  602 ${extracted}/betterc0de --no-sandbox ${flags}`,
+    `  603 ${extracted}/betterc0de --type=zygote --no-sandbox`,
+  ].join("\n")
+  const markers = ["/home/runner/work/bettercode/bettercode/release", appImage, "/tmp/appimage_extracted_"]
+  assert.deepEqual(
+    packagedProcesses(listing, markers, 1).map(({ pid, main }) => [pid, main]),
+    [
+      [601, false],
+      [602, true],
+      [603, false],
+    ]
+  )
+})
+
 test("taskkill's exit code says whether the app's process tree is gone", () => {
   assert.equal(taskkillOutcome(0, 1), "ended")
   // The app had ended on its own; the smoke reports that.
@@ -198,4 +244,21 @@ test("taskkill's exit code says whether the app's process tree is gone", () => {
   assert.equal(taskkillOutcome(255, 2), "failed")
   assert.equal(taskkillOutcome(1, 1), "failed")
   assert.equal(taskkillOutcome(null, 1), "failed")
+})
+
+test("a healthy backend is one that says so, on the first port of the list", async () => {
+  const answers = {
+    1: () => { throw new TypeError("fetch failed") },
+    2: () => Response.json({ status: "ok", db: "ok" }, { status: 503 }),
+    3: () => new Response("<html>another server</html>"),
+    4: () => Response.json({ status: "ok", db: "error" }),
+    5: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      return Response.json({ status: "ok", db: "ok" })
+    },
+    6: () => Response.json({ status: "ok", db: "ok" }),
+  }
+  const request = async (url) => answers[url.match(/^http:\/\/127\.0\.0\.1:(\d)\/health$/)[1]]()
+  assert.equal(await findHealthyBackend([1, 2, 3, 4], request), null)
+  assert.equal((await findHealthyBackend([1, 2, 3, 4, 5, 6], request)).port, 5)
 })

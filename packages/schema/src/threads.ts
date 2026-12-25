@@ -3,6 +3,7 @@ import * as field from "./schema-fields"
 import { chatAttachmentSchema } from "./chat"
 import { providerOptionSelectionSchema } from "./model-selection"
 import { chatOrchestrationSchema } from "./orchestrator"
+import { automaticMessageKindSchema } from "./thread-resume"
 
 export const assistantTurnStatusSchema = z.enum([
   "completed",
@@ -74,9 +75,13 @@ export const threadSaveMessageSchema = z.object({
   attachments: z.array(chatAttachmentSchema).max(100).default([]),
   usage: field.optionalUnknown,
   modelId: field.optionalUnknown,
+  providerKind: z.string().trim().min(1).max(256).optional(),
+  systemInstructionCharacters: field.optionalCount,
   compactedContext: field.optionalFlag,
   internalContext: z.literal("provider-handoff").optional(),
+  automatic: automaticMessageKindSchema.optional(),
   compactionGeneration: field.optionalCount,
+  transcriptTruncated: field.optionalFlag,
 })
 
 export const threadSaveSchema = z

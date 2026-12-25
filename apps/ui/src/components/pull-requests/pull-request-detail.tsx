@@ -122,6 +122,7 @@ export function PullRequestDetailView({
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [tab, setTab] = useState<DetailTab>("conversation")
+  const [opened, setOpened] = useState<readonly DetailTab[]>(["conversation"])
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
@@ -168,6 +169,12 @@ export function PullRequestDetailView({
     )
   }
 
+  // An opened view stays mounted: a half-written review, the loaded diff and
+  // its marks survive a look at another tab. Radix shows every mounted panel.
+  const panel = (id: DetailTab) =>
+    opened.includes(id)
+      ? { forceMount: true as const, className: id === tab ? "" : "hidden" }
+      : {}
   const tabs: ReadonlyArray<{ id: DetailTab; label: string; count: number }> = [
     {
       id: "conversation",
@@ -181,7 +188,13 @@ export function PullRequestDetailView({
   return (
     <Tabs
       value={tab}
-      onValueChange={(value) => setTab(value as DetailTab)}
+      onValueChange={(value) => {
+        const next = value as DetailTab
+        setTab(next)
+        setOpened((current) =>
+          current.includes(next) ? current : [...current, next]
+        )
+      }}
       activationMode="manual"
       className="pr-detail gap-4"
     >
@@ -207,13 +220,13 @@ export function PullRequestDetailView({
           ))}
         </TabsList>
       </div>
-      <TabsContent value="conversation">
+      <TabsContent value="conversation" {...panel("conversation")}>
         <PullRequestConversation cwd={cwd} detail={detail} onChanged={reload} />
       </TabsContent>
-      <TabsContent value="checks">
+      <TabsContent value="checks" {...panel("checks")}>
         <ChecksList runs={detail.checkRuns} />
       </TabsContent>
-      <TabsContent value="files">
+      <TabsContent value="files" {...panel("files")}>
         <PullRequestFiles cwd={cwd} number={number} headSha={detail.headSha} />
       </TabsContent>
     </Tabs>

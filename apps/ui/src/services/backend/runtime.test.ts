@@ -97,12 +97,43 @@ describe("chat summary pagination", () => {
       expect(result[99].title).toBe("Work 99")
       expect(result[101]).toMatchObject({ branch: "feature/101", messages: [] })
       expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
-        baseUrl + "/api/v1/threads",
-        baseUrl + "/api/v1/threads?limit=200&cursor=one%2B%2F%3D",
-        baseUrl + "/api/v1/threads?limit=200&cursor=two",
+        baseUrl + "/api/v1/threads?limit=1000",
+        baseUrl + "/api/v1/threads?limit=1000&cursor=one%2B%2F%3D",
+        baseUrl + "/api/v1/threads?limit=1000&cursor=two",
       ])
     }
   )
+
+  it("reads smaller pages from a backend that refuses the large one", async () => {
+    window.__BETTERC0DE__ = { port: 3773, mode: "remote_http" }
+    const fetchMock = vi.fn<typeof fetch>(async (url) => {
+      const query = new URL(String(url)).searchParams
+      if (Number(query.get("limit")) > 200) {
+        return Response.json(
+          { error: "thread pagination limit must be an integer from 1 to 200" },
+          { status: 400 }
+        )
+      }
+      return query.get("cursor")
+        ? page([thread(1)])
+        : page([thread(0)], "older")
+    })
+    vi.stubGlobal("fetch", fetchMock)
+    expect(await loadThreads()).toHaveLength(2)
+    expect(
+      fetchMock.mock.calls.map(([url]) => new URL(String(url)).search)
+    ).toEqual(["?limit=1000", "?limit=200", "?limit=200&cursor=older"])
+  })
+
+  it("does not repeat a list request that failed for another reason", async () => {
+    window.__BETTERC0DE__ = { port: 3773, mode: "local_sidecar" }
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(Response.json({ error: "locked" }, { status: 500 }))
+    vi.stubGlobal("fetch", fetchMock)
+    await expect(loadThreads()).rejects.toMatchObject({ status: 500 })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
 
   it("stops a repeated cursor and does not request another page without a cursor", async () => {
     window.__BETTERC0DE__ = { port: 3773, mode: "local_sidecar" }

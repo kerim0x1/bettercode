@@ -1,7 +1,8 @@
+import { createHash } from "node:crypto"
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
 import { detectCliAsync, isClaudeCliAuthenticatedAsync } from "../../cli/detect"
+import { defaultSessionRoots } from "../conversation-import/sources"
 import { scanAppendOnlyWithCache, type AppendScan } from "./cache"
 import { commandOutput, runCommand } from "./command"
 import {
@@ -64,9 +65,10 @@ const SESSION_IDLE_GAP_MS = 30 * 60_000
  * The transcript aggregate's format. 1: a message written as several rows is
  * counted once. 2: every row is also summed, as Claude's stats cache does.
  * 3: per-day model tallies are keyed by `priceKey`, which records fast mode,
- * US-only inference and the prompt size a model's rate depends on.
+ * US-only inference and the prompt size a model's rate depends on. 4: the
+ * counted replies are listed, to find the ones another file has too.
  */
-const TRANSCRIPT_CACHE_REVISION = 3
+const TRANSCRIPT_CACHE_REVISION = 4
 /** Full days before the stats cache's last one that test how it counts. */
 const STATS_CHECK_DAYS = 7
 /** Fewer row tokens than this and a model's own factor is noise. */
@@ -104,6 +106,11 @@ type LastMessage = [
 ]
 
 export interface ClaudeFileAggregate {
+  file: string
+  /** `replyId` of each counted reply that has a message id. */
+  replies: string[]
+  /** What `withoutCopiedReplies` left out, as one `shortHash`. */
+  copied?: string
   days: FileDays
   /**
    * Per model per day, so a day the stats cache has not folded in yet can be
@@ -158,9 +165,22 @@ function bump(
   target[key] = (target[key] ?? 0) + by
 }
 
+function shortHash(value: string): string {
+  return createHash("sha256").update(value).digest("base64url").slice(0, 10)
+}
+
+/**
+ * The same for every copy of a reply. The usage is part of it because a proxy
+ * may number the replies of each session from one.
+ */
+function replyId(key: string, total: number): string {
+  return shortHash(`${key}:${total}`)
+}
+
 /**
  * Adds a transcript's assistant messages to an aggregate, from the start or,
- * for a transcript that only grew, from where the last scan stopped.
+ * for a transcript that only grew, from where the last scan stopped. Replies
+ * in `copied` are left out of everything but the row counts.
  *
  * Claude Code writes one row per content block of a reply (thinking, text,
  * each tool call), and every row repeats the reply's usage. The rows follow
@@ -169,9 +189,12 @@ function bump(
  */
 export async function scanClaudeTranscript(
   file: string,
-  from: AppendScan<ClaudeFileAggregate> | null
+  from: AppendScan<ClaudeFileAggregate> | null,
+  copied?: ReadonlySet<string>
 ): Promise<AppendScan<ClaudeFileAggregate> | null> {
   const aggregate: ClaudeFileAggregate = from?.value ?? {
+    file,
+    replies: [],
     days: {},
     dayModels: {},
     efforts: {},
@@ -244,6 +267,15 @@ export async function scanClaudeTranscript(
       if (key !== null && last !== undefined && last[0] === key) {
         addReplyGrowth(aggregate, last, output, reasoning)
         return
+      }
+      if (key !== null) {
+        const id = replyId(key, total)
+        if (copied?.has(id)) {
+          // Without a day the reply's further rows add nothing either.
+          aggregate.last = [key, null, null, output, reasoning]
+          return
+        }
+        aggregate.replies.push(id)
       }
       aggregate.messages += 1
 
@@ -324,6 +356,50 @@ function addReplyGrowth(
   }
   const entry = model ? aggregate.dayModels[day]?.[model] : undefined
   if (entry) entry[1] += extraOutput
+}
+
+/**
+ * A forked chat's transcript starts with a copy of the one it came from, under
+ * the same message ids. Each reply counts in the first file that has it; a
+ * file with copies is read a second time without them, and cached like that.
+ */
+async function withoutCopiedReplies(
+  dataDir: string | null,
+  aggregates: readonly ClaudeFileAggregate[]
+): Promise<readonly ClaudeFileAggregate[]> {
+  const seen = new Set<string>()
+  const copies = new Map<string, { ids: Set<string>; hash: string }>()
+  for (const { file, replies } of aggregates) {
+    const copied = replies.filter((id) => seen.has(id))
+    if (copied.length > 0) {
+      copies.set(file, {
+        ids: new Set(copied),
+        hash: shortHash(copied.join()),
+      })
+    }
+    for (const id of replies) seen.add(id)
+  }
+  if (copies.size === 0) return aggregates
+  const { values } = await scanAppendOnlyWithCache<ClaudeFileAggregate>({
+    dataDir,
+    scope: "claude-copies",
+    revision: TRANSCRIPT_CACHE_REVISION,
+    files: [...copies.keys()],
+    // The copies change when the file they came from is pruned.
+    isCurrent: (file, value) => value.copied === copies.get(file)?.hash,
+    scan: async (file, from) => {
+      const copied = copies.get(file)
+      const result = await scanClaudeTranscript(file, from, copied?.ids)
+      if (result) result.value.copied = copied?.hash
+      return result
+    },
+  })
+  const reduced = new Map(values.map((value) => [value.file, value]))
+  return aggregates.map((full) => {
+    const own = reduced.get(full.file)
+    // A session lasted as long as its transcript says, copies included.
+    return own ? { ...own, sessions: full.sessions } : full
+  })
 }
 
 const UNSCALED: ModelTokens = {
@@ -732,7 +808,7 @@ export async function collectClaudeUsage(options: {
   refresh: boolean
 }): Promise<ProviderUsageReport> {
   const startedAt = Date.now()
-  const home = path.join(os.homedir(), ".claude")
+  const home = defaultSessionRoots().claude
   const detected = await detectCliAsync("claude", {
     isAuthenticated: isClaudeCliAuthenticatedAsync,
     authType: "cli",
@@ -744,8 +820,9 @@ export async function collectClaudeUsage(options: {
     scope: "claude",
     revision: TRANSCRIPT_CACHE_REVISION,
     files,
-    scan: scanClaudeTranscript,
+    scan: (file, from) => scanClaudeTranscript(file, from),
   })
+  const aggregates = await withoutCopiedReplies(options.dataDir, scan.values)
 
   const daily = new Map<string, DayBucket>()
   const transcriptDayTokens = new Map<string, ModelTokens>()
@@ -764,7 +841,7 @@ export async function collectClaudeUsage(options: {
       target.set(key, (target.get(key) ?? 0) + value)
     }
   }
-  for (const aggregate of scan.values) {
+  for (const aggregate of aggregates) {
     for (const [date, day] of Object.entries(aggregate.days)) {
       addDay(daily, date, { tokens: day[0], messages: day[1] })
       const components = transcriptDayTokens.get(date) ?? {
@@ -810,7 +887,7 @@ export async function collectClaudeUsage(options: {
   const transcriptDays = new Set(daily.keys())
   let longestSessionMs = 0
   let reasoning = 0
-  for (const aggregate of scan.values) {
+  for (const aggregate of aggregates) {
     for (const day of Object.values(aggregate.days)) reasoning += day[4]
   }
   for (const [, session] of sessions) {
@@ -902,7 +979,7 @@ export async function collectClaudeUsage(options: {
         .sort()
         .at(-1) ??
       null
-    const scale = measureStatsScale(scan.values, stats)
+    const scale = measureStatsScale(aggregates, stats)
     if (scale) {
       notes.push(
         `Claude Code's own stats cache counts a reply once for each of its parts (thinking, text, every tool call); on the transcripts here that is ${scale.rowsPerReply.toFixed(1)}× the real usage. Totals and days older than the transcripts on disk are scaled down by the factor measured on them for each model; the days the transcripts cover are counted exactly.`
@@ -1113,7 +1190,7 @@ export async function collectClaudeUsage(options: {
     version: detected.version,
     // The plan and limits come from `/usage`; `withClaudeLimits` adds them.
     plan: null,
-    source: "~/.claude transcripts + stats cache + claude /usage",
+    source: "Claude Code transcripts + stats cache + claude /usage",
     fetchedAt: new Date().toISOString(),
     scannedMs: Date.now() - startedAt,
     summary,

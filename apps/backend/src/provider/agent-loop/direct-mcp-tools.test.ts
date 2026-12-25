@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import { createServer } from "node:http"
+import { logger } from "../../observability/logger"
 import type { AddressInfo } from "node:net"
 import type {
   PortableMcpServer,
@@ -178,6 +179,7 @@ describe("DirectMcpToolSession", () => {
   })
 
   it("closes failed discoveries and every successful connection", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined)
     const failed = fakeClient({
       listError: new Error("stderr contained SECRET_VALUE"),
     })
@@ -195,6 +197,11 @@ describe("DirectMcpToolSession", () => {
     })
 
     expect(session.definitions()).toHaveLength(1)
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      { serverId: "bad", transport: "stdio" },
+      "MCP server unavailable for this turn"
+    )
+    warn.mockRestore()
     expect(failed.close).toHaveBeenCalledTimes(1)
     expect(successful.close).not.toHaveBeenCalled()
     await session.close()
@@ -293,6 +300,38 @@ describe("DirectMcpToolSession", () => {
       expect(result.output).toContain("[REDACTED]")
       expect(tool!.description).not.toContain("sensitive-token-")
       expect(tool!.description.length).toBeLessThanOrEqual(2_048)
+    } finally {
+      await session.close()
+    }
+  })
+
+  it("hides credentials but leaves plain settings in the tool data", async () => {
+    const env = {
+      DEBUG: "1",
+      PORT: "3000",
+      LOG_LEVEL: "info",
+      NODE_ENV: "production",
+      DB_PASSWORD: "abcd",
+      SERVICE_ACCOUNT: "acct-83517",
+    }
+    const text = "10 files on port 3000, information for production"
+    const fake = fakeClient({
+      result: { content: [{ type: "text", text: `${text}: abcd acct-83517` }] },
+    })
+    const signal = new AbortController().signal
+    const session = await DirectMcpToolSession.open({
+      cwd: "/project",
+      signal,
+      resolver: async () => [{ ...STDIO_SERVER, env }],
+      clientFactory: async () => fake.client,
+    })
+    try {
+      const result = await session.execute(
+        session.definitions()[0]!.name,
+        {},
+        { signal, limits: { maxLines: 10, maxBytes: 1_000 } }
+      )
+      expect(result.output).toBe(`${text}: [REDACTED] [REDACTED]`)
     } finally {
       await session.close()
     }

@@ -149,9 +149,14 @@ describe("text generation sanitizers", () => {
 
 describe("text generation output normalization", () => {
   it("keeps escaped quotes and braces inside string tokens, including unfinished output", () => {
-    const object = JSON.stringify({ value: 'quote " then } and \\', nested: { ok: true } })
-    expect(extractJsonObject("prefix " + object + " ignored {}" )).toBe(object)
-    expect(extractJsonObject('prefix {"value":"unfinished } {')).toBe('{"value":"unfinished } {')
+    const object = JSON.stringify({
+      value: 'quote " then } and \\',
+      nested: { ok: true },
+    })
+    expect(extractJsonObject("prefix " + object + " ignored {}")).toBe(object)
+    expect(extractJsonObject('prefix {"value":"unfinished } {')).toBe(
+      '{"value":"unfinished } {'
+    )
   })
 
   it("extracts the first balanced JSON object", () => {
@@ -176,26 +181,39 @@ describe("text generation output normalization", () => {
   })
 
   it("reports unavailable generation instead of presenting a filename as a commit", () => {
-    expect(() => normalizeGeneratedCommitMessage(null, { includeBranch: false })).toThrow("Check that your text-generation provider")
+    expect(() =>
+      normalizeGeneratedCommitMessage(null, { includeBranch: false })
+    ).toThrow("Check that your text-generation provider")
   })
 
   it.each([
     '{"subject":"- apps/shell/browser-preview-preload.cjs","body":""}',
     '{"subject":"Update files","body":""}',
     '{"subject":"Update files"',
-    'not JSON',
-  ])("rejects incomplete commit output: %s", raw => {
-    expect(() => normalizeGeneratedCommitMessage(raw, { includeBranch: false })).toThrow("incomplete commit summary")
+    "not JSON",
+  ])("rejects incomplete commit output: %s", (raw) => {
+    expect(() =>
+      normalizeGeneratedCommitMessage(raw, { includeBranch: false })
+    ).toThrow("incomplete commit summary")
   })
 
   it("preserves a provider's plain-text subject and multiline summary", () => {
-    expect(normalizeGeneratedCommitMessage("Fix preview selection\n\n- Keep selection aligned while scrolling\n- Preserve focus when closing details", { includeBranch: false })).toEqual({
-      subject: "Fix preview selection", body: "- Keep selection aligned while scrolling\n- Preserve focus when closing details",
+    expect(
+      normalizeGeneratedCommitMessage(
+        "Fix preview selection\n\n- Keep selection aligned while scrolling\n- Preserve focus when closing details",
+        { includeBranch: false }
+      )
+    ).toEqual({
+      subject: "Fix preview selection",
+      body: "- Keep selection aligned while scrolling\n- Preserve focus when closing details",
     })
   })
 
   it("includes later files when a large first diff exceeds the prompt budget", () => {
-    const patch = "diff --git a/lockfile b/lockfile\n" + "+dependency\n".repeat(10_000) + "diff --git a/app.ts b/app.ts\n+fixSelection()\n"
+    const patch =
+      "diff --git a/lockfile b/lockfile\n" +
+      "+dependency\n".repeat(10_000) +
+      "diff --git a/app.ts b/app.ts\n+fixSelection()\n"
     const compact = compactCommitPatch(patch)
     expect(compact.length).toBeLessThanOrEqual(60_000)
     expect(compact).toContain("a/lockfile")
@@ -233,6 +251,24 @@ describe("text generation output normalization", () => {
         }
       )
     ).toEqual({ summary: "Keep terminal state" })
+  })
+
+  it.each([
+    ["cut off by the output limit", '{"title": "Fix the login'],
+    ["with another key", '{\n  "name": "Fix the login"\n}'],
+    ["fenced and cut off", '```json\n{"title": "Fix the login'],
+  ])("never uses JSON as a thread title: %s", (_case, raw) => {
+    expect(
+      normalizeGeneratedThreadTitle(raw, { fallbackSeed: "Login is broken" })
+    ).toEqual({ title: "Login is broken" })
+  })
+
+  it("accepts a thread title in plain text", () => {
+    expect(
+      normalizeGeneratedThreadTitle("Fix the login\n", {
+        fallbackSeed: "Login is broken",
+      })
+    ).toEqual({ title: "Fix the login" })
   })
 
   it("normalizes generated JSON from surrounding markdown without swallowing later braces", () => {

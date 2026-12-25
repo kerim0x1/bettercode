@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 import { useChatStore } from "@/lib/chat-store"
+import { CrossChatToolPreview } from "./cross-chat-tool-preview"
 import { ToolCallItem } from "./tool-call-item"
 
 describe("CrossChatToolPreview inside ToolCallItem", () => {
@@ -65,4 +66,27 @@ describe("CrossChatToolPreview inside ToolCallItem", () => {
     expect(html).not.toContain("targetThreadId")
     expect(html).not.toContain("a9195c96-582d-4432-9ccb-2faa3f38017b")
   })
+
+  it.each(["read_chat", "chat_inbox", "list_chats"])(
+    "does not call the result of %s empty before it is known",
+    (name) => {
+      const show = (props: object) =>
+        renderToStaticMarkup(
+          <CrossChatToolPreview
+            toolName={`mcp__betterc0de_chats__${name}`}
+            input={{}}
+            output={undefined}
+            {...props}
+          />
+        )
+      const running = show({ streaming: true })
+      const cut = show({ isDone: true, output: '{"messages":[{"text":"Hel' })
+      expect(running).toContain("Reading…")
+      expect(cut).toContain("The result is not available.")
+      expect(running + cut).not.toMatch(/0 messages|No unread|No matching/)
+      expect(show({ isDone: true, output: "{}" })).toMatch(
+        /0 messages|No unread|No matching/
+      )
+    }
+  )
 })

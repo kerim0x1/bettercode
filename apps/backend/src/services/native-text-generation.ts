@@ -20,6 +20,11 @@ import {
   codexBinaryPath,
   codexProcessEnvironment,
 } from "../provider/runtime/codex/CodexBinaryPath"
+import { mapAdaptiveEffort } from "../provider/runtime/claude/ClaudeAdapter"
+import {
+  isClaudeSdkScriptPath,
+  resolveClaudeSdkExecutable,
+} from "../provider/runtime/claude/claudeLaunch"
 import {
   createGrokAcpRuntime,
   type GrokAcpRuntimeOptions,
@@ -47,15 +52,15 @@ import {
   resolveAcpConfigUpdates,
 } from "../provider/runtime/acp/AcpSessionConfig"
 import { createBetterC0deCompatHttpClient } from "../provider/runtime/BetterC0deCompatHttpClient"
+import { taskkillOwnedWindowsTree } from "../provider/runtime/ChildProcessTermination"
 import { parseBetterC0deModelSlug } from "../provider/runtime/betterc0deCompat/BetterC0deCompatRuntimeSupport"
 import { extractJsonObject } from "./text-generation"
 import { automationDraftOutputSchema } from "./automations/draft"
+import { trackChildProcessTree } from "./child-process-registry"
 import { logger } from "../observability/logger"
-import {
-  isNoSuchProcessError,
-  runWindowsTaskkillDetailed,
-} from "./process-termination"
+import { isNoSuchProcessError } from "./process-termination"
 import { sanitizedChildEnvironment } from "../security/childEnvironment"
+import { resolveExecutableOnPath } from "../security/executablePath"
 
 import {
   buildWindowsCmdArgs,
@@ -123,10 +128,6 @@ const BETTERC0DE_TEXT_GENERATION_IDLE_TTL_MS = 30_000
 const NATIVE_PROCESS_MAX_OUTPUT_BYTES = 2 * 1024 * 1024
 const NATIVE_PROCESS_TERMINATE_GRACE_MS = 1_000
 const NATIVE_PROCESS_FINALIZE_GRACE_MS = 2_000
-// Process-tree enumeration can take longer than the root's exit grace under
-// load. Give the Windows helper its own budget instead of aborting a healthy
-// traversal and permanently quarantining the request's private files.
-const NATIVE_TASKKILL_TIMEOUT_MS = 5_000
 const BETTERC0DE_EMPTY_CONFIG_CONTENT = "{}"
 const BETTERC0DE_SERVER_READY_PREFIXES = [
   "betterc0de server listening",
@@ -224,7 +225,8 @@ interface PendingBetterC0deSessionCleanup {
 export class NativeTextGenerationService {
   private readonly sharedServers = new Map<string, SharedBetterC0deTextServer>()
   private readonly operations = new Map<string, ActiveNativeTextGeneration>()
-  private readonly children = new Set<ChildProcess>()
+  /** Each child with what takes it off the list of processes to end after a crash. */
+  private readonly children = new Map<ChildProcess, () => void>()
   private readonly childStops = new Map<ChildProcess, Promise<void>>()
   private readonly unconfirmedChildren = new WeakSet<ChildProcess>()
   private readonly cleanupQuarantines = new Map<
@@ -330,7 +332,7 @@ export class NativeTextGenerationService {
           )
         })
         const childDrain = Promise.allSettled(
-          [...this.children].map((child) =>
+          [...this.children.keys()].map((child) =>
             this.stopTrackedNativeTextChild(child)
           )
         )
@@ -379,7 +381,7 @@ export class NativeTextGenerationService {
       })
 
       const lateChildResults = await Promise.allSettled(
-        [...this.children].map((child) =>
+        [...this.children.keys()].map((child) =>
           this.stopTrackedNativeTextChild(child)
         )
       )
@@ -446,7 +448,7 @@ export class NativeTextGenerationService {
       run: (command, args, options) => this.runProcess(command, args, options),
     }
   ): Promise<string | null> {
-    if (!this.admissionsOpen) {
+    if (!this.acceptsNewWork()) {
       throw Object.assign(
         new Error("Native text generation is not accepting new work."),
         { code: "NATIVE_TEXT_GENERATION_ADMISSION_CLOSED" }
@@ -632,7 +634,14 @@ export class NativeTextGenerationService {
     stop: () => Promise<void>
   ): void {
     this.cleanupQuarantines.set(directory, { stop, pending: null })
-    this.beginShutdown()
+  }
+
+  /** Processes that could not be ended count against the concurrency limit. */
+  private acceptsNewWork(): boolean {
+    return (
+      this.admissionsOpen &&
+      this.cleanupQuarantines.size < nativeTextGenerationMaxConcurrent()
+    )
   }
 
   private async cleanupNativeTextQuarantine(directory: string): Promise<void> {
@@ -777,11 +786,23 @@ export class NativeTextGenerationService {
       const binaryPath =
         configString(config.config, "binaryPath") ??
         (process.env.BETTERC0DE_CLAUDE_CODE_PATH?.trim() || "claude")
-      const effort = normalizeClaudeCliEffort(
+      // The JSON schema argument has quotes, which no `.cmd` shim can take.
+      const cli = await resolveClaudeSdkExecutable(binaryPath)
+      const [command, scriptArgs] = isClaudeSdkScriptPath(
+        cli.pathToClaudeCodeExecutable
+      )
+        ? [
+            cli.executable ?? resolveExecutableOnPath("node") ?? "node",
+            [cli.pathToClaudeCodeExecutable],
+          ]
+        : [cli.pathToClaudeCodeExecutable, []]
+      const effort = mapAdaptiveEffort(
         getModelSelectionStringOptionValue(modelSelection, "effort") ??
-          getModelSelectionStringOptionValue(modelSelection, "reasoningEffort")
+          getModelSelectionStringOptionValue(modelSelection, "reasoningEffort"),
+        modelSelection.model
       )
       const args = [
+        ...scriptArgs,
         "-p",
         "--output-format",
         "json",
@@ -796,7 +817,7 @@ export class NativeTextGenerationService {
         "Bash,Edit,Write,NotebookEdit,Agent,Task,WebFetch,WebSearch",
       ]
 
-      const result = await runner.run(binaryPath, args, {
+      const result = await runner.run(command, args, {
         cwd: tempDir,
         env: claudeEnvironment(config),
         stdin: input.prompt,
@@ -981,12 +1002,18 @@ export class NativeTextGenerationService {
         try {
           await this.cleanupPendingBetterC0deSession(cleanup)
         } catch (error) {
-          failure = failure
-            ? new AggregateError(
-                [failure, error],
-                "BetterC0de request and session cleanup both failed."
-              )
-            : error
+          if (failure) {
+            failure = new AggregateError(
+              [failure, error],
+              "BetterC0de request and session cleanup both failed."
+            )
+          } else {
+            // The answer is complete; shutdown tries the deletion again.
+            logger.warn(
+              { err: error instanceof Error ? error.message : String(error) },
+              "text-generation session could not be deleted"
+            )
+          }
         }
       }
       if (scratchDirectory) {
@@ -1282,16 +1309,7 @@ export class NativeTextGenerationService {
         }
       }
       if (cleanupSafe)
-        await fs
-          .rm(tempDir, { recursive: true, force: true })
-          .catch((error) => {
-            failure = failure
-              ? new AggregateError(
-                  [failure, error],
-                  `${label} request and temporary-directory cleanup both failed.`
-                )
-              : error
-          })
+        await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {})
     }
     if (failure) throw failure
     return result!
@@ -1382,7 +1400,7 @@ export class NativeTextGenerationService {
       const existing = this.sharedServers.get(fingerprint)
       if (existing) {
         cancelSharedBetterC0deIdleClose(existing)
-        if (existing.closeFailure) {
+        if (existing.closeFailure || existing.server.exited?.()) {
           await this.closeSharedBetterC0deTextServer(existing)
         } else {
           existing.activeRequests += 1
@@ -1496,7 +1514,7 @@ export class NativeTextGenerationService {
         })
       )
     }
-    if (!this.admissionsOpen) {
+    if (!this.acceptsNewWork()) {
       throw Object.assign(
         new Error("Native text generation is not accepting new work."),
         { code: "NATIVE_TEXT_GENERATION_ADMISSION_CLOSED" }
@@ -1525,7 +1543,7 @@ export class NativeTextGenerationService {
         BetterC0de_CONFIG_CONTENT: BETTERC0DE_EMPTY_CONFIG_CONTENT,
       },
     })
-    this.children.add(child)
+    this.trackChild(child)
     keepChildErrorObserved(child, "compatibility server")
     return new Promise((resolve, reject) => {
       const stdout = new BoundedOutputBuffer(NATIVE_PROCESS_MAX_OUTPUT_BYTES)
@@ -1588,6 +1606,7 @@ export class NativeTextGenerationService {
         resolve({
           url: `http://${DEFAULT_BETTERC0DE_HOSTNAME}:${port}`,
           external: false,
+          exited: () => hasChildExited(child),
           close,
         })
       }
@@ -1650,7 +1669,7 @@ export class NativeTextGenerationService {
         windowsVerbatimArguments: spawnInput.windowsVerbatimArguments,
         stdio: ["pipe", "pipe", "pipe"],
       })
-      this.children.add(child)
+      this.trackChild(child)
       keepChildErrorObserved(child, path.basename(command))
       const stdout = new BoundedOutputBuffer(NATIVE_PROCESS_MAX_OUTPUT_BYTES)
       const stderr = new BoundedOutputBuffer(NATIVE_PROCESS_MAX_OUTPUT_BYTES)
@@ -1662,7 +1681,6 @@ export class NativeTextGenerationService {
         child.stderr?.removeAllListeners("data")
         child.removeListener("error", onError)
         child.removeListener("close", onClose)
-        child.stdin?.removeListener("error", onStdinError)
         if (options.signal) {
           options.signal.removeEventListener("abort", onAbort)
         }
@@ -1741,17 +1759,10 @@ export class NativeTextGenerationService {
             return
           }
         } else {
-          this.children.delete(child)
+          this.forgetChild(child)
         }
         cleanup()
         resolve({ stdout: stdout.text, stderr: stderr.text, exitCode, signal })
-      }
-      const onStdinError = (error: Error) => {
-        terminate(
-          new Error(
-            `${path.basename(command)} stdin failed: ${redactSensitiveText(error.message)}`
-          )
-        )
       }
       const onAbort = () => {
         terminate(
@@ -1762,7 +1773,9 @@ export class NativeTextGenerationService {
       }
       child.once("error", onError)
       child.once("close", onClose)
-      child.stdin?.once("error", onStdinError)
+      // A CLI may end or close stdin before it has read the prompt. Its exit
+      // code and output, or the timeout, remain the authority for the result.
+      child.stdin?.on("error", () => {})
       options.signal?.addEventListener("abort", onAbort, { once: true })
       if (options.signal?.aborted) {
         onAbort()
@@ -1770,6 +1783,15 @@ export class NativeTextGenerationService {
       }
       child.stdin?.end(options.stdin)
     })
+  }
+
+  private trackChild(child: ChildProcess): void {
+    this.children.set(child, trackChildProcessTree(child, "text generation"))
+  }
+
+  private forgetChild(child: ChildProcess): void {
+    this.children.get(child)?.()
+    this.children.delete(child)
   }
 
   private async stopTrackedNativeTextChild(child: ChildProcess): Promise<void> {
@@ -1791,7 +1813,7 @@ export class NativeTextGenerationService {
       }
       await stopChildProcess(child)
       this.unconfirmedChildren.delete(child)
-      this.children.delete(child)
+      this.forgetChild(child)
     })()
     this.childStops.set(child, stop)
     try {
@@ -1809,7 +1831,7 @@ export class NativeTextGenerationService {
     if (process.platform !== "win32" && child.pid != null) {
       await ensureNativePosixProcessGroupTerminated(child.pid)
     }
-    this.children.delete(child)
+    this.forgetChild(child)
   }
 }
 
@@ -1997,27 +2019,6 @@ function normalizeNativeDriver(
   return driver
 }
 
-function normalizeClaudeCliEffort(
-  raw: string | null | undefined
-): string | null {
-  if (!raw) return null
-  const key = raw
-    .trim()
-    .toLowerCase()
-    .replace(/[\s_-]+/g, "")
-  if (key === "low" || key === "medium" || key === "high") return key
-  if (
-    key === "xhigh" ||
-    key === "extrahigh" ||
-    key === "max" ||
-    key === "ultra" ||
-    key === "ultrathink"
-  ) {
-    return "max"
-  }
-  return null
-}
-
 function extractClaudeStructuredOutput(stdout: string): string {
   const trimmed = stdout.trim()
   if (!trimmed) return ""
@@ -2041,6 +2042,8 @@ interface BetterC0deServerConnectorInput {
 interface BetterC0deServerConnection {
   readonly url: string
   readonly external: boolean
+  /** Whether a server this service started has ended on its own. */
+  readonly exited?: () => boolean
   readonly close: () => Promise<void>
 }
 
@@ -2339,12 +2342,7 @@ async function signalChildProcessTree(
   child: ChildProcess,
   signal: NodeJS.Signals
 ): Promise<void> {
-  if (process.platform === "win32" && child.pid) {
-    if (hasChildExited(child)) return
-    const killed = await runWindowsTaskkill(child.pid, signal === "SIGKILL")
-    if (killed || hasChildExited(child)) return
-    if (signal !== "SIGKILL") return
-  } else if (child.pid) {
+  if (child.pid) {
     try {
       process.kill(-child.pid, signal)
       return
@@ -2370,7 +2368,10 @@ async function terminateChildProcessTree(
     // Windows has no stable process-group identifier in Node. Use taskkill's
     // tree traversal with /F while the root PID is still owned by this child;
     // falling back after the root exits would risk PID-reuse collateral damage.
-    const killed = await runWindowsTaskkill(pid, true)
+    const killed = await taskkillOwnedWindowsTree(child, pid).then(
+      () => true,
+      () => false
+    )
     if (!killed) {
       try {
         child.kill("SIGKILL")
@@ -2408,16 +2409,6 @@ async function stopChildProcess(child: ChildProcess): Promise<void> {
   if (!exited) {
     throw new Error("Child process tree did not exit after forced termination.")
   }
-}
-
-async function runWindowsTaskkill(
-  pid: number,
-  force: boolean
-): Promise<boolean> {
-  const result = await runWindowsTaskkillDetailed(pid, force, {
-    timeoutMs: NATIVE_TASKKILL_TIMEOUT_MS,
-  })
-  return result.status === "closed" && result.code === 0
 }
 
 function waitForChildProcessExit(

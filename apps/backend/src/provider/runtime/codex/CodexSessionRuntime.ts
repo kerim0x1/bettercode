@@ -39,6 +39,7 @@ import {
 } from "../pendingRequestErrors"
 import {
   codexRecord,
+  mcpElicitationContent,
   notificationThreadId,
   readTurnId,
 } from "./translator/shared"
@@ -476,7 +477,7 @@ export class CodexSessionRuntime extends EventEmitter {
       }
       entry.respond({
         action: "accept",
-        content: decision.answers,
+        content: mcpElicitationContent(entry.params, decision.answers),
       })
       this.emit("event", {
         kind: "notification",

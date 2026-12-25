@@ -35,8 +35,8 @@ describe("buildNativeThreadCompacterSelection", () => {
       instanceId: "claude-work",
       model: "claude-opus-4-7",
       options: [
-        { id: "effort", value: "max" },
-        { id: "reasoningEffort", value: "max" },
+        { id: "effort", value: "xhigh" },
+        { id: "reasoningEffort", value: "xhigh" },
       ],
     })
   })
@@ -101,8 +101,8 @@ describe("buildNativeThreadCompacterSelection", () => {
       instanceId: "claude",
       model: "claude-haiku-4-5",
       options: [
-        { id: "effort", value: "max" },
-        { id: "reasoningEffort", value: "max" },
+        { id: "effort", value: "xhigh" },
+        { id: "reasoningEffort", value: "xhigh" },
       ],
     })
   })
@@ -188,8 +188,8 @@ describe("buildNativeThreadCompacterSelection", () => {
       instanceId: "claude",
       model: "claude-haiku-4-5",
       options: [
-        { id: "effort", value: "max" },
-        { id: "reasoningEffort", value: "max" },
+        { id: "effort", value: "xhigh" },
+        { id: "reasoningEffort", value: "xhigh" },
       ],
     })
   })

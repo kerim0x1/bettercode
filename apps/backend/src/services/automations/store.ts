@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import { z } from "zod"
@@ -29,7 +29,8 @@ import { readRegularFile, writeFileAtomic } from "../desktop-config/files"
  *
  * Both are replaced atomically. A file that cannot be read is moved aside
  * (`<name>.unreadable-<uuid>`) instead of being overwritten, and the
- * service starts without it.
+ * service starts without it. When only some definitions cannot be read, a
+ * copy is kept (`<name>.unreadable-<content hash>`) and the others load.
  */
 
 export const AUTOMATIONS_FILE = "automations.json"
@@ -228,13 +229,13 @@ export class FileAutomationStore implements AutomationStore {
     }
   }
 
+  /** Named after the content: every start until the next save lands here. */
   private copyAside(file: string): void {
     try {
-      fs.copyFileSync(
-        file,
-        `${file}.unreadable-${randomUUID()}`,
-        fs.constants.COPYFILE_EXCL
-      )
+      const bytes = fs.readFileSync(file)
+      const hash = createHash("sha256").update(bytes).digest("hex").slice(0, 12)
+      const copy = `${file}.unreadable-${hash}`
+      if (!fs.existsSync(copy)) writeFileAtomic(copy, bytes)
     } catch (error) {
       logger.error(
         { file: path.basename(file), err: errorMessage(error) },

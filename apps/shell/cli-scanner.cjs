@@ -391,14 +391,21 @@ function parseMcpSection(section) {
   }
 }
 
+/** Opening minus closing square brackets of one line, outside strings. */
+function openTomlBrackets(line) {
+  const bare = line.replace(/"(?:\\.|[^"\\])*"|'[^']*'/g, "")
+  return bare.split("[").length - bare.split("]").length
+}
+
 function parseTomlConfig(text) {
   const mcpServers = {}
   const config = { features: {} }
   let currentSection = ""
 
-  for (const line of String(text || "").split(/\r?\n/)) {
-    const trimmed = line.trim()
-    if (!trimmed || trimmed.startsWith("#")) continue
+  const lines = String(text || "").split(/\r?\n/)
+  for (let index = 0; index < lines.length; index += 1) {
+    const trimmed = stripTomlComment(lines[index])
+    if (!trimmed) continue
     const section = trimmed.match(/^\[(.+)]$/)
     if (section) {
       currentSection = section[1].trim()
@@ -409,8 +416,17 @@ function parseTomlConfig(text) {
     )
     if (!keyValue) continue
     const key = keyValue[1].replace(/^["']|["']$/g, "")
-    const value = parseTomlValue(keyValue[2])
     const mcpSection = parseMcpSection(currentSection)
+    let rawValue = keyValue[2]
+    if (mcpSection && rawValue.startsWith("[")) {
+      let open = openTomlBrackets(rawValue)
+      while (open > 0 && index + 1 < lines.length) {
+        const next = stripTomlComment(lines[(index += 1)])
+        rawValue += ` ${next}`
+        open += openTomlBrackets(next)
+      }
+    }
+    const value = parseTomlValue(rawValue)
     if (mcpSection) {
       const server = Object.hasOwn(mcpServers, mcpSection.name)
         ? mcpServers[mcpSection.name]
@@ -684,6 +700,18 @@ async function pathExists(target) {
   }
 }
 
+/**
+ * The server list of a Claude config file. Only `.mcp.json` may be a plain
+ * list; `~/.claude.json` and the settings files hold many other objects.
+ */
+function claudeMcpServersIn(file, parsed) {
+  return (
+    parsed.mcpServers ||
+    parsed.mcp_servers ||
+    (path.basename(file) === ".mcp.json" ? parsed : null)
+  )
+}
+
 async function scanClaude(options = {}) {
   const homeDir = options.homeDir || os.homedir()
   const claudeDir = resolveClaudeConfigDir(options)
@@ -741,7 +769,7 @@ async function scanClaude(options = {}) {
     configSources.push(file)
     mergeMcpObject(
       mcpByName,
-      parsed.mcpServers || parsed.mcp_servers || parsed,
+      claudeMcpServersIn(file, parsed),
       "claude",
       file,
       "user",
@@ -788,7 +816,7 @@ async function scanClaude(options = {}) {
       configSources.push(file)
       mergeMcpObject(
         mcpByName,
-        parsed.mcpServers || parsed.mcp_servers || parsed,
+        claudeMcpServersIn(file, parsed),
         "claude",
         file,
         "project",
@@ -1070,10 +1098,13 @@ async function scanCodex(options = {}) {
 }
 
 module.exports = {
+  mapInOrder,
   scanClaude,
   scanCodex,
   parseTomlMcpServers,
   parseTomlConfig,
+  parseTomlValue,
+  stripTomlComment,
   resolveClaudeConfigDir,
   resolveCodexHome,
 }

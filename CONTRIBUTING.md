@@ -20,13 +20,13 @@ Check [license status](docs/open-source-readiness.md) before contributing or red
 
 1. Create a branch for one change. Keep changes focused and preserve existing behavior outside the task.
 2. Add or update tests when behavior changes. Use the existing suite for the affected area: `apps/ui` and `apps/backend` use Vitest, `scripts/*.test.mjs` use `node:test`.
-3. Before pushing, run the fast gate:
+3. While you work, `npm run check:changed` checks what your change can break. Before pushing, run the fast gate:
 
    ```sh
    npm run verify:source
    ```
 
-   It covers workspace versions, every type-check, the format check, lint and all test suites.
+   It covers workspace versions, every type-check, the format check, lint and all test suites. After a change to `ProviderHub.ts`, `inProcess.ts`, a backend route or a shared schema, run `npm run test:gates` first: it finds broken line limits and contracts in seconds.
 4. If the format check fails, run `npm run format:changed`, review the diff and commit it. Only the TS/TSX files your branch changes are checked; do not reformat unrelated files.
 5. For changes to packaging, the Electron main process, native modules, installers or CI, also run the full gate on your platform:
 
@@ -34,14 +34,20 @@ Check [license status](docs/open-source-readiness.md) before contributing or red
    npm run release:check
    ```
 
-   It reinstalls from the lockfile, builds, packages, launches the packaged app and builds the installers. Stop `npm run dev` first, because it replaces `node_modules`.
-6. Open a pull request. CI runs `npm run release:check` on Linux, Windows, macOS arm64 and macOS x64, and the source checks on Node 24. All jobs must pass before merging.
+   It reinstalls from the lockfile, builds, packages, launches the packaged app and builds the installers. Stop `npm run dev` first, because it replaces `node_modules`, and quit BetterC0de: the check starts the packaged app and stops at once when another one is running.
+6. Open a pull request. CI runs the steps of `npm run release:check`, split over jobs, on Linux, Windows, macOS arm64 and macOS x64, and the tests and build on Node 24. All jobs must pass before merging.
 
 Use npm only, and commit intentional dependency changes together with `package-lock.json`. Do not upgrade a dependency's major version as a side effect of another change. Do not commit dependency folders, generated bundles, signing certificates, `.env` files, local settings, database files, or real provider credentials.
 
 ### Tests
 
 Fix failing tests at their cause. Do not skip, delete or loosen a test to get a green run. If a test is wrong, explain why in the pull request when you change it. Platform-conditional tests (`it.skipIf(process.platform ...)`) are for behavior that only exists on one OS; the CI matrix runs every platform's variant.
+
+UI tests run in plain Node unless the file asks for jsdom. For a browser API that jsdom lacks, such as `ResizeObserver`, call `installDomStubs()` from `apps/ui/src/test-utils/dom.ts`.
+
+A backend test file that needs many databases with the current schema opens them with `openMigratedDatabase()` from `apps/backend/src/testUtils/migrated-db.ts`, which copies one instead of running every migration again.
+
+Backend tests log warnings and errors only. Set the environment variable `LOG_LEVEL=info` (or `debug`) to see the rest while you look into a failure.
 
 ### Git hooks
 

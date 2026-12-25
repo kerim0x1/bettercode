@@ -1,4 +1,12 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest"
 import { spawn, type ChildProcess } from "node:child_process"
 import fs from "node:fs"
 import { createRequire } from "node:module"
@@ -6,7 +14,12 @@ import os from "node:os"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 import Database from "better-sqlite3"
-import { DatabaseLockedError, openDatabase, type Db } from "./db"
+import {
+  DatabaseLockedError,
+  incrementalVacuum,
+  openDatabase,
+  type Db,
+} from "./db"
 
 const tempDirs: string[] = []
 const openHandles: Db[] = []
@@ -190,13 +203,15 @@ describe("openDatabase single-writer lock", () => {
     const failure = new Error("injected setup failure")
     const opened: Db[] = []
     const nativePragma = Database.prototype.pragma
-    const pragma = vi.spyOn(Database.prototype, "pragma").mockImplementation(function (this: Db, source, options) {
-      if (source === "synchronous = NORMAL") {
-        opened.push(this)
-        throw failure
-      }
-      return nativePragma.call(this, source, options)
-    })
+    const pragma = vi
+      .spyOn(Database.prototype, "pragma")
+      .mockImplementation(function (this: Db, source, options) {
+        if (source === "synchronous = NORMAL") {
+          opened.push(this)
+          throw failure
+        }
+        return nativePragma.call(this, source, options)
+      })
     try {
       expect(() => openDatabase(dbPath)).toThrow(failure)
       expect(opened).toHaveLength(1)
@@ -206,7 +221,9 @@ describe("openDatabase single-writer lock", () => {
       pragma.mockRestore()
       for (const handle of opened) if (handle.open) handle.close()
     }
-    expect(track(openDatabase(dbPath)).prepare("SELECT 1 AS one").get()).toEqual({ one: 1 })
+    expect(
+      track(openDatabase(dbPath)).prepare("SELECT 1 AS one").get()
+    ).toEqual({ one: 1 })
   })
 
   it("holds the lock file for the life of the handle and releases it on close", () => {
@@ -314,7 +331,10 @@ describe("openDatabase single-writer lock", () => {
     const lockPath = `${dbPath}.lock`
 
     const holder = spawnLockChild(dbPath)
-    expect(await holder.next()).toMatchObject({ result: "opened", pid: holder.pid })
+    expect(await holder.next()).toMatchObject({
+      result: "opened",
+      pid: holder.pid,
+    })
 
     const contender = spawnLockChild(dbPath)
     expect((await contender.next()).result).toBe("locked")
@@ -346,5 +366,47 @@ describe("openDatabase single-writer lock", () => {
     const db = track(openDatabase(":memory:"))
     expect(db.prepare("SELECT 1 AS one").get()).toEqual({ one: 1 })
     db.close()
+  })
+})
+
+describe("openDatabase vacuum mode", () => {
+  const INCREMENTAL = 2
+  const mode = (db: Db) => db.pragma("auto_vacuum", { simple: true })
+  const freePages = (db: Db) =>
+    db.pragma("freelist_count", { simple: true }) as number
+
+  function fillAndEmpty(db: Db): void {
+    db.exec("CREATE TABLE filler (content TEXT)")
+    const insert = db.prepare("INSERT INTO filler VALUES (?)")
+    for (let row = 0; row < 200; row += 1) insert.run("x".repeat(5_000))
+    db.exec("DELETE FROM filler")
+  }
+
+  it("lets a new database give free pages back", () => {
+    const dbPath = tmpDbPath("vacuum-new")
+    openDatabase(dbPath).close()
+    const db = track(openDatabase(dbPath))
+    expect(mode(db)).toBe(INCREMENTAL)
+    expect(db.pragma("journal_mode", { simple: true })).toBe("wal")
+    fillAndEmpty(db)
+    const before = freePages(db)
+    expect(before).toBeGreaterThan(100)
+    incrementalVacuum(db, 100)
+    expect(freePages(db)).toBe(before - 100)
+  })
+
+  it("opens an existing database without changing its mode or its rows", () => {
+    const dbPath = tmpDbPath("vacuum-existing")
+    const old = new Database(dbPath)
+    old.pragma("journal_mode = WAL")
+    old.exec("CREATE TABLE kept (id INTEGER); INSERT INTO kept VALUES (1)")
+    old.close()
+    const before = fs.readFileSync(dbPath)
+    const db = track(openDatabase(dbPath))
+    expect(mode(db)).toBe(0)
+    expect(db.pragma("journal_mode", { simple: true })).toBe("wal")
+    expect(db.prepare("SELECT id FROM kept").all()).toEqual([{ id: 1 }])
+    db.close()
+    expect(fs.readFileSync(dbPath).equals(before)).toBe(true)
   })
 })

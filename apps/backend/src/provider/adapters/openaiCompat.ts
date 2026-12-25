@@ -139,29 +139,18 @@ function mapCompatReasoningEffort(
   return null
 }
 
-/** Heuristic sibling of {@link isToolsUnsupportedError}: the endpoint rejected
- *  `reasoning_effort` (non-reasoning model, older server). Falls back to a
- *  request without the param instead of failing the turn. */
-function isReasoningUnsupportedError(err: unknown): boolean {
-  const status = (err as { status?: number } | null)?.status
-  if (
-    typeof status === "number" &&
-    status !== 400 &&
-    status !== 404 &&
-    status !== 422 &&
-    status !== 500
-  ) {
-    return false
-  }
-  const message = (
-    err instanceof Error ? err.message : String(err)
-  ).toLowerCase()
-  return message.includes("reasoning")
-}
+/** What an endpoint says when it does not know `reasoning_effort`. */
+const REASONING_REJECTION = ["reasoning"]
+/** What an endpoint says when it does not support the `tools` param. */
+const TOOLS_REJECTION = [
+  "tool",
+  "function call",
+  "does not support",
+  "not supported",
+]
 
-/** Heuristic: did an OpenAI-compatible endpoint reject the request because it
- *  doesn't support the `tools` param? Used to fall back to plain chat. */
-function isToolsUnsupportedError(err: unknown): boolean {
+/** Heuristic: did the endpoint reject the request over one of these words? */
+function rejectedOver(err: unknown, words: readonly string[]): boolean {
   const status = (err as { status?: number } | null)?.status
   if (
     typeof status === "number" &&
@@ -175,12 +164,7 @@ function isToolsUnsupportedError(err: unknown): boolean {
   const message = (
     err instanceof Error ? err.message : String(err)
   ).toLowerCase()
-  return (
-    message.includes("tool") ||
-    message.includes("function call") ||
-    message.includes("does not support") ||
-    message.includes("not supported")
-  )
+  return words.some((word) => message.includes(word))
 }
 
 let openAiCtorPromise: Promise<typeof import("openai").default> | null = null
@@ -265,11 +249,7 @@ export class OpenAiCompatAdapter extends BaseProviderAdapter {
     const refresh = force || this.forceCatalogRefresh
     this.forceCatalogRefresh = false
     if (this.apiKeyPool) {
-      if (!this.apiKeyPool.isReady(kind)) return []
-      return this.apiKeyPool
-        .snapshot(kind)
-        .run((key) => this.modelCatalog.list(kind, key.key, refresh, true))
-        .catch(() => [])
+      return this.modelCatalog.discover(kind, this.apiKeyPool, refresh)
     }
     return this.modelCatalog.list(kind, this.apiKey, refresh)
   }
@@ -451,49 +431,34 @@ export class OpenAiCompatAdapter extends BaseProviderAdapter {
           requestClient: OpenAI,
           started?: () => void
         ) => {
-          let stream: AsyncIterable<ChatCompletionChunk>
-          try {
-            stream = await requestClient.chat.completions.create(
-              requestParams(),
-              {
-                signal: controller.signal,
+          let stream: AsyncIterable<ChatCompletionChunk> | null = null
+          // A model may know neither parameter and name one per answer. Each
+          // is dropped at most once, so this ends.
+          while (!stream) {
+            try {
+              stream = await requestClient.chat.completions.create(
+                requestParams(),
+                {
+                  signal: controller.signal,
+                }
+              )
+            } catch (err) {
+              if (turn !== 0) throw err
+              if (reasoningEnabled && rejectedOver(err, REASONING_REJECTION)) {
+                logger.warn(
+                  { provider: this.config.providerKind },
+                  "Model rejected reasoning_effort; retrying without it"
+                )
+                reasoningEnabled = false
+              } else if (toolsEnabled && rejectedOver(err, TOOLS_REJECTION)) {
+                logger.warn(
+                  { provider: this.config.providerKind },
+                  "Model rejected the tools param; retrying as plain chat"
+                )
+                toolsEnabled = false
+              } else {
+                throw err
               }
-            )
-          } catch (err) {
-            if (
-              turn === 0 &&
-              reasoningEnabled &&
-              isReasoningUnsupportedError(err)
-            ) {
-              logger.warn(
-                { provider: this.config.providerKind },
-                "Model rejected reasoning_effort; retrying without it"
-              )
-              reasoningEnabled = false
-              stream = await requestClient.chat.completions.create(
-                requestParams(),
-                {
-                  signal: controller.signal,
-                }
-              )
-            } else if (
-              turn === 0 &&
-              toolsEnabled &&
-              isToolsUnsupportedError(err)
-            ) {
-              logger.warn(
-                { provider: this.config.providerKind },
-                "Model rejected the tools param; retrying as plain chat"
-              )
-              toolsEnabled = false
-              stream = await requestClient.chat.completions.create(
-                requestParams(),
-                {
-                  signal: controller.signal,
-                }
-              )
-            } else {
-              throw err
             }
           }
 
@@ -537,7 +502,9 @@ export class OpenAiCompatAdapter extends BaseProviderAdapter {
               usage: {
                 inputTokens: cumInput,
                 outputTokens: cumOutput,
-                usedTokens: cumInput + cumOutput,
+                // Every request repeats the conversation, so the context in
+                // use is what the last one held, not the sum.
+                usedTokens: usage.inputTokens + usage.outputTokens,
               },
             },
           })

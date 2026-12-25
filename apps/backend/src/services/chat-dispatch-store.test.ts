@@ -2,8 +2,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { openDatabase, type Db } from "../persistence/db"
-import { runMigrations } from "../persistence/migrations"
+import type { Db } from "../persistence/db"
 import { ProviderSessionBindingStore } from "../provider/runtime/ProviderSessionBindingStore"
 import { ThreadService } from "./threads"
 import {
@@ -14,6 +13,7 @@ import {
   recoverChatDispatchesAfterRestart,
   type ChatDispatchReservation,
 } from "./chat-dispatch-store"
+import { openMigratedDatabase } from "../testUtils/migrated-db"
 
 const tempDirs: string[] = []
 
@@ -25,8 +25,7 @@ describe("ChatDispatchStore", () => {
   beforeEach(() => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "betterc0de-dispatch-"))
     tempDirs.push(dir)
-    db = openDatabase(path.join(dir, "state.db"))
-    runMigrations(db)
+    db = openMigratedDatabase(path.join(dir, "state.db"))
     threads = new ThreadService(db)
     dispatches = new ChatDispatchStore(db)
   })
@@ -51,14 +50,14 @@ describe("ChatDispatchStore", () => {
       "forced outbox failure"
     )
     expect(
-      db.prepare("SELECT 1 FROM projection_threads WHERE thread_id = ?").get(
-        "thread-1"
-      )
+      db
+        .prepare("SELECT 1 FROM projection_threads WHERE thread_id = ?")
+        .get("thread-1")
     ).toBeUndefined()
     expect(
-      db.prepare("SELECT 1 FROM projection_messages WHERE message_id = ?").get(
-        "message-atomic"
-      )
+      db
+        .prepare("SELECT 1 FROM projection_messages WHERE message_id = ?")
+        .get("message-atomic")
     ).toBeUndefined()
   })
 
@@ -269,7 +268,9 @@ describe("ChatDispatchStore", () => {
       activeTurnId: "turn-before-crash",
     })
 
-    expect(recoverChatDispatchesAfterRestart(dispatches, bindings)).toHaveLength(1)
+    expect(
+      recoverChatDispatchesAfterRestart(dispatches, bindings)
+    ).toHaveLength(1)
     expect(dispatches.get("message-recovery")).toMatchObject({
       status: "uncertain",
       recoveryCompletedAt: expect.any(String),
@@ -285,6 +286,32 @@ describe("ChatDispatchStore", () => {
       activeTurnId: null,
     })
     expect(recoverChatDispatchesAfterRestart(dispatches, bindings)).toEqual([])
+  })
+
+  it("adds the answered questions to a dispatched message once", () => {
+    reserve("message-answers", "Answered 1 question", "claude-main")
+    const save = (answer: string) =>
+      threads.upsertMessage({
+        thread_id: "thread-1",
+        message: {
+          message_id: "message-answers",
+          turn_id: null,
+          role: "user",
+          content: "renderer attempted overwrite",
+          created_at: "2026-01-01T00:00:00.000Z",
+          extra: { answeredQuestions: [{ question: "Database?", answer }] },
+        },
+      })
+    save("Postgres")
+    save("SQLite")
+
+    expect(threads.getMessage("thread-1", "message-answers")).toMatchObject({
+      content: "Answered 1 question",
+      extra: {
+        dispatchStatus: "pending",
+        answeredQuestions: [{ question: "Database?", answer: "Postgres" }],
+      },
+    })
   })
 
   it("uses chat_dispatches as authority for history and renderer saves", () => {
@@ -400,7 +427,9 @@ describe("ChatDispatchStore", () => {
     })
     expect(threads.getMessage("thread-1", "message-future-1")).toBeNull()
     expect(threads.getMessage("thread-1", "message-future-2")).toBeNull()
-    expect(dispatches.markFailed("message-future-1", "late rejection")).toMatchObject({
+    expect(
+      dispatches.markFailed("message-future-1", "late rejection")
+    ).toMatchObject({
       status: "reverted",
     })
 

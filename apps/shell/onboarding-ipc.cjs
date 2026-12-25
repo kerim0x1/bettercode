@@ -269,6 +269,9 @@ async function cliAutoSync(scanRequest, dependencies = {}) {
   // Computed against the list as stored when it is written (the backend
   // retries on a concurrent change), so this may run more than once.
   let newMcpServers = []
+  // Servers the scanner accepts but BetterC0de's own limits refuse. One of
+  // them must not keep the others from being imported.
+  let refusedMcpServers = []
   if (options.kinds.has("mcpServers")) {
     let presentMcpIds = []
     let dismissedMcp = 0
@@ -279,6 +282,8 @@ async function cliAutoSync(scanRequest, dependencies = {}) {
       )
       presentMcpIds = []
       dismissedMcp = 0
+      refusedMcpServers = []
+      const normalizedMcpServers = []
       newMcpServers = allScannedMcpServers.filter((server) => {
         const transport = mcpTransportIdentity(server)
         const id = slugify(server.id || server.name)
@@ -290,12 +295,18 @@ async function cliAutoSync(scanRequest, dependencies = {}) {
           dismissedMcp += 1
           return false
         }
+        try {
+          normalizedMcpServers.push(normalizeMcpConfig(server))
+        } catch (error) {
+          refusedMcpServers.push({ ...server, reason: error?.message || String(error) })
+          return false
+        }
         existingIds.add(id)
         if (transport) existingTransports.add(transport)
         return true
       })
       if (newMcpServers.length === 0) return null
-      return [...existingMcps, ...newMcpServers.map(normalizeMcpConfig)]
+      return [...existingMcps, ...normalizedMcpServers]
     })
     seen.mcpServers.push(
       ...presentMcpIds,
@@ -371,6 +382,7 @@ async function cliAutoSync(scanRequest, dependencies = {}) {
       ? describeSkippedMcpServers([
           ...(claude.skippedMcpServers || []),
           ...(codex.skippedMcpServers || []),
+          ...refusedMcpServers,
         ])
       : [],
     found: { claude: claude?.found === true, codex: codex?.found === true },
@@ -676,7 +688,16 @@ async function importOnboardingMcpServers(mcpServers, options = {}) {
       .map(withoutApprovalMarker),
     dependencies,
   )
-  const incoming = userMcpServers.map((server) => normalizeMcpConfig(server))
+  const incoming = userMcpServers.flatMap((server) => {
+    try {
+      return [normalizeMcpConfig(server)]
+    } catch (error) {
+      console.warn(
+        `[onboarding-ipc] Skipping MCP server ${JSON.stringify(server?.id || server?.name || "")}: ${error?.message || error}`,
+      )
+      return []
+    }
+  })
   if (incoming.length === 0) return { imported: 0, declined: 0 }
   const stored = await read()
   const approvals = await approve(incoming, {

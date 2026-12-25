@@ -28,6 +28,12 @@ The package manifests keep `private: true` to prevent accidental npm publishing.
 
 If you have a dependency checkout from another Node version, reinstall using the supported runtime. Avoid copying `node_modules` between operating systems or between unrelated checkouts.
 
+### Git worktrees
+
+A new `git worktree` has no packages. `npm run worktree:link` links those of the main checkout and builds the shared schema in a few seconds, without a second install of about 5 GB. It refuses when the branch needs other package versions, and on Windows it needs Developer Mode for symbolic links. In both cases run `npm ci` in the worktree instead, also before you package or change a dependency there.
+
+Do not link or junction the whole `node_modules` folder: `@betterc0de/schema` then comes from the main checkout, so you test another branch. On Windows, `git worktree remove` also deletes the files behind a junction, which empties the main checkout's `node_modules`. If a worktree has junctions, delete them first (`npm run worktree:link unlink`). Use one worktree per person or agent that edits at the same time.
+
 ## Repository layout
 
 | Directory | Purpose |
@@ -39,6 +45,7 @@ If you have a dependency checkout from another Node version, reinstall using the
 | `packages/schema` | Shared types, validation, and public contracts. |
 | `packages/util` | Shared utilities. |
 | `scripts` | Build, packaging, verification, and smoke-test tools. |
+| `evals` | Small tasks that measure how well a [coding agent](../../evals/agents/README.md) works with the instructions in this repository. |
 | `remotion` | Optional local video/demo compositions; the directory is Git-ignored, while its supporting scripts stay tracked. |
 | `docs` | Architecture, remote-access, development, and release documentation. |
 
@@ -53,11 +60,11 @@ npm run release:check    # full gate: clean install through installers (see belo
 
 The source gate checks workspace versions, builds the backend and shared schema, checks desktop/backend/shell/mobile/demo types, runs the format check on changed TS/TSX files, runs lint, and executes packaging, UI, backend, and mobile tests.
 
-`npm run release:check` is what CI runs on every push and pull request, on Linux, Windows and both Mac architectures, and what every release passes:
+`npm run release:check` is what every release passes, on Linux, Windows and both Mac architectures. CI runs the same steps on every push and pull request, split over jobs with `--scope` ([ci.md](ci.md)):
 
 | Step | What it runs |
 | --- | --- |
-| preflight | Node version against `.nvmrc`/`engines`, npm, git, and platform packaging tools |
+| preflight | Node version against `.nvmrc`/`engines`, npm, git, platform packaging tools, and that no BetterC0de is running when the packaged app will be started |
 | install | `npm ci` from the lockfile |
 | versions, format, lint | `check:versions`, `format:check`, `lint` |
 | typecheck | schema/backend build, then UI, backend, shell, mobile and demo type-checks |
@@ -70,7 +77,11 @@ The source gate checks workspace versions, builds the backend and shared schema,
 | installers | installers built from that exact app, plus checksums |
 | installer-smoke | install → launch → uninstall on the host (CI only by default) |
 
-`--list`, `--until <step>`, `--from <step>`, `--mobile <auto|android|ios|all|none>`, `--skip-install` and `--installer-smoke` control a run; see `npm run release:check -- --help`. The scripts live in `scripts/release-check.mjs`, `scripts/packaged-startup-smoke.mjs` and `scripts/installer-smoke.mjs`; the phone app's in `scripts/mobile-android.mjs` and `scripts/mobile-ios.mjs` ([mobile.md](mobile.md)).
+`--list`, `--until <step>`, `--from <step>`, `--mobile <auto|android|ios|all|none>`, `--scope <static|tests|platform>`, `--skip-install` and `--installer-smoke` control a run; see `npm run release:check -- --help`. The scripts live in `scripts/release-check.mjs`, `scripts/packaged-startup-smoke.mjs` and `scripts/installer-smoke.mjs`; the phone app's in `scripts/mobile-android.mjs` and `scripts/mobile-ios.mjs` ([mobile.md](mobile.md)).
+
+While you work, `npm run check:changed` checks only what your change can break: format and lint of the changed files, the types of their projects and the tests nearest to them, usually in about a minute. `npm run check:changed <file>…` limits it to some files, `npm run check:changed all-tests` runs every test that reaches the change. It ends with a list of what it left to the full gate.
+
+One test file of any app runs with `npx vitest run <path>` in the repository root; a phone component test (`.test.tsx`) with `npm run test:components -w @betterc0de/mobile src/__tests__/<name>.test.tsx`.
 
 For a focused edit, use the relevant scripts: `npm test`, `npm run test:backend`, `npm run test:mobile`, `npm run test:e2e:remote` (the phone app's network client against a real backend), or `npm run test:packaging`. The optional local video compositions have a separate `npm run typecheck:remotion` check; it skips cleanly when the ignored `remotion/` directory is absent.
 
@@ -124,7 +135,7 @@ Manual **Send Report** remains available. The [product guide](../../PRODUCT_GUID
 
 The app keeps a redacted, rotating log in `<data dir>/logs/app.log` (`~/.betterc0de-dev/userdata/logs` during development); **Open logs folder** in the same settings section opens it.
 
-Packaged builds keep DevTools closed. Start the app with `BETTERC0DE_ENABLE_DEVTOOLS=1` to allow them (F12 or Ctrl/Cmd+Shift+I); development runs always allow them.
+Packaged builds keep DevTools closed. Start the app with `BETTERC0DE_ENABLE_DEVTOOLS=1` to allow them (F12 or Ctrl/Cmd+Shift+I). Development runs always allow them and open them at the start only with that variable: open DevTools make React's development build several times slower, so close them before you judge how fast the app feels.
 
 ## Mobile and optional demos
 

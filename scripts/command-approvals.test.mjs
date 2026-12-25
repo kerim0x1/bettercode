@@ -21,6 +21,7 @@ const {
   mcpLaunchCommandLine,
   normalizeMcpConfig,
   redactMcpForRenderer,
+  resolveCommandToAbsolute,
 } = requireShell("./mcp-ipc.cjs")
 
 function fakeDialog(answers = []) {
@@ -163,7 +164,8 @@ function mcpHarness(t, answers) {
   mcpIpc.registerMcpHandlers()
   const call = (channel, ...args) => handlers.get(channel)({ sender: {} }, ...args)
   const stored = () => JSON.parse(fs.readFileSync(mcpFile, "utf8"))
-  return { call, dialog, stored }
+  const seed = (entries) => fs.writeFileSync(mcpFile, JSON.stringify(entries))
+  return { call, dialog, stored, seed }
 }
 
 test("mcp:install stores a command only after the user allows it", async (t) => {
@@ -190,6 +192,44 @@ test("mcp:install stores a command only after the user allows it", async (t) => 
   assert.deepEqual(stored()[0].approval, entry.approval)
   const listed = await call("mcp:list")
   assert.equal("approval" in listed[0], false)
+})
+
+test("a command server that replaces a remote one of the same name drops its headers", async (t) => {
+  const { call, stored, seed } = mcpHarness(t, [1])
+  const remote = { id: "docs", name: "Docs", type: "http", url: "https://mcp.example.test", headers: { Authorization: "Bearer x" }, headerEnv: { "X-Key": "DOCS_KEY" } }
+  assert.equal((await call("mcp:install", remote)).ok, true)
+  assert.equal((await call("mcp:install", { id: "docs", name: "Docs", type: "command", command: "npx", args: ["docs"] })).ok, true)
+  assert.equal("headers" in stored()[0], false)
+  assert.equal("headerEnv" in stored()[0], false)
+  assert.equal((await call("mcp:set-enabled", { id: "docs", enabled: false })).ok, true)
+
+  // An entry an older version left like this can be changed again.
+  seed([{ ...stored()[0], headers: { Authorization: "Bearer x" } }])
+  assert.deepEqual(await call("mcp:set-enabled", { id: "docs", enabled: true }), { ok: true })
+  assert.equal(stored()[0].enabled, true)
+  assert.equal("headers" in stored()[0], false)
+})
+
+test("a Windows command written with its extension resolves to its file", (t) => {
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "betterc0de-mcp-path-")))
+  const { PATH, PATHEXT } = process.env
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")
+  t.after(() => {
+    Object.defineProperty(process, "platform", platform)
+    process.env.PATH = PATH
+    if (PATHEXT === undefined) delete process.env.PATHEXT
+    else process.env.PATHEXT = PATHEXT
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  // npm installs both; only the .cmd runs on Windows.
+  for (const name of ["tool", "tool.cmd", "script"]) fs.writeFileSync(path.join(dir, name), "")
+  Object.defineProperty(process, "platform", { ...platform, value: "win32" })
+  process.env.PATH = dir
+  process.env.PATHEXT = ".EXE;.CMD"
+  assert.equal(resolveCommandToAbsolute("tool.cmd"), path.join(dir, "tool.cmd"))
+  assert.equal(resolveCommandToAbsolute("tool"), path.join(dir, "tool.cmd"))
+  assert.equal(resolveCommandToAbsolute("script"), null)
+  assert.equal(resolveCommandToAbsolute("missing.cmd"), null)
 })
 
 test("cliPlugin:install asks in a native dialog with the exact command and installs only on Install", async () => {

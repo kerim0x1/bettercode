@@ -83,6 +83,8 @@ export class CodexEventStream {
   private turnId?: string
   private text = new CodexTurnText()
   private usage = new CodexTurnUsage()
+  /** This CLI reports a compaction as an item. */
+  private compactsAsItem = false
 
   constructor(private readonly threadId: string) {}
 
@@ -198,6 +200,8 @@ export class CodexEventStream {
         event.type.startsWith("tool.")
       )
     }
+    // Some versions send the deprecated notification next to the item.
+    if (native.method === "thread/compacted" && this.compactsAsItem) return []
     if (native.method?.toLowerCase().endsWith("delta")) {
       const id = readItemId(params)
       if (id && this.completed.has(JSON.stringify([sender, turnId, id])))
@@ -263,6 +267,7 @@ export class CodexEventStream {
       const item = codexRecord(params.item) ?? {}
       const type = normalizeCodexItemType(item.type)
       const id = readItemId(item) ?? readItemId(params)
+      if (type === "context compaction") this.compactsAsItem = true
       if (id) {
         const key = JSON.stringify([sender, turnId, id])
         if (this.completed.has(key)) {

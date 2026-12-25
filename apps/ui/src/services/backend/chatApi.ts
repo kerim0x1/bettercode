@@ -352,8 +352,27 @@ export const rejectUserInput = (
     body: { threadId, providerKind, requestId, providerInstanceId },
   })
 
-export const loadThreadActivities = (threadId: string) =>
-  invokeContract("listActivities", { id: threadId })
+/** The newest activities, oldest first: up to 1,000 of them, or one page.
+ * `kinds: "state"` asks for the brief copy of a page (lib/chat/activity-loading). */
+export const loadThreadActivities = (
+  threadId: string,
+  page?: {
+    limit: number
+    cursor?: string
+    kinds?: "state"
+    onNextCursor: (cursor: string | null) => void
+  }
+) => {
+  if (!page) return invokeContract("listActivities", { id: threadId })
+  const query = new URLSearchParams({ limit: String(page.limit) })
+  if (page.cursor) query.set("cursor", page.cursor)
+  if (page.kinds) query.set("kinds", page.kinds)
+  return invokeContract("listActivities", {
+    id: threadId,
+    query: `?${query}`,
+    onNextCursor: page.onNextCursor,
+  })
+}
 
 export const saveThreadModelSwitchActivity = (
   threadId: string,

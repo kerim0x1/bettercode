@@ -651,7 +651,8 @@ export class ProviderHub {
       "backend retirement is in progress"
     )
     let retirementSucceeded = false
-    const retirement = this.runInterruptWithTimeout(() => adapter.stopAll())
+    const stopping = Promise.resolve().then(() => adapter.stopAll())
+    const retirement = this.runInterruptWithTimeout(() => stopping)
       .then(() => {
         retirementSucceeded = true
         this.confirmedRetiredAdapters.add(adapter)
@@ -670,9 +671,9 @@ export class ProviderHub {
         if (this.retiringAdapters.get(adapter) === retirement) {
           this.retiringAdapters.delete(adapter)
         }
-        if (retirementSucceeded) {
-          this.applyPendingInstanceReplacementIfIdle()
-        }
+        const replace = () => this.applyPendingInstanceReplacementIfIdle()
+        if (retirementSucceeded) replace()
+        else this.quarantinedAdapters.retryAfterStop(adapter, stopping, replace)
       })
     this.retiringAdapters.set(adapter, retirement)
     void retirement.catch(() => {

@@ -203,6 +203,14 @@ BetterC0de serves its own web bundle at every advertised direct URL. HTTP API,
 WebSocket, cookies, and the app therefore remain same-origin. There is no
 BetterC0de relay and no chat data is copied to a hosted web service.
 
+Paired devices receive JSON answers of 8 KB and more compressed with brotli or
+gzip, whichever they accept (browsers offer brotli only over HTTPS). The
+paired session decides this, not the address, because Tailscale HTTPS arrives
+from `127.0.0.1` too; the desktop window always gets plain answers. The web
+app's own scripts and styles are compressed on first use and kept in memory
+(at most 16 MB). Answers that hand out a pairing code, a session or a
+terminal capability are never compressed.
+
 Do not forward this port from a router without TLS. The mobile app is a paired
 client of the desktop host, not a second full host.
 

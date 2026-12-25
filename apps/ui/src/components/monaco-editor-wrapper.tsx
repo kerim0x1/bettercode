@@ -124,6 +124,7 @@ export function MonacoEditorWrapper({
   const editorRef = useRef<MonacoEditor.IStandaloneCodeEditor | null>(null)
   const monacoRef = useRef<typeof import("monaco-editor") | null>(null)
   const filePathRef = useRef(filePath)
+  const valueRef = useRef(value)
   const projectPathRef = useRef(projectPath)
   const markerSubscriptionRef = useRef<{ dispose: () => void } | null>(null)
   const diffDecorationsRef =
@@ -205,7 +206,8 @@ export function MonacoEditorWrapper({
 
   useEffect(() => {
     filePathRef.current = filePath
-  }, [filePath])
+    valueRef.current = value
+  }, [filePath, value])
 
   useEffect(() => {
     projectPathRef.current = projectPath
@@ -727,6 +729,25 @@ export function MonacoEditorWrapper({
       monacoRef.current = monaco
       diffDecorationsRef.current = editor.createDecorationsCollection()
 
+      // The model of an open tab outlives the editor that showed it. The tab's
+      // text may have changed since (an agent, a reload), and the library
+      // compares the two only when `value` changes.
+      const kept = editor.getModel()
+      const text = valueRef.current.replace(/^\uFEFF/, "")
+      if (
+        kept &&
+        kept.getValue(monaco.editor.EndOfLinePreference.LF) !==
+          text.replace(/\r\n?/g, "\n")
+      ) {
+        kept.pushStackElement()
+        kept.pushEditOperations(
+          [],
+          [{ range: kept.getFullModelRange(), text }],
+          () => null
+        )
+        kept.pushStackElement()
+      }
+
       // The editor keeps one model per path it has shown. Release models of
       // closed tabs once the editor has moved on to its next model.
       installEditorModelDisposal(monaco)
@@ -1135,6 +1156,7 @@ export function MonacoEditorWrapper({
       diffDecorationsRef.current?.clear()
       markerSubscriptionRef.current?.dispose()
       markerSubscriptionRef.current = null
+      scheduleEditorModelCleanup()
     }
   }, [])
 
@@ -1150,6 +1172,8 @@ export function MonacoEditorWrapper({
       <Editor
         height="100%"
         path={editorModelUri(filePath)}
+        // Undo history lives in the model; monaco-model-disposal releases it.
+        keepCurrentModel
         language={language}
         value={value}
         theme={monacoTheme}

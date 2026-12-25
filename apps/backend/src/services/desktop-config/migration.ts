@@ -1,6 +1,7 @@
 import {
   runtimeHookRecordSchema,
   runtimeMcpServerRecordSchema,
+  RUNTIME_HOOK_LIMITS,
   RUNTIME_MCP_LIMITS,
 } from "@betterc0de/schema/runtime-records"
 import path from "node:path"
@@ -68,8 +69,6 @@ export const LEGACY_DESKTOP_CONFIG_SETTINGS_KEYS = [
 
 type LegacyKey = (typeof LEGACY_DESKTOP_CONFIG_SETTINGS_KEYS)[number]
 
-/** Most hooks a turn reads from `hooks.json` (turn preparation's limit). */
-const MAX_HOOKS_READ_BY_TURNS = 256
 const MAX_SLUG_CHARS = 120
 const MCP_ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
 /** Environment names the desktop refuses for MCP servers (apps/shell/mcp-ipc.cjs). */
@@ -388,10 +387,10 @@ function migrateHooks(
       })
       continue
     }
-    if (entries.length >= MAX_HOOKS_READ_BY_TURNS) {
+    if (entries.length >= RUNTIME_HOOK_LIMITS.maxHooks) {
       leftovers.push({
         kind: "hooks",
-        reason: `turns read at most ${MAX_HOOKS_READ_BY_TURNS} hooks`,
+        reason: `turns read at most ${RUNTIME_HOOK_LIMITS.maxHooks} hooks`,
         value: raw,
       })
       continue

@@ -165,6 +165,56 @@ describe("buildWorkspaceContextArtifact", () => {
     )
   })
 
+  it("does not report the usage from before a compaction as the current one", async () => {
+    const workspaceRoot = await fs.mkdtemp(
+      path.join(os.tmpdir(), "betterc0de-context-compacted-")
+    )
+    tempDirectories.push(workspaceRoot)
+    const state = {
+      config: { dataDir: path.join(workspaceRoot, ".data") },
+      settings: { get: () => ({ custom_rules: "" }) },
+      threads: {
+        listMessages: () => [
+          {
+            id: "answer",
+            role: "assistant",
+            content: "Long answer",
+            usage: {
+              usedTokens: 180_000,
+              maxTokens: 200_000,
+              compactsAutomatically: true,
+            },
+          },
+          { id: "command", role: "user", content: "/compact" },
+          {
+            id: "summary",
+            role: "assistant",
+            content: "Compacted summary",
+            compactedContext: true,
+            compactionGeneration: 1,
+          },
+        ],
+        buildProviderHistory: () => [
+          { role: "assistant", content: "Compacted summary" },
+        ],
+      },
+    } as unknown as Pick<AppState, "config" | "settings" | "threads">
+
+    const artifact = await buildWorkspaceContextArtifact(state, {
+      workspaceRoot,
+      targetPath: ".",
+      threadId: "thread-1",
+    })
+
+    expect(artifact.estimatedTokens).toBeLessThan(1_000)
+    expect(artifact).toMatchObject({
+      usedTokens: artifact.estimatedTokens,
+      maxTokens: 200_000,
+      remainingTokens: 200_000 - artifact.estimatedTokens,
+      compactsAutomatically: true,
+    })
+  })
+
   it("returns inspectable empty roots when no thread is selected", async () => {
     const workspaceRoot = await fs.mkdtemp(
       path.join(os.tmpdir(), "betterc0de-context-empty-")

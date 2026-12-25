@@ -14,7 +14,7 @@ import { useComposerSettings } from "@/store/composer-settings-store"
 import { useQueueStore } from "@/store/queue-store"
 import { useSessionStore } from "@/store/session-store"
 import { RemoteApiError } from "@/transport/live/http"
-import type { ChatRequestBody } from "@/transport/types"
+import type { ChatRequestBody, RemoteApi } from "@/transport/types"
 import { pairWithTestDesktop } from "./support/sessions"
 
 const APP_DIRECTORY = path.resolve(__dirname, "..", "app")
@@ -137,6 +137,60 @@ describe("chat controls", () => {
     },
     FLOW_TIMEOUT_MS
   )
+})
+
+describe("the model of an opened chat", () => {
+  const model = (slug: string) => ({ slug, name: `The ${slug}` })
+
+  /** A chat whose last reply came from the provider's second model. */
+  async function openChatOnSecondModel() {
+    const sent = jest.fn<RemoteApi["sendMessage"]>(async () => ({
+      status: "streaming",
+      turnId: "turn-1",
+    }))
+    pairWithTestDesktop({
+      api: (demo) => ({
+        getThread: async (threadId) => ({
+          ...(await demo.getThread(threadId))!,
+          lastModelId: "second",
+        }),
+        listProviderInstances: async () =>
+          (await demo.listProviderInstances()).map((instance) => ({
+            ...instance,
+            models: [model("first"), model("second"), model("third")],
+          })),
+        listMessages: async (threadId) =>
+          (await demo.listMessages(threadId)).map((message) =>
+            message.role === "assistant"
+              ? { ...message, modelId: "second" }
+              : message
+          ),
+        sendMessage: sent,
+      }),
+    })
+    await renderRouter(
+      { "chat/[id]": ChatScreen },
+      { initialUrl: `/chat/${THREAD}` }
+    )
+    return sent
+  }
+
+  it("is the one its last reply used", async () => {
+    const sent = await openChatOnSecondModel()
+    expect(await screen.findByText("The second")).toBeTruthy()
+    await write("Go on")
+    await fireEvent.press(screen.getByTestId("chat-send"))
+    await waitFor(() => expect(sent).toHaveBeenCalledTimes(1))
+    expect(sent.mock.calls[0]![0]).toMatchObject({ modelId: "second" })
+  })
+
+  it("stays the one the user picks", async () => {
+    await openChatOnSecondModel()
+    await fireEvent.press(await screen.findByText("The second"))
+    await fireEvent.press(await screen.findByText("The third"))
+    expect(await screen.findByText("The third")).toBeTruthy()
+    expect(screen.queryByText("The second")).toBeNull()
+  })
 })
 
 describe("Bypass without the desktop's terminal grant", () => {
@@ -272,6 +326,51 @@ describe("chats that wait for an answer", () => {
     },
     FLOW_TIMEOUT_MS
   )
+})
+
+describe("two open requests", () => {
+  it("are each answered once, however slow the first answer is", async () => {
+    const answers: Array<() => void> = []
+    pairWithTestDesktop({
+      api: {
+        respondApproval: () =>
+          new Promise((resolve) =>
+            answers.push(() => resolve({ status: "acknowledged" }))
+          ),
+      },
+    })
+    await renderRouter(
+      { "chat/[id]": ChatScreen },
+      { initialUrl: `/chat/${THREAD}` }
+    )
+    await waitFor(() =>
+      expect(useAppStore.getState().activitiesByThread[THREAD]).toBeDefined()
+    )
+    const request = (id: string) => ({
+      id,
+      threadId: THREAD,
+      kind: "approval" as const,
+      providerKind: "demo",
+      providerInstanceId: "demo-agent",
+      title: `Run ${id}`,
+    })
+    await act(async () =>
+      useAppStore.setState({
+        requestsByThread: { [THREAD]: [request("first"), request("second")] },
+      })
+    )
+    const [first, second] = screen.getAllByTestId("request-approve")
+    await fireEvent.press(first!)
+    await fireEvent.press(second!)
+    expect(answers).toHaveLength(2)
+    for (const button of screen.getAllByTestId("request-approve"))
+      expect(button).toBeDisabled()
+
+    await act(async () => answers[0]!())
+    expect(screen.getByText("Run second")).toBeTruthy()
+    expect(screen.queryByText("Run first")).toBeNull()
+    expect(screen.getByTestId("request-approve")).toBeDisabled()
+  })
 })
 
 describe("a reply in progress", () => {

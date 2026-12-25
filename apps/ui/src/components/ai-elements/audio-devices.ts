@@ -1,71 +1,48 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react"
 
 export const useAudioDevices = () => {
-  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [hasPermission, setHasPermission] = useState(false);
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [hasPermission, setHasPermission] = useState(false)
 
-  const loadDevicesWithoutPermission = useCallback(async () => {
+  const load = useCallback(async (ask: boolean) => {
     try {
-      setLoading(true);
-      setError(null);
-      const deviceList = await navigator.mediaDevices.enumerateDevices();
-      setDevices(deviceList.filter((device) => device.kind === "audioinput"));
+      setLoading(true)
+      setError(null)
+      // Browsers leave it out on plain http, except on localhost.
+      const media = navigator.mediaDevices as MediaDevices | undefined
+      if (!media) {
+        throw new Error("The microphone needs an https address or localhost.")
+      }
+      if (ask) {
+        const stream = await media.getUserMedia({ audio: true })
+        for (const track of stream.getTracks()) track.stop()
+        setHasPermission(true)
+      }
+      const deviceList = await media.enumerateDevices()
+      setDevices(deviceList.filter((device) => device.kind === "audioinput"))
     } catch (caughtError) {
       const message =
         caughtError instanceof Error
           ? caughtError.message
-          : "Failed to get audio devices";
-      setError(message);
-      console.error("Error getting audio devices:", message);
+          : "Failed to get audio devices"
+      setError(message)
+      console.error("Error getting audio devices:", message)
     } finally {
-      setLoading(false);
+      setLoading(false)
     }
-  }, []);
-
-  const loadDevicesWithPermission = useCallback(async () => {
-    if (loading) return;
-    try {
-      setLoading(true);
-      setError(null);
-      const tempStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      for (const track of tempStream.getTracks()) track.stop();
-      const deviceList = await navigator.mediaDevices.enumerateDevices();
-      setDevices(deviceList.filter((device) => device.kind === "audioinput"));
-      setHasPermission(true);
-    } catch (caughtError) {
-      const message =
-        caughtError instanceof Error
-          ? caughtError.message
-          : "Failed to get audio devices";
-      setError(message);
-      console.error("Error getting audio devices:", message);
-    } finally {
-      setLoading(false);
-    }
-  }, [loading]);
+  }, [])
 
   useEffect(() => {
-    queueMicrotask(() => void loadDevicesWithoutPermission());
-  }, [loadDevicesWithoutPermission]);
+    queueMicrotask(() => void load(false))
+    const media = navigator.mediaDevices as MediaDevices | undefined
+    const handleDeviceChange = () => void load(false)
+    media?.addEventListener("devicechange", handleDeviceChange)
+    return () => media?.removeEventListener("devicechange", handleDeviceChange)
+  }, [load])
 
-  useEffect(() => {
-    const handleDeviceChange = () => {
-      void (hasPermission
-        ? loadDevicesWithPermission()
-        : loadDevicesWithoutPermission());
-    };
-    navigator.mediaDevices.addEventListener("devicechange", handleDeviceChange);
-    return () =>
-      navigator.mediaDevices.removeEventListener("devicechange", handleDeviceChange);
-  }, [hasPermission, loadDevicesWithPermission, loadDevicesWithoutPermission]);
+  const loadDevices = useCallback(() => load(true), [load])
 
-  return {
-    devices,
-    error,
-    hasPermission,
-    loadDevices: loadDevicesWithPermission,
-    loading,
-  };
-};
+  return { devices, error, hasPermission, loadDevices, loading }
+}

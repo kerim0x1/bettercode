@@ -234,6 +234,11 @@ export function prepareThreadStatements(db: Db) {
       FROM projection_messages
       WHERE message_id = ? AND thread_id = ?
     `),
+    listTurnAssistantContentStmt: db.prepare(`
+      SELECT content_json
+      FROM projection_messages
+      WHERE turn_id = ? AND thread_id = ? AND role = 'assistant'
+    `),
     findChatDispatchStatusStmt: db.prepare(`
       SELECT status
       FROM chat_dispatches

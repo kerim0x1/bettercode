@@ -273,6 +273,10 @@ export function DesignCanvas({
   const focusedViewport = useCanvasPreviewStore(
     (state) => state.focus?.key ?? null
   )
+  /**
+   * The spot right-clicked, for the context menu's items. Closing the menu
+   * keeps it, so every other way to add something clears it first.
+   */
   const insertionPoint = useRef<CanvasPoint | null>(null)
   const lastActive = useRef<string | null>(null)
   const visible = useMemo(
@@ -1397,6 +1401,7 @@ export function DesignCanvas({
       const specs = readTransfer(data)
       if (!specs.length) return
       event.preventDefault()
+      insertionPoint.current = null
       void applyDropSpecs(specs, placeAt(OBJECT_SIZES.image))
     }
     window.addEventListener("beforecopy", allow)
@@ -1515,24 +1520,24 @@ export function DesignCanvas({
     setPickerOpen(true)
   }
   // Same batch the editor's preview sends: the buffered style edits become a
-  // change request in the inspected card's own chat.
+  // change request in the chat of the card they were made in.
   const sendCssToAI = () => {
-    const store = useCanvasPreviewStore.getState()
-    const focus = store.focus
-    if (!focus) return
-    const changes = store.takeCssChanges()
-    if (changes.length === 0) return
+    const prompts = new Map<string, string[]>()
+    for (const page of useCanvasPreviewStore.getState().takeCssChanges())
+      prompts.set(page.threadId, [
+        ...(prompts.get(page.threadId) ?? []),
+        cssChangesPrompt(page.changes, page.pageUrl),
+      ])
     const chat = useChatStore.getState()
-    dispatchComposerDraftRestoreAfterSubmit({
-      threadId: focus.threadId,
-      text: [
-        chat.getDraft(focus.threadId),
-        cssChangesPrompt(changes, focus.pageUrl),
-      ]
-        .filter(Boolean)
-        .join("\n\n"),
-    })
-    openChat(focus.threadId)
+    for (const [threadId, requests] of prompts) {
+      dispatchComposerDraftRestoreAfterSubmit({
+        threadId,
+        text: [chat.getDraft(threadId), ...requests]
+          .filter(Boolean)
+          .join("\n\n"),
+      })
+      openChat(threadId)
+    }
   }
   return (
     <section
@@ -1551,8 +1556,12 @@ export function DesignCanvas({
         snapping={snapping}
         toggleSnapping={() => setSnapping((on) => !on)}
         addProject={addProject}
-        addNote={addNote}
+        addNote={() => {
+          insertionPoint.current = null
+          addNote()
+        }}
         addObject={(kind) => {
+          insertionPoint.current = null
           if (kind === "image") filePicker.current?.click()
           else if (kind === "frame" && selection.length) frameSelection()
           else addObject(kind)
@@ -1660,13 +1669,15 @@ export function DesignCanvas({
               event.stopPropagation()
             }}
             onKeyDown={(event) => {
+              // Menus are portalled, but their events still bubble to here.
               if (
                 event.nativeEvent.isComposing ||
                 (event.target as Element).closest(
-                  "input,textarea,select,[contenteditable]:not([contenteditable=false]),[role=textbox],[role=dialog]"
+                  "input,textarea,select,[contenteditable]:not([contenteditable=false]),[role=textbox],[role=dialog],[role=menu]"
                 )
               )
                 return
+              insertionPoint.current = null
               if (event.ctrlKey || event.metaKey) {
                 const lower = event.key.toLowerCase()
                 if (lower === "z" || lower === "y") {
@@ -1726,6 +1737,7 @@ export function DesignCanvas({
                   setSelection([])
                   setEditingObject(null)
                 } else if (key === "enter") {
+                  if ((event.target as Element).closest("button,a")) return
                   const target = objectsRef.current.find(
                     (item) => item.id === selectedObject
                   )

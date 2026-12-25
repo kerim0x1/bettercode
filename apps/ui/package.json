@@ -6,7 +6,7 @@
   "description": "BetterC0de Vite + React 19 renderer.",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b --pretty && vite build",
+    "build": "npm run typecheck && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"

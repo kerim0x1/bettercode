@@ -144,6 +144,30 @@ async function openTheme() {
 
 describe("the editor", () => {
   it(
+    "has the device test's id only while its page holds a text",
+    async () => {
+      await openTheme()
+      expect(screen.getByTestId("code-editor")).toBeTruthy()
+
+      // The next page starts, but has not reported its text yet.
+      const receive = mockEditor.receive.bind(mockEditor)
+      mockEditor.receive = () => undefined
+      try {
+        await act(async () => mockEditor.endProcess())
+        expect(screen.getByTestId("editor-loading")).toBeTruthy()
+        expect(screen.queryByTestId("code-editor")).toBeNull()
+      } finally {
+        mockEditor.receive = receive
+      }
+      await act(async () =>
+        mockEditor.receive(JSON.stringify({ type: "load", text: "x" }))
+      )
+      expect(await screen.findByTestId("code-editor")).toBeTruthy()
+    },
+    FLOW_TIMEOUT_MS
+  )
+
+  it(
     "saves an edit over the version it was made on, and the viewer shows it",
     async () => {
       await openTheme()
@@ -169,6 +193,27 @@ describe("the editor", () => {
 
       await fireEvent.press(screen.getByLabelText("Back"))
       expect(await screen.findByText("// Edited")).toBeTruthy()
+    },
+    FLOW_TIMEOUT_MS
+  )
+
+  it(
+    "leaves the viewer where it was while the file is read again",
+    async () => {
+      await openTheme()
+      const api = demoApi()
+      const read = api.readFile.bind(api)
+      let answer!: () => void
+      jest.spyOn(api, "readFile").mockImplementation(async (...args) => {
+        await new Promise<void>((resolve) => (answer = resolve))
+        return read(...args)
+      })
+      await fireEvent.press(screen.getByLabelText("Back"))
+      await waitFor(() => expect(api.readFile).toHaveBeenCalled())
+      expect(screen.getByText(/export const dark/)).toBeTruthy()
+      expect(screen.queryByText("Loading file")).toBeNull()
+      await act(async () => answer())
+      expect(screen.getByText(/export const dark/)).toBeTruthy()
     },
     FLOW_TIMEOUT_MS
   )

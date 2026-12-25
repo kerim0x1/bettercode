@@ -9,10 +9,12 @@ describe("bounded provider process output", () => {
   it("enforces one combined byte cap across stdout and stderr", () => {
     const output = createBoundedProcessOutput(8)
 
-    expect(appendBoundedProcessOutput(output, "stdout", Buffer.from("12345")))
-      .toBe(true)
-    expect(appendBoundedProcessOutput(output, "stderr", Buffer.from("6789")))
-      .toBe(false)
+    expect(
+      appendBoundedProcessOutput(output, "stdout", Buffer.from("12345"))
+    ).toBe(true)
+    expect(
+      appendBoundedProcessOutput(output, "stderr", Buffer.from("6789"))
+    ).toBe(false)
 
     expect(output).toMatchObject({
       stdout: "12345",
@@ -29,6 +31,17 @@ describe("bounded provider process output", () => {
     expect(appendBoundedProcessOutput(output, "stdout", "€€")).toBe(false)
     expect(output.bufferedBytes).toBe(4)
     expect(Buffer.byteLength(output.stdout, "utf8")).toBeLessThanOrEqual(6)
+  })
+
+  it("keeps a character whose bytes arrive in two chunks", () => {
+    const output = createBoundedProcessOutput()
+    const bytes = Buffer.from("Büro")
+
+    appendBoundedProcessOutput(output, "stdout", bytes.subarray(0, 2))
+    appendBoundedProcessOutput(output, "stderr", "ä")
+    appendBoundedProcessOutput(output, "stdout", bytes.subarray(2))
+
+    expect(output).toMatchObject({ stdout: "Büro", stderr: "ä" })
   })
 
   it("creates a structured limit error", () => {

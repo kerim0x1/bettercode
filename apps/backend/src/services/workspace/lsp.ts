@@ -1,7 +1,7 @@
 import path from "node:path"
 import {
+  mergeProjectTools,
   readBoolean,
-  readConfigValue,
   readStringRecord,
   readUnknownRecord,
 } from "./formatters"
@@ -28,20 +28,30 @@ export async function listProjectLspServers(
   cwd: string
 ): Promise<ProjectLspServerTemplate[]> {
   const root = path.resolve(cwd)
-  const byId = new Map<string, ProjectLspServerTemplate>()
-
-  for (const { config, sourcePath } of await readBetterC0deProjectConfigs(
-    root
-  )) {
-    const lspConfig = readConfigValue(config, "lsp")
-    for (const server of projectLspServersFromConfig(lspConfig, sourcePath)) {
-      byId.set(server.id, server)
+  return mergeProjectTools<ProjectLspServerTemplate>(
+    await readBetterC0deProjectConfigs(root),
+    "lsp",
+    {
+      builtins: ({ sourcePath }) =>
+        activeBetterC0deBuiltinLspServers().map((server) =>
+          projectLspServerFromBuiltin(server, `${sourcePath}#lsp`)
+        ),
+      allOff: ({ sourcePath }) => ({
+        id: "builtins",
+        name: "BetterC0de built-in LSP servers",
+        enabled: false,
+        sourcePath: `${sourcePath}#lsp`,
+        command: "",
+        args: [],
+        env: {},
+        extensions: [],
+        initialization: {},
+        builtin: true,
+      }),
+      configured: (id, raw, { sourcePath }) =>
+        projectLspServerFromConfig(id, raw, sourcePath),
     }
-  }
-
-  return Array.from(byId.values()).sort((a, b) =>
-    a.id.localeCompare(b.id, undefined, { sensitivity: "base" })
-  )
+  ).sort((a, b) => a.id.localeCompare(b.id, undefined, { sensitivity: "base" }))
 }
 
 type BuiltinLspServerDefinition = {
@@ -180,58 +190,6 @@ function projectLspServerFromBuiltin(
   }
 }
 
-function projectLspServersFromConfig(
-  lspConfig: unknown,
-  sourcePath: string
-): ProjectLspServerTemplate[] {
-  if (typeof lspConfig === "boolean") {
-    if (lspConfig) {
-      return activeBetterC0deBuiltinLspServers().map((server) =>
-        projectLspServerFromBuiltin(server, `${sourcePath}#lsp`)
-      )
-    }
-    return [
-      {
-        id: "builtins",
-        name: "BetterC0de built-in LSP servers",
-        enabled: lspConfig,
-        sourcePath: `${sourcePath}#lsp`,
-        command: "",
-        args: [],
-        env: {},
-        extensions: [],
-        initialization: {},
-        builtin: true,
-      },
-    ]
-  }
-
-  if (!lspConfig || typeof lspConfig !== "object" || Array.isArray(lspConfig)) {
-    return []
-  }
-
-  const byId = new Map<string, ProjectLspServerTemplate>()
-  for (const server of activeBetterC0deBuiltinLspServers()) {
-    byId.set(
-      server.id,
-      projectLspServerFromBuiltin(server, `${sourcePath}#lsp`)
-    )
-  }
-
-  for (const [id, rawServer] of Object.entries(
-    lspConfig as Record<string, unknown>
-  )) {
-    if (projectLspServerConfigDisabled(rawServer)) {
-      byId.delete(id)
-      continue
-    }
-    const server = projectLspServerFromConfig(id, rawServer, sourcePath)
-    if (server) byId.set(server.id, server)
-  }
-
-  return Array.from(byId.values())
-}
-
 function activeBetterC0deBuiltinLspServers(): BuiltinLspServerDefinition[] {
   const experimentalTy =
     parseBooleanScalar(process.env.BetterC0de_EXPERIMENTAL_LSP_TY ?? "") ===
@@ -239,13 +197,6 @@ function activeBetterC0deBuiltinLspServers(): BuiltinLspServerDefinition[] {
   return OPEN_CODE_BUILTIN_LSP_SERVERS.filter((server) =>
     experimentalTy ? server.id !== "pyright" : server.id !== "ty"
   )
-}
-
-function projectLspServerConfigDisabled(rawServer: unknown): boolean {
-  if (!rawServer || typeof rawServer !== "object" || Array.isArray(rawServer)) {
-    return false
-  }
-  return readBoolean((rawServer as Record<string, unknown>).disabled) === true
 }
 
 function projectLspServerFromConfig(

@@ -9,6 +9,7 @@ import type { AppState } from "../appState"
 import { HttpError } from "../errors"
 import { logger } from "../observability/logger"
 import type { Db } from "../persistence/db"
+import { unavailableCheckpointRef } from "../persistence/projections"
 import type { ProviderSessionBinding } from "../provider/runtime/ProviderSessionBindingStore"
 import type { ThreadId } from "../provider/runtime/contracts"
 import {
@@ -34,7 +35,8 @@ import * as git from "./git"
  *   and the stored chat is cut at the selected message.
  * - Revert files too: the checkpoint revert saga restores the folder to the
  *   last checkpoint before the message, rolls the session back and cuts the
- *   chat in one journaled operation.
+ *   chat in one journaled operation. Only offered when that cut removes
+ *   nothing before the selected message.
  */
 
 /** A turn's checkpoint row: where its last message sits in the chat. */
@@ -223,6 +225,34 @@ export function readRewindTurns(db: Db, threadId: string): RewindTurnRow[] {
   }))
 }
 
+/**
+ * The checkpoint turn a file revert goes back to. That revert also cuts the
+ * chat after the turn's last message, so it is not possible (`null`) when
+ * other messages lie between there and the edited one: the request of the turn
+ * the edited message was sent into, or a turn that has no checkpoint.
+ */
+function fileRevertTurn(
+  db: Db,
+  threadId: string,
+  anchorSequence: number
+): number | null {
+  const turns = readRewindTurns(db, threadId)
+  const checkpointTurn = checkpointTurnBeforeMessage(anchorSequence, turns)
+  if (checkpointTurn === null) return null
+  const boundary =
+    checkpointTurn === 0
+      ? -1
+      : turns.find((turn) => turn.turnIndex === checkpointTurn)!
+          .boundarySequence
+  const between = db
+    .prepare(
+      `SELECT 1 FROM projection_messages
+       WHERE thread_id = ? AND sequence > ? AND sequence < ? LIMIT 1`
+    )
+    .get(threadId, boundary, anchorSequence)
+  return between ? null : checkpointTurn
+}
+
 /** Diff bodies read for a plan; older turns past this are not listed. */
 const MAX_PLAN_DIFF_TURNS = 50
 
@@ -235,7 +265,8 @@ function readChangedFiles(
   db: Db,
   threadId: string,
   anchorSequence: number,
-  checkpointTurn: number | null
+  checkpointTurn: number | null,
+  checkpointRefs: readonly string[]
 ): { files: string[]; truncated: boolean } {
   const condition =
     checkpointTurn === null
@@ -243,7 +274,8 @@ function readChangedFiles(
       : "turn.turn_index > ?"
   const rows = db
     .prepare(
-      `SELECT COALESCE(blob.diff_content, turn.diff_text) AS diff_text
+      `SELECT turn.turn_index,
+         COALESCE(blob.diff_content, turn.diff_text) AS diff_text
        FROM turn_diffs AS turn
        LEFT JOIN diff_blobs AS blob
          ON blob.blob_id = turn.diff_blob_id
@@ -255,13 +287,18 @@ function readChangedFiles(
       threadId,
       checkpointTurn === null ? anchorSequence : checkpointTurn,
       MAX_PLAN_DIFF_TURNS + 1
-    ) as Array<{ diff_text: string | null }>
+    ) as Array<{ turn_index: number; diff_text: string | null }>
   const changed = changedFilesFromDiffs(
     rows.slice(0, MAX_PLAN_DIFF_TURNS).map((row) => row.diff_text ?? "")
   )
   return {
     files: changed.files,
-    truncated: changed.truncated || rows.length > MAX_PLAN_DIFF_TURNS,
+    truncated:
+      changed.truncated ||
+      rows.length > MAX_PLAN_DIFF_TURNS ||
+      rows.some((row) =>
+        checkpointRefs.includes(unavailableCheckpointRef(row.turn_index))
+      ),
   }
 }
 
@@ -350,15 +387,13 @@ export async function readThreadRewindPlan(
     }
   }
   const anchor = requireRewindAnchor(stored, messageId)
-  const checkpointTurn = checkpointTurnBeforeMessage(
-    anchor.sequence,
-    readRewindTurns(state.db, threadId)
-  )
+  const checkpointTurn = fileRevertTurn(state.db, threadId, anchor.sequence)
   const changed = readChangedFiles(
     state.db,
     threadId,
     anchor.sequence,
-    checkpointTurn
+    checkpointTurn,
+    state.checkpointDiffs.listCheckpointRefsByThread(threadId)
   )
   const blocker = await fileRevertBlocker(state, threadId, checkpointTurn)
   return {
@@ -542,10 +577,7 @@ async function rewindRevertingFiles(
         readThreadRewindAnchor(state.db, threadId, messageId),
         messageId
       )
-      const checkpointTurn = checkpointTurnBeforeMessage(
-        anchor.sequence,
-        readRewindTurns(state.db, threadId)
-      )
+      const checkpointTurn = fileRevertTurn(state.db, threadId, anchor.sequence)
       if (checkpointTurn === null) {
         return refused("There is no checkpoint for this point in the chat.")
       }

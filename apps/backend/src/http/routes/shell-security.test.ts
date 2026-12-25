@@ -7,7 +7,10 @@ import type { AppState } from "../../appState"
 import type { ServerConfig } from "../../config"
 import type { RemoteAccessService } from "../../remote/service"
 import type { RunShellInput, RunShellOutput } from "../../services/shell"
-import { stopAllToolOutputArchiveStores } from "../../services/tool-output-archive-store"
+import {
+  stopAllToolOutputArchiveStores,
+  ToolOutputArchiveStore,
+} from "../../services/tool-output-archive-store"
 import { registerShellRoutes as registerShellRoutesUnfilled } from "./shell"
 import { withInertStateArgument } from "../../testUtils/inert-app-state"
 
@@ -709,6 +712,107 @@ describe("shell route security boundaries", () => {
       /^attachment; filename="tool-output-[A-Za-z0-9_-]{12}\.txt"$/
     )
     await expect(download.text()).resolves.toBe("complete retained output")
+  })
+
+  it("returns the start of a first line that is over the output limit", async () => {
+    const { app, workspace } = makeApp()
+    vi.mocked(runShellCommand).mockImplementationOnce(
+      async (input: RunShellInput) => ({
+        success: true,
+        // One byte, so that the limit falls into the middle of an "ä".
+        stdout: `x${"ä".repeat(30_000)}`,
+        stderr: "",
+        exitCode: 0,
+        combined: "",
+        sessionId: input.sessionId ?? "generated",
+        aborted: false,
+        timedOut: false,
+      })
+    )
+    const command = "cat bundle.min.js"
+    const grant = await post(
+      app,
+      "/shell/capability",
+      { operation: "run", command, cwd: workspace },
+      {
+        Authorization: "Bearer secret",
+        "X-BetterC0de-Human-Capability": "secret",
+      }
+    )
+    const { capability } = (await grant.json()) as { capability: string }
+    const response = await post(
+      app,
+      "/shell/run",
+      {
+        command,
+        cwd: workspace,
+        humanOrigin: true,
+        permissionLevel: "bypass",
+        humanCapability: capability,
+      },
+      { Authorization: "Bearer secret" }
+    )
+
+    const { stdout } = (await response.json()) as { stdout: string }
+    const [line, ...notes] = stdout.split("\n")
+    expect(line).toBe(`x${"ä".repeat(25_599)}`)
+    expect(notes.filter(Boolean)).toEqual([
+      "...8802 bytes truncated...",
+      "The full output archive could not be created.",
+    ])
+  })
+
+  it.each([
+    ["runs without an archive when none can be created", "EPERM", 200],
+    [
+      "refuses the command when the archive quota is used up",
+      "TOOL_OUTPUT_ARCHIVE_QUOTA",
+      507,
+    ],
+  ])("%s", async (_, code, status) => {
+    const { app, workspace } = makeApp()
+    const reserve = vi
+      .spyOn(ToolOutputArchiveStore.prototype, "reserve")
+      .mockRejectedValue(
+        Object.assign(new Error("archive refused"), {
+          code,
+          ...(status === 507 ? { statusCode: 507 } : {}),
+        })
+      )
+    try {
+      const command = "echo ok"
+      const cwd = workspace
+      const grant = await post(
+        app,
+        "/shell/capability",
+        { operation: "run", command, cwd },
+        {
+          Authorization: "Bearer secret",
+          "X-BetterC0de-Human-Capability": "secret",
+        }
+      )
+      const { capability } = (await grant.json()) as { capability: string }
+
+      const response = await post(
+        app,
+        "/shell/run",
+        {
+          command,
+          cwd,
+          humanOrigin: true,
+          permissionLevel: "bypass",
+          humanCapability: capability,
+        },
+        { Authorization: "Bearer secret" }
+      )
+
+      expect(response.status).toBe(status)
+      expect(vi.mocked(runShellCommand)).toHaveBeenCalledTimes(
+        status === 200 ? 1 : 0
+      )
+    } finally {
+      reserve.mockRestore()
+    }
   })
 
   it("removes a partial archive when shell execution fails", async () => {

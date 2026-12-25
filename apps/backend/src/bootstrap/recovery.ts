@@ -47,7 +47,8 @@ export function recoverProviderRuntime(
     threads,
     chatDispatches,
   } = persistence
-  const { settings, transcriptRecoveryStore } = settingsCtx
+  const { settings, transcriptRecoveryStore, transcriptRecoveryTarget } =
+    settingsCtx
   const { sourceProposedPlanImplementations, checkpointReactor } = providers
   const providerRuntimeEventJournal = new ProviderRuntimeEventJournal(
     eventStore
@@ -84,7 +85,15 @@ export function recoverProviderRuntime(
     sessionLifecycleStore: providerSessionBindings,
     checkpointDiffStore: checkpointDiffs,
     transcriptStore: threads,
-    transcriptRecoveryStore,
+    transcriptRecoveryStore: {
+      enqueue: (input, metadata) =>
+        transcriptRecoveryStore.enqueue(input, metadata),
+      replay: () => {
+        transcriptRecoveryStore.replay(transcriptRecoveryTarget, {
+          maxRecords: 32,
+        })
+      },
+    },
     onFatalDurabilityFailure: (error) =>
       taintBackend(error, "assistant_transcript_durability"),
     onFatalProjectionFailure: (error) =>
@@ -103,20 +112,13 @@ export function recoverProviderRuntime(
   })
 
   // Startup checkpoint recovery emits canonical runtime diff events. Wire
-  // both synchronous projection and reactor observation before that recovery,
-  // while HTTP/provider admissions are still closed.
-  //
-  // Ordering is structural, not positional: the reactor listens on the
-  // bus's `"projected"` lane, which ingestion feeds after the journal write,
-  // so it cannot observe an event the journal has not recorded — whichever
-  // of the two subscribes first. The reactor's dedup keys off
-  // `dispatchTurnId`, which the hub injects before emitting.
+  // synchronous projection before that recovery, while HTTP/provider
+  // admissions are still closed.
   providerRuntimeIngestion.start()
   startupCleanup.push({
     name: "provider runtime ingestion",
     run: () => providerRuntimeIngestion.stop(),
   })
-  checkpointReactor.start()
   startupCleanup.push({
     name: "checkpoint reactor",
     run: () => checkpointReactor.stop(),

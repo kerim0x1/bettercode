@@ -4,6 +4,7 @@ import type { ChildProcess } from "node:child_process"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   listWindowsChildProcesses,
+  listWindowsTreeRemains,
   parseWindowsProcessRows,
   runProviderWindowsTaskkill,
   terminateProviderChildProcessTree,
@@ -57,7 +58,7 @@ describe("provider child process-tree termination", () => {
       expect.stringMatching(/^[a-z]:\\.*\\System32\\taskkill\.exe$/i),
       ["/pid", "6101", "/T", "/F"],
       expect.objectContaining({
-        stdio: "ignore",
+        stdio: ["ignore", "ignore", "pipe"],
         windowsHide: true,
       })
     )
@@ -109,6 +110,7 @@ describe("provider child process-tree termination", () => {
       {
         platform: "win32",
         spawnTaskkill,
+        killGraceMs: 20,
       }
     )
 
@@ -121,27 +123,86 @@ describe("provider child process-tree termination", () => {
     expect(child.kill).not.toHaveBeenCalled()
   })
 
-  it("never retries a partial traversal after the Windows root exits", async () => {
-    const child = fakeChild(6_222)
-    const killer = Object.assign(new EventEmitter(), { kill: vi.fn() })
-    const spawnTaskkill = vi.fn(() => killer as never)
-    const termination = terminateProviderChildProcessTree(
-      child as unknown as ChildProcess,
-      {
-        platform: "win32",
-        spawnTaskkill,
+  describe.each([128, 255])(
+    "a Windows tree that ends while taskkill works (code %i)",
+    (code) => {
+      function endingTree(
+        listRemains: () => Promise<{ pid: number; createdAt: string | null }[]>
+      ) {
+        const child = fakeChild(6_222)
+        const killer = Object.assign(new EventEmitter(), {
+          kill: vi.fn(),
+          stderr: new EventEmitter(),
+        })
+        const spawnTaskkill = vi.fn(() => killer as never)
+        const list = vi.fn(listRemains)
+        const termination = terminateProviderChildProcessTree(
+          child as unknown as ChildProcess,
+          { platform: "win32", spawnTaskkill, listRemains: list }
+        )
+        const exit = () => {
+          child.exitCode = 0
+          child.emit("exit", 0, null)
+        }
+        const answer = (output = "PID 6224, PID 6223: not running") => {
+          killer.stderr.emit("data", Buffer.from(output))
+          killer.emit("close", code, null)
+        }
+        return { child, spawnTaskkill, list, termination, exit, answer }
       }
-    )
 
-    child.exitCode = 0
-    child.emit("exit", 0, null)
-    killer.emit("close", 255, null)
-    await expect(termination).rejects.toMatchObject({
-      code: "PROVIDER_TASKKILL_FAILED",
-      exitCode: 255,
-    })
-    expect(spawnTaskkill).toHaveBeenCalledOnce()
-  })
+      it("is confirmed once the root is gone and nothing is left of it", async () => {
+        const tree = endingTree(async () => [])
+        tree.exit()
+        tree.answer()
+        await expect(tree.termination).resolves.toBeUndefined()
+        expect(tree.list).toHaveBeenCalledExactlyOnceWith(6_222, [6_224, 6_223])
+        expect(tree.spawnTaskkill).toHaveBeenCalledOnce()
+        expect(tree.child.kill).not.toHaveBeenCalled()
+      })
+
+      it("waits for the root's exit event before it judges", async () => {
+        const tree = endingTree(async () => [])
+        tree.answer()
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        expect(tree.list).not.toHaveBeenCalled()
+        tree.exit()
+        await expect(tree.termination).resolves.toBeUndefined()
+        expect(tree.spawnTaskkill).toHaveBeenCalledOnce()
+      })
+
+      it.each([
+        ["a process is left", async () => [{ pid: 6_224, createdAt: null }]],
+        [
+          "Windows cannot be asked",
+          async () => {
+            throw new Error("Windows process query timed out.")
+          },
+        ],
+      ])(
+        "stays unconfirmed, without a kill, when %s",
+        async (_case, listRemains) => {
+          const tree = endingTree(listRemains)
+          tree.exit()
+          tree.answer()
+          await expect(tree.termination).rejects.toMatchObject({
+            code: "PROVIDER_TASKKILL_FAILED",
+            exitCode: code,
+          })
+          expect(tree.spawnTaskkill).toHaveBeenCalledOnce()
+          expect(tree.child.kill).not.toHaveBeenCalled()
+        }
+      )
+
+      it("stays unconfirmed when taskkill does not say what it could not end", async () => {
+        const tree = endingTree(async () => [])
+        tree.exit()
+        tree.answer("")
+        await expect(tree.termination).rejects.toMatchObject({ exitCode: code })
+        expect(tree.list).not.toHaveBeenCalled()
+      })
+    }
+  )
 
   it("keeps a failed retry unconfirmed instead of retrying indefinitely", async () => {
     const child = fakeChild(6_232)
@@ -156,6 +217,7 @@ describe("provider child process-tree termination", () => {
       {
         platform: "win32",
         spawnTaskkill,
+        killGraceMs: 20,
       }
     )
     const rejected = expect(termination).rejects.toMatchObject({
@@ -356,6 +418,23 @@ describe("Windows process queries", () => {
     helper.stdout.write('[{"pid":5151,"created":"t1"}]')
     helper.emit("close", 0, null)
     await expect(listing).resolves.toEqual([{ pid: 5_151, createdAt: "t1" }])
+  })
+
+  it("asks for what taskkill could not end, but not for this process, the root's parent", async () => {
+    const helper = fakeHelper()
+    const spawnPowerShell = vi.fn(() => helper as never)
+    const listing = listWindowsTreeRemains(4_242, [5_151, 4_242, process.pid], {
+      spawnPowerShell,
+    })
+    const script = (
+      spawnPowerShell.mock.calls[0] as unknown as [string, string[]]
+    )[1].at(-1)
+    expect(script).toContain(
+      "'ProcessId=5151 OR ParentProcessId=4242 OR ParentProcessId=5151'"
+    )
+    helper.stdout.write("[]")
+    helper.emit("close", 0, null)
+    await expect(listing).resolves.toEqual([])
   })
 
   it("rejects when the helper fails, so an unknown tree stays unconfirmed", async () => {

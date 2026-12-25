@@ -17,7 +17,7 @@ const {
   resolveCliScanContext,
   scanCliAssets,
 } = require("../apps/shell/onboarding-ipc.cjs")
-const { parseMarkdownAgent } = require("../apps/shell/subagents-ipc.cjs")
+const { parseCodexAgentToml, parseMarkdownAgent } = require("../apps/shell/subagents-ipc.cjs")
 const tempRoots = []
 
 afterEach(async () => {
@@ -828,4 +828,96 @@ test("a stored MCP server keeps the CLI it was imported from", () => {
     "source" in normalizeMcpConfig({ id: "y", command: "node" }),
     false
   )
+})
+
+test("Codex MCP lists may span lines and section headers may carry a comment", async () => {
+  const codexDir = await fs.mkdtemp(path.join(os.tmpdir(), "bc0de-codex-toml-"))
+  tempRoots.push(codexDir)
+  await fs.writeFile(
+    path.join(codexDir, "config.toml"),
+    [
+      "[mcp_servers.first]",
+      'command = "npx"',
+      "args = [",
+      '  "-y", # yes',
+      "  # the package",
+      '  "pkg[extra]",',
+      "]",
+      "enabled = false",
+      "[mcp_servers.second] # another one",
+      'command = "node"',
+      'args = ["#server.js"]',
+      "[mcp_servers.broken]",
+      'command = "node"',
+      "args = [",
+      '  "never closed"',
+    ].join("\n")
+  )
+  const scan = await scanCodex({ codexDir, homeDir: path.join(codexDir, "home") })
+  assert.deepEqual(
+    scan.mcpServers.map(({ id, command, args, enabled }) => [id, command, args, enabled]),
+    [
+      ["first", "npx", ["-y", "pkg[extra]"], false],
+      ["second", "node", ["#server.js"], true],
+    ]
+  )
+  assert.deepEqual(scan.skippedMcpServers.map(({ id }) => id), ["broken"])
+})
+
+test("ordinary Claude settings are not read as MCP servers", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "bc0de-claude-settings-"))
+  tempRoots.push(root)
+  const homeDir = path.join(root, "home")
+  const cwd = path.join(root, "repo")
+  await fs.mkdir(path.join(homeDir, ".claude"), { recursive: true })
+  await fs.mkdir(path.join(cwd, ".claude"), { recursive: true })
+  const write = (file, value) => fs.writeFile(file, JSON.stringify(value))
+  await write(path.join(homeDir, ".claude.json"), {
+    oauthAccount: { id: "invented" },
+    projects: { "/invented/project": { history: [] } },
+  })
+  await write(path.join(cwd, ".claude", "settings.json"), {
+    statusLine: { type: "command", command: "status.sh" },
+  })
+  await write(path.join(cwd, ".claude", "settings.local.json"), {
+    permissions: { allow: [] },
+    hooks: {},
+  })
+  await write(path.join(cwd, ".mcp.json"), { flat: { command: "node" } })
+  const scan = await scanClaude({
+    homeDir,
+    claudeDir: path.join(homeDir, ".claude"),
+    cwd,
+    workspaceTrusted: true,
+  })
+  assert.deepEqual(scan.mcpServers.map(({ id }) => id), ["flat"])
+  assert.deepEqual(scan.skippedMcpServers, [])
+})
+
+test("Codex agents keep a prompt written in any TOML string form", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "bc0de-codex-agent-"))
+  tempRoots.push(root)
+  const file = path.join(root, "helper.toml")
+  const read = async (...lines) => {
+    await fs.writeFile(file, lines.join("\r\n"))
+    const { name, description, prompt } = parseCodexAgentToml(file)
+    return [name, description, prompt]
+  }
+  assert.deepEqual(
+    await read(
+      "name = 'reviewer' # short",
+      'description = "Reads \\"diffs\\""',
+      'developer_instructions = "Work\\nslowly"'
+    ),
+    ["reviewer", 'Reads "diffs"', "Work\nslowly"]
+  )
+  assert.deepEqual(
+    await read("developer_instructions = '''", "First", 'name = "inner"', "'''", 'name = "outer"').then(([, , prompt]) => prompt),
+    'First\r\nname = "inner"'
+  )
+  assert.deepEqual(
+    await read('name = "writer"', 'developer_instructions = """', 'Say "hi"', '"""'),
+    ["writer", "", 'Say "hi"']
+  )
+  assert.deepEqual(await read('name = "empty"'), ["empty", "", ""])
 })

@@ -15,6 +15,7 @@ import {
   normalizeEffectiveAgentAppMode,
   normalizeWorkspaceRelativePath,
 } from "./agent-permission-policy"
+import { openMigratedDatabase } from "../testUtils/migrated-db"
 
 const cleanupDirectories: string[] = []
 
@@ -47,8 +48,7 @@ afterEach(() => {
 describe("AgentPermissionPolicy", () => {
   it("matches durable deny scopes using the host path case semantics", () => {
     const { workspace, dbPath } = tempWorkspace("scope-case")
-    const db = openDatabase(dbPath)
-    runMigrations(db)
+    const db = openMigratedDatabase(dbPath)
     const policy = new AgentPermissionPolicy(db)
     try {
       policy.upsertGrant({
@@ -78,8 +78,7 @@ describe("AgentPermissionPolicy", () => {
 
   it("preserves durable grants and explicit trust across a database restart", () => {
     const { workspace, dbPath } = tempWorkspace("restart")
-    const firstDb = openDatabase(dbPath)
-    runMigrations(firstDb)
+    const firstDb = openMigratedDatabase(dbPath)
     const first = new AgentPermissionPolicy(firstDb, {
       createId: () => "grant-restart",
       now: () => new Date("2026-07-24T10:00:00.000Z"),
@@ -121,8 +120,7 @@ describe("AgentPermissionPolicy", () => {
 
   it("lets an explicit trust decision govern the whole subtree", () => {
     const { workspace, dbPath } = tempWorkspace("subtree")
-    const db = openDatabase(dbPath)
-    runMigrations(db)
+    const db = openMigratedDatabase(dbPath)
     const policy = new AgentPermissionPolicy(db)
     const nested = path.join(workspace, "public", "brand")
     fs.mkdirSync(nested, { recursive: true })
@@ -158,8 +156,7 @@ describe("AgentPermissionPolicy", () => {
 
   it("applies deny then ask then allow precedence across user and workspace grants", () => {
     const { workspace, dbPath } = tempWorkspace("precedence")
-    const db = openDatabase(dbPath)
-    runMigrations(db)
+    const db = openMigratedDatabase(dbPath)
     let id = 0
     const policy = new AgentPermissionPolicy(db, {
       createId: () => `grant-${++id}`,
@@ -226,8 +223,7 @@ describe("AgentPermissionPolicy", () => {
 
   it("normalizes safe relative scopes and fails closed on path escape", () => {
     const { directory, workspace, dbPath } = tempWorkspace("paths")
-    const db = openDatabase(dbPath)
-    runMigrations(db)
+    const db = openMigratedDatabase(dbPath)
     const policy = new AgentPermissionPolicy(db, {
       createId: () => "grant-path",
     })
@@ -296,8 +292,7 @@ describe("AgentPermissionPolicy", () => {
     fs.mkdirSync(path.join(configRoot, "projects", "slug", "memory"), {
       recursive: true,
     })
-    const db = openDatabase(dbPath)
-    runMigrations(db)
+    const db = openMigratedDatabase(dbPath)
     const policy = new AgentPermissionPolicy(db, {
       agentConfigRoots: () => [configRoot],
     })
@@ -388,8 +383,7 @@ describe("AgentPermissionPolicy", () => {
   // field, so marking a workspace untrusted stopped turns in one of three tabs.
   it("makes explicit untrusted state authoritative in every app mode", () => {
     const { workspace, dbPath } = tempWorkspace("trust")
-    const db = openDatabase(dbPath)
-    runMigrations(db)
+    const db = openMigratedDatabase(dbPath)
     const policy = new AgentPermissionPolicy(db)
 
     expect(policy.getWorkspaceTrust(workspace)).toMatchObject({
@@ -436,8 +430,7 @@ describe("AgentPermissionPolicy", () => {
   // untrusted kill switch must survive that convenience.
   it("auto-trusts unknown workspaces only when the setting is on", () => {
     const { workspace, dbPath } = tempWorkspace("auto-trust")
-    const db = openDatabase(dbPath)
-    runMigrations(db)
+    const db = openMigratedDatabase(dbPath)
 
     const strict = new AgentPermissionPolicy(db)
     expect(
@@ -520,8 +513,7 @@ describe("AgentPermissionPolicy", () => {
 
   it("ensureWorkspaceTrusted never overrides an explicit decision", () => {
     const { workspace, dbPath } = tempWorkspace("ensure-trust")
-    const db = openDatabase(dbPath)
-    runMigrations(db)
+    const db = openMigratedDatabase(dbPath)
     const policy = new AgentPermissionPolicy(db, {
       autoTrustWorkspaces: () => true,
     })
@@ -581,8 +573,7 @@ describe("AgentPermissionPolicy", () => {
 
   it("defaults and normalizes app mode fail-closed for turn trust", () => {
     const { workspace, dbPath } = tempWorkspace("effective-app-mode")
-    const db = openDatabase(dbPath)
-    runMigrations(db)
+    const db = openMigratedDatabase(dbPath)
     const policy = new AgentPermissionPolicy(db)
     policy.setWorkspaceTrust({ workspacePath: workspace, state: "untrusted" })
 
@@ -621,8 +612,7 @@ describe("AgentPermissionPolicy", () => {
   it("detects restrictive user or selected-workspace durable grants", () => {
     const first = tempWorkspace("restrictive-first")
     const second = tempWorkspace("restrictive-second")
-    const db = openDatabase(first.dbPath)
-    runMigrations(db)
+    const db = openMigratedDatabase(first.dbPath)
     let id = 0
     const policy = new AgentPermissionPolicy(db, {
       createId: () => `restrictive-${++id}`,
@@ -657,8 +647,7 @@ describe("AgentPermissionPolicy", () => {
 
   it("exposes a mutation guard that only rejects explicit untrusted state", () => {
     const { workspace, dbPath } = tempWorkspace("mutation-guard")
-    const db = openDatabase(dbPath)
-    runMigrations(db)
+    const db = openMigratedDatabase(dbPath)
     const policy = new AgentPermissionPolicy(db)
 
     expect(
@@ -686,8 +675,7 @@ describe("AgentPermissionPolicy", () => {
 
   it("normalizes equivalent provider tool names to one durable grant", () => {
     const { workspace, dbPath } = tempWorkspace("provider-tool-aliases")
-    const db = openDatabase(dbPath)
-    runMigrations(db)
+    const db = openMigratedDatabase(dbPath)
     const policy = new AgentPermissionPolicy(db)
     policy.upsertGrant({
       destination: "workspace",
@@ -716,8 +704,7 @@ describe("AgentPermissionPolicy", () => {
 
   it("rejects durable allow grants without a concrete path scope", () => {
     const { workspace, dbPath } = tempWorkspace("unscoped-allow")
-    const db = openDatabase(dbPath)
-    runMigrations(db)
+    const db = openMigratedDatabase(dbPath)
     const policy = new AgentPermissionPolicy(db)
 
     expect(() =>
@@ -758,8 +745,7 @@ describe("AgentPermissionPolicy", () => {
 
   it("denies Agent Mode when the workspace has no explicit trust record", () => {
     const { workspace, dbPath } = tempWorkspace("implicit-agent")
-    const db = openDatabase(dbPath)
-    runMigrations(db)
+    const db = openMigratedDatabase(dbPath)
     const policy = new AgentPermissionPolicy(db)
 
     expect(
@@ -801,8 +787,7 @@ describe("AgentPermissionPolicy grant listing", () => {
     const { workspace, dbPath, directory } = tempWorkspace("list-grants")
     const otherWorkspace = path.join(directory, "other")
     fs.mkdirSync(otherWorkspace)
-    const db = openDatabase(dbPath)
-    runMigrations(db)
+    const db = openMigratedDatabase(dbPath)
     let counter = 0
     const policy = new AgentPermissionPolicy(db, {
       createId: () => `grant-${(counter += 1)}`,

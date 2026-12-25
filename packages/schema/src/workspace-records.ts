@@ -402,6 +402,8 @@ export interface WorkspaceProjectFormatRun {
   stdout: string
   stderr: string
   timedOut: boolean
+  /** The formatter had nothing to change, or its ignore file names the file. */
+  unchanged?: boolean
   skippedReason?: string
 }
 
@@ -426,6 +428,7 @@ const workspaceProjectFormatRunSchema: RecordSchema<WorkspaceProjectFormatRun> =
       stdout: text,
       stderr: text,
       timedOut: bool,
+      unchanged: bool.optional(),
       skippedReason: text.optional(),
     })
     .passthrough()

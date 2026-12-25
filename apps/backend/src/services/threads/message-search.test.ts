@@ -9,14 +9,14 @@ import {
   chatFindSnippet,
   isChatFindMessage,
 } from "@betterc0de/schema"
-import { openDatabase, type Db } from "../../persistence/db"
-import { runMigrations } from "../../persistence/migrations"
+import type { Db } from "../../persistence/db"
 import {
   searchStoredMessages,
   type StoredMessageSearchRow,
 } from "./message-search"
 import { ThreadService } from "./service"
 import type { ThreadSaveMessage } from "./types"
+import { openMigratedDatabase } from "../../testUtils/migrated-db"
 
 const CREATED_AT = "2026-01-01T00:00:00.000Z"
 
@@ -218,8 +218,7 @@ describe("ThreadService.searchMessages", () => {
 
   beforeEach(() => {
     directory = fs.mkdtempSync(path.join(os.tmpdir(), "bc0de-thread-search-"))
-    db = openDatabase(path.join(directory, "test.sqlite"))
-    runMigrations(db)
+    db = openMigratedDatabase(path.join(directory, "test.sqlite"))
   })
 
   afterEach(() => {

@@ -210,6 +210,19 @@ describe("moving the desktop configuration out of settings.json", () => {
     )
   })
 
+  it("moves as many hooks as a turn reads", () => {
+    const { settings, store } = profile({
+      hooks: Array.from({ length: 300 }, (_, index) => ({
+        id: `hook-${index}`,
+        event: "on_commit",
+        command: `echo ${index}`,
+        enabled: true,
+      })),
+    })
+    expect(migrateDesktopConfig(store, settings).hooks).toBe(300)
+    expect(store.readHooks().entries).toHaveLength(300)
+  })
+
   it("adds the settings rules after rules.md content instead of replacing it", () => {
     const { settings, store } = profile({ custom_rules: "From settings." })
     store.writeRules("From the file.\n\n")

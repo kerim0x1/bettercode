@@ -30,8 +30,8 @@ export interface ComposerMenuState {
   /** Opens, updates or closes the slash menu for the text at `cursor`. */
   checkSlash: (text: string, cursor?: number) => void
   closeSlash: () => void
-  /** Opens, updates or closes the `@` file menu for the text. */
-  checkMention: (text: string) => void
+  /** Opens, updates or closes the `@` file menu for the text at `cursor`. */
+  checkMention: (text: string, cursor?: number) => void
   closeMention: () => void
 }
 
@@ -45,7 +45,8 @@ const CLOSED_SLASH = {
 /** The `@` token being typed at the end of `text`, or null when there is none. */
 export function detectMentionQuery(text: string): string | null {
   const atIdx = text.lastIndexOf("@")
-  if (atIdx < 0) return null
+  // An `@` inside a word is an e-mail address or a package version.
+  if (atIdx < 0 || /\w/.test(text.charAt(atIdx - 1))) return null
   const query = text.slice(atIdx + 1)
   return query.includes(" ") ? null : query
 }
@@ -92,8 +93,8 @@ export const useComposerMenuStore = create<ComposerMenuState>()((set, get) => ({
     set(CLOSED_SLASH)
   },
 
-  checkMention: (text) => {
-    const query = detectMentionQuery(text)
+  checkMention: (text, cursor = text.length) => {
+    const query = detectMentionQuery(text.slice(0, cursor))
     const current = get()
     const active = query !== null
     const nextQuery = query ?? ""

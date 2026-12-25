@@ -45,9 +45,12 @@ const TOKEN_PATTERNS = [
  * credential. The key must END in the credential word, so `max_tokens=4096`
  * or `tokenCount: 3` stay intact while `access_token=…`, `x-api-key: …` and
  * `"clientSecret": "…"` are redacted.
+ *
+ * The lookbehind lets a key start only where a run of key characters starts.
+ * Without it every character of a long unbroken text is tried as a start.
  */
 const SECRET_ASSIGNMENT =
-  /(["']?)([A-Za-z0-9_.-]*?(?:token|secret|password|passwd|pwd|passphrase|api[_-]?key|access[_-]?key|private[_-]?key|authorization|cookie|credentials?))\1(\s*[:=]\s*)("[^"\r\n]*"|'[^'\r\n]*'|(?!\[REDACTED\]|(?:Bearer|Basic)\s)[^\s"',;&}<>]+)/gi
+  /(["']?)(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]*?(?:token|secret|password|passwd|pwd|passphrase|api[_-]?key|access[_-]?key|private[_-]?key|authorization|cookie|credentials?))\1(\s*[:=]\s*)("[^"\r\n]*"|'[^'\r\n]*'|(?!\[REDACTED\]|(?:Bearer|Basic)\s)[^\s"',;&}<>]+)/gi
 
 const URL_USERINFO = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@:"']+:[^\s/@"']+@/gi
 const EMAIL = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b/g

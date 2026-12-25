@@ -18,7 +18,8 @@ export interface RemoteApiErrorDetails {
 /**
  * A refused or failed request. `status` is 0 when no HTTP answer arrived;
  * `code` is the desktop's machine-readable reason (see "Phone app and
- * desktop versions" in docs/remote-access.md), or `timeout` / `network`.
+ * desktop versions" in docs/remote-access.md), or `timeout` / `network` /
+ * `invalid_response`.
  */
 export class RemoteApiError extends Error {
   constructor(
@@ -62,6 +63,19 @@ function retryAfterMs(headers: Headers): number | undefined {
   if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000
   const date = Date.parse(value)
   return Number.isNaN(date) ? undefined : Math.max(0, date - Date.now())
+}
+
+function parseAnswer(text: string, status: number): unknown {
+  if (!text) return null
+  try {
+    return JSON.parse(text)
+  } catch {
+    throw new RemoteApiError(
+      "The desktop sent an answer this app can't read.",
+      status,
+      "invalid_response"
+    )
+  }
 }
 
 /** One request against `/api/v1`; a 204 resolves with `data: undefined`. */
@@ -108,8 +122,8 @@ export async function httpRequest<T>(
     if (response.status === 204) {
       return { status: 204, headers: response.headers, data: undefined as T }
     }
-    const payload = (await response.json().catch(() => null)) as unknown
     if (!response.ok) {
+      const payload = (await response.json().catch(() => null)) as unknown
       const body =
         payload && typeof payload === "object"
           ? (payload as Record<string, unknown>)
@@ -131,7 +145,7 @@ export async function httpRequest<T>(
     return {
       status: response.status,
       headers: response.headers,
-      data: payload as T,
+      data: parseAnswer(await response.text(), response.status) as T,
     }
   } catch (error) {
     if (error instanceof RemoteApiError) throw error

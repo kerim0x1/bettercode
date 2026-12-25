@@ -414,133 +414,27 @@ describe("CheckpointReactor", () => {
     expect(diffCheckpoints).not.toHaveBeenCalled()
   })
 
-  it("subscribes and unsubscribes from the post-journal (projected) lane of the provider event bus", async () => {
+  it("does not admit a turn that only the event bus reports", async () => {
     const bus = new EventEmitter()
-    const captureCheckpoint = vi.fn().mockResolvedValue(undefined)
-    const reactor = new CheckpointReactor({
-      eventBus: bus,
-      threads: { getThreadProjectPath: () => "/repo" },
-      logger: logger(),
-      captureCheckpoint,
-      diffCheckpoints: vi.fn().mockResolvedValue({ diff: "" }),
-      isGitRepo: vi.fn().mockResolvedValue(true),
-      emitEvent: vi.fn(),
-    })
-
-    const stop = reactor.start()
-    bus.emit("projected", turnEvent("turn_started", { turn_index: 1 }))
-    await waitForMockCall(captureCheckpoint, 1)
-    stop()
-    bus.emit("projected", turnEvent("turn_started", { turn_index: 2 }))
-    await new Promise((resolve) => setTimeout(resolve, 0))
-
-    expect(captureCheckpoint).toHaveBeenCalledTimes(1)
-  })
-
-  it("does no per-event work for streamed deltas it never acts on", async () => {
-    const bus = new EventEmitter()
+    const recordTurnAdmission = vi.fn()
     const reactor = new CheckpointReactor({
       eventBus: bus,
       threads: { getThreadProjectPath: () => "/repo" },
       logger: logger(),
       captureCheckpoint: vi.fn().mockResolvedValue(undefined),
-      diffCheckpoints: vi.fn().mockResolvedValue({ diff: "" }),
       isGitRepo: vi.fn().mockResolvedValue(true),
+      recordTurnAdmission,
       emitEvent: vi.fn(),
     })
-    const internals = reactor as unknown as {
-      ingestSerial: (...args: unknown[]) => Promise<void>
-      queuesByThread: Map<string, unknown>
-      threadTokens: Map<string, symbol>
-    }
-    const ingestSerial = vi.spyOn(internals, "ingestSerial")
-    reactor.start()
-
-    for (let index = 0; index < 500; index += 1) {
-      bus.emit("projected", turnEvent("content_delta", { delta: "x" }))
-      bus.emit("projected", turnEvent("reasoning_delta", { delta: "y" }))
-    }
-    // Synchronous: the early return happens before any promise is queued.
-    expect(ingestSerial).not.toHaveBeenCalled()
-    expect(internals.queuesByThread.size).toBe(0)
-    expect(internals.threadTokens.size).toBe(0)
-
-    bus.emit("projected", turnEvent("turn_started", { turn_index: 1 }))
-    await waitForMockCall(ingestSerial, 1)
-    reactor.stop()
-  })
-
-  it("treats a bus turn_started as a no-op once prepareTurn registered the same dispatch", async () => {
-    // Pins the bus lane's only job for a turn start: `prepareTurn` (the hub's
-    // pre-dispatch barrier) already captured the baseline for this
-    // `dispatchTurnId`, so the same event observed on the bus afterwards must
-    // not capture a second baseline. Moving the reactor to a post-journal
-    // lane cannot change this, because the dedup keys off the dispatch id.
-    const bus = new EventEmitter()
-    const captureCheckpoint = vi.fn().mockResolvedValue(undefined)
-    const reactor = new CheckpointReactor({
-      eventBus: bus,
-      threads: { getThreadProjectPath: () => "/repo" },
-      logger: logger(),
-      captureCheckpoint,
-      diffCheckpoints: vi.fn().mockResolvedValue({ diff: "" }),
-      isGitRepo: vi.fn().mockResolvedValue(true),
-      emitEvent: vi.fn(),
-    })
-    reactor.start()
-    const started = turnEvent("turn_started", {
-      turn_id: "native-turn",
-      dispatchTurnId: "dispatch-prepared",
-    })
-
-    await reactor.prepareTurn(started)
-    expect(captureCheckpoint).toHaveBeenCalledTimes(1)
-
-    bus.emit("projected", started)
-    bus.emit(
-      "projected",
-      turnEvent("turn_started", { dispatchTurnId: "dispatch-prepared" })
+    await reactor.prepareTurn(
+      turnEvent("turn_started", { dispatchTurnId: "dispatch-1" })
     )
-    // The raw lane is not the reactor's: an event there is not observed.
-    bus.emit(
-      "event",
-      turnEvent("turn_started", { dispatchTurnId: "dispatch-raw-only" })
-    )
-    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    // Codex can still report the start of a turn after Stop ended it.
+    bus.emit("projected", turnEvent("turn_started", { turn_id: "late" }))
     await new Promise((resolve) => setTimeout(resolve, 0))
 
-    expect(captureCheckpoint).toHaveBeenCalledTimes(1)
-    await reactor.stop()
-  })
-
-  it("defers bus terminal capture until the provider dispatch is quiescent", async () => {
-    const bus = new EventEmitter()
-    const captureCheckpoint = vi.fn().mockResolvedValue(undefined)
-    const reactor = new CheckpointReactor({
-      eventBus: bus,
-      threads: { getThreadProjectPath: () => "/repo" },
-      logger: logger(),
-      captureCheckpoint,
-      diffCheckpoints: vi.fn().mockResolvedValue({ diff: "" }),
-      isGitRepo: vi.fn().mockResolvedValue(true),
-      emitEvent: vi.fn(),
-    })
-    reactor.start()
-    const started = turnEvent("turn_started", {
-      dispatchTurnId: "dispatch-quiescent",
-    })
-    const completed = turnEvent("turn_completed", {
-      dispatchTurnId: "dispatch-quiescent",
-    })
-
-    bus.emit("projected", started)
-    await waitForMockCall(captureCheckpoint, 1)
-    bus.emit("projected", completed)
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(captureCheckpoint).toHaveBeenCalledTimes(1)
-
-    await reactor.finalizeTurn(completed)
-    expect(captureCheckpoint).toHaveBeenCalledTimes(2)
+    expect(recordTurnAdmission).toHaveBeenCalledOnce()
     await reactor.stop()
   })
 
@@ -1325,6 +1219,108 @@ describe("CheckpointReactor", () => {
       "turn:dispatch-crashed",
       survivorError
     )
+  })
+
+  describe("when Git cannot capture the end of an admitted turn", () => {
+    const refs = [0, 1].map((slot) =>
+      checkpointRefForThreadTurn("thread-1", slot)
+    )
+    const finish = async (
+      failure: Error,
+      options: Partial<ConstructorParameters<typeof CheckpointReactor>[0]>
+    ) => {
+      const deleteCheckpointRefs = vi.fn().mockResolvedValue(undefined)
+      const failTurnAdmission = vi.fn()
+      const emitEvent = vi.fn()
+      const reactor = new CheckpointReactor({
+        eventBus: new EventEmitter(),
+        threads: { getThreadProjectPath: () => "/repo" },
+        logger: logger(),
+        captureCheckpoint: vi
+          .fn()
+          .mockResolvedValueOnce(undefined)
+          .mockRejectedValue(failure),
+        deleteCheckpointRefs,
+        diffCheckpoints: vi.fn().mockResolvedValue({ diff: "" }),
+        isGitRepo: vi.fn().mockResolvedValue(true),
+        recordTurnAdmission: vi.fn(),
+        completeTurnAdmission: vi.fn(),
+        failTurnAdmission,
+        emitEvent,
+        ...options,
+      })
+      const turn = { turn_id: "native-1", dispatchTurnId: "dispatch-1" }
+      await reactor.prepareTurn(turnEvent("turn_started", turn))
+      const settled = await reactor
+        .finalizeTurn(turnEvent("turn_completed", turn))
+        .then(
+          () => "ended",
+          (error: unknown) => error
+        )
+      return { settled, deleteCheckpointRefs, failTurnAdmission, emitEvent }
+    }
+
+    it.each([
+      ["a failed command", { exitCode: 128, killed: false }],
+      ["a timeout", { exitCode: null, killed: true }],
+    ])(
+      "ends the turn without a checkpoint after %s",
+      async (_name, details) => {
+        const abandonTurnAdmission = vi.fn()
+        const result = await finish(
+          Object.assign(new Error("git add failed"), details, {
+            survivor: false,
+          }),
+          { abandonTurnAdmission }
+        )
+
+        expect(result.settled).toBe("ended")
+        expect(abandonTurnAdmission).toHaveBeenCalledExactlyOnceWith(
+          "thread-1",
+          "turn:dispatch-1"
+        )
+        expect(result.failTurnAdmission).not.toHaveBeenCalled()
+        expect(result.deleteCheckpointRefs).toHaveBeenCalledWith({
+          cwd: "/repo",
+          checkpointRefs: refs,
+        })
+        expect(result.emitEvent).toHaveBeenCalledExactlyOnceWith({
+          event_type: "runtime.warning",
+          thread_id: "thread-1",
+          payload: expect.objectContaining({
+            code: "checkpoint_failed",
+            message: expect.stringContaining("No file restore point"),
+            turn_id: "native-1",
+          }),
+        })
+      }
+    )
+
+    it("reports a Git process that may still be running", async () => {
+      const survivor = Object.assign(new Error("still running"), {
+        survivor: true,
+      })
+      const abandonTurnAdmission = vi.fn()
+      const result = await finish(survivor, { abandonTurnAdmission })
+
+      expect(result.settled).toBe(survivor)
+      expect(abandonTurnAdmission).not.toHaveBeenCalled()
+      expect(result.failTurnAdmission).toHaveBeenCalledOnce()
+      expect(result.deleteCheckpointRefs).not.toHaveBeenCalled()
+      expect(result.emitEvent).not.toHaveBeenCalled()
+    })
+
+    it("reports a turn that could not be closed", async () => {
+      const result = await finish(new Error("git add failed"), {
+        abandonTurnAdmission: () => {
+          throw new Error("database is locked")
+        },
+      })
+
+      expect(result.settled).toBeInstanceOf(AggregateError)
+      expect(result.failTurnAdmission).toHaveBeenCalledOnce()
+      expect(result.deleteCheckpointRefs).not.toHaveBeenCalled()
+    })
   })
 
   it("does not rewind an admitted slot when durable completion fails", async () => {

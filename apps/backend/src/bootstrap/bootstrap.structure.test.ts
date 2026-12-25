@@ -113,7 +113,10 @@ describe("backend bootstrap structure", () => {
 
   it(`keeps inProcess.ts at or under ${IN_PROCESS_MAX_LINES} lines`, () => {
     const lineCount = inProcessSource.split("\n").length
-    expect(lineCount).toBeLessThanOrEqual(IN_PROCESS_MAX_LINES)
+    expect(
+      lineCount,
+      `inProcess.ts has ${lineCount} lines, the limit is ${IN_PROCESS_MAX_LINES}. Move code into a phase module in bootstrap/; do not raise the limit.`
+    ).toBeLessThanOrEqual(IN_PROCESS_MAX_LINES)
   })
 
   it("lets inProcess.ts import only the phases and shared primitives", () => {
@@ -130,7 +133,8 @@ describe("backend bootstrap structure", () => {
       return importSpecifiers(source)
         .filter(
           (specifier) =>
-            specifier.startsWith("./") && !BOOTSTRAP_SHARED_MODULES.has(specifier)
+            specifier.startsWith("./") &&
+            !BOOTSTRAP_SHARED_MODULES.has(specifier)
         )
         .map((specifier) => `${path.basename(file)} -> ${specifier}`)
     })

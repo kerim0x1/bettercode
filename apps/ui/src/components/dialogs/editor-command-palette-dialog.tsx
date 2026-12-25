@@ -57,6 +57,7 @@ import {
   usePreferencesStore,
   type EditorSidebarView,
 } from "@/lib/preferences-store"
+import { useSelectedOptionInView } from "@/hooks/use-selected-option-in-view"
 import { cn } from "@/lib/utils"
 
 interface EditorCommandPaletteDialogProps {
@@ -258,6 +259,9 @@ export function EditorCommandPaletteDialog({
     dispatchEditorRevealFile(activeTab.filePath, { defer: true })
   }
 
+  // The editor answers these commands, and it is mounted in Editor mode only.
+  const editorHidden = appMode !== "editor"
+
   const commands: PaletteCommand[] = [
     {
       id: "workspace.files",
@@ -310,7 +314,7 @@ export function EditorCommandPaletteDialog({
       detail: activeTab?.fileName ?? "No active editor",
       shortcut: appMode === "editor" ? "Ctrl+Shift+O" : undefined,
       icon: ListTreeIcon,
-      disabled: !activeTabId,
+      disabled: editorHidden || !activeTabId,
       run: () => setDocumentSymbolsOpen(true),
     },
     {
@@ -421,7 +425,7 @@ export function EditorCommandPaletteDialog({
       detail: activeTab?.fileName,
       shortcut: "Ctrl+\\",
       icon: SplitSquareHorizontalIcon,
-      disabled: !activeTabId,
+      disabled: editorHidden || !activeTabId,
       run: () => {
         window.dispatchEvent(
           new CustomEvent("betterc0de:editor-split-right", {
@@ -436,6 +440,7 @@ export function EditorCommandPaletteDialog({
       label: "Close Split Editor",
       detail: "Return to a single editor group",
       icon: XIcon,
+      disabled: editorHidden,
       run: () => {
         window.dispatchEvent(new CustomEvent("betterc0de:editor-close-split"))
       },
@@ -447,7 +452,7 @@ export function EditorCommandPaletteDialog({
       detail: activeTab?.fileName,
       shortcut: "Ctrl+K",
       icon: SparklesIcon,
-      disabled: !activeTabId,
+      disabled: editorHidden || !activeTabId,
       run: () => {
         window.dispatchEvent(
           new CustomEvent("betterc0de:editor-edit-with-ai", {
@@ -463,7 +468,7 @@ export function EditorCommandPaletteDialog({
       detail: activeTab?.fileName,
       shortcut: "Ctrl+G",
       icon: LocateFixedIcon,
-      disabled: !activeTabId,
+      disabled: editorHidden || !activeTabId,
       run: () => setGoToLineOpen(true),
     },
     {
@@ -473,7 +478,7 @@ export function EditorCommandPaletteDialog({
       detail: activeTab?.fileName,
       shortcut: "F12",
       icon: LocateFixedIcon,
-      disabled: !activeTabId,
+      disabled: editorHidden || !activeTabId,
       run: () => {
         window.dispatchEvent(
           new CustomEvent("betterc0de:editor-go-to-definition", {
@@ -489,7 +494,7 @@ export function EditorCommandPaletteDialog({
       detail: activeTab?.fileName,
       shortcut: "Shift+F12",
       icon: SearchCodeIcon,
-      disabled: !activeTabId,
+      disabled: editorHidden || !activeTabId,
       run: () => {
         window.dispatchEvent(
           new CustomEvent("betterc0de:editor-find-references", {
@@ -505,7 +510,7 @@ export function EditorCommandPaletteDialog({
       detail: activeTab?.fileName,
       shortcut: "F2",
       icon: PencilLineIcon,
-      disabled: !activeTabId,
+      disabled: editorHidden || !activeTabId,
       run: () => {
         window.dispatchEvent(
           new CustomEvent("betterc0de:editor-rename-symbol", {
@@ -612,7 +617,7 @@ export function EditorCommandPaletteDialog({
       detail: activeTab?.fileName,
       shortcut: "Shift+Alt+F",
       icon: FileTextIcon,
-      disabled: !activeTab,
+      disabled: editorHidden || !activeTab,
       run: () => {
         window.dispatchEvent(
           new CustomEvent("betterc0de:editor-format-document", {
@@ -758,6 +763,7 @@ export function EditorCommandPaletteDialog({
       label: "Open Browser Preview",
       detail: "Switch the editor surface to browser preview",
       icon: FileTextIcon,
+      disabled: editorHidden,
       run: () => {
         window.dispatchEvent(new CustomEvent("betterc0de:editor-open-preview"))
       },
@@ -937,6 +943,8 @@ export function EditorCommandPaletteDialog({
     })
   }, [selectableCommands.length])
 
+  const listRef = useSelectedOptionInView<HTMLDivElement>(selectedIndex)
+
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.key === "ArrowDown") {
       event.preventDefault()
@@ -1002,6 +1010,7 @@ export function EditorCommandPaletteDialog({
           </div>
         </div>
         <div
+          ref={listRef}
           id="command-palette-results"
           className="max-h-80 overflow-y-auto p-1.5"
           role="listbox"
@@ -1029,7 +1038,7 @@ export function EditorCommandPaletteDialog({
                         role="option"
                         aria-selected={isSelected}
                         disabled={command.disabled}
-                        onMouseEnter={() => {
+                        onMouseMove={() => {
                           const nextIndex = selectableCommands.findIndex(
                             (item) => item.id === command.id
                           )

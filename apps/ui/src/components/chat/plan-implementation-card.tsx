@@ -254,7 +254,7 @@ export function PlanImplementationCard({
                       <ListChecksIcon className="size-3.5" />
                       <span>
                         {summary.taskCount > 0
-                          ? `${summary.taskCount} tasks`
+                          ? `${summary.taskCount} ${summary.taskCount === 1 ? "task" : "tasks"}`
                           : "Ready"}
                       </span>
                     </>

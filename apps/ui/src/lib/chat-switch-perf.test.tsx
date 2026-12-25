@@ -155,7 +155,10 @@ describe("chat switching performance invariants", () => {
     expect(loadMessages).toHaveBeenCalledTimes(1)
     expect(loadMessages).toHaveBeenCalledWith("t2", { limit: 100, light: true })
     expect(loadThreadActivities).toHaveBeenCalledTimes(1)
-    expect(loadThreadActivities).toHaveBeenCalledWith("t2")
+    expect(loadThreadActivities).toHaveBeenCalledWith(
+      "t2",
+      expect.objectContaining({ limit: 200 })
+    )
 
     let stateWritesDuringCommit = 0
     const unsub = useChatStore.subscribe(() => {
@@ -163,9 +166,7 @@ describe("chat switching performance invariants", () => {
     })
     resolveMsgs([makeMessage({ id: "m-t2", content: "Loaded" })])
     resolveActs([makeActivity({ id: "a-t2", threadId: "t2" })])
-    await Promise.resolve()
-    await Promise.resolve()
-    await Promise.resolve()
+    await vi.advanceTimersByTimeAsync(0)
     unsub()
 
     // Messages and activities commit together in ONE atomic store update.
