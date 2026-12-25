@@ -46,6 +46,13 @@ const resolveProvider = async (providerKind: string) => ({
   openaiTransport: null,
 })
 const instruction = () => ""
+/** What the event handler does when an agent's turn ends. */
+function endTurn(threadId: string) {
+  useChatStore.getState().clearStreaming(threadId)
+  useMultiAgentStore
+    .getState()
+    .handleAgentTurnComplete(threadId, resolveProvider, instruction)
+}
 
 describe("multi-agent permission inheritance", () => {
   it.each([
@@ -87,6 +94,7 @@ describe("multi-agent permission inheritance", () => {
       swarm.handleAgentTurnComplete(child, resolveProvider, instruction)
       await vi.waitFor(() => expect(calls).toHaveLength(2))
       swarm.pauseSession()
+      endTurn(child)
       swarm.resumeSession(resolveProvider, instruction)
       await vi.waitFor(() => expect(calls).toHaveLength(3))
       for (const call of calls) {
@@ -146,6 +154,7 @@ describe("multi-agent permission inheritance", () => {
       // The first worker has reached its limit. Resume only the second.
       swarm.handleAgentTurnComplete(child, resolveProvider, instruction)
       swarm.pauseSession()
+      endTurn(calls[1][0])
       swarm.resumeSession(resolveProvider, instruction)
       await vi.waitFor(() => expect(calls).toHaveLength(4))
       expect(calls[3][0]).toBe(calls[1][0])
@@ -216,5 +225,55 @@ describe("stopping and pausing a swarm", () => {
     await vi.waitFor(() => expect(sends.calls).toHaveLength(1))
     expect(sends.calls[0]![1]).toContain("Review the project")
     expect(sends.calls[0]![6]).toMatch(/^\/workspace\//)
+  })
+
+  it("leaves an agent alone that still works when the swarm resumes", async () => {
+    const swarm = configure("gpt")
+    await swarm.startSession(resolveProvider, instruction)
+    swarm.pauseSession()
+    swarm.resumeSession(resolveProvider, instruction)
+    await Promise.resolve()
+    expect(sends.calls).toHaveLength(1)
+    expect(session().agents[0]!.status).toBe("working")
+  })
+
+  it("keeps an answer that arrives during a pause", async () => {
+    const swarm = configure("gpt")
+    await swarm.startSession(resolveProvider, instruction)
+    swarm.pauseSession()
+    endTurn(session().agents[0]!.threadId!)
+    expect(session().bulletin).toHaveLength(1)
+    expect(session().agents[0]!.status).toBe("waiting")
+    expect(sends.calls).toHaveLength(1)
+  })
+
+  it("ends when its last agent fails", async () => {
+    vi.mocked(sendChatMessage).mockRejectedValueOnce(new Error("no login"))
+    await configure("gpt").startSession(resolveProvider, instruction)
+    expect(session().status).toBe("completed")
+    expect(session().completedAt).toBeDefined()
+  })
+})
+
+describe("a swarm restored after a restart", () => {
+  it("sends to its agents again on resume", async () => {
+    const swarm = useMultiAgentStore.getState()
+    useChatStore.getState().createThread("Source", "Project", "/project")
+    swarm.openConfig()
+    swarm.setTask("Review the project")
+    swarm.addAgent("gpt", "codex")
+    await swarm.startSession(resolveProvider, instruction)
+    const session = useMultiAgentStore.getState().session!
+    useChatStore.setState({ streamingByThread: {} })
+    vi.spyOn(localStorage, "getItem").mockReturnValueOnce(
+      JSON.stringify({ state: { session }, version: 0 })
+    )
+    await useMultiAgentStore.persist.rehydrate()
+    expect(useMultiAgentStore.getState().session!.status).toBe("paused")
+
+    useMultiAgentStore.getState().resumeSession(resolveProvider, instruction)
+    await vi.waitFor(() =>
+      expect(vi.mocked(sendChatMessage).mock.calls).toHaveLength(2)
+    )
   })
 })

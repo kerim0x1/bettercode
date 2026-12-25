@@ -104,6 +104,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
   - An Autonomous Work run with several tasks no longer ends when a reply says that one of them is completed, or that not all of them are.
   - When an agent asks another chat, the answer sent back now reaches that agent too, with its next turn. Before, only you could see it in the chat.
   - **Stop swarm** stops the agents' running turns; before, only the badges changed and the agents worked on. A swarm that is stopped or paused while its worktrees are created no longer starts anyway.
+  - Resuming a paused swarm no longer reports agents that are still working as failed, and answers that arrive during the pause count. Resume works after a restart, and a run ends when its last agent fails.
   - A single 429 or 529 from an API key is retried with backoff before the turn fails. A rate-limited key is set aside for at most 5 minutes, and **Retry now** in the key settings clears the wait.
   - With several accounts of one provider, a chat that waits for a usage limit resumes when its own account resets, not another one.
   - A chat that starts while all API keys wait after a rate limit now names that limit and its end, so it can resume by itself like the chat that ran into the limit.

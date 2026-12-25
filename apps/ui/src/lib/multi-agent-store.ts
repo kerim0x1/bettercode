@@ -574,8 +574,9 @@ export const useMultiAgentStore = create<MultiAgentState>()(
           session: {
             ...session,
             status: "paused",
+            // A turn that runs goes on; its agent waits once it has ended.
             agents: session.agents.map((a) =>
-              a.status === "working" || a.status === "waiting"
+              a.status === "working" && !agentIsRunning(a)
                 ? { ...a, status: "waiting" }
                 : a
             ),
@@ -588,7 +589,7 @@ export const useMultiAgentStore = create<MultiAgentState>()(
         if (!session || session.status !== "paused") return
 
         const waitingAgents = session.agents.filter(
-          (a) => a.status === "waiting"
+          (a) => a.status === "waiting" && !agentIsRunning(a)
         )
         set({
           session: {
@@ -617,15 +618,9 @@ export const useMultiAgentStore = create<MultiAgentState>()(
         const session = get().session
         if (!session) return
         // A paused agent may still be working on its last turn.
-        const { streamingByThread, threads } = useChatStore.getState()
-        for (const { threadId } of session.agents) {
-          if (
-            threadId &&
-            (streamingByThread[threadId]?.isStreaming ||
-              threads.find((thread) => thread.id === threadId)?.session
-                ?.activeTurnId)
-          )
-            stopRunningTurn(threadId).catch((error) =>
+        for (const agent of session.agents) {
+          if (agent.threadId && agentIsRunning(agent))
+            stopRunningTurn(agent.threadId).catch((error) =>
               handleError(error, { source: "multi-agent-stop" })
             )
         }
@@ -647,7 +642,8 @@ export const useMultiAgentStore = create<MultiAgentState>()(
         _buildInstruction
       ) => {
         const session = get().session
-        if (!session || session.status !== "running") return
+        if (session?.status !== "running" && session?.status !== "paused")
+          return
 
         const agent = session.agents.find((a) => a.threadId === threadId)
         if (!agent) return
@@ -711,6 +707,7 @@ export const useMultiAgentStore = create<MultiAgentState>()(
         }
 
         set({ session: updatedSession })
+        if (session.status === "paused") return
 
         // Send follow-ups to all active agents (including this one if not done)
         for (const a of updatedAgents) {
@@ -762,7 +759,15 @@ export const useMultiAgentStore = create<MultiAgentState>()(
       onRehydrateStorage: () => (state) => {
         if (!state?.session) return
         if (state.session.status === "running") {
-          state.session = { ...state.session, status: "paused" }
+          state.session = {
+            ...state.session,
+            status: "paused",
+            agents: state.session.agents.map((agent) =>
+              agent.status === "working"
+                ? { ...agent, status: "waiting" }
+                : agent
+            ),
+          }
         }
       },
     }
@@ -770,6 +775,15 @@ export const useMultiAgentStore = create<MultiAgentState>()(
 )
 
 // ── Helper: Send follow-up message to an agent ──
+
+function agentIsRunning({ threadId }: AgentConfig): boolean {
+  if (!threadId) return false
+  const { streamingByThread, threads } = useChatStore.getState()
+  return Boolean(
+    streamingByThread[threadId]?.isStreaming ||
+    threads.find((thread) => thread.id === threadId)?.session?.activeTurnId
+  )
+}
 
 const FOLLOW_UP_BACKOFFS_MS = [0, 1000, 2000] // original + 2 retries
 
@@ -793,13 +807,23 @@ function markAgentErrored(
         timestamp: new Date().toISOString(),
       },
     ].slice(-30)
+    const agents = state.session.agents.map((a) =>
+      a.id === agentId ? { ...a, status: "error" as AgentStatus } : a
+    )
+    const ended =
+      state.session.status === "running" &&
+      agents.every((a) => a.status === "done" || a.status === "error")
     return {
       session: {
         ...state.session,
-        agents: state.session.agents.map((a) =>
-          a.id === agentId ? { ...a, status: "error" as AgentStatus } : a
-        ),
+        agents,
         bulletin,
+        ...(ended
+          ? {
+              status: "completed" as const,
+              completedAt: new Date().toISOString(),
+            }
+          : {}),
       },
     }
   })
