@@ -20,13 +20,26 @@ export function computeLineDiff(
   oldText: string,
   newText: string
 ): LineDiffOp[] {
-  const a = oldText.split("\n")
-  const b = newText.split("\n")
+  const oldLines = oldText.split("\n")
+  const newLines = newText.split("\n")
+  // An edit is mostly local: only what lies between the equal lines at the
+  // start and at the end needs the table, which grows with old × new lines.
+  const shorter = Math.min(oldLines.length, newLines.length)
+  let head = 0
+  while (head < shorter && oldLines[head] === newLines[head]) head++
+  let tail = 0
+  while (
+    tail < shorter - head &&
+    oldLines.at(-1 - tail) === newLines.at(-1 - tail)
+  )
+    tail++
+  const a = oldLines.slice(head, oldLines.length - tail)
+  const b = newLines.slice(head, newLines.length - tail)
   const m = a.length
   const n = b.length
-  // Guard against pathologically huge files — fall back to a no-op diff.
+  // Guard against pathologically huge changes — fall back to a no-op diff.
   if (m * n > 2_000_000)
-    return b.map((_, i) => ({ type: "same", newLine: i + 1 }))
+    return newLines.map((_, i) => ({ type: "same", newLine: i + 1 }))
 
   const dp: Uint32Array[] = Array.from(
     { length: m + 1 },
@@ -42,22 +55,26 @@ export function computeLineDiff(
   }
 
   const ops: LineDiffOp[] = []
+  for (let line = newLines.length; line > head + n; line--)
+    ops.push({ type: "same", newLine: line })
   let i = m
   let j = n
   while (i > 0 || j > 0) {
     if (i > 0 && j > 0 && a[i - 1] === b[j - 1]) {
-      ops.push({ type: "same", newLine: j })
+      ops.push({ type: "same", newLine: head + j })
       i--
       j--
     } else if (j > 0 && (i === 0 || dp[i][j - 1] >= dp[i - 1][j])) {
-      ops.push({ type: "add", newLine: j })
+      ops.push({ type: "add", newLine: head + j })
       j--
     } else {
       // Removal: attribute to the line that will come next in the new file
-      ops.push({ type: "remove", beforeNewLine: j + 1, text: a[i - 1] })
+      ops.push({ type: "remove", beforeNewLine: head + j + 1, text: a[i - 1] })
       i--
     }
   }
+  for (let line = head; line > 0; line--)
+    ops.push({ type: "same", newLine: line })
   return ops.reverse()
 }
 
