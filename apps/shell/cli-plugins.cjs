@@ -28,6 +28,7 @@ const {
 } = require("./shared/spawn-cli.cjs")
 const { readJson, readBoundedRegularFile } = require("./shared/json-fs.cjs")
 const { assertPathContained } = require("./shared/security-checks.cjs")
+const { stripTomlComment } = require("./cli-scanner.cjs")
 
 const INVENTORY_CACHE_TTL_MS = 30_000
 const MAX_CLI_CONFIG_BYTES = 1024 * 1024
@@ -382,8 +383,8 @@ function parseCodexConfigTomlPlugins(tomlText) {
   const plugins = []
   let currentId = null
   for (const line of tomlText.split("\n")) {
-    const trimmed = line.trim()
-    if (!trimmed || trimmed.startsWith("#")) continue
+    const trimmed = stripTomlComment(line)
+    if (!trimmed) continue
     const section = trimmed.match(/^\[plugins\."([^"]+)"]$/)
     if (section) {
       currentId = section[1]
@@ -551,8 +552,8 @@ function parseCodexConfigTomlMarketplaces(tomlText) {
   const marketplaces = []
   let current = null
   for (const line of tomlText.split("\n")) {
-    const trimmed = line.trim()
-    if (!trimmed || trimmed.startsWith("#")) continue
+    const trimmed = stripTomlComment(line)
+    if (!trimmed) continue
     const section = trimmed.match(/^\[marketplaces\.(?:"([^"]+)"|([A-Za-z0-9._-]+))]$/)
     if (section) {
       current = { name: section[1] || section[2], source: "" }
@@ -827,12 +828,12 @@ async function codexPluginRemove(name, options = {}) {
 function patchCodexConfigTomlEnabled(tomlText, pluginId, enabled) {
   const eol = tomlText.includes("\r\n") ? "\r\n" : "\n"
   const lines = tomlText.split("\n")
-  const headerPattern = new RegExp(
-    `^\\[plugins\\."${pluginId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"]\\s*$`
-  )
+  // Read headers like the inventory does: a section missed here is appended a
+  // second time, and Codex refuses a config with a duplicate table.
+  const header = `[plugins."${pluginId}"]`
   let sectionStart = -1
   for (let i = 0; i < lines.length; i += 1) {
-    if (headerPattern.test(lines[i].replace(/\r$/, ""))) {
+    if (stripTomlComment(lines[i]) === header) {
       sectionStart = i
       break
     }

@@ -829,3 +829,38 @@ test("a stored MCP server keeps the CLI it was imported from", () => {
     false
   )
 })
+
+test("Codex MCP lists may span lines and section headers may carry a comment", async () => {
+  const codexDir = await fs.mkdtemp(path.join(os.tmpdir(), "bc0de-codex-toml-"))
+  tempRoots.push(codexDir)
+  await fs.writeFile(
+    path.join(codexDir, "config.toml"),
+    [
+      "[mcp_servers.first]",
+      'command = "npx"',
+      "args = [",
+      '  "-y", # yes',
+      "  # the package",
+      '  "pkg[extra]",',
+      "]",
+      "enabled = false",
+      "[mcp_servers.second] # another one",
+      'command = "node"',
+      'args = ["#server.js"]',
+      "[mcp_servers.broken]",
+      'command = "node"',
+      "args = [",
+      '  "never closed"',
+    ].join("\n")
+  )
+  const scan = await scanCodex({ codexDir, homeDir: path.join(codexDir, "home") })
+  assert.deepEqual(
+    scan.mcpServers.map(({ id, command, args, enabled }) => [id, command, args, enabled]),
+    [
+      ["first", "npx", ["-y", "pkg[extra]"], false],
+      ["second", "node", ["#server.js"], true],
+    ]
+  )
+  assert.deepEqual(scan.skippedMcpServers.map(({ id }) => id), ["broken"])
+})
+
