@@ -529,6 +529,125 @@ describe("describeProviderToolActivity", () => {
   })
 })
 
+/** The label of each tool the app and the providers bring, by tool name. */
+const OWN_TOOL_LABELS = {
+  mcp__betterc0de_orchestrator__available_models: "Available models",
+  mcp__betterc0de_orchestrator__cancel_task: "Subagent",
+  mcp__betterc0de_orchestrator__context_inbox: "Context inbox",
+  mcp__betterc0de_orchestrator__read_context: "Read file",
+  mcp__betterc0de_orchestrator__share_context: "Share context",
+  mcp__betterc0de_orchestrator__spawn_agent: "Subagent",
+  mcp__betterc0de_orchestrator__spawn_task: "Subagent",
+  mcp__betterc0de_orchestrator__task_status: "Subagent",
+  mcp__betterc0de_orchestrator__team_members: "Team members",
+  mcp__betterc0de_orchestrator__wait_task: "Subagent",
+  mcp__betterc0de_chats__chat_inbox: "Checked chat inbox",
+  mcp__betterc0de_chats__list_chats: "Listed chats",
+  mcp__betterc0de_chats__read_chat: "Read chat",
+  mcp__betterc0de_chats__search_chats: "Searched chats",
+  mcp__betterc0de_chats__send_to_chat: "Messaged chat",
+  mcp__betterc0de__generate_image: "Generate image",
+}
+const BUILT_IN_TOOL_LABELS: Record<string, string> = {
+  Subagent:
+    "Agent Task collab_agent spawn_agent wait_agent browser_subagent " +
+    "invoke_subagent task",
+  "Ran command":
+    "Bash BashOutput KillShell SlashCommand exec_command shell " +
+    "run_terminal_cmd command_status run_command send_command_input " +
+    "bash execute_command terminal",
+  "Changed files":
+    "Edit MultiEdit NotebookEdit Write apply_patch file_edit " +
+    "write_stdin delete_file edit_file create_file " +
+    "multi_replace_file_content replace_file_content write_to_file edit " +
+    "patch write",
+  "Searched files":
+    "Glob Grep ToolSearch grep search_replace codebase_search " +
+    "file_search glob_file_search grep_search find_by_name glob",
+  "Listed directory": "LS list_dir list_directory list",
+  "Read file":
+    "NotebookRead Read read_file read_lints view_content_chunk " +
+    "view_file view_file_outline read",
+  "Fetched web page": "WebFetch web_fetch read_url_content webfetch",
+  "Searched the web": "WebSearch web_search search_web websearch",
+  "Generate image": "image_generation",
+  "Viewed image": "local_image view_image",
+}
+/** Shown under their own name. */
+const UNLABELLED_BUILT_IN_TOOLS =
+  "AskUserQuestion EnterPlanMode ExitPlanMode Monitor SendMessage " +
+  "Skill TaskCreate TaskOutput TaskStop TodoWrite update_plan " +
+  "todo_write lsp_diagnostics question skill todoread todowrite"
+
+describe("tool labels", () => {
+  const label = (toolName: string, input: unknown = { id: "42" }) =>
+    describeProviderToolActivity({ toolName, input }).summary
+
+  it.each(Object.entries(OWN_TOOL_LABELS))(
+    "labels the app's own %s",
+    (name, expected) => expect(label(name)).toBe(expected)
+  )
+
+  it.each(Object.entries(BUILT_IN_TOOL_LABELS))(
+    "keeps the label %s of the providers' built-in tools",
+    (expected, names) => {
+      const labels = names.split(" ").map((name) => [name, label(name, {})])
+      expect(labels).toEqual(names.split(" ").map((name) => [name, expected]))
+    }
+  )
+
+  it("keeps the names of the other built-in tools", () => {
+    const names = UNLABELLED_BUILT_IN_TOOLS.split(" ")
+    expect(names.map((name) => label(name, {}))).toEqual(names)
+  })
+
+  it.each([
+    ["mcp__clickup__create_task", "Create task"],
+    ["mcp__linear__get_task", "Get task"],
+    ["mcp__github__merge_pull_request", "Merge pull request"],
+    ["mcp__github__create_pull_request_review", "Create pull request review"],
+    ["mcp__auth0__authenticate", "Authenticate"],
+    ["mcp__slack__remove_user", "Remove user"],
+    ["mcp__stripe__create_credit_note", "Create credit note"],
+    ["mcp__aws__dispatch_event", "Dispatch event"],
+    ["mcp__db__execute_sql", "Execute sql"],
+    ["mcp__supabase__list_tables", "List tables"],
+    ["mcp__notion__create_page", "Create page"],
+  ])("does not guess what another MCP server's %s does", (name, expected) => {
+    expect(label(name)).toBe(expected)
+    // Nor from a title that a provider adds.
+    expect(
+      describeProviderToolActivity({
+        toolName: name,
+        title: "Create the task",
+        input: { id: "42" },
+      }).action
+    ).toBe("other")
+  })
+
+  it.each([
+    ["mcp__files__read_file", { path: "a/b.ts" }, "Read file"],
+    ["mcp__files__search", { path: "a", pattern: "*.ts" }, "Searched files"],
+    ["mcp__files__edit_file", { path: "a.ts", edits: [] }, "Changed files"],
+    ["mcp__shell__run", { command: "ls" }, "Ran command"],
+    ["mcp__exa__web_search_exa", { query: "vite" }, "Searched the web"],
+  ])("still reads %s from its input", (name, input, expected) => {
+    expect(label(name, input)).toBe(expected)
+  })
+
+  it.each([
+    "merge_branch",
+    "authenticate",
+    "create_review",
+    "remove_user",
+    "credit_note",
+    "reopen_issue",
+    "category",
+  ])("does not find a short word inside %s", (name) => {
+    expect(label(name)).toBe(name)
+  })
+})
+
 describe("extractToolOutputText", () => {
   it("digs the text out of an ACP result envelope", () => {
     expect(

@@ -510,6 +510,15 @@ function kindFromInputShape(
   return undefined
 }
 
+/**
+ * MCP tools of servers the app does not run. Their names are free text about
+ * someone else's data ("create_task", "merge_pull_request"), not about files,
+ * commands or agents.
+ */
+function isForeignMcpTool(name: string | undefined): boolean {
+  return /^mcp__(?!betterc0de)/iu.test(name?.trim() ?? "")
+}
+
 /** What a tool name or title head says the call does. */
 function kindFromLabel(label: string | undefined): string | undefined {
   const trimmed = label?.trim().toLowerCase() ?? ""
@@ -543,6 +552,7 @@ function kindFromLabel(label: string | undefined): string | undefined {
     )
   )
     return "web_fetch"
+  if (isForeignMcpTool(label)) return undefined
   if (
     /(?:^|\s)(?:invoke subagent|browser subagent|collab agent|spawn agent|agent|task)(?:$|\s)/u.test(
       head
@@ -550,17 +560,30 @@ function kindFromLabel(label: string | undefined): string | undefined {
   ) {
     return "agent"
   }
-  if (/(?:bash|shell|exec|command|terminal)/u.test(head)) return "execute"
+  // Short words also hide inside others ("remove", "credit", "merge"), so they
+  // have to start a word, which may be one of a camelCase name.
+  const words = titleHead(label?.replace(/([a-z])(?=[A-Z])/gu, "$1 "))
   if (
-    /(?:write|edit|patch|apply patch|file change|replace file|multi replace|move|delete)/u.test(
+    /(?:bash|shell|command|terminal)/u.test(head) ||
+    /(?:^|\s)exec/u.test(words)
+  )
+    return "execute"
+  if (
+    /(?:write|patch|file change|replace file|multi replace|delete)/u.test(
       head
-    )
+    ) ||
+    /(?:^|\s|multi|notebook)(?:edit|move)/u.test(words)
   )
     return "edit"
-  if (/(?:grep|search|glob|find|rg|ripgrep)/u.test(head)) return "search"
+  if (
+    /(?:grep|search|glob)/u.test(head) ||
+    /(?:^|\s)(?:find|rg(?:$|\s))/u.test(words)
+  )
+    return "search"
   if (/(?:^|\s)(?:ls|list(?: ?dir(?:ectory)?)?)(?:$|\s)/u.test(head))
     return "list"
-  if (/(?:read|cat|view|open)/u.test(head)) return "read"
+  if (/read/u.test(head) || /(?:^|\s)(?:view|open|cat(?:$|\s))/u.test(words))
+    return "read"
   return undefined
 }
 
@@ -619,7 +642,9 @@ function inferToolKind(
   const inferred =
     shape ??
     semanticNameKind ??
-    (title !== name ? kindFromLabel(title) : undefined)
+    (title !== name && !isForeignMcpTool(name)
+      ? kindFromLabel(title)
+      : undefined)
   if (inferred) return inferred
   if (pathInputKeys.some((key) => asTrimmedString(rawInput?.[key])))
     return "read"

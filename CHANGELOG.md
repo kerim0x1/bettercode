@@ -116,6 +116,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
   - Updating a CLI while a chat is running no longer reports a failed update when the new version was installed. It is used once running chats have stopped. An update that changed nothing no longer shows an endless spinner.
   - A long Codex plan keeps its beginning. When the turn ended, a plan streamed in more than 1,000 parts was replaced by its last part.
   - Long answers stay complete when many chats or sub-agents with large tool results run at the same time. Before, the rest of the oldest answer could be missing after a reload.
+  - Tools of your own MCP servers show their name, such as "Create task" or "Merge pull request". Many were labelled "Subagent", "Read file" or "Changed files" because of letters inside the name.
   - Idle agent processes are released after 10 minutes, with at most 4 kept warm per provider instance. The provider status warns about an outdated Codex CLI.
 - **App lifecycle.**
   - The backend restarts itself after a crash; after repeated crashes a banner offers **Restart backend**. A crashed window reloads, and a hung window offers **Wait** or **Reload** instead of a blocking error box.
