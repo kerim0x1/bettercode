@@ -181,7 +181,16 @@ export class ClaudeTranscriptParser implements TranscriptParser {
     if (this.options.keepMessages) {
       const branch = this.activeBranch()
       for (const event of this.events) {
-        if (!event.uuid || !branch || branch.has(event.uuid)) this.apply(event)
+        // The results of parallel calls hang beside the branch, each on its own
+        // call's row. The builder drops those whose call was left out.
+        if (
+          event.kind === "results" ||
+          !event.uuid ||
+          !branch ||
+          branch.has(event.uuid)
+        ) {
+          this.apply(event)
+        }
       }
     }
     // A command nobody answered (`/model`, `/clear`) is a setting, not a prompt.

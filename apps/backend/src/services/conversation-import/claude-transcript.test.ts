@@ -270,6 +270,32 @@ describe("ClaudeTranscriptParser", () => {
     ])
   })
 
+  it("keeps the output of every tool call of a parallel batch", () => {
+    const call = (id: string) => ({ type: "tool_use", id, name: "Read" })
+    const result = (id: string, content: string) => [
+      { type: "tool_result", tool_use_id: id, content },
+    ]
+    const transcript = parse([
+      user("u1", null, "Read both files", 1),
+      // An edited prompt's branch: its call and its result stay out.
+      assistant("x1", "u1", call("old"), 2),
+      user("x2", "x1", result("old", "abandoned"), 3),
+      // Each result links to the row of its own call, so only the last one
+      // is on the chain that ends at the answer.
+      assistant("a1", "u1", call("t1"), 4),
+      assistant("a2", "a1", call("t2"), 5),
+      user("r1", "a1", result("t1", "first"), 6),
+      user("r2", "a2", result("t2", "second"), 7),
+      assistant("a3", "r2", { type: "text", text: "Done." }, 8),
+    ])
+    expect(
+      transcript.messages[1]?.toolCalls?.map(({ id, output }) => [id, output])
+    ).toEqual([
+      ["t1", "first"],
+      ["t2", "second"],
+    ])
+  })
+
   it("follows a compaction boundary through its logical parent", () => {
     const transcript = parse([
       user("u1", null, "Before compaction", 1),
