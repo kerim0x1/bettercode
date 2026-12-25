@@ -506,6 +506,13 @@ export async function dispatchChatTurn(
                   ? "worker"
                   : "user"
             )
+          // The desktop's own send can skip the hooks (they already ran) and
+          // is still the user's message.
+          if (
+            !goalHooks &&
+            (options.messageHooks !== false || options.directDesktopSend)
+          )
+            state.chatBridge?.noteUserTurn(body.thread_id)
           const durableDispatch = reserveDurableChatDispatch(
             state,
             body,

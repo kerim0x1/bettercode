@@ -81,6 +81,7 @@ function inertMembers(): Members {
     },
     settings: { get: () => ({}) },
     chatBridge: {
+      noteUserTurn: () => {},
       prepareForTurn: (_threadId: string, message: string) => ({
         message,
         delivered: () => {},

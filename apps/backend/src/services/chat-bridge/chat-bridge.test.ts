@@ -593,6 +593,44 @@ describe("ChatBridgeService & ChatBridgeMcpHarness", () => {
     })
   })
 
+  it("starts the wake depth again with the user's own message", async () => {
+    const f = createFixture()
+    const wake = (from: string, to: string) =>
+      f.service.sendToChat(from, { targetThreadId: to, message: "Next step" })
+    await wake("thread-codex", "thread-vps")
+    await wake("thread-vps", "thread-codex")
+    await wake("thread-codex", "thread-vps")
+    expect((await wake("thread-vps", "thread-codex")).hopCount).toBe(4)
+    await expect(wake("thread-codex", "thread-vps")).rejects.toThrow(
+      /wake depth limit/i
+    )
+
+    f.service.noteUserTurn("thread-codex")
+    expect((await wake("thread-codex", "thread-vps")).hopCount).toBe(1)
+  })
+
+  it("keeps a chat's wake depth when a wake is refused because it is busy", async () => {
+    const f = createFixture()
+    const wake = (from: string, to: string) =>
+      f.service.sendToChat(from, { targetThreadId: to, message: "Next step" })
+    await wake("thread-codex", "thread-vps")
+    f.dispatchTurn.mockRejectedValueOnce(
+      Object.assign(new Error("busy"), { statusCode: 409 })
+    )
+    expect((await wake("thread-vps", "thread-codex")).delivery).toBe(
+      "queued_in_inbox"
+    )
+    // The user started the turn that made it busy.
+    f.seedThread({
+      id: "thread-third",
+      title: "Third chat",
+      projectPath: f.repoB,
+      providerKind: "claude",
+      modelId: "claude-opus-5-5",
+    })
+    expect((await wake("thread-codex", "thread-third")).hopCount).toBe(1)
+  })
+
   it("queues into durable cross-chat inbox when target is busy and auto-injects on next turn", async () => {
     const f = createFixture()
     f.running.add("thread-vps")

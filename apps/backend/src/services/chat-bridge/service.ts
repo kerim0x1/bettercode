@@ -1401,14 +1401,13 @@ export class ChatBridgeService {
       hopCount: nextHop,
     }
 
-    this.activeHopByThread.set(targetThreadId, {
-      hop: nextHop,
-      expiresAt: Date.now() + HOP_TTL_MS,
-    })
-
     const deliver = async (): Promise<SendToChatOutput> => {
       try {
         await this.deps.dispatchTurn(dispatchBody)
+        this.activeHopByThread.set(targetThreadId, {
+          hop: nextHop,
+          expiresAt: Date.now() + HOP_TTL_MS,
+        })
         this.persistNoteActivity(notePayload, true)
       } catch (error) {
         // If another turn raced ahead (`turn_active` 409), gracefully fall back to inbox!
@@ -1585,6 +1584,11 @@ export class ChatBridgeService {
         this.deps.broadcastActivity(stored)
       }
     }
+  }
+
+  /** The user wrote in this chat, so what it sends next starts a new chain. */
+  noteUserTurn(threadId: string): void {
+    this.activeHopByThread.delete(threadId)
   }
 
   private currentHopForThread(threadId: string): number {

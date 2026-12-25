@@ -22,6 +22,7 @@ import {
 import { ChatBridgeService } from "../services/chat-bridge/service"
 import { ThreadService } from "../services/threads"
 import { OrchestratorService } from "../services/orchestrator/service"
+import { dispatchChatTurn } from "../services/chat/dispatch"
 import { observeChatInterruption } from "../services/chat/interruption-context"
 import { parseThreadSaveRequest } from "../services/threads"
 import { WorkspaceRecoveryGate } from "../services/workspace-recovery-gate"
@@ -30,6 +31,7 @@ import { RemoteProviderTurnOwnership } from "../remote/providerTurnOwnership"
 import { ThreadTurnCoordinator } from "../provider/threadTurnCoordinator"
 import {
   browserElementAttachment,
+  chatSendSchema,
   defaultSettings,
   providerRuntimeEventSchema,
   withBrowserElementContext,
@@ -523,6 +525,41 @@ describe("durable chat dispatch HTTP lifecycle", () => {
       lastError: "legacy rejected late",
     })
     expect(dispatchTurnWithHandle).toHaveBeenCalledTimes(1)
+  })
+
+  it("tells the chat bridge about the user's own messages, not about turns agents start", async () => {
+    const noteUserTurn = vi.fn()
+    let turn = 0
+    const appState = state({
+      chatBridge: { noteUserTurn },
+      providerHub: {
+        has: vi.fn(() => true),
+        startTurn: (
+          _kind: string,
+          _input: unknown,
+          options: AcceptedOptions
+        ) => {
+          const turnId = `turn-${(turn += 1)}`
+          options.onAccepted?.(turnId)
+          return testTurnHandle(turnId, neverSettles())
+        },
+      },
+    })
+    const app = new Hono()
+    registerChatRoutes(app, appState)
+
+    expect((await send(app, requestBody())).status).toBe(200)
+    expect(noteUserTurn).toHaveBeenCalledExactlyOnceWith("thread-1")
+
+    const wake = chatSendSchema.parse({
+      ...requestBody(),
+      userMessageId: "message-2",
+    })
+    await dispatchChatTurn(appState, wake, () => null, undefined, {
+      messageHooks: false,
+    })
+    expect(turn).toBe(2)
+    expect(noteUserTurn).toHaveBeenCalledTimes(1)
   })
 
   it("binds a Legacy turn whose instance only arrives in the model selection", async () => {

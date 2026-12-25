@@ -93,11 +93,14 @@ describe("/chat/steer", () => {
       hasSession: () => true,
       steerTurn,
     })
+    const noteUserTurn = vi.fn()
+    Object.assign(state, { chatBridge: { noteUserTurn } })
 
     const response = await steer(state)
 
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ status: "steered" })
+    expect(noteUserTurn).toHaveBeenCalledExactlyOnceWith("thread-1")
     expect(steerTurn).toHaveBeenCalledWith({
       threadId: "thread-1",
       message: "Keep the public API",

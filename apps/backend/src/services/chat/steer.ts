@@ -89,8 +89,10 @@ export async function steerChatTurn(
           (attachment) => attachment.type !== BROWSER_ELEMENT_ATTACHMENT_TYPE
         ),
       })
-      if (result.status === "steered")
+      if (result.status === "steered") {
+        state.chatBridge?.noteUserTurn(body.threadId)
         persistSteeredMessage(state, body, projectPath)
+      }
       return { status: result.status }
     }
   )
