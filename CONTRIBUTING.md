@@ -26,7 +26,7 @@ Check [license status](docs/open-source-readiness.md) before contributing or red
    npm run verify:source
    ```
 
-   It covers workspace versions, every type-check, the format check, lint and all test suites.
+   It covers workspace versions, every type-check, the format check, lint and all test suites. After a change to `ProviderHub.ts`, `inProcess.ts`, a backend route or a shared schema, run `npm run test:gates` first: it finds broken line limits and contracts in seconds.
 4. If the format check fails, run `npm run format:changed`, review the diff and commit it. Only the TS/TSX files your branch changes are checked; do not reformat unrelated files.
 5. For changes to packaging, the Electron main process, native modules, installers or CI, also run the full gate on your platform:
 

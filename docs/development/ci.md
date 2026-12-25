@@ -22,7 +22,7 @@ For branches in this repository, the push run covers the code. For forked contri
 
 ## Before pushing
 
-Use `npm run check:contributor-contract` for a quick check of the guidance and theme token contract. `npm run verify:source` is the normal source gate; `npm run release:check` is the full platform gate for packaging, Electron, native, installer, or CI changes. See [CONTRIBUTING.md](../../CONTRIBUTING.md) for setup and formatting. If the task or environment limits local checks, state what was not run and use the CI results.
+Use `npm run check:contributor-contract` for a quick check of the guidance and theme token contract. `npm run test:gates` runs the backend's static gates (line limits, module structure, HTTP and phone app contracts) in a few seconds; run it after touching `ProviderHub.ts`, `inProcess.ts`, a route or a shared schema. `npm run verify:source` is the normal source gate and starts with both; `npm run release:check` is the full platform gate for packaging, Electron, native, installer, or CI changes. See [CONTRIBUTING.md](../../CONTRIBUTING.md) for setup and formatting. If the task or environment limits local checks, state what was not run and use the CI results.
 
 ## Lint rules and ratchets
 
@@ -42,8 +42,10 @@ The rule that guards the frozen legacy provider stack is an error: no backend mo
 
 Two tests hold contracts in place:
 
-- `apps/backend/src/http/contracts.structure.test.ts` (in `npm run test:backend`) reads the route registrations in `http/routes/` and `remote/http.ts` and fails when more than two have no shared contract in `packages/schema`. The two are `GET /health` and `GET /shell/output/:archiveId`, which streams plain text. A new route needs a contract. Every route with a contract must validate with it (`handleHttpContract` or `contractJson`), and every contract must have a route. Lower the limit when a remaining route gets a contract; never raise it to pass.
+- `apps/backend/src/http/contracts.structure.test.ts` (in `npm run test:gates` and `npm run test:backend`) reads the route registrations in `http/routes/` and `remote/http.ts` and fails when more than two have no shared contract in `packages/schema`. The two are `GET /health` and `GET /shell/output/:archiveId`, which streams plain text. A new route needs a contract. Every route with a contract must validate with it (`handleHttpContract` or `contractJson`), and every contract must have a route. Lower the limit when a remaining route gets a contract; never raise it to pass.
 - `scripts/preload-api-contract.test.mjs` (in `npm run test:packaging`) runs the real preload and fails when it, `PreloadApi` in `apps/shell/shared/ipc-contract.cjs` and `apps/ui/src/types/electron-api.d.ts` disagree.
+
+Name a new backend test that checks source files or contracts `<area>.structure.test.ts`. `npm run test:gates` then runs it without another change; its file filters in `package.json` are the only list, and `apps/backend/src/test-gates.structure.test.ts` fails when a test that reads source files or a contract snapshot is missing from it. A line limit is a ratchet: move code out of the file, never raise the limit.
 
 ## Editing workflows and Dependabot
 
