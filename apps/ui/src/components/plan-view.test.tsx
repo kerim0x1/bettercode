@@ -2,7 +2,7 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { PlanModal } from "./plan-view"
+import { parsePlan, PlanModal } from "./plan-view"
 
 vi.mock("@/components/ai-elements/message", () => ({
   MessageResponse: () => null,
@@ -103,5 +103,58 @@ describe("plan dialog", () => {
 
     await escape()
     expect(close).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("parsePlan", () => {
+  const code = [
+    "```bash",
+    "# install redis first",
+    "curl http://localhost:3000/health",
+    "if ready; then",
+    "    npm test",
+    "fi",
+    "1. not a step",
+    "```",
+  ].join("\n")
+
+  it("leaves code blocks alone", () => {
+    const parsed = parsePlan(
+      `# Add rate limiting\n\nCheck it like this:\n\n${code}\n\n1. Add the middleware`
+    )
+    expect(parsed.title).toBe("Add rate limiting")
+    expect(parsed.previewContent).toContain(code)
+    expect(parsed.sections.flatMap((s) => s.steps.map((t) => t.text))).toEqual([
+      "Add the middleware",
+    ])
+    expect(parsed.links).toEqual([])
+  })
+
+  it("ends a block only at a fence of its own kind", () => {
+    const parsed = parsePlan(
+      "~~~\n```\n# comment\n~~~\n# Real title\n## Tasks\n- [ ] One"
+    )
+    expect(parsed.title).toBe("Real title")
+    expect(parsed.sections).toHaveLength(1)
+  })
+
+  it("keeps nested lists and addresses inside inline code", () => {
+    const parsed = parsePlan(
+      [
+        "# Plan A",
+        "- Backend",
+        "    - Add the route, see https://example.com/spec",
+        "- Run `curl http://localhost:3000/health`",
+        "# Appendix",
+      ].join("\n")
+    )
+    expect(parsed.title).toBe("Plan A")
+    expect(parsed.previewContent).toContain(
+      "- Backend\n    - Add the route, see\n- Run `curl http://localhost:3000/health`"
+    )
+    // Addresses in the text move to the list of links, as before.
+    expect(parsed.links.map((link) => link.href)).toContain(
+      "https://example.com/spec"
+    )
   })
 })

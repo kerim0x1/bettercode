@@ -68,10 +68,25 @@ function extractLinksFromText(text: string): { text: string; href: string }[] {
   return links
 }
 
+/** Tells for each line in turn whether it belongs to a fenced code block. */
+function createFenceReader(): (line: string) => boolean {
+  let fence = ""
+  return (line) => {
+    const mark = /^\s*(`{3,}(?!.*`)|~{3,})/.exec(line)?.[1]
+    if (!fence) {
+      fence = mark ?? ""
+      return fence !== ""
+    }
+    if (mark?.startsWith(fence) && line.trim() === mark) fence = ""
+    return true
+  }
+}
+
+/** Addresses are listed under "Links"; in inline code they are part of it. */
 function stripInlineLinks(text: string): string {
   return text
     .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, "$1")
-    .replace(/https?:\/\/[^\s)\]]+/g, "")
+    .replace(/(`[^`]*`)|https?:\/\/[^\s)\]]+/g, (_, code) => code ?? "")
     .replace(/\s{2,}/g, " ")
     .trimEnd()
 }
@@ -130,14 +145,17 @@ function isTaskSectionName(sectionName: string): boolean {
   )
 }
 
-function formatPreviewLine(line: string): string {
+function formatPreviewLine(source: string): string {
+  // The indentation holds nested lists together.
+  const line = source.trimStart()
+  const indent = source.slice(0, source.length - line.length)
   const stripped = stripInlineLinks(line)
     .replace(/\[Image\s*\d+\]/gi, "")
     .replace(/\s{2,}/g, " ")
     .trimEnd()
 
   const taggedMatch = stripped.match(/^\[([^\]]+)\]\s*(.+)$/)
-  if (!taggedMatch) return stripped
+  if (!taggedMatch) return indent + stripped
 
   const tag = taggedMatch[1].trim()
   const text = taggedMatch[2].trim()
@@ -148,8 +166,14 @@ function buildPlanPreviewContent(text: string): string {
   const lines = text.split("\n")
   const normalized: string[] = []
   let inTaskSection = false
+  const inCode = createFenceReader()
 
   for (const line of lines) {
+    if (inCode(line)) {
+      if (!inTaskSection) normalized.push(line)
+      continue
+    }
+
     const headingMatch = line.trim().match(/^#{2,3}\s+(.+)$/)
     if (headingMatch) {
       const sectionName = headingMatch[1].replace(/\*\*/g, "").trim()
@@ -214,7 +238,7 @@ export function parsePlan(text: string): ParsedPlan {
   if (jsonPlan) return jsonPlan
 
   const lines = planText.split("\n")
-  let title = "Plan"
+  let title: string | null = null
   const sections: PlanSection[] = []
   let currentSection: PlanSection | null = null
   let inTaskSection = false
@@ -258,18 +282,15 @@ export function parsePlan(text: string): ParsedPlan {
     })
   }
 
+  const inCode = createFenceReader()
   for (const line of lines) {
     const trimmed = line.trim()
-    if (!trimmed) continue
+    if (inCode(line) || !trimmed) continue
 
     collectLinks(trimmed)
 
-    if (
-      trimmed.startsWith("# ") &&
-      !trimmed.startsWith("## ") &&
-      !trimmed.startsWith("### ")
-    ) {
-      title = trimmed.slice(2).trim().replace(/\*\*/g, "")
+    if (trimmed.startsWith("# ")) {
+      title ??= trimmed.slice(2).trim().replace(/\*\*/g, "")
       continue
     }
 
@@ -338,7 +359,7 @@ export function parsePlan(text: string): ParsedPlan {
   )
 
   return {
-    title,
+    title: title ?? "Plan",
     description,
     sections: normalizedSections,
     links,

@@ -274,6 +274,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 - “@” file mentions work anywhere in a message, and choosing a file no longer deletes the text after it. E-mail addresses do not open the file menu any more.
 - The command palette, Quick Open and both symbol lists scroll to the entry that the arrow keys highlight.
 - The command palette offers the editor's own commands (split, definition, references, rename, format, preview) only in Editor mode. Elsewhere they did nothing.
+- Plans show their code blocks unchanged. Before, a comment in a shell block could become the title, addresses disappeared from commands, and indentation was lost, also in nested lists.
 - **Cursor CLI detection and models.** Native Windows installs are found without adding the CLI to `PATH`. Cursor's available models and options come from its signed-in ACP session, with account-specific cached results; provider refresh rechecks them. Model selection uses the exact ACP value, and stable CLI channels are no longer rejected by a fixed gate.
 - **Slow Cursor ACP starts no longer immediately disable the provider.** Cursor and Grok ACP session starts and stops use longer bounded deadlines, and stopping a provider cancels a session that is still starting before it can leave a late process behind.
 - With a tag or a single commit checked out, new worktrees and automations start from it instead of failing with "thread worktree create failed", and the branch list no longer shows "(HEAD detached at …)" as a branch.
