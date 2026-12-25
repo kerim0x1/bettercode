@@ -899,6 +899,10 @@ export class ThreadService {
         )
       : null
     const incoming = this.withStoredPayloadsFor(input.thread_id, input.message)
+    // Only the client knows which questions its message answered.
+    if (durableMessage && incoming.extra.answeredQuestions)
+      durableMessage.extra.answeredQuestions ??=
+        incoming.extra.answeredQuestions
     const message =
       durableMessage ??
       (dispatchRow

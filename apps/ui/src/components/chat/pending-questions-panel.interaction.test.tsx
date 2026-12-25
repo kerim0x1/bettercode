@@ -7,14 +7,18 @@ import { sendChatMessage } from "@/lib/chat/send-message"
 import { useChatStore, type ThreadActivity } from "@/lib/chat-store"
 import { HttpError } from "@/lib/errors/types"
 import { toast } from "@/lib/toast"
-import { rejectUserInput } from "@/services/backend/chatApi"
+import { useAnswerSubmissions } from "@/lib/chat/question-answers"
+import { rejectUserInput, respondToUserInput } from "@/services/backend/chatApi"
+import { loadMessages, saveThreadMessage } from "@/services/backend/coreApi"
 
 vi.mock("@/services/backend/chatApi", async (original) => ({
   ...(await original<typeof import("@/services/backend/chatApi")>()),
   rejectUserInput: vi.fn(),
+  respondToUserInput: vi.fn(),
 }))
 vi.mock("@/services/backend/coreApi", async (original) => ({
   ...(await original<typeof import("@/services/backend/coreApi")>()),
+  loadMessages: vi.fn().mockResolvedValue([]),
   saveThreadMessage: vi.fn().mockResolvedValue(undefined),
   upsertThreadMeta: vi.fn().mockResolvedValue(undefined),
 }))
@@ -165,6 +169,31 @@ describe("closing a provider's question", () => {
     expect(host.textContent).toBe("")
     expect(reject).not.toHaveBeenCalled()
   })
+
+  it("keeps a refused answer and says why", async () => {
+    vi.mocked(respondToUserInput)
+      .mockReset()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce({ status: "acknowledged" })
+    const press = (label: string) =>
+      act(async () =>
+        [...host.querySelectorAll("button")]
+          .find((button) => button.textContent?.includes(label))!
+          .click()
+      )
+    await press("Postgres")
+    await press("Submit answers")
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+      "Could not send your answers",
+      { description: "Failed to fetch" }
+    )
+
+    await press("Submit answers")
+    expect(vi.mocked(respondToUserInput).mock.lastCall![3]).toEqual({
+      db: "Postgres",
+    })
+    expect(host.textContent).toBe("")
+  })
 })
 
 describe("answering the questions of a reply", () => {
@@ -199,6 +228,10 @@ describe("answering the questions of a reply", () => {
   beforeEach(() => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
     send.mockReset().mockResolvedValue(undefined)
+    vi.mocked(loadMessages).mockReset().mockResolvedValue([])
+    vi.mocked(saveThreadMessage).mockClear()
+    vi.spyOn(toast, "error").mockReturnValue(1)
+    useAnswerSubmissions.setState({}, true)
     useChatStore.setState({
       threads: [thread],
       messagesLoadedByThread: { a: true },
@@ -213,6 +246,7 @@ describe("answering the questions of a reply", () => {
   afterEach(() => {
     act(() => root.unmount())
     host.remove()
+    vi.restoreAllMocks()
     vi.unstubAllGlobals()
   })
 
@@ -249,5 +283,102 @@ describe("answering the questions of a reply", () => {
     expect(send).toHaveBeenCalledOnce()
     expect(send.mock.calls[0]![1]).toBe("Which database? Postgres")
     expect(send.mock.calls[0]![6]).toBe("/worktrees/a")
+  })
+
+  const sentIds = () =>
+    send.mock.calls.map((call) => (call[14] as { id: string }).id)
+  const messages = () => useChatStore.getState().threads[0]!.messages
+
+  it("gives refused answers back and says why", async () => {
+    send.mockRejectedValueOnce(
+      new HttpError("This folder is not trusted.", 403, "/chat/send")
+    )
+    show()
+    await press("Postgres")
+    await press("Submit answers")
+
+    expect(useChatStore.getState().streamingByThread.a).toBeUndefined()
+    expect(messages().map((message) => message.id)).toEqual(["asked"])
+    expect(saveThreadMessage).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+      "Could not send your answers",
+      { description: "This folder is not trusted." }
+    )
+
+    await press("Submit answers")
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(send.mock.calls[1]![1]).toBe("Which database? Postgres")
+    expect(messages().at(-1)?.answeredQuestions).toEqual([
+      { question: "Which database?", answer: "Postgres" },
+    ])
+    expect(saveThreadMessage).toHaveBeenCalledOnce()
+  })
+
+  it("keeps refused answers while another chat is shown", async () => {
+    let refuse!: (error: Error) => void
+    send.mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        refuse = reject
+      })
+    )
+    show()
+    await press("Postgres")
+    await press("Submit answers")
+    show("b")
+    show("a")
+    expect(host.textContent).toBe("")
+    show("b")
+    await act(async () => refuse(new HttpError("Refused.", 403, "/chat/send")))
+    show("a")
+
+    await press("Submit answers")
+    expect(send.mock.calls[1]![1]).toBe("Which database? Postgres")
+  })
+
+  it("repeats the message id after a lost response", async () => {
+    send.mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    show()
+    await press("Postgres")
+    await press("Submit answers")
+    await press("Submit answers")
+
+    const [first, second] = sentIds()
+    expect(second).toBe(first)
+  })
+
+  it("uses a new message id once the backend says the first one failed", async () => {
+    send.mockImplementationOnce(async (...args) => {
+      const { id, createdAt } = args[14] as { id: string; createdAt: string }
+      vi.mocked(loadMessages).mockResolvedValue([
+        ...thread.messages,
+        { id, role: "user", content: "", createdAt, dispatchStatus: "failed" },
+      ])
+      throw new HttpError("The provider could not start.", 500, "/chat/send")
+    })
+    show()
+    await press("Postgres")
+    await press("Submit answers")
+    await press("Submit answers")
+
+    const [first, second] = sentIds()
+    expect(second).not.toBe(first)
+  })
+
+  it("leaves a running turn alone when the chat is busy", async () => {
+    useChatStore.getState().appendStreamDelta("a", "working on it")
+    send.mockRejectedValueOnce(
+      new HttpError("busy", 409, "/chat/send", { code: "turn_active" })
+    )
+    show()
+    await press("Postgres")
+    await press("Submit answers")
+
+    expect(useChatStore.getState().streamingByThread.a?.streamingText).toBe(
+      "working on it"
+    )
+    expect(toast.error).toHaveBeenCalledWith("Could not send your answers", {
+      description:
+        "This chat is still busy. Try again when the current turn finishes.",
+    })
   })
 })

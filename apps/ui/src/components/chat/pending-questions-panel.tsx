@@ -9,6 +9,13 @@ import {
   useThreadMessages,
 } from "@/lib/chat-store"
 import { rejectUserInput, respondToUserInput } from "@/services/backend/chatApi"
+import {
+  describeAnswerFailure,
+  forgetAnswerSubmission,
+  sendQuestionAnswers,
+  updateAnswerSubmission,
+  useAnswerSubmissions,
+} from "@/lib/chat/question-answers"
 import { sendChatMessage } from "@/lib/chat/send-message"
 import { resolveProviderTarget } from "@/lib/resolve-provider-target"
 import { coerceThinkingModeForModel } from "@/lib/model-capabilities"
@@ -125,17 +132,20 @@ export function PendingQuestionsPanel({
     : lastAssistant
       ? `assistant:${lastAssistant.id}:${questions.map((q) => q.id).join("|")}`
       : "none"
+  const sending = useAnswerSubmissions(
+    (submissions) => submissions[questionBatchId]?.sending === true
+  )
 
   useEffect(() => {
     if (currentStep >= questions.length) setCurrentStep(0)
   }, [currentStep, questions.length])
 
   useEffect(() => {
-    setAnswers({})
+    setAnswers(useAnswerSubmissions.getState()[questionBatchId]?.drafts ?? {})
     setCurrentStep(0)
   }, [questionBatchId])
 
-  if (dismissedBatchId === questionBatchId || questions.length === 0)
+  if (sending || dismissedBatchId === questionBatchId || questions.length === 0)
     return null
 
   const progress = derivePendingUserInputProgress(
@@ -165,138 +175,123 @@ export function PendingQuestionsPanel({
       )
       return
     }
+    if (!threadId || useAnswerSubmissions.getState()[questionBatchId]?.sending)
+      return
 
-    setDismissedBatchId(questionBatchId) // Hide panel immediately
-    const answeredPairs: { question: string; answer: string }[] = []
-    const structuredAnswers: Record<string, unknown> = completedAnswers
-
-    for (const q of questions) {
-      const answer = completedAnswers[q.id]
-      const displayAnswer = answerToText(answer) || "skipped"
-      if (!pendingProviderInput && threadId) {
-        useChatStore.getState().answerQuestion(threadId, q.id, displayAnswer)
-      }
-      answeredPairs.push({ question: q.text, answer: displayAnswer })
+    // Hides the panel until the answers have arrived or were refused.
+    updateAnswerSubmission(questionBatchId, { sending: true, drafts: answers })
+    try {
+      if (pendingProviderInput)
+        await answerProvider(threadId, pendingProviderInput, completedAnswers)
+      else await answerReply(threadId, completedAnswers)
+      forgetAnswerSubmission(questionBatchId)
+    } catch (e) {
+      log.warn("Failed to submit question answers", e)
+      updateAnswerSubmission(questionBatchId, { sending: false })
+      toast.error("Could not send your answers", {
+        description: describeAnswerFailure(e),
+      })
     }
-
-    if (threadId && pendingProviderInput && answeredPairs.length > 0) {
-      try {
-        const response = await respondToUserInput(
-          threadId,
-          pendingProviderInput.providerKind,
-          pendingProviderInput.requestId,
-          structuredAnswers,
-          pendingProviderInput.providerInstanceId ??
-            selectedProvider?.providerInstanceId ??
-            null
-        )
-        if (response.status === "failed") {
-          const detail = response.error ?? "Provider user input response failed"
-          const providerInstanceId =
-            pendingProviderInput.providerInstanceId ??
-            selectedProvider?.providerInstanceId ??
-            null
-          useChatStore.getState().upsertThreadActivity(threadId, {
-            id: `${threadId}::provider.user-input.respond.failed::${pendingProviderInput.requestId}`,
-            threadId,
-            providerInstanceId,
-            kind: "provider.user-input.respond.failed",
-            tone: "error",
-            summary: "Provider user input response failed",
-            payload: {
-              providerKind: pendingProviderInput.providerKind,
-              providerInstanceId,
-              requestId: pendingProviderInput.requestId,
-              detail,
-            },
-            sequence: Date.now() * 1000,
-            createdAt: new Date().toISOString(),
-          })
-          if (!isStalePendingRequestFailureDetail(detail)) {
-            setDismissedBatchId(null)
-          }
-          return
-        }
-        const providerInstanceId =
-          pendingProviderInput.providerInstanceId ??
-          selectedProvider?.providerInstanceId ??
-          null
-        useChatStore.getState().upsertThreadActivity(threadId, {
-          id: `${threadId}::user-input.resolved::${pendingProviderInput.requestId}`,
-          threadId,
-          providerInstanceId,
-          kind: "user-input.resolved",
-          tone: "info",
-          summary: "User input answered",
-          payload: {
-            providerKind: pendingProviderInput.providerKind,
-            providerInstanceId,
-            requestId: pendingProviderInput.requestId,
-            decision: "answer",
-            answers: structuredAnswers,
-          },
-          sequence: Number.MAX_SAFE_INTEGER,
-          createdAt: new Date().toISOString(),
-        })
-      } catch (e) {
-        setDismissedBatchId(null)
-        log.warn("Failed to submit provider user input", e)
-        return
-      }
-    } else if (threadId && answeredPairs.length > 0) {
-      // Build a clean answer string for the AI
-      const answerText = answeredPairs
-        .map((p) => `${p.question} ${p.answer}`)
-        .join("\n")
-
-      // Add as user message with answeredQuestions metadata for display
-      const dispatchUserMessage = {
-        id: crypto.randomUUID(),
-        role: "user",
-        content: `Answered ${answeredPairs.length} question${answeredPairs.length > 1 ? "s" : ""}`,
-        answeredQuestions: answeredPairs,
-        createdAt: new Date().toISOString(),
-      } as const
-      useChatStore.getState().addMessage(threadId, dispatchUserMessage)
-
-      // Send the actual answers to the AI
-      useChatStore.getState().appendStreamDelta(threadId, "")
-      resolveProviderTarget(selectedProvider, selectedModel)
-        .then((target) =>
-          sendChatMessage(
-            threadId,
-            answerText,
-            selectedModel,
-            target.providerKind,
-            coerceThinkingModeForModel(
-              selectedProvider,
-              selectedModel,
-              thinkingMode
-            ),
-            chatMode,
-            resolveThreadRuntimePath(
-              useChatStore
-                .getState()
-                .threads.find((candidate) => candidate.id === threadId)
-            ),
-            specialMode,
-            permissionLevel,
-            target.openaiTransport,
-            null,
-            target.providerInstanceId,
-            contextWindow,
-            null,
-            dispatchUserMessage
-          )
-        )
-        .catch((e) => {
-          log.warn("Failed to submit pending question answers", e)
-        })
-    }
-
-    setAnswers({})
-    setCurrentStep(0)
   }
+
+  const answerProvider = async (
+    threadId: string,
+    request: PendingProviderUserInput,
+    structuredAnswers: Record<string, unknown>
+  ) => {
+    const providerInstanceId =
+      request.providerInstanceId ?? selectedProvider?.providerInstanceId ?? null
+    try {
+      const response = await respondToUserInput(
+        threadId,
+        request.providerKind,
+        request.requestId,
+        structuredAnswers,
+        providerInstanceId
+      )
+      if (response.status === "failed") throw new Error(response.error)
+    } catch (e) {
+      // Closes the panel when the provider no longer knows the request.
+      useChatStore.getState().upsertThreadActivity(threadId, {
+        id: `${threadId}::provider.user-input.respond.failed::${request.requestId}`,
+        threadId,
+        providerInstanceId,
+        kind: "provider.user-input.respond.failed",
+        tone: "error",
+        summary: "Provider user input response failed",
+        payload: {
+          providerKind: request.providerKind,
+          providerInstanceId,
+          requestId: request.requestId,
+          detail: describeAnswerFailure(e),
+        },
+        sequence: Date.now() * 1000,
+        createdAt: new Date().toISOString(),
+      })
+      throw e
+    }
+    useChatStore.getState().upsertThreadActivity(threadId, {
+      id: `${threadId}::user-input.resolved::${request.requestId}`,
+      threadId,
+      providerInstanceId,
+      kind: "user-input.resolved",
+      tone: "info",
+      summary: "User input answered",
+      payload: {
+        providerKind: request.providerKind,
+        providerInstanceId,
+        requestId: request.requestId,
+        decision: "answer",
+        answers: structuredAnswers,
+      },
+      sequence: Number.MAX_SAFE_INTEGER,
+      createdAt: new Date().toISOString(),
+    })
+  }
+
+  const answerReply = (
+    threadId: string,
+    completedAnswers: Record<string, string | string[]>
+  ) =>
+    sendQuestionAnswers({
+      threadId,
+      batchId: questionBatchId,
+      answers: questions.map((q) => ({
+        question: q.text,
+        answer: answerToText(completedAnswers[q.id]) || "skipped",
+      })),
+      send: async (answerText, dispatchUserMessage) => {
+        const target = await resolveProviderTarget(
+          selectedProvider,
+          selectedModel
+        )
+        return sendChatMessage(
+          threadId,
+          answerText,
+          selectedModel,
+          target.providerKind,
+          coerceThinkingModeForModel(
+            selectedProvider,
+            selectedModel,
+            thinkingMode
+          ),
+          chatMode,
+          resolveThreadRuntimePath(
+            useChatStore
+              .getState()
+              .threads.find((candidate) => candidate.id === threadId)
+          ),
+          specialMode,
+          permissionLevel,
+          target.openaiTransport,
+          null,
+          target.providerInstanceId,
+          contextWindow,
+          null,
+          dispatchUserMessage
+        )
+      },
+    })
 
   const handleNext = () => {
     if (!progress.canAdvance) return
@@ -316,6 +311,7 @@ export function PendingQuestionsPanel({
   // questions from the assistant message so this panel won't re-open. No
   // follow-up turn is sent to the model.
   const handleAbort = async () => {
+    forgetAnswerSubmission(questionBatchId)
     setAnswers({})
     setCurrentStep(0)
     setDismissedBatchId(questionBatchId)

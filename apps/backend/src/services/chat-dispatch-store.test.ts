@@ -288,6 +288,32 @@ describe("ChatDispatchStore", () => {
     expect(recoverChatDispatchesAfterRestart(dispatches, bindings)).toEqual([])
   })
 
+  it("adds the answered questions to a dispatched message once", () => {
+    reserve("message-answers", "Answered 1 question", "claude-main")
+    const save = (answer: string) =>
+      threads.upsertMessage({
+        thread_id: "thread-1",
+        message: {
+          message_id: "message-answers",
+          turn_id: null,
+          role: "user",
+          content: "renderer attempted overwrite",
+          created_at: "2026-01-01T00:00:00.000Z",
+          extra: { answeredQuestions: [{ question: "Database?", answer }] },
+        },
+      })
+    save("Postgres")
+    save("SQLite")
+
+    expect(threads.getMessage("thread-1", "message-answers")).toMatchObject({
+      content: "Answered 1 question",
+      extra: {
+        dispatchStatus: "pending",
+        answeredQuestions: [{ question: "Database?", answer: "Postgres" }],
+      },
+    })
+  })
+
   it("uses chat_dispatches as authority for history and renderer saves", () => {
     reserve("message-accepted", "accepted user", "claude-main")
     dispatches.markAccepted({
