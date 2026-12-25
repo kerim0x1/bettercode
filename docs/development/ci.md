@@ -9,11 +9,14 @@ Read this before editing or opening a pull request. The workflow is [.github/wor
 | `release:check --scope tests` | Linux x64, Windows x64, macOS x64; macOS arm64 inside its `release:check` job | Packaging, desktop UI, backend and remote tests. |
 | `release:check` (`--scope platform`) | Linux x64, Windows x64, macOS arm64, macOS x64 | Clean install, production build, packaging, packaged-app launch, installers, and installer smoke. |
 | Node source and build | Linux, Windows, macOS on Node 24 | Tests and production build under the next supported Node line. |
-| Phone app on Android | Android emulator | APK build, package checks, and device flows. |
-| Phone app on iOS | iOS simulator | iOS build, package checks, and device flows. |
+| Whether the phone jobs are needed | Every push, and pull requests from forks | Decides whether the two phone jobs run (`scripts/ci-plan.mjs`). |
+| Phone app on Android | Android emulator, when the phone app uses a changed file | APK build, package checks, and device flows. |
+| Phone app on iOS | iOS simulator, when the phone app uses a changed file | iOS build, package checks, and device flows. |
 | Automatic release | Successful CI push run on the current `main` commit | Prepare the next shared version and changelog section in a tag-only commit, then dispatch the full Release workflow on that tag. |
 
 Together the jobs run every step of the `npm run release:check` a release has to pass, split so that they run at the same time. `scripts/ci-workflows.test.mjs` fails when a step belongs to no job, or when the tests or the build and installers miss a platform. The Release workflow runs the gate in one piece on all four platforms, so a check that CI runs only on Linux still gates every release on the others.
+
+A branch leaves the phone jobs out only when all files it changed are ones the phone app does not use (`DESKTOP_ONLY` in `scripts/ci-plan.mjs`: `apps/ui`, `apps/backend`, `apps/shell`, `docs`, `licenses` and Markdown files in the root). It is compared with the commit where it left `main`, so a push that only changes docs does not hide an earlier failure. `main` runs them unless they passed for exactly the same files in the last seven days, usually on the merged branch. Forks, manual runs (`workflow_dispatch`) and anything the plan cannot find out run them.
 
 For branches in this repository, the push run covers the code. For forked contributions, the pull request run covers it. The contributor job runs for both event types. All applicable jobs should pass before merge; check the failing job's log and the uploaded mobile evidence when a device flow fails. A green push run on `main` starts the separate Automatic release workflow. The protected `main` branch is not changed by that workflow. Its tag-only commit does not trigger CI through `GITHUB_TOKEN`; the dispatched tag release repeats the full platform gate before publishing.
 
