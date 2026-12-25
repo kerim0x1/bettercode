@@ -169,9 +169,10 @@ export function useMarketplaceCatalog({ includeSkills = true } = {}) {
             throw new Error(res?.error || "skills.sh install failed")
         }
         if (!alive.current) return
-        setInstalledNow((current) => new Set(current).add(item.id))
+        if (item.category === "skill")
+          setInstalledNow((current) => new Set(current).add(item.id))
         toast.success(`${item.name} installed`)
-        void refresh()
+        await refresh()
       } catch (error) {
         const message = errorText(error)
         if (!message.toLowerCase().includes("cancelled")) {
