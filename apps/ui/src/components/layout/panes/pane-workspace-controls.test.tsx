@@ -121,4 +121,23 @@ describe("project card", () => {
     await click("Switch branch")
     expect(button("only-in-a")).toBeUndefined()
   })
+
+  it("publishes a branch that has no upstream yet", async () => {
+    state.status = { ...status, modified: [], is_clean: true, upstream: null }
+    await render()
+    await click("Commit options")
+    await click("Publish branch")
+    expect(git.gitPush).toHaveBeenCalledWith("/project-a", {
+      setUpstream: true,
+      branch: "feat/usage",
+    })
+  })
+
+  it("offers no push for a detached checkout or a pushed branch", async () => {
+    await click("Commit options")
+    expect(button("Publish branch")).toBeUndefined()
+    state.status = { ...status, branch: "HEAD (no branch)", upstream: null }
+    await render()
+    expect(button("Publish branch")).toBeUndefined()
+  })
 })

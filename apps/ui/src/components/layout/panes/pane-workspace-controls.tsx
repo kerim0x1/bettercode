@@ -808,6 +808,11 @@ function CommitRow({
   const [message, setMessage] = useState("")
   const [busy, setBusy] = useState<"commit" | "push" | null>(null)
   const ahead = status.ahead
+  // Git counts "ahead" only against an upstream, which a new branch lacks.
+  const unpublished =
+    !status.upstream &&
+    Boolean(status.branch) &&
+    status.branch !== "HEAD (no branch)"
 
   const commit = async () => {
     const text = message.trim()
@@ -890,7 +895,7 @@ function CommitRow({
               </button>
             </form>
           )}
-          {ahead > 0 ? (
+          {ahead > 0 || unpublished ? (
             <button
               type="button"
               onClick={() => void push()}
@@ -900,7 +905,9 @@ function CommitRow({
               {busy === "push" ? (
                 <Loader2Icon className="size-3 animate-spin motion-reduce:animate-none" />
               ) : null}
-              Push {ahead} {ahead === 1 ? "commit" : "commits"}
+              {unpublished
+                ? "Publish branch"
+                : `Push ${ahead} ${ahead === 1 ? "commit" : "commits"}`}
             </button>
           ) : null}
         </div>
