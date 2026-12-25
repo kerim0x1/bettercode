@@ -4,6 +4,13 @@ import fs from "fs"
 import path from "path"
 import { defineConfig, type Plugin } from "vite"
 
+const REPO_ROOT = path.resolve(__dirname, "../..")
+// `npm run worktree:link` links each package into another checkout, and Vite
+// serves fonts and other files from their real place only when it is listed.
+const PACKAGES_ROOT = path.dirname(
+  fs.realpathSync(path.join(REPO_ROOT, "node_modules/vite"))
+)
+
 // ─────────────────────────────────────────────────────────────────────
 // Vendor chunk routing. Each entry lists the EXACT npm package names
 // (top-level or scope) that should land in that chunk.
@@ -210,6 +217,7 @@ export default defineConfig({
   server: {
     port: 0,
     strictPort: false,
+    fs: { allow: [REPO_ROOT, PACKAGES_ROOT] },
     watch: {
       ignored: [
         "**/.codex/**",
