@@ -970,31 +970,9 @@ async function terminateWorkspaceProcessTree(
       )
       return
     }
-    let softStopSucceeded = false
-    try {
-      await runWindowsTaskkill(pid, false, {
-        timeoutMs: Math.min(2_000, timeoutMs),
-      })
-      softStopSucceeded = true
-    } catch {
-      // Escalate below while the root PID is still owned by this child.
-    }
-    if (softStopSucceeded && !record.rootExited) {
-      try {
-        await waitForWorkspacePromise(
-          record.rootExit,
-          Math.min(1_000, Math.max(1, timeoutMs - 2_000)),
-          `${record.label} ignored graceful Windows tree termination`
-        )
-      } catch {
-        // Force the same still-owned process tree below.
-      }
-    }
-    if (!record.rootExited) {
-      await runWindowsTaskkill(pid, true, {
-        timeoutMs: Math.max(1, timeoutMs - 3_000),
-      })
-    }
+    await runWindowsTaskkill(pid, true, {
+      timeoutMs: Math.max(1, timeoutMs - 3_000),
+    })
   } else {
     await ensurePosixProcessGroupTerminated(pid)
   }

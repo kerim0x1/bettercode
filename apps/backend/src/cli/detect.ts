@@ -943,8 +943,11 @@ async function terminateProbeProcessTree(
   child: ChildProcess
 ): Promise<boolean> {
   if (hasChildExited(child)) return true
-  await signalProbeProcessTree(child, "SIGTERM")
-  if (await waitForProbeChildExit(child, 250)) return true
+  // Windows has no graceful request for a console process without a window.
+  if (!IS_WIN) {
+    await signalProbeProcessTree(child, "SIGTERM")
+    if (await waitForProbeChildExit(child, 250)) return true
+  }
   await signalProbeProcessTree(child, "SIGKILL")
   return await waitForProbeChildExit(child, 2_000)
 }
@@ -955,14 +958,11 @@ async function signalProbeProcessTree(
 ): Promise<void> {
   if (hasChildExited(child)) return
   if (IS_WIN && child.pid) {
-    const killed =
-      (
-        await runWindowsTaskkillDetailed(child.pid, signal === "SIGKILL", {
-          timeoutMs: 2_000,
-        })
-      ).status === "closed"
-    if (killed || hasChildExited(child)) return
-    if (signal !== "SIGKILL") return
+    const result = await runWindowsTaskkillDetailed(child.pid, true, {
+      timeoutMs: 2_000,
+    })
+    if (result.status === "closed" && result.code === 0) return
+    if (hasChildExited(child)) return
   } else if (child.pid) {
     try {
       process.kill(-child.pid, signal)

@@ -315,6 +315,32 @@ describe("Git child process lifecycle", () => {
     expect(git.activeProcessCount()).toBe(0)
   })
 
+  it("ends a Windows Git tree with one forced taskkill", async () => {
+    const gitChild = createFakeChild(41_005)
+    const taskkillArgs: string[][] = []
+    const spawn = vi.fn((command: string, args: string[]) => {
+      if (command === "git") return gitChild.process
+      taskkillArgs.push(args)
+      const taskkill = createFakeChild(46_000 + taskkillArgs.length)
+      queueMicrotask(() => {
+        // Windows refuses a request without /F for a console process.
+        const forced = args.includes("/F")
+        if (forced) gitChild.close(1)
+        taskkill.close(forced ? 0 : 128)
+      })
+      return taskkill.process
+    })
+    useFakeGitProcesses({
+      platform: "win32",
+      spawn: spawn as unknown as typeof import("node:child_process").spawn,
+    })
+
+    const gitFailure = rejectedValue(stageAll("C:\\repo"))
+    await expect(git.shutdownAll(5_000)).resolves.toBe(1)
+    await expect(gitFailure).resolves.toMatchObject({ survivor: false })
+    expect(taskkillArgs).toEqual([["/pid", "41005", "/T", "/F"]])
+  })
+
   it("waits for a timed-out taskkill helper to close after killing it", async () => {
     const gitChild = createFakeChild(41_004)
     const taskkillChildren: FakeChild[] = []

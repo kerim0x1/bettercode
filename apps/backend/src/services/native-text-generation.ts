@@ -2348,12 +2348,7 @@ async function signalChildProcessTree(
   child: ChildProcess,
   signal: NodeJS.Signals
 ): Promise<void> {
-  if (process.platform === "win32" && child.pid) {
-    if (hasChildExited(child)) return
-    const killed = await runWindowsTaskkill(child.pid, signal === "SIGKILL")
-    if (killed || hasChildExited(child)) return
-    if (signal !== "SIGKILL") return
-  } else if (child.pid) {
+  if (child.pid) {
     try {
       process.kill(-child.pid, signal)
       return
@@ -2379,7 +2374,7 @@ async function terminateChildProcessTree(
     // Windows has no stable process-group identifier in Node. Use taskkill's
     // tree traversal with /F while the root PID is still owned by this child;
     // falling back after the root exits would risk PID-reuse collateral damage.
-    const killed = await runWindowsTaskkill(pid, true)
+    const killed = await runWindowsTaskkill(pid)
     if (!killed) {
       try {
         child.kill("SIGKILL")
@@ -2419,11 +2414,8 @@ async function stopChildProcess(child: ChildProcess): Promise<void> {
   }
 }
 
-async function runWindowsTaskkill(
-  pid: number,
-  force: boolean
-): Promise<boolean> {
-  const result = await runWindowsTaskkillDetailed(pid, force, {
+async function runWindowsTaskkill(pid: number): Promise<boolean> {
+  const result = await runWindowsTaskkillDetailed(pid, true, {
     timeoutMs: NATIVE_TASKKILL_TIMEOUT_MS,
   })
   return result.status === "closed" && result.code === 0
