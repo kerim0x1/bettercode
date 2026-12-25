@@ -192,11 +192,10 @@ const SEARCH_ABSOLUTE_MAX = 5000
 // while still bounding pathological symlink chains together with the
 // visited-set + wall-clock cap below.
 const SEARCH_DEPTH_CAP = 20
-// Bumped from 500ms / 1000ms — interactive search across the whole user
+// Bumped from 1000ms — interactive search across the whole user
 // home should be willing to wait a beat for thoroughness; the AbortController
 // on every keystroke keeps the perceived latency low because in-flight
 // queries are cancelled when the user keeps typing.
-const SEARCH_SOFT_BUDGET_MS = 1500
 const SEARCH_HARD_BUDGET_MS = 3000
 const SEARCH_VISITED_CAP = 200_000
 // Skip these directory names entirely during recursive search — they
@@ -244,6 +243,15 @@ function scoreMatch(name: string, needle: string): number {
   return -1
 }
 
+async function isDirectory(target: string): Promise<boolean> {
+  try {
+    return (await fs.stat(target)).isDirectory()
+  } catch {
+    // A broken link, or a target this user may not read.
+    return false
+  }
+}
+
 export async function searchTree(
   rawRoot: unknown,
   query: unknown,
@@ -289,22 +297,23 @@ export async function searchTree(
 
       const abs = path.join(dir, d.name)
       const score = scoreMatch(d.name, needle)
+      const isDir =
+        d.isDirectory() || (d.isSymbolicLink() && (await isDirectory(abs)))
       if (score >= 0 || !needle) {
         hits.push({
           path: abs,
           name: d.name,
-          isDir: d.isDirectory() || d.isSymbolicLink(),
+          isDir,
           score: score < 0 ? 0 : score,
         })
       }
 
-      if (d.isDirectory() || d.isSymbolicLink()) {
+      if (isDir) {
         // Skip dependency / cache / build dirs that explode the walk
         // without containing user-meaningful matches.
         if (SEARCH_SKIP_DIRS.has(d.name)) continue
         // Symlink cycle guard — resolve realpath and skip if already visited.
-        // Soft budget controls recursion depth for symlinks specifically;
-        // non-symlink dirs don't pay the realpath cost.
+        // Non-symlink dirs don't pay the realpath cost.
         let realTarget = abs
         if (d.isSymbolicLink()) {
           try {
@@ -316,10 +325,6 @@ export async function searchTree(
             if (!isPathWithin(rootReal, realTarget)) continue
             if (visited.has(realTarget)) continue
             if (visited.size < SEARCH_VISITED_CAP) visited.add(realTarget)
-            // Confirm it's a directory before descending — file symlinks
-            // should not recurse.
-            const st = await fs.stat(realTarget)
-            if (!st.isDirectory()) continue
           } catch {
             continue
           }
@@ -331,7 +336,7 @@ export async function searchTree(
     return false
   }
 
-  await walk(root, 0)
+  const truncated = await walk(root, 0)
 
   // Rank: higher score first, then shorter name (more specific),
   // then alphabetical.
@@ -342,8 +347,6 @@ export async function searchTree(
   })
 
   const tookMs = Date.now() - start
-  const truncated =
-    hits.length >= requestedLimit || tookMs > SEARCH_SOFT_BUDGET_MS
   return { entries: hits.slice(0, requestedLimit), truncated, tookMs }
 }
 

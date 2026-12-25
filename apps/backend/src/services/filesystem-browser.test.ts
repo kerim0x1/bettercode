@@ -155,6 +155,53 @@ describe("searchTree", () => {
     expect(result.entries.map((e) => e.name)).toContain("needle.txt")
   })
 
+  it("lists a link as what it points to", async (context) => {
+    const outside = mkTemp("bc-fs-outside-")
+    try {
+      fsSync.writeFileSync(path.join(tmp, "target.txt"), "x")
+      fsSync.symlinkSync(
+        outside,
+        path.join(tmp, "link-folder"),
+        process.platform === "win32" ? "junction" : "dir"
+      )
+      try {
+        fsSync.symlinkSync(
+          path.join(tmp, "target.txt"),
+          path.join(tmp, "link-file"),
+          "file"
+        )
+      } catch (error) {
+        // Windows allows file links only with developer mode or elevation.
+        if ((error as NodeJS.ErrnoException).code !== "EPERM") throw error
+        context.skip()
+      }
+
+      const result = await searchTree(tmp, "link-", 10)
+      expect(
+        result.entries.map((entry) => [entry.name, entry.isDir]).sort()
+      ).toEqual([
+        ["link-file", false],
+        ["link-folder", true],
+      ])
+    } finally {
+      fsSync.rmSync(outside, { recursive: true, force: true })
+    }
+  })
+
+  it("does not call a slow but complete search truncated", async () => {
+    fsSync.writeFileSync(path.join(tmp, "needle.txt"), "x")
+    const now = vi.spyOn(Date, "now").mockReturnValue(10_000)
+    now.mockReturnValueOnce(8_000)
+    try {
+      const result = await searchTree(tmp, "needle", 10)
+      expect(result.tookMs).toBe(2_000)
+      expect(result.entries).toHaveLength(1)
+      expect(result.truncated).toBe(false)
+    } finally {
+      now.mockRestore()
+    }
+  })
+
   it("does not loop on symlink cycles", async () => {
     // Only meaningful on POSIX; skip on Windows where fs.symlink needs elevated perms.
     if (process.platform === "win32") return
