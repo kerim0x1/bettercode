@@ -327,7 +327,7 @@ export default defineConfig([
     rules: warnOnly(js.configs.recommended.rules),
   },
   {
-    files: ['scripts/**/*.mjs'],
+    files: ['scripts/**/*.mjs', 'evals/**/*.mjs'],
     languageOptions: {
       ecmaVersion: 'latest',
       sourceType: 'module',

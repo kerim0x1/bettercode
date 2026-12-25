@@ -39,6 +39,7 @@ If you have a dependency checkout from another Node version, reinstall using the
 | `packages/schema` | Shared types, validation, and public contracts. |
 | `packages/util` | Shared utilities. |
 | `scripts` | Build, packaging, verification, and smoke-test tools. |
+| `evals` | Small tasks that measure how well a [coding agent](../../evals/agents/README.md) works with the instructions in this repository. |
 | `remotion` | Optional local video/demo compositions; the directory is Git-ignored, while its supporting scripts stay tracked. |
 | `docs` | Architecture, remote-access, development, and release documentation. |
 
