@@ -287,6 +287,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 - Editor: undo keeps working in an open file after you looked at an image, a comparison or a file that was still loading, or opened the split view.
 - Title bar menus: New Chat opens the same dialog as Ctrl+N and no longer creates a chat when you cancel, Report Issue opens this project's issues, and About shows the version.
 - Setup: the CLI Tools page no longer shows spinning marks forever when the check fails.
+- The warning about unavailable secure storage comes back when the keyring fails again after it had worked, even if you dismissed an earlier warning.
 - **Cursor CLI detection and models.** Native Windows installs are found without adding the CLI to `PATH`. Cursor's available models and options come from its signed-in ACP session, with account-specific cached results; provider refresh rechecks them. Model selection uses the exact ACP value, and stable CLI channels are no longer rejected by a fixed gate.
 - **Slow Cursor ACP starts no longer immediately disable the provider.** Cursor and Grok ACP session starts and stops use longer bounded deadlines, and stopping a provider cancels a session that is still starting before it can leave a late process behind.
 - With a tag or a single commit checked out, new worktrees and automations start from it instead of failing with "thread worktree create failed", and the branch list no longer shows "(HEAD detached at …)" as a branch.
