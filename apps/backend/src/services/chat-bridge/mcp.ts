@@ -447,7 +447,7 @@ export class ChatBridgeMcpHarness {
       "send_to_chat",
       {
         description:
-          "Send a message or reply to an agent in another BetterC0de chat. By default (wakeAgent: true) this delivers an attributed agent-to-agent message (including your provider, AI model, and chat title) into targetThreadId and wakes its agent so it responds. When replying back to another agent who just messaged you, pass isReply: true and wakeAgent: false (so your reply appears live in their chat without causing a loop) or wakeAgent: true if you need them to act further. Set waitForReply: true to wait up to timeoutSeconds for the target agent's reply.",
+          "Send a message or reply to an agent in another BetterC0de chat. By default (wakeAgent: true) this delivers an attributed agent-to-agent message (including your provider, AI model, and chat title) into targetThreadId and wakes its agent so it responds. When replying back to another agent who just messaged you, pass isReply: true and wakeAgent: false (so your reply appears live in their chat without causing a loop) or wakeAgent: true if you need them to act further. Set waitForReply: true to wait up to timeoutSeconds for the target agent's reply. Pass a new requestId with each message and repeat it only to retry a call that failed or timed out, so the message is not delivered twice.",
         inputSchema: sendToChatInputSchema,
         outputSchema: sendToChatOutputSchema,
         annotations: { readOnlyHint: false, idempotentHint: true },

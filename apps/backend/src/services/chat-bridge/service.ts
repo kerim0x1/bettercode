@@ -537,6 +537,7 @@ export class ChatBridgeService {
     string,
     { result: SendToChatOutput; expiresAt: number }
   >()
+  private readonly pendingSends = new Map<string, Promise<SendToChatOutput>>()
 
   constructor(private readonly deps: ChatBridgeDependencies) {
     const db = deps.db
@@ -1126,6 +1127,8 @@ export class ChatBridgeService {
       if (existing && existing.expiresAt > Date.now()) {
         return existing.result
       }
+      const pending = this.pendingSends.get(idempotencyKey)
+      if (pending) return pending
     }
 
     this.enforceSendRateLimit(callerThreadId)
@@ -1403,38 +1406,37 @@ export class ChatBridgeService {
       expiresAt: Date.now() + HOP_TTL_MS,
     })
 
-    try {
-      await this.deps.dispatchTurn(dispatchBody)
-      this.persistNoteActivity(notePayload, true)
-    } catch (error) {
-      // If another turn raced ahead (`turn_active` 409), gracefully fall back to inbox!
-      const status = error as { statusCode?: number; code?: string }
-      if (status?.statusCode === 409 || status?.code === "turn_active") {
-        this.persistNoteActivity(
-          {
-            ...notePayload,
-            mode: "note",
+    const deliver = async (): Promise<SendToChatOutput> => {
+      try {
+        await this.deps.dispatchTurn(dispatchBody)
+        this.persistNoteActivity(notePayload, true)
+      } catch (error) {
+        // If another turn raced ahead (`turn_active` 409), gracefully fall back to inbox!
+        const status = error as { statusCode?: number; code?: string }
+        if (status?.statusCode === 409 || status?.code === "turn_active") {
+          this.persistNoteActivity(
+            {
+              ...notePayload,
+              mode: "note",
+              messageId: null,
+              readAt: null,
+            },
+            true
+          )
+          return saveResult({
+            noteId,
+            targetThreadId,
+            targetTitle,
+            delivery: "queued_in_inbox",
             messageId: null,
-            readAt: null,
-          },
-          true
-        )
-        return saveResult({
-          noteId,
-          targetThreadId,
-          targetTitle,
-          delivery: "queued_in_inbox",
-          messageId: null,
-          hopCount: nextHop,
-          reply: null,
-          detail: `Target chat '${targetTitle}' became busy before dispatch. Saved to its cross-chat inbox instead.`,
-        })
+            hopCount: nextHop,
+            reply: null,
+            detail: `Target chat '${targetTitle}' became busy before dispatch. Saved to its cross-chat inbox instead.`,
+          })
+        }
+        this.deps.reportError?.(error)
+        throw error
       }
-      this.deps.reportError?.(error)
-      throw error
-    }
-
-    if (!waitForReply) {
       return saveResult({
         noteId,
         targetThreadId,
@@ -1446,6 +1448,14 @@ export class ChatBridgeService {
         detail: `Delivered and woke agent in '${targetTitle}'. Use read_chat("${targetThreadId}") to inspect its response.`,
       })
     }
+    // Cached before the wait below: a caller that gives up waiting retries
+    // with the same requestId and must not start a second turn.
+    const delivery = deliver().finally(() => {
+      if (idempotencyKey) this.pendingSends.delete(idempotencyKey)
+    })
+    if (idempotencyKey) this.pendingSends.set(idempotencyKey, delivery)
+    const delivered = await delivery
+    if (!waitForReply || delivered.delivery !== "triggered") return delivered
 
     const timeoutMs =
       Math.min(

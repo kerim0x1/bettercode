@@ -403,6 +403,67 @@ describe("ChatBridgeService & ChatBridgeMcpHarness", () => {
     expect(passive.delivery).toBe("inbox_note")
   })
 
+  it("sends once when a caller gives up waiting and retries with its requestId", async () => {
+    const f = createFixture()
+    f.dispatchTurn.mockImplementation(async (body) => {
+      f.dispatched.push(body)
+      f.running.add(body.thread_id)
+    })
+    const input = {
+      targetThreadId: "thread-vps",
+      message: "Which port is free?",
+      waitForReply: true,
+      timeoutSeconds: 5,
+      requestId: "retry-1",
+    }
+    const client = new AbortController()
+    const first = f.service.sendToChat("thread-codex", input, client.signal)
+    setTimeout(() => client.abort(), 20)
+    await expect(first).rejects.toThrow(/abort/i)
+    f.running.clear()
+
+    const retry = await f.service.sendToChat("thread-codex", input)
+    expect(f.dispatched).toHaveLength(1)
+    expect(retry.delivery).toBe("triggered")
+    expect(retry.messageId).toBe(f.dispatched[0]?.user_message_id)
+  })
+
+  it("joins calls that repeat a requestId while the message is being delivered", async () => {
+    const f = createFixture()
+    const release: Array<() => void> = []
+    f.dispatchTurn.mockImplementation(async (body) => {
+      f.dispatched.push(body)
+      await new Promise<void>((resolve) => release.push(resolve))
+    })
+    const input = {
+      targetThreadId: "thread-vps",
+      message: "Which port is free?",
+      requestId: "parallel-1",
+    }
+    const first = f.service.sendToChat("thread-codex", input)
+    const second = f.service.sendToChat("thread-codex", input)
+    for (const resolve of release) resolve()
+    const results = await Promise.all([first, second])
+    expect(f.dispatched).toHaveLength(1)
+    expect(results[1]).toEqual(results[0])
+  })
+
+  it("lets a caller retry a requestId whose delivery failed", async () => {
+    const f = createFixture()
+    f.dispatchTurn.mockRejectedValueOnce(new Error("provider is offline"))
+    const input = {
+      targetThreadId: "thread-vps",
+      message: "Which port is free?",
+      requestId: "failed-1",
+    }
+    await expect(f.service.sendToChat("thread-codex", input)).rejects.toThrow(
+      "provider is offline"
+    )
+    const retry = await f.service.sendToChat("thread-codex", input)
+    expect(retry.delivery).toBe("triggered")
+    expect(f.dispatched).toHaveLength(1)
+  })
+
   it("never switches an existing chat's active provider or model on cross-chat relay and keeps passive replies free of sender model pollution", async () => {
     const f = createFixture()
     // Simulate a Claude chat whose settings_json got stamped with a different
