@@ -833,7 +833,7 @@ export async function collectCodexUsage(options: {
   const splitCoverage = totalTokens > 0 ? splitTotal / totalTokens : 1
   if (splitTotal > 0 && splitCoverage < 0.95) {
     notes.push(
-      `The token split is read from the end of each session log and covers ${percent(splitCoverage)} of those tokens; the rest belongs to logs whose final tally sits further back than the tail that is read.`
+      `The token split covers ${percent(splitCoverage)} of those tokens; the other session logs are missing, unreadable or too large to unpack.`
     )
   }
   if (missingRollouts > 0) {

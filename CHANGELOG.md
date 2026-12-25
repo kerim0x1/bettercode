@@ -167,6 +167,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 - Codex context usage reaches the app. The app-server reports usage as `total`, `last` and `modelContextWindow`, which BetterC0de read as empty, so Codex chats showed no context fill and BetterC0de could compact them on top of Codex's own automatic compaction.
 - The context display goes down right after a compaction. It kept the old value until the next answer had finished.
 - The usage page no longer shows a Codex limit as 0 % used when Codex did not say how much is used.
+- The usage page names the real reason when Codex's token split does not cover every token: session logs that are missing, unreadable or too large to unpack.
 - Claude is greyed out with a lock in the model menu when Claude Code is not installed or not signed in. Without a `claude` of its own the desktop app falls back to the Agent SDK's bundled binary, which starts but has no login, and BetterC0de took that as a ready provider. The hover hint now says to install Claude Code or run `claude auth login`.
 - Gemini 4 Neon and other Antigravity models can now lead orchestrated chats. Choose Claude Code, Codex and Grok CLI subagents together or separately. BetterC0de remembers all three selections when you reopen the chat.
 - Grok CLI models now work as orchestration workers. The worker catalog missed the runtime's `grok-cli` driver spelling, so every orchestrated turn with Grok selected failed with “No available Grok worker models” even though Grok worked as the main model.
