@@ -7,6 +7,7 @@ import type { ThreadFileRestoreResult } from "@betterc0de/schema/http-contracts"
 import { Hono } from "hono"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { AppState } from "../../appState"
+import { CheckpointTurnSlotStore } from "../../checkpointing/CheckpointTurnSlotStore"
 import { openDatabase } from "../../persistence/db"
 import { runMigrations } from "../../persistence/migrations"
 import { CheckpointDiffProjectionQuery } from "../../persistence/projections"
@@ -18,6 +19,7 @@ import {
   hasCheckpointRef,
   undoCheckpointRestore,
 } from "../../services/git"
+import { readThreadRewindPlan } from "../../services/thread-rewind"
 import { ThreadService } from "../../services/threads"
 import { withInertAppState } from "../../testUtils/inert-app-state"
 import { registerThreadsRoutes } from "./threads"
@@ -212,6 +214,59 @@ describe("message checkpoint restores", () => {
       messageId: "answer-3",
     })
     expect(response.status).toBe(409)
+  })
+
+  it("never restores another turn's files for a turn that has no checkpoint", async () => {
+    const { state, cwd, lookup, post } = test
+    const file = path.join(cwd, "main.txt")
+    fs.writeFileSync(file, "turn 2")
+    await captureCheckpoint({ cwd, checkpointRef: point.checkpointRef })
+    fs.writeFileSync(file, "turn 3")
+    // Turn 3 ended without a snapshot. In the numbering of old chats its ref
+    // would be the one that holds the end of turn 2.
+    state.db.exec(`
+      DELETE FROM turn_diffs WHERE turn_index = 3;
+      DELETE FROM checkpoint_diffs WHERE turn_id = 'dispatch-3';
+    `)
+    const slots = new CheckpointTurnSlotStore(state.db)
+    slots.allocate(threadId, 3)
+    slots.recordAdmission({
+      threadId,
+      turnKey: "turn:dispatch-3",
+      turnId: null,
+      dispatchTurnId: "dispatch-3",
+      turnCount: 3,
+      cwd,
+      baseCheckpointRef: checkpointRefForThreadTurn(threadId, 4),
+      checkpointRef: newerRef,
+    })
+    slots.abandonAdmission(threadId, "turn:dispatch-3", state.checkpointDiffs)
+    expect(slots.listAdmissions()).toEqual([])
+    expect(slots.reconcileThread(threadId)).toBe(3)
+
+    expect(await (await lookup("answer-3")).json()).toBeNull()
+    const undoNothing = await post({ turnCount: 3 }, "revert")
+    expect(await undoNothing.json()).toMatchObject({ reverted: false })
+    expect(fs.readFileSync(file, "utf8")).toBe("turn 3")
+
+    // What turn 3 changed is not known, so the list of files is not complete.
+    expect(await readThreadRewindPlan(state, threadId, "user-3")).toMatchObject(
+      {
+        changedFiles: [],
+        changedFilesTruncated: true,
+        fileRevert: { available: true, checkpointTurn: 2 },
+      }
+    )
+    const undo = await post({ turnCount: 2 }, "revert")
+    expect(await undo.json()).toMatchObject({
+      reverted: true,
+      rolledBackTurns: 1,
+      boundaryMessageId: "answer-2",
+    })
+    expect(fs.readFileSync(file, "utf8")).toBe("turn 2")
+    expect(state.checkpointDiffs.listCheckpointRefsByThread(threadId)).toEqual([
+      point.checkpointRef,
+    ])
   })
 
   it("refuses a session still pointing to the base project when a worktree is active", async () => {

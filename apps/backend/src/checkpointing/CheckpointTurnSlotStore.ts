@@ -1,4 +1,8 @@
 import type { Db } from "../persistence/db"
+import {
+  unavailableCheckpointRef,
+  type CheckpointDiffProjectionQuery,
+} from "../persistence/projections"
 
 const ADMISSION_ERROR_MAX_CHARS = 16_384
 const ADMISSION_ERROR_TRUNCATION_MARKER =
@@ -78,6 +82,7 @@ export class CheckpointTurnSlotStore {
   private readonly reconcileThreadTransaction
   private readonly recordAdmissionTransaction
   private readonly completeAdmissionTransaction
+  private readonly abandonAdmissionTransaction
   private readonly reconcileAllTransaction
 
   constructor(db: Db) {
@@ -352,6 +357,33 @@ export class CheckpointTurnSlotStore {
         }
       }
     )
+    this.abandonAdmissionTransaction = db.transaction(
+      (
+        threadId: string,
+        turnKey: string,
+        diffs: Pick<CheckpointDiffProjectionQuery, "recordRuntimeEvent">
+      ): void => {
+        const admission = this.getAdmission(threadId, turnKey)
+        if (!admission) {
+          throw new Error(
+            `Checkpoint admission for thread '${threadId}' and turn '${turnKey}' is missing.`
+          )
+        }
+        diffs.recordRuntimeEvent({
+          event_type: "turn.diff.updated",
+          thread_id: threadId,
+          payload: {
+            source: "checkpoint_reactor",
+            turn_index: admission.turnCount,
+            turn_id: admission.turnId,
+            dispatchTurnId: admission.dispatchTurnId,
+            checkpointRef: unavailableCheckpointRef(admission.turnCount),
+            unifiedDiff: "",
+          },
+        })
+        this.deleteAdmissionStmt.run(threadId, turnKey)
+      }
+    )
     this.reconcileAllTransaction = db.transaction((now: string): void => {
       this.deleteProjectedAdmissionsStmt.run()
       this.upsertAllSlotsStmt.run(now)
@@ -368,6 +400,19 @@ export class CheckpointTurnSlotStore {
 
   recordAdmission(input: RecordCheckpointTurnAdmissionInput): void {
     this.recordAdmissionTransaction(input)
+  }
+
+  /**
+   * Close a turn whose files could not be captured. It keeps its number, which
+   * an undo counts, but nothing can be restored to it. Left open, the next
+   * start would capture the files of that day as the end of this turn.
+   */
+  abandonAdmission(
+    threadId: string,
+    turnKey: string,
+    diffs: Pick<CheckpointDiffProjectionQuery, "recordRuntimeEvent">
+  ): void {
+    this.abandonAdmissionTransaction(threadId, turnKey, diffs)
   }
 
   completeAdmission(input: {

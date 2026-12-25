@@ -10,6 +10,12 @@ import {
 import { scopedToolActivityId } from "@betterc0de/schema/activity-tools"
 import { providerKindFromDriver } from "../runtime/providerKindAliases"
 
+export const CHECKPOINT_FAILED_WARNING = {
+  code: "checkpoint_failed",
+  message:
+    "No file restore point for this turn. Git could not save the files of the project.",
+} as const
+
 export function flattenProviderPayload(
   payload: Record<string, unknown>
 ): Record<string, unknown> {

@@ -172,6 +172,20 @@ describe("provider-events: handleProviderEvent", () => {
       }
     )
 
+    it("says that an ended turn has no checkpoint", () => {
+      const message = "No file restore point for this turn."
+      send("turn.started")
+      send("content.delta", { delta: "Answer" })
+      send("turn.completed", { status: "completed" })
+      send("runtime.warning", {
+        payload: { code: "checkpoint_failed", message },
+      })
+      expect(toast.warning).toHaveBeenCalledExactlyOnceWith(message, {
+        id: `checkpoint-failed:${threadId}`,
+      })
+      expect(messages()?.map((entry) => entry.content)).toEqual(["Answer"])
+    })
+
     it.each([
       ["dispatch_failed", "Unable to start Codex.", "Unable to start Codex."],
       ["timed_out", undefined, "The provider timed out. Try again."],

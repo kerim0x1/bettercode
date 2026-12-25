@@ -295,6 +295,14 @@ function placeholderCheckpointRefForRuntimeDiff(
     : `provider-diff:${event.thread_id}:${turnId}`
 }
 
+/**
+ * Recorded instead of a Git ref for a turn whose files could not be captured,
+ * so that a revert cannot take another turn's ref for the missing one.
+ */
+export function unavailableCheckpointRef(turnCount: number): string {
+  return `checkpoint-unavailable:${turnCount}`
+}
+
 function diffFilesFromPayload(
   payload: Record<string, unknown>,
   diffText: string

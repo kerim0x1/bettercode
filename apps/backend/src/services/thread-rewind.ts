@@ -9,6 +9,7 @@ import type { AppState } from "../appState"
 import { HttpError } from "../errors"
 import { logger } from "../observability/logger"
 import type { Db } from "../persistence/db"
+import { unavailableCheckpointRef } from "../persistence/projections"
 import type { ProviderSessionBinding } from "../provider/runtime/ProviderSessionBindingStore"
 import type { ThreadId } from "../provider/runtime/contracts"
 import {
@@ -235,7 +236,8 @@ function readChangedFiles(
   db: Db,
   threadId: string,
   anchorSequence: number,
-  checkpointTurn: number | null
+  checkpointTurn: number | null,
+  checkpointRefs: readonly string[]
 ): { files: string[]; truncated: boolean } {
   const condition =
     checkpointTurn === null
@@ -243,7 +245,8 @@ function readChangedFiles(
       : "turn.turn_index > ?"
   const rows = db
     .prepare(
-      `SELECT COALESCE(blob.diff_content, turn.diff_text) AS diff_text
+      `SELECT turn.turn_index,
+         COALESCE(blob.diff_content, turn.diff_text) AS diff_text
        FROM turn_diffs AS turn
        LEFT JOIN diff_blobs AS blob
          ON blob.blob_id = turn.diff_blob_id
@@ -255,13 +258,18 @@ function readChangedFiles(
       threadId,
       checkpointTurn === null ? anchorSequence : checkpointTurn,
       MAX_PLAN_DIFF_TURNS + 1
-    ) as Array<{ diff_text: string | null }>
+    ) as Array<{ turn_index: number; diff_text: string | null }>
   const changed = changedFilesFromDiffs(
     rows.slice(0, MAX_PLAN_DIFF_TURNS).map((row) => row.diff_text ?? "")
   )
   return {
     files: changed.files,
-    truncated: changed.truncated || rows.length > MAX_PLAN_DIFF_TURNS,
+    truncated:
+      changed.truncated ||
+      rows.length > MAX_PLAN_DIFF_TURNS ||
+      rows.some((row) =>
+        checkpointRefs.includes(unavailableCheckpointRef(row.turn_index))
+      ),
   }
 }
 
@@ -358,7 +366,8 @@ export async function readThreadRewindPlan(
     state.db,
     threadId,
     anchor.sequence,
-    checkpointTurn
+    checkpointTurn,
+    state.checkpointDiffs.listCheckpointRefsByThread(threadId)
   )
   const blocker = await fileRevertBlocker(state, threadId, checkpointTurn)
   return {

@@ -1327,6 +1327,108 @@ describe("CheckpointReactor", () => {
     )
   })
 
+  describe("when Git cannot capture the end of an admitted turn", () => {
+    const refs = [0, 1].map((slot) =>
+      checkpointRefForThreadTurn("thread-1", slot)
+    )
+    const finish = async (
+      failure: Error,
+      options: Partial<ConstructorParameters<typeof CheckpointReactor>[0]>
+    ) => {
+      const deleteCheckpointRefs = vi.fn().mockResolvedValue(undefined)
+      const failTurnAdmission = vi.fn()
+      const emitEvent = vi.fn()
+      const reactor = new CheckpointReactor({
+        eventBus: new EventEmitter(),
+        threads: { getThreadProjectPath: () => "/repo" },
+        logger: logger(),
+        captureCheckpoint: vi
+          .fn()
+          .mockResolvedValueOnce(undefined)
+          .mockRejectedValue(failure),
+        deleteCheckpointRefs,
+        diffCheckpoints: vi.fn().mockResolvedValue({ diff: "" }),
+        isGitRepo: vi.fn().mockResolvedValue(true),
+        recordTurnAdmission: vi.fn(),
+        completeTurnAdmission: vi.fn(),
+        failTurnAdmission,
+        emitEvent,
+        ...options,
+      })
+      const turn = { turn_id: "native-1", dispatchTurnId: "dispatch-1" }
+      await reactor.prepareTurn(turnEvent("turn_started", turn))
+      const settled = await reactor
+        .finalizeTurn(turnEvent("turn_completed", turn))
+        .then(
+          () => "ended",
+          (error: unknown) => error
+        )
+      return { settled, deleteCheckpointRefs, failTurnAdmission, emitEvent }
+    }
+
+    it.each([
+      ["a failed command", { exitCode: 128, killed: false }],
+      ["a timeout", { exitCode: null, killed: true }],
+    ])(
+      "ends the turn without a checkpoint after %s",
+      async (_name, details) => {
+        const abandonTurnAdmission = vi.fn()
+        const result = await finish(
+          Object.assign(new Error("git add failed"), details, {
+            survivor: false,
+          }),
+          { abandonTurnAdmission }
+        )
+
+        expect(result.settled).toBe("ended")
+        expect(abandonTurnAdmission).toHaveBeenCalledExactlyOnceWith(
+          "thread-1",
+          "turn:dispatch-1"
+        )
+        expect(result.failTurnAdmission).not.toHaveBeenCalled()
+        expect(result.deleteCheckpointRefs).toHaveBeenCalledWith({
+          cwd: "/repo",
+          checkpointRefs: refs,
+        })
+        expect(result.emitEvent).toHaveBeenCalledExactlyOnceWith({
+          event_type: "runtime.warning",
+          thread_id: "thread-1",
+          payload: expect.objectContaining({
+            code: "checkpoint_failed",
+            message: expect.stringContaining("No file restore point"),
+            turn_id: "native-1",
+          }),
+        })
+      }
+    )
+
+    it("reports a Git process that may still be running", async () => {
+      const survivor = Object.assign(new Error("still running"), {
+        survivor: true,
+      })
+      const abandonTurnAdmission = vi.fn()
+      const result = await finish(survivor, { abandonTurnAdmission })
+
+      expect(result.settled).toBe(survivor)
+      expect(abandonTurnAdmission).not.toHaveBeenCalled()
+      expect(result.failTurnAdmission).toHaveBeenCalledOnce()
+      expect(result.deleteCheckpointRefs).not.toHaveBeenCalled()
+      expect(result.emitEvent).not.toHaveBeenCalled()
+    })
+
+    it("reports a turn that could not be closed", async () => {
+      const result = await finish(new Error("git add failed"), {
+        abandonTurnAdmission: () => {
+          throw new Error("database is locked")
+        },
+      })
+
+      expect(result.settled).toBeInstanceOf(AggregateError)
+      expect(result.failTurnAdmission).toHaveBeenCalledOnce()
+      expect(result.deleteCheckpointRefs).not.toHaveBeenCalled()
+    })
+  })
+
   it("does not rewind an admitted slot when durable completion fails", async () => {
     const reconcileTurnSlot = vi.fn()
     const failTurnAdmission = vi.fn()

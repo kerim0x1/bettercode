@@ -5,6 +5,7 @@ import type { AppState } from "../appState"
 import { HttpError } from "../errors"
 import { logger } from "../observability/logger"
 import type { Db } from "../persistence/db"
+import { unavailableCheckpointRef } from "../persistence/projections"
 import type { ThreadId } from "../provider/runtime/contracts"
 import type {
   CheckpointRevertOperation,
@@ -700,6 +701,7 @@ export function resolveTargetCheckpointRef(
 ): string | null {
   if (turnCount === 0) return checkpointRefForThreadTurn(threadId, 0)
   const availableRefs = new Set(checkpointRefs)
+  if (availableRefs.has(unavailableCheckpointRef(turnCount))) return null
   const pairedRef = checkpointRefForThreadTurn(
     threadId,
     (turnCount - 1) * 2 + 1

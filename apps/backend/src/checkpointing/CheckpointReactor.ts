@@ -1,4 +1,5 @@
 import type { LegacyProviderEvent } from "../provider/types"
+import { CHECKPOINT_FAILED_WARNING } from "../provider/activity-projection/shared"
 import {
   captureCheckpoint,
   deleteCheckpointRefs,
@@ -124,6 +125,8 @@ export interface CheckpointReactorOptions {
     readonly turnCount: number
     readonly checkpointRef: string
   }) => void
+  /** Closes an admitted turn that ends without a checkpoint. */
+  readonly abandonTurnAdmission?: (threadId: string, turnKey: string) => void
   readonly failTurnAdmission?: (
     threadId: string,
     turnKey: string,
@@ -802,6 +805,7 @@ export class CheckpointReactor {
     if (!pending) return
 
     let outputAttempted = false
+    let gitFinished = false
     let completed = false
     const failures: unknown[] = []
     try {
@@ -836,6 +840,7 @@ export class CheckpointReactor {
           fallbackFromToHead: false,
           ignoreWhitespace: false,
         })
+      gitFinished = true
       if (!this.isCurrentGeneration(event.thread_id, generation, threadToken)) {
         return
       }
@@ -861,9 +866,23 @@ export class CheckpointReactor {
       pending.admissionRecorded = false
       completed = true
     } catch (err) {
-      failures.push(err)
-      const admissionFailure = this.markAdmissionFailed(pending, err)
-      if (admissionFailure) failures.push(admissionFailure)
+      let abandoned = false
+      if (
+        outputAttempted &&
+        !gitFinished &&
+        this.isCurrentGeneration(event.thread_id, generation, threadToken)
+      ) {
+        try {
+          abandoned = this.abandonCheckpoint(event, pending, err)
+        } catch (abandonError) {
+          failures.push(abandonError)
+        }
+      }
+      if (!abandoned) {
+        failures.push(err)
+        const admissionFailure = this.markAdmissionFailed(pending, err)
+        if (admissionFailure) failures.push(admissionFailure)
+      }
       this.options.logger.warn(
         { err, thread: pending.threadId, cwd: pending.cwd },
         "failed to capture turn checkpoint completion"
@@ -987,6 +1006,41 @@ export class CheckpointReactor {
       turnCount: pending.checkpointTurnCount,
       checkpointRef: pending.checkpointRef,
     })
+  }
+
+  /**
+   * Git could not capture the end of an admitted turn: end the turn without a
+   * checkpoint, so that this chat and all others can go on. Returns false when
+   * that is not safe and the failure has to reach the owner of the turn.
+   */
+  private abandonCheckpoint(
+    event: LegacyProviderEvent,
+    pending: PendingCheckpoint,
+    error: unknown
+  ): boolean {
+    if (!pending.admissionRecorded || !this.options.abandonTurnAdmission) {
+      return false
+    }
+    // Its Git process may still be writing to this workspace.
+    if ((error as { survivor?: unknown } | null)?.survivor === true) {
+      return false
+    }
+    this.options.abandonTurnAdmission(pending.threadId, pending.key)
+    pending.admissionRecorded = false
+    const turnId =
+      payloadString(event.payload, "turn_id", "turnId") ?? pending.turnId
+    this.emit({
+      event_type: "runtime.warning",
+      thread_id: pending.threadId,
+      payload: {
+        ...providerPayloadFields(event.payload),
+        ...CHECKPOINT_FAILED_WARNING,
+        source: "checkpoint_reactor",
+        event_id: `${CHECKPOINT_FAILED_WARNING.code}:${pending.key}`,
+        ...(turnId ? { turn_id: turnId } : {}),
+      },
+    })
+    return true
   }
 
   private markAdmissionFailed(

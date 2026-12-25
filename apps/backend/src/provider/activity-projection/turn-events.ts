@@ -2,6 +2,7 @@ import { readString } from "@betterc0de/schema"
 import type { ThreadActivityProjection } from "../../persistence/projections"
 import type { ProjectionContext } from "./context"
 import {
+  CHECKPOINT_FAILED_WARNING,
   publicRuntimeDiagnosticPayload,
   payloadTurnId,
   truncateDetail,
@@ -324,7 +325,10 @@ export function projectTurnEvents(
       threadId,
       kind: "runtime.warning",
       tone: "info",
-      summary: "Provider runtime warning",
+      summary:
+        payload.code === CHECKPOINT_FAILED_WARNING.code
+          ? CHECKPOINT_FAILED_WARNING.message
+          : "Provider runtime warning",
       payload: publicRuntimeDiagnosticPayload(
         payload,
         providerKind,

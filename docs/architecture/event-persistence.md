@@ -133,6 +133,15 @@ checkpoint admission through the normal journal and projection lane before
 acknowledging it; the Git snapshots retain the actual file contents. Admission
 durability checks and journal size limits remain enforced.
 
+If Git cannot capture the files at the end of a turn (the folder is gone, a
+command fails or times out), only that turn loses its checkpoint. One
+transaction closes its admission and records the turn with an empty patch and
+the ref `checkpoint-unavailable:<turn>`, so it keeps its number, a revert to it is
+refused instead of falling back to another turn's ref, and the next start does not
+capture later files as the end of that turn. The chat gets a `runtime.warning`
+with the code `checkpoint_failed`. The backend still stops when a Git process may
+have survived its termination, or when the outcome cannot be written.
+
 ## The bus lanes
 
 `provider/events.ts` carries three lanes. `event` is raw legacy input (the
