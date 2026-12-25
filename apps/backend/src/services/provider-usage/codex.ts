@@ -1,12 +1,12 @@
 import Database from "better-sqlite3"
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
 import zlib from "node:zlib"
 import {
   detectCodexCliAsync,
   isCodexCliAuthenticatedAsync,
 } from "../../cli/detect"
+import { defaultSessionRoots } from "../conversation-import/sources"
 import { scanAppendOnlyWithCache, type AppendScan } from "./cache"
 import {
   OPENAI_LONG_CONTEXT_TOKENS,
@@ -617,7 +617,7 @@ export async function collectCodexUsage(options: {
   refresh: boolean
 }): Promise<ProviderUsageReport> {
   const startedAt = Date.now()
-  const home = path.join(os.homedir(), ".codex")
+  const home = defaultSessionRoots().codex
   const detected = await detectCodexCliAsync(undefined, {
     isAuthenticated: isCodexCliAuthenticatedAsync,
     authType: "cli",
@@ -847,7 +847,7 @@ export async function collectCodexUsage(options: {
     )
   }
   if (!databasePath) {
-    notes.push("No Codex thread index was found in ~/.codex.")
+    notes.push("No Codex thread index was found in the Codex folder.")
   }
 
   const hasData = threads.length > 0
@@ -861,7 +861,7 @@ export async function collectCodexUsage(options: {
     plan,
     source: databasePath
       ? `${path.basename(databasePath)} + rollout rate limits`
-      : "~/.codex",
+      : "Codex folder",
     fetchedAt: new Date().toISOString(),
     scannedMs: Date.now() - startedAt,
     summary,

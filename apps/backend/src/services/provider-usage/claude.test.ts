@@ -179,11 +179,13 @@ describe("Claude history coverage", () => {
   beforeEach(() => {
     home = fs.mkdtempSync(path.join(os.tmpdir(), "usage-history-"))
     vi.spyOn(os, "homedir").mockReturnValue(home)
+    vi.stubEnv("CLAUDE_CONFIG_DIR", "")
     fs.mkdirSync(path.join(home, ".claude", "projects"), { recursive: true })
   })
 
   afterEach(() => {
     vi.restoreAllMocks()
+    vi.unstubAllEnvs()
     fs.rmSync(home, { recursive: true, force: true })
   })
 
@@ -199,6 +201,19 @@ describe("Claude history coverage", () => {
       )
     return collectClaudeUsage({ dataDir: null, refresh: false })
   }
+
+  it("reads the folder CLAUDE_CONFIG_DIR names", async () => {
+    const moved = path.join(home, "moved")
+    fs.mkdirSync(path.join(moved, "projects"), { recursive: true })
+    fs.writeFileSync(
+      path.join(moved, "projects", "chat.jsonl"),
+      `${reply("moved", 7)}\n`
+    )
+    vi.stubEnv("CLAUDE_CONFIG_DIR", moved)
+    const result = await collect([reply("default", 5)])
+    expect(result.summary.totalTokens).toBe(117)
+    expect(JSON.stringify(result)).not.toContain(path.basename(home))
+  })
 
   it("counts a missing model ID without assigning a price", async () => {
     const unknown = JSON.parse(reply("unknown", 5))

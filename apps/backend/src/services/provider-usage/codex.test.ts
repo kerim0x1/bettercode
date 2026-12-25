@@ -383,10 +383,19 @@ describe("the Codex report", () => {
     db.close()
   }
 
+  it("reads the folder CODEX_HOME names", async () => {
+    const moved = path.join(home, "moved")
+    writeCodexFolder(moved)
+    vi.stubEnv("CODEX_HOME", moved)
+    const report = await collectCodexUsage({ dataDir: null, refresh: true })
+    expect(report.summary.sessions).toBe(2)
+    expect(JSON.stringify(report)).not.toContain(path.basename(home))
+  })
+
   it("says why the token split does not cover every token", async () => {
     writeCodexFolder(path.join(home, ".codex"))
     const report = await collectCodexUsage({ dataDir: null, refresh: true })
-    expect(report.summary?.totalTokens).toBe(2100)
+    expect(report.summary.totalTokens).toBe(2100)
     const note = report.notes.find((text) => text.includes("token split"))
     expect(note).toContain("covers 50% of those tokens")
     // Session logs are read whole, so no tail is to blame.

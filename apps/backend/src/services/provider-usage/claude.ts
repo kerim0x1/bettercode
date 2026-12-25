@@ -1,7 +1,7 @@
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
 import { detectCliAsync, isClaudeCliAuthenticatedAsync } from "../../cli/detect"
+import { defaultSessionRoots } from "../conversation-import/sources"
 import { scanAppendOnlyWithCache, type AppendScan } from "./cache"
 import { commandOutput, runCommand } from "./command"
 import {
@@ -732,7 +732,7 @@ export async function collectClaudeUsage(options: {
   refresh: boolean
 }): Promise<ProviderUsageReport> {
   const startedAt = Date.now()
-  const home = path.join(os.homedir(), ".claude")
+  const home = defaultSessionRoots().claude
   const detected = await detectCliAsync("claude", {
     isAuthenticated: isClaudeCliAuthenticatedAsync,
     authType: "cli",
@@ -1113,7 +1113,7 @@ export async function collectClaudeUsage(options: {
     version: detected.version,
     // The plan and limits come from `/usage`; `withClaudeLimits` adds them.
     plan: null,
-    source: "~/.claude transcripts + stats cache + claude /usage",
+    source: "Claude Code transcripts + stats cache + claude /usage",
     fetchedAt: new Date().toISOString(),
     scannedMs: Date.now() - startedAt,
     summary,
