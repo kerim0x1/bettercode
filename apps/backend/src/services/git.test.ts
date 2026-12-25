@@ -24,6 +24,8 @@ import {
   stageAll,
   status,
   summarizeCheckpointDiff,
+  unstage,
+  unstageAll,
   userProfile,
   validateRemoteUrl,
 } from "./git"
@@ -412,6 +414,33 @@ describe("git checkpoint refs", () => {
     ).rejects.toThrow(/checkpoint namespace/i)
     expect(runGit(cwd, ["rev-parse", "HEAD"]).trim()).toBe(headBefore)
   })
+
+  for (const committed of [true, false]) {
+    it(`unstages files ${committed ? "after" : "before"} the first commit`, async () => {
+      const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "betterc0de-unstage-"))
+      tempDirs.push(cwd)
+      runGit(cwd, ["init", "--initial-branch=main"])
+      runGit(cwd, ["config", "user.email", "test@example.com"])
+      runGit(cwd, ["config", "user.name", "Test User"])
+      if (committed) runGit(cwd, ["commit", "--allow-empty", "-m", "Initial"])
+      for (const name of ["one.txt", "two.txt"]) {
+        fs.writeFileSync(path.join(cwd, name), "content\n", "utf8")
+      }
+      const staged = () => runGit(cwd, ["ls-files"]).split("\n").filter(Boolean)
+      await stageAll(cwd)
+
+      // An empty selection must not turn into a reset of the whole index.
+      await unstage(cwd, []).catch(() => undefined)
+      expect(staged()).toEqual(["one.txt", "two.txt"])
+      await unstage(cwd, ["one.txt"])
+      expect(staged()).toEqual(["two.txt"])
+      await unstageAll(cwd)
+      expect(staged()).toEqual([])
+      expect(fs.readFileSync(path.join(cwd, "one.txt"), "utf8")).toBe(
+        "content\n"
+      )
+    })
+  }
 
   it("deletes only the hidden checkpoint refs owned by one thread", async () => {
     const cwd = createRepo()

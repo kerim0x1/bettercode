@@ -276,9 +276,12 @@ export async function stage(cwd: string, paths: string[]) {
 }
 
 export async function unstage(cwd: string, paths: string[]) {
+  // `git reset` works before the first commit too, unlike `git restore`, but
+  // without a path it would unstage everything.
+  if (paths.length === 0) return
   await gitRun(
     cwd,
-    ["restore", "--staged", "--pathspec-from-file=-", "--pathspec-file-nul"],
+    ["reset", "--quiet", "--pathspec-from-file=-", "--pathspec-file-nul"],
     { input: nulDelimitedPathspec(paths) }
   )
   await invalidateStatusCache(cwd)
@@ -299,7 +302,7 @@ export async function stageAll(cwd: string) {
 }
 
 export async function unstageAll(cwd: string) {
-  await gitRun(cwd, ["restore", "--staged", "."])
+  await gitRun(cwd, ["reset", "--quiet", "--", "."])
   await invalidateStatusCache(cwd)
 }
 
