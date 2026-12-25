@@ -4,6 +4,7 @@ import os from "node:os"
 import path from "node:path"
 import { afterEach, describe, it, expect } from "vitest"
 import {
+  addRemote,
   captureCheckpoint,
   applyHunk,
   checkout,
@@ -31,6 +32,7 @@ import {
   validateRemoteUrl,
 } from "./git"
 import { checkpointRefForThreadTurn } from "@betterc0de/schema"
+import { sanitizeError } from "../http/errors"
 
 describe("validateRemoteUrl (S5)", () => {
   it("accepts https / ssh / git URLs without credentials", () => {
@@ -88,6 +90,42 @@ describe("validateRemoteUrl (S5)", () => {
     expect(() => validateRemoteUrl("git@host:..//etc/passwd")).toThrow()
     expect(() => validateRemoteUrl("git@host:user/repo;rm -rf")).toThrow()
     expect(() => validateRemoteUrl("git@host:user/repo$(rm)")).toThrow()
+  })
+
+  it("tells the client why a remote was refused, without its URL", async () => {
+    const refusal = async (name: string, url: string) =>
+      sanitizeError(
+        await addRemote(os.tmpdir(), name, url).catch((error) => error),
+        "git remotes/add"
+      )
+    const withToken = await refusal(
+      "origin",
+      "https://user:s3cret@example.com/x/y.git"
+    )
+    expect(withToken).toMatchObject({
+      statusCode: 400,
+      code: "git_remote_url_invalid",
+      message: expect.stringContaining("credentials"),
+    })
+    expect(withToken.message).not.toContain("s3cret")
+    const unreadable = await refusal("origin", "s3cret@@ not a url")
+    expect(unreadable).toMatchObject({
+      statusCode: 400,
+      message: expect.stringContaining("Invalid remote URL"),
+    })
+    expect(unreadable.message).not.toContain("s3cret")
+    expect(
+      await refusal("my remote", "https://example.com/x/y.git")
+    ).toMatchObject({ statusCode: 400, message: "Invalid Git remote name." })
+    expect(
+      sanitizeError(
+        await checkout(os.tmpdir(), "my branch", true).catch((error) => error),
+        "git checkout"
+      )
+    ).toMatchObject({
+      statusCode: 400,
+      message: "Branch is not a valid Git ref name.",
+    })
   })
 })
 
