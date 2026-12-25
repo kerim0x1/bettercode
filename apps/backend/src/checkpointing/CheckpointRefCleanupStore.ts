@@ -283,10 +283,7 @@ export class CheckpointRefCleanupStore {
       : null
   }
 
-  get(
-    cwd: string,
-    checkpointRef: string
-  ): CheckpointRefCleanupEntry | null {
+  get(cwd: string, checkpointRef: string): CheckpointRefCleanupEntry | null {
     const row = this.getStmt.get(cwd, checkpointRef) as CleanupRow | undefined
     return row ? mapRow(row) : null
   }

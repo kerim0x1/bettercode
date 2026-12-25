@@ -18,7 +18,15 @@ import {
 export function projectTurnEvents(
   ctx: ProjectionContext
 ): ThreadActivityProjection | null {
-  const { eventType, threadId, payload, providerKind, providerInstanceId, createdAt, sequence } = ctx
+  const {
+    eventType,
+    threadId,
+    payload,
+    providerKind,
+    providerInstanceId,
+    createdAt,
+    sequence,
+  } = ctx
 
   if (eventType === "files.persisted" || eventType === "files_persisted") {
     const files = Array.isArray(payload.files) ? payload.files : []
@@ -104,8 +112,7 @@ export function projectTurnEvents(
     })
   }
   if (eventType === "thread.realtime.error") {
-    const message =
-      readString(payload, "message", "error") ?? "Realtime error"
+    const message = readString(payload, "message", "error") ?? "Realtime error"
     return makeActivity({
       eventType,
       threadId,
@@ -207,11 +214,7 @@ export function projectTurnEvents(
         ...(planMarkdown ? { detail: planMarkdown } : {}),
       },
       sequence,
-      idParts: [
-        threadId,
-        "turn.proposed.completed",
-        planId ?? sequence,
-      ],
+      idParts: [threadId, "turn.proposed.completed", planId ?? sequence],
       createdAt,
     })
   }
