@@ -326,11 +326,12 @@ async function copyImageOrPath(
   return fallback ? copyText(fallback) : false
 }
 
-function ImageUnavailable({ retry }: { retry: () => void }) {
+function ImageUnavailable({ retry, alt }: { retry: () => void; alt?: string }) {
   return (
     <span className="flex min-h-28 w-full flex-col items-center justify-center gap-2 bg-card px-2 py-4 text-center text-xs text-muted-foreground">
       <ImageOffIcon aria-hidden="true" className="size-4" />
       Image unavailable
+      {alt ? <span className="max-w-[240px] truncate">{alt}</span> : null}
       <button
         type="button"
         className="inline-flex items-center gap-1.5 rounded-md border bg-background px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
@@ -1062,6 +1063,7 @@ export const ChatMarkdownImage = memo(function ChatMarkdownImage({
                 alt={alt || fileName}
                 loading="lazy"
                 decoding="async"
+                onError={resolved.failed}
                 onLoad={(event) => {
                   const img = event.currentTarget
                   if (img.naturalWidth > 0 && img.naturalHeight > 0) {
@@ -1079,12 +1081,7 @@ export const ChatMarkdownImage = memo(function ChatMarkdownImage({
               <ImageIcon className="size-5 opacity-50" />
             </span>
           ) : (
-            <span className="flex min-w-[200px] flex-col items-center justify-center gap-1 px-4 py-5 text-center text-muted-foreground">
-              <ImageOffIcon className="size-4 opacity-70" />
-              <span className="max-w-[240px] truncate text-[11px]">
-                {alt || fileName}
-              </span>
-            </span>
+            <ImageUnavailable retry={resolved.retry} alt={alt || fileName} />
           )}
 
           {resolved.status === "ready" && resolved.src && (
