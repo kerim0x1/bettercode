@@ -63,3 +63,35 @@ it("does not show the text of another block with the same start, end and length"
   expect(host.textContent).toContain("timeout: 4000")
   expect(host.textContent).not.toContain("timeout: 5000")
 })
+
+it("highlights a block once, also when it is shown twice", async () => {
+  await show(
+    <>
+      <Tokens code="const once = 1" />
+      <CodeBlockContent code="const once = 1" language={TS} />
+    </>
+  )
+  expect(host.querySelector("[data-highlighted=true]")).not.toBeNull()
+  expect(host.querySelector<HTMLElement>("code span span")?.style.color).toBe(
+    "red"
+  )
+  expect(codeToTokens).toHaveBeenCalledTimes(1)
+})
+
+it("colors a block whose tokens were ready before its effect ran", async () => {
+  // Outside act() React runs effects in a later task, after the microtasks of
+  // a highlighter that is already loaded.
+  environment.IS_REACT_ACT_ENVIRONMENT = false
+  root.render(
+    <>
+      <Tokens code="const late = 1" />
+      <CodeBlockContent code="const late = 2" language={TS} />
+    </>
+  )
+  await vi.waitFor(() => {
+    expect(host.querySelector("[data-highlighted=true]")).not.toBeNull()
+    expect(host.querySelector<HTMLElement>("code span span")?.style.color).toBe(
+      "red"
+    )
+  })
+})

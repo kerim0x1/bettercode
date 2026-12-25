@@ -182,7 +182,9 @@ const createRawTokens = (code: string): TokenizedCode => {
   }
 }
 
-// Synchronous highlight with callback for async results
+// Without a callback this only looks the tokens up, so rendering starts no
+// work. With one it highlights unless the same text is already on its way; the
+// callback also gets tokens that arrived between a render and its effect.
 const highlightCode = (
   code: string,
   language: BundledLanguage,
@@ -199,16 +201,17 @@ const highlightCode = (
   // Return cached result if available
   const cached = readTokensCache(tokensCacheKey)
   if (cached) {
+    callback?.(cached)
     return cached
   }
+  if (!callback) return null
 
-  // Subscribe callback if provided
-  if (callback) {
-    if (!subscribers.has(tokensCacheKey)) {
-      subscribers.set(tokensCacheKey, new Set())
-    }
-    subscribers.get(tokensCacheKey)?.add(callback)
+  const waiting = subscribers.get(tokensCacheKey)
+  if (waiting) {
+    waiting.add(callback)
+    return null
   }
+  subscribers.set(tokensCacheKey, new Set([callback]))
 
   // Start highlighting in background - fire-and-forget async pattern.
   // The shared highlighter (lib/shiki-highlighter) loads shiki lazily, so its
@@ -410,7 +413,7 @@ export function useHighlightedTokens(
     tokens: ThemedToken[][]
   } | null>(null)
   useEffect(() => {
-    if (!key || !lang) return
+    if (!key || !lang || cached) return
     let cancelled = false
     highlightCode(code, lang, (tokenized) => {
       if (!cancelled) setResult({ key, tokens: tokenized.tokens })
@@ -418,7 +421,7 @@ export function useHighlightedTokens(
     return () => {
       cancelled = true
     }
-  }, [code, lang, key])
+  }, [code, lang, key, cached])
   if (!key) return null
   return result?.key === key ? result.tokens : (cached?.tokens ?? null)
 }
@@ -444,7 +447,7 @@ export const CodeBlockContent = ({
     getCustomTheme(customThemeIdOf(appearanceTemplate))?.shiki.name ?? "github"
   )
 
-  // Synchronous cache lookup — avoids setState in effect for cached results
+  // Synchronous cache lookup â€” avoids setState in effect for cached results
   const syncTokens = useMemo(
     () => highlightCode(code, language) ?? rawTokens,
     // eslint-disable-next-line react-hooks/exhaustive-deps -- asyncKey carries the theme
@@ -458,6 +461,7 @@ export const CodeBlockContent = ({
   } | null>(null)
 
   useEffect(() => {
+    if (syncTokens !== rawTokens) return
     let cancelled = false
 
     highlightCode(code, language, (result) => {
@@ -469,7 +473,7 @@ export const CodeBlockContent = ({
     return () => {
       cancelled = true
     }
-  }, [asyncKey, code, language])
+  }, [asyncKey, code, language, syncTokens, rawTokens])
 
   const tokenized =
     asyncResult?.key === asyncKey ? asyncResult.tokens : syncTokens
