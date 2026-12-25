@@ -144,6 +144,8 @@ export const EMPTY_MCP_FORM: McpServerForm = {
 export interface McpEditContext {
   id: string
   enabled: boolean
+  /** Sent back while their text is unchanged; not every list survives it. */
+  originalArgs: string[]
   /** The stored `type`, e.g. `oauth`, kept while the transport is unchanged. */
   originalType: string
   originalTransport: McpTransport
@@ -177,6 +179,7 @@ export function mcpFormFromServer(server: RuntimeMcpServer): {
     edit: {
       id: server.id,
       enabled: server.enabled,
+      originalArgs: server.args,
       originalType: server.type ?? "",
       originalTransport: transport,
       legacyHeaderKeys: Object.keys(legacy).filter((key) => !(key in headers)),
@@ -225,7 +228,10 @@ export function buildMcpSavePayload(
       payload: {
         ...base,
         command,
-        args: parseCliArgs(form.args),
+        args:
+          edit && form.args === stringifyCliArgs(edit.originalArgs)
+            ? edit.originalArgs
+            : parseCliArgs(form.args),
         env: parseEnvText(form.envText),
         url: null,
         ...(edit && edit.originalTransport !== "command"
