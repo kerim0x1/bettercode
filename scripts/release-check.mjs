@@ -480,6 +480,7 @@ function makeSteps(options) {
   const platformFlag = PLATFORM_FLAGS[process.platform]
   const archFlag = `--${options.arch}`
   let nativeModulesRebuiltForElectron = false
+  let backendBuilt = false
 
   return {
     state: () => ({ nativeModulesRebuiltForElectron }),
@@ -492,15 +493,20 @@ function makeSteps(options) {
         // The shared schema's declarations are an input to the UI and mobile
         // type-checks, so the schema and backend are compiled first.
         npm(["run", "build:backend"])
+        backendBuilt = true
         for (const script of ["typecheck", "typecheck:backend", "typecheck:shell", "typecheck:mobile", "typecheck:remotion"]) {
           npm(["run", script])
         }
       },
       test: () => {
-        // The type-check step compiles the schema and backend the tests use.
-        if (!inScope(options.scope, "typecheck")) npm(["run", "build:backend"])
+        // The tests use the compiled schema and backend. The type-check step
+        // compiles them, unless --from or --scope left it out.
+        if (!backendBuilt) npm(["run", "build:backend"])
         for (const script of STEP_SCRIPTS.test) {
-          if (inScope(options.scope, script)) npm(["run", script])
+          if (!inScope(options.scope, script)) continue
+          // test:e2e:remote would compile the backend once more.
+          const args = script === "test:e2e:remote" ? ["test:e2e", "--workspace", "@betterc0de/mobile"] : [script]
+          npm(["run", ...args])
         }
       },
       build: () => {

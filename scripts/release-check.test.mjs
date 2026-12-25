@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
+import { spawnSync } from "node:child_process"
 import fs from "node:fs"
+import os from "node:os"
 import path from "node:path"
 import test from "node:test"
 
@@ -187,6 +189,42 @@ test("the scopes together are the whole gate, and each part belongs to one", () 
   assert.deepEqual(steps("platform"), ["preflight", "install", "build", "package", "smoke", "installers", "installer-smoke"])
   assert.equal(parseOptions([], {}).scope, null)
   assert.throws(() => parseOptions(["--scope", "half"], {}), /--scope must be one of/)
+})
+
+/** The npm commands a release:check runs, with a stand-in that only names them. */
+function npmCommands(...args) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "release-check-npm-"))
+  try {
+    const npmCli = path.join(dir, "npm-cli.js")
+    fs.writeFileSync(npmCli, 'console.log(process.argv[2] === "--version" ? "10.9.8" : `NPM ${process.argv.slice(2).join(" ")}`)')
+    const result = spawnSync(process.execPath, ["scripts/release-check.mjs", ...args], {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...process.env, npm_execpath: npmCli },
+    })
+    assert.equal(result.status, 0, result.stdout + result.stderr)
+    return [...result.stdout.matchAll(/^NPM (?:run )?(.*?)\r?$/gm)].map((match) => match[1])
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+test("the tests use a backend compiled in the same run, and compile it once", () => {
+  const builds = (commands) => commands.filter((command) => /^(?:build:backend|test:e2e:remote)\b/.test(command))
+  const tests = npmCommands("--scope", "tests", "--mobile", "none")
+  assert.deepEqual(tests, [
+    "ci --no-audit --no-fund",
+    "build:backend",
+    "test:packaging",
+    "test",
+    "test:backend",
+    "test:e2e --workspace @betterc0de/mobile",
+  ])
+  for (const from of ["typecheck", "test"]) {
+    const commands = npmCommands("--from", from, "--until", "test", "--mobile", "none")
+    assert.deepEqual(builds(commands), ["build:backend"], `--from ${from}`)
+    assert.ok(commands.indexOf("build:backend") < commands.indexOf("test:packaging"), `--from ${from}`)
+  }
 })
 
 test("toolchains are only probed for the platforms asked for", () => {
