@@ -3,6 +3,7 @@ import { act, Profiler } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { NativeSubagentRow } from "@/components/sidebar/native-subagent-row"
+import { TooltipProvider } from "@/components/ui/tooltip"
 import { useChatStore } from "@/lib/chat-store"
 import {
   useSubagentFocusStore,
@@ -48,15 +49,17 @@ it("draws no row again when another chat is opened", () => {
   const drawn = vi.fn()
   act(() =>
     root.render(
-      <Profiler id="rows" onRender={drawn}>
-        {agents.map((agent) => (
-          <NativeSubagentRow
-            key={agent.id}
-            subagent={agent}
-            variant="compact"
-          />
-        ))}
-      </Profiler>
+      <TooltipProvider>
+        <Profiler id="rows" onRender={drawn}>
+          {agents.map((agent) => (
+            <NativeSubagentRow
+              key={agent.id}
+              subagent={agent}
+              variant="compact"
+            />
+          ))}
+        </Profiler>
+      </TooltipProvider>
     )
   )
   drawn.mockClear()
