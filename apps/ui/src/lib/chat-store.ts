@@ -1713,8 +1713,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
     const thread = snap.threads.find((t) => t.id === threadId)
     // Check after hydration, including when a replay arrived during startup.
     if (thread?.messages.some((saved) => saved.id === message.id)) return
+    // A chat whose history could not be read is empty here, not new.
     const isFirstUserMessage =
-      thread && thread.messages.length === 0 && message.role === "user"
+      thread &&
+      thread.messages.length === 0 &&
+      message.role === "user" &&
+      !snap.messageHydrationErrorsByThread[threadId]
 
     noteLocalMessage(threadId, message.id)
     set((state) => ({

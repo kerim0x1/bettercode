@@ -46,7 +46,7 @@ import {
   loadMessage,
   loadMessages,
 } from "@/services/backend/coreApi"
-import { loadThreadActivities } from "@/services/backend/chatApi"
+import { generateTitle, loadThreadActivities } from "@/services/backend/chatApi"
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -610,6 +610,23 @@ describe("chat-store", () => {
       await vi.waitFor(() =>
         expect(_saveThreadMessageDb).toHaveBeenCalledWith(id, msg)
       )
+    })
+
+    it("keeps the title of a chat whose history could not be read", async () => {
+      const id = useChatStore.getState().createThread("Release plan", "p")
+      vi.mocked(loadMessages).mockRejectedValueOnce(new Error("backend busy"))
+      await useChatStore.getState().hydrateThreadMessages(id, true)
+
+      useChatStore.getState().addMessage(id, makeMessage({ content: "next" }))
+      await vi.dynamicImportSettled()
+
+      expect(
+        useChatStore.getState().threads.find((thread) => thread.id === id)
+      ).toMatchObject({
+        title: "Release plan",
+        messages: [{ content: "next" }],
+      })
+      expect(generateTitle).not.toHaveBeenCalled()
     })
 
     it("can apply a backend-persisted compaction message without overwriting metadata", () => {
