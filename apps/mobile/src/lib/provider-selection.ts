@@ -48,11 +48,13 @@ export function preferredModel(
 ): ModelOption | null {
   const sessionInstance = thread.session?.providerInstanceId
   const sessionKind = thread.session?.providerKind
-  const lastModel = [...messages]
-    .reverse()
-    .find(
-      (message) => typeof message.modelId === "string" && message.modelId.trim()
-    )?.modelId
+  const lastModel =
+    [...messages]
+      .reverse()
+      .find(
+        (message) =>
+          typeof message.modelId === "string" && message.modelId.trim()
+      )?.modelId ?? thread.lastModelId
 
   return (
     options.find(

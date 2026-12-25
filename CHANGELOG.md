@@ -144,6 +144,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
   - The phone app says so when the desktop stops answering halfway through a download, instead of showing an empty list or “Invalid backend response”.
   - A forked chat keeps which provider wrote each reply and the note on a shortened one, also after a restart.
   - A chat no longer gets a piece of JSON as its title when the model's answer is cut off.
+  - Opening a chat on the phone selects the model of its last reply again. A message sent from there ran on the provider's first model.
   - Desktop and phone derive open approvals and questions from one shared rule. A question or plan approval closed by a resolution of another kind (for example a question the provider cancelled) no longer stays open on the desktop, a question request without questions offers a free-text answer on both, and the phone lists requests in the desktop's order.
   - A chat whose tool history failed to load reads it again the next time you open it.
   - Memory stays bounded: the least recently used chats free their messages and activity, checkpoints, closed editor tabs, terminal output and canvas logs are capped, closed tabs release their Monaco models, off-screen canvas previews pause, and the right-panel browser releases its page after 5 minutes hidden.

@@ -255,7 +255,7 @@ export default function ChatScreen() {
   }, [api, ensureThread, known, threadId])
 
   useEffect(() => {
-    if (!api || !thread || !threadId) return
+    if (!api || !known) return
     let cancelled = false
     void api
       .listProviderInstances(threadRoot)
@@ -263,19 +263,6 @@ export default function ChatScreen() {
         if (cancelled) return
         const nextOptions = modelOptions(instances)
         setOptions(nextOptions)
-        // Read the selection at resolve time instead of depending on it:
-        // storing the freshly built option object would change `selected`
-        // and re-run this effect, fetching the instance list in a loop.
-        // `currentModel` below already resolves the stored key against the
-        // latest options, so a retained selection needs no store write.
-        const current = useAppStore.getState().selectedModels[threadId]
-        const retained = current
-          ? nextOptions.some((option) => option.key === current.key)
-          : false
-        if (!retained) {
-          const choice = preferredModel(thread, effectiveMessages, nextOptions)
-          if (choice) setSelectedModel(threadId, choice)
-        }
         setModelError(
           nextOptions.length ? null : "No ready provider for this project."
         )
@@ -286,19 +273,14 @@ export default function ChatScreen() {
     return () => {
       cancelled = true
     }
-    // Message model ids are only needed for initial preference, not every streamed update.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, setSelectedModel, thread?.id, threadId, threadRoot])
+  }, [api, known, threadId, threadRoot])
 
+  // The user's own pick, or else what the chat last used.
   const currentModel = useMemo(
     () =>
       options.find((option) => option.key === selected?.key) ??
-      preferredModel(
-        thread ?? emptyThread(threadId ?? ""),
-        effectiveMessages,
-        options
-      ),
-    [effectiveMessages, options, selected, thread, threadId]
+      (thread ? preferredModel(thread, effectiveMessages, options) : null),
+    [effectiveMessages, options, selected, thread]
   )
 
   if (!threadId) return <Redirect href="/(tabs)" />
@@ -942,19 +924,6 @@ function toolState(
   return state === "output-available" || state === "output-error"
     ? state
     : "input-available"
-}
-
-function emptyThread(id: string) {
-  const now = new Date().toISOString()
-  return {
-    id,
-    title: "",
-    projectName: "",
-    projectPath: "",
-    messages: [],
-    createdAt: now,
-    updatedAt: now,
-  }
 }
 
 const styles = StyleSheet.create({
