@@ -25,7 +25,6 @@ import {
 import { MessageResponse } from "@/components/ai-elements/message"
 import { useAppearanceStore } from "@/lib/appearance-store"
 import {
-  buildBetterC0dePlanJson,
   parseBetterC0dePlanJson,
   unwrapPlanContent,
   type ParsedPlan,
@@ -600,28 +599,27 @@ export function PlanModal({
     return names
   }, [sections, activeSection])
 
+  // The agent gets the plan as it was written: the checklist is only an
+  // extract, without assumptions, code blocks and notes.
   const buildCurrentPlanContent = () => {
-    const serializableSections = sections
-      .map((section) => ({
-        name: section.name,
-        steps: section.steps.map((step) => ({
-          id: step.id,
-          text: step.text,
-          completed: step.done,
-        })),
-      }))
-      .filter((section) => section.steps.some((step) => step.text.trim()))
-
-    if (serializableSections.length === 0) {
-      return unwrapPlanContent(content).trim()
-    }
-
-    return buildBetterC0dePlanJson({
-      title: parsed.title,
-      description: parsed.description,
-      sections: serializableSections,
-      links: parsed.links,
-    })
+    const plan = unwrapPlanContent(content).trim()
+    if (sections === parsed.sections) return plan
+    const checklist = sections
+      .filter((section) => section.steps.length > 0)
+      .map((section) =>
+        [
+          `### ${section.name}`,
+          ...section.steps.map(
+            (step) => `- [${step.done ? "x" : " "}] ${step.text}`
+          ),
+        ].join("\n")
+      )
+    if (checklist.length === 0) return plan
+    return [
+      plan,
+      "## Checklist (edited by the user, replaces the steps above)",
+      ...checklist,
+    ].join("\n\n")
   }
 
   if (!open) return null

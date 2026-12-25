@@ -1,0 +1,83 @@
+// @vitest-environment jsdom
+import { act } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { PlanModal } from "./plan-view"
+
+vi.mock("@/components/ai-elements/message", () => ({
+  MessageResponse: () => null,
+}))
+
+const plan = [
+  "# Add rate limiting",
+  "",
+  "## Summary",
+  "Protect the login route.",
+  "",
+  "1. Add the middleware",
+  "2. Cover it with tests",
+  "",
+  "```bash",
+  "npm test -- --run",
+  "```",
+  "",
+  "## Assumptions",
+  "- No new dependency",
+].join("\n")
+
+describe("plan dialog", () => {
+  let host: HTMLElement
+  let root: Root
+  const execute = vi.fn()
+  const close = vi.fn()
+  beforeEach(async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+    host = document.body.appendChild(document.createElement("section"))
+    root = createRoot(host)
+    await act(async () =>
+      root.render(
+        <PlanModal
+          open
+          onClose={close}
+          content={`Here it is.\n<proposed_plan>\n${plan}\n</proposed_plan>`}
+          onExecute={execute}
+        />
+      )
+    )
+  })
+  afterEach(() => {
+    act(() => root.unmount())
+    host.remove()
+    vi.clearAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  const button = (label: string) =>
+    [...document.querySelectorAll("button")].find(
+      (item) =>
+        item.getAttribute("aria-label") === label ||
+        item.textContent?.trim() === label
+    )!
+  const click = (label: string) => act(async () => button(label).click())
+
+  it("executes the plan as it was written", async () => {
+    await click("Execute Plan")
+    expect(execute).toHaveBeenCalledWith(plan)
+  })
+
+  it("adds an edited checklist to the whole plan", async () => {
+    await click("Mark task as done")
+    await click("Execute Plan")
+    expect(execute).toHaveBeenCalledWith(
+      [
+        plan,
+        "",
+        "## Checklist (edited by the user, replaces the steps above)",
+        "",
+        "### Tasks",
+        "- [x] Add the middleware",
+        "- [ ] Cover it with tests",
+      ].join("\n")
+    )
+  })
+})
