@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { SEND_TIMEOUT_MS, createLiveApi, pairMobile } from "./api"
-import { RemoteApiError, type HttpConnection } from "./http"
+import { RemoteApiError, httpRequest, type HttpConnection } from "./http"
 
 const PHONE = {
   name: "betterc0de-remote",
@@ -204,6 +204,82 @@ describe("mobile HTTP contracts", () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  describe("when the answer stops after its headers", () => {
+    /** Headers and half a body; `stop` ends it the way a lost connection does. */
+    function halfAnswer() {
+      let stop!: (reason: unknown) => void
+      const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('[{"id":"t"'))
+            stop = (reason) => controller.error(reason)
+            init.signal?.addEventListener("abort", () =>
+              stop(new Error("aborted"))
+            )
+          },
+        })
+        return new Response(body, { status: 200 })
+      })
+      return { fetchMock, stop: (reason: unknown) => stop(reason) }
+    }
+
+    it("reports a timeout", async () => {
+      vi.useFakeTimers()
+      try {
+        const { fetchMock } = halfAnswer()
+        const pending = createLiveApi(connection(fetchMock)).listProjects()
+        const assertion = expect(pending).rejects.toMatchObject({
+          status: 0,
+          code: "timeout",
+        })
+        await vi.advanceTimersByTimeAsync(20_000)
+        await assertion
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it("reports a cut connection", async () => {
+      const { fetchMock, stop } = halfAnswer()
+      const pending = createLiveApi(connection(fetchMock)).listProjects()
+      const assertion = expect(pending).rejects.toMatchObject({
+        status: 0,
+        code: "network",
+      })
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled())
+      stop(new TypeError("terminated"))
+      await assertion
+    })
+
+    it("reports a cancelled request", async () => {
+      const { fetchMock } = halfAnswer()
+      const caller = new AbortController()
+      const pending = httpRequest(connection(fetchMock), "/projects", {
+        signal: caller.signal,
+      })
+      const assertion = expect(pending).rejects.toMatchObject({
+        status: 0,
+        code: "cancelled",
+      })
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled())
+      caller.abort()
+      await assertion
+    })
+  })
+
+  it("keeps the status of an error page and refuses a page as an answer", async () => {
+    const page = (status: number) => new Response("<html></html>", { status })
+    const api = createLiveApi(connection(stubFetch(page(502), page(200))))
+    await expect(api.listProjects()).rejects.toMatchObject({
+      status: 502,
+      message: "Desktop request failed (502).",
+    })
+    await expect(api.listProjects()).rejects.toMatchObject({
+      status: 200,
+      code: "invalid_response",
+    })
   })
 
   it("waits as long as the desktop does for a message to start", async () => {
