@@ -335,7 +335,6 @@ describe("ProviderHub harness integration", () => {
       sequenceStart: 300,
       projectedSink: (event) => legacyBus.emitProjected(event),
     })
-    const stopCheckpointReactor = checkpointReactor.start()
     const stopIngestion = ingestion.start()
 
     try {
@@ -459,7 +458,7 @@ describe("ProviderHub harness integration", () => {
       expect(logger.error).not.toHaveBeenCalled()
       await hub.stopAll()
     } finally {
-      stopCheckpointReactor()
+      void checkpointReactor.stop()
       await checkpointReactor.stop()
       stopIngestion()
       db.close()
@@ -510,7 +509,6 @@ describe("ProviderHub harness integration", () => {
       sequenceStart: 400,
       projectedSink: (event) => legacyBus.emitProjected(event),
     })
-    const stopCheckpointReactor = checkpointReactor.start()
     const stopIngestion = ingestion.start()
 
     try {
@@ -660,7 +658,7 @@ describe("ProviderHub harness integration", () => {
       )
       await hub.stopAll()
     } finally {
-      stopCheckpointReactor()
+      void checkpointReactor.stop()
       await checkpointReactor.stop()
       stopIngestion()
       db.close()
@@ -713,7 +711,6 @@ describe("ProviderHub harness integration", () => {
       sequenceStart: 500,
       projectedSink: (event) => legacyBus.emitProjected(event),
     })
-    const stopCheckpointReactor = checkpointReactor.start()
     const stopIngestion = ingestion.start()
 
     try {
@@ -992,7 +989,7 @@ describe("ProviderHub harness integration", () => {
       expect(logger.error).not.toHaveBeenCalled()
       await hub.stopAll()
     } finally {
-      stopCheckpointReactor()
+      void checkpointReactor.stop()
       await checkpointReactor.stop()
       stopIngestion()
       db.close()

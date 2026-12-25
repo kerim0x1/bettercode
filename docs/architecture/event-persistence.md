@@ -152,9 +152,9 @@ is journaled: with conversation auto-save off only the terminal event of a
 tracked dispatch is, and transcript-lane deltas fold into the snapshot
 instead; those still reach `projected`. A journaled event reaches it only
 once projected and receipted, and an event the bridge declined or failed on
-never does. The checkpoint reactor listens on `projected`, so it cannot
-observe an event before the journal did, whichever component subscribed
-first. Nothing re-enters `event` from `projected`, so there is no loop.
+never does. The checkpoint reactor listens on none of them: the turn's owner
+awaits it before the dispatch and after the terminal event. Nothing re-enters
+`event` from `projected`, so there is no loop.
 
 The WebSocket wire (`provider.runtimeEvent`) is unchanged: frames keep the
 legacy shape and are built from the same decorated legacy view projections
