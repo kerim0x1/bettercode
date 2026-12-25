@@ -556,6 +556,13 @@ export class ClaudeApiAdapter extends BaseProviderAdapter {
           )
         }
 
+        // A refusal arrives as a normal message, often without any text.
+        if (final.stop_reason === "refusal") {
+          throw new Error(
+            "Claude declined this request for safety reasons. Rephrase it or choose another model."
+          )
+        }
+
         if (toolUses.length === 0) {
           receivedFinalAnswer = true
           break

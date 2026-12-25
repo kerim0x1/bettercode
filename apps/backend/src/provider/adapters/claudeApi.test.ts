@@ -422,6 +422,17 @@ describe("ClaudeApiAdapter agent loop", () => {
     expect(reasoning).toBe("First look. Now answer.")
   })
 
+  it("ends a refused request with a reason instead of an empty answer", async () => {
+    streamMock.mockReturnValueOnce(
+      makeStream({ content: [], usage: USAGE, stop_reason: "refusal" })
+    )
+    const adapter = new ClaudeApiAdapter("sk-test")
+    await expect(adapter.sendMessage(baseInput())).rejects.toThrow(
+      "Claude declined this request"
+    )
+    expect(streamMock).toHaveBeenCalledTimes(1)
+  })
+
   it("advances the prompt-cache breakpoint onto the newest tool_result", async () => {
     streamMock
       .mockReturnValueOnce(
