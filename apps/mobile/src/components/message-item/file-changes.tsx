@@ -28,44 +28,91 @@ export function FileChanges({ diffs }: { diffs: MessageDiff[] }) {
     <View style={styles.diffCard}>
       <View style={styles.diffRow}>
         <File size={14} color={colors.textSecondary} />
-        <Text style={styles.diffHeading}>{grouped.projectFiles.length} project files</Text>
+        <Text style={styles.diffHeading}>
+          {grouped.projectFiles.length} project files
+        </Text>
         <View style={styles.diffStats}>
-          {grouped.additions > 0 && <Text style={styles.diffAdd}>+{grouped.additions}</Text>}
-          {grouped.deletions > 0 && <Text style={styles.diffDel}>−{grouped.deletions}</Text>}
+          {grouped.additions > 0 && (
+            <Text style={styles.diffAdd}>+{grouped.additions}</Text>
+          )}
+          {grouped.deletions > 0 && (
+            <Text style={styles.diffDel}>−{grouped.deletions}</Text>
+          )}
         </View>
       </View>
       <FileChangeRows diffs={grouped.projectFiles} />
-      {grouped.generatedFiles.length > 0 && <>
-        <Pressable accessibilityRole="button" accessibilityState={{ expanded: showGenerated }} onPress={() => setShowGenerated(value => !value)} style={styles.diffDisclosure}>
-          <ChevronDown size={13} color={colors.textMuted} style={!showGenerated && styles.chevronClosed} />
-          <Text style={styles.diffDisclosureText}>Temporary &amp; generated ({grouped.generatedFiles.length})</Text>
-        </Pressable>
-        {showGenerated && <FileChangeRows diffs={grouped.generatedFiles} initialLimit={FILE_CHANGE_PAGE_SIZE} />}
-      </>}
+      {grouped.generatedFiles.length > 0 && (
+        <>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: showGenerated }}
+            onPress={() => setShowGenerated((value) => !value)}
+            style={styles.diffDisclosure}
+          >
+            <ChevronDown
+              size={13}
+              color={colors.textMuted}
+              style={!showGenerated && styles.chevronClosed}
+            />
+            <Text style={styles.diffDisclosureText}>
+              Temporary &amp; generated ({grouped.generatedFiles.length})
+            </Text>
+          </Pressable>
+          {showGenerated && (
+            <FileChangeRows
+              diffs={grouped.generatedFiles}
+              initialLimit={FILE_CHANGE_PAGE_SIZE}
+            />
+          )}
+        </>
+      )}
     </View>
   )
 }
 
-function FileChangeRows({ diffs, initialLimit = FILE_CHANGE_PREVIEW_COUNT }: { diffs: MessageDiff[]; initialLimit?: number }) {
+function FileChangeRows({
+  diffs,
+  initialLimit = FILE_CHANGE_PREVIEW_COUNT,
+}: {
+  diffs: MessageDiff[]
+  initialLimit?: number
+}) {
   const [limit, setLimit] = useState(initialLimit)
   if (!diffs.length) return null
-  return <View>
-    <ScrollView nestedScrollEnabled style={styles.diffFileList}>
-      {diffs.slice(0, limit).map((diff, index) => (
-        <FileChangeRow
-          key={`${diff.path}-${index}`}
-          diff={diff}
-          last={index === Math.min(limit, diffs.length) - 1}
-        />
-      ))}
-    </ScrollView>
-    {limit < diffs.length && <Pressable accessibilityRole="button" onPress={() => setLimit(value => value + FILE_CHANGE_PAGE_SIZE)} style={styles.diffDisclosure}>
-      <Text style={styles.diffDisclosureText}>Show {Math.min(FILE_CHANGE_PAGE_SIZE, diffs.length - limit)} more ({diffs.length - limit} remaining)</Text>
-    </Pressable>}
-    {limit > initialLimit && <Pressable accessibilityRole="button" onPress={() => setLimit(initialLimit)} style={styles.diffDisclosure}>
-      <Text style={styles.diffDisclosureText}>Show less</Text>
-    </Pressable>}
-  </View>
+  return (
+    <View>
+      <ScrollView nestedScrollEnabled style={styles.diffFileList}>
+        {diffs.slice(0, limit).map((diff, index) => (
+          <FileChangeRow
+            key={`${diff.path}-${index}`}
+            diff={diff}
+            last={index === Math.min(limit, diffs.length) - 1}
+          />
+        ))}
+      </ScrollView>
+      {limit < diffs.length && (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => setLimit((value) => value + FILE_CHANGE_PAGE_SIZE)}
+          style={styles.diffDisclosure}
+        >
+          <Text style={styles.diffDisclosureText}>
+            Show {Math.min(FILE_CHANGE_PAGE_SIZE, diffs.length - limit)} more (
+            {diffs.length - limit} remaining)
+          </Text>
+        </Pressable>
+      )}
+      {limit > initialLimit && (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => setLimit(initialLimit)}
+          style={styles.diffDisclosure}
+        >
+          <Text style={styles.diffDisclosureText}>Show less</Text>
+        </Pressable>
+      )}
+    </View>
+  )
 }
 
 function FileChangeRow({ diff, last }: { diff: MessageDiff; last: boolean }) {
@@ -123,13 +170,19 @@ function FileChangeRow({ diff, last }: { diff: MessageDiff; last: boolean }) {
         >
           <View>
             {splitLines(diff.oldText).map((line, i) => (
-              <View key={`del-${i}`} style={[styles.diffLine, styles.diffLineDel]}>
+              <View
+                key={`del-${i}`}
+                style={[styles.diffLine, styles.diffLineDel]}
+              >
                 <Text style={[styles.diffSign, styles.diffDel]}>−</Text>
                 <Text style={styles.diffLineText}>{line}</Text>
               </View>
             ))}
             {splitLines(diff.newText).map((line, i) => (
-              <View key={`add-${i}`} style={[styles.diffLine, styles.diffLineAdd]}>
+              <View
+                key={`add-${i}`}
+                style={[styles.diffLine, styles.diffLineAdd]}
+              >
                 <Text style={[styles.diffSign, styles.diffAdd]}>+</Text>
                 <Text style={styles.diffLineText}>{line}</Text>
               </View>
@@ -143,7 +196,10 @@ function FileChangeRow({ diff, last }: { diff: MessageDiff; last: boolean }) {
 
 function splitLines(text: string | undefined): string[] {
   if (!text) return []
-  return text.split("\n").filter((line) => line.length > 0).slice(0, 80)
+  return text
+    .split("\n")
+    .filter((line) => line.length > 0)
+    .slice(0, 80)
 }
 
 const styles = StyleSheet.create({
@@ -193,8 +249,21 @@ const styles = StyleSheet.create({
   },
   diffHeading: { color: colors.text, fontFamily: font.medium, fontSize: 12 },
   diffFileList: { maxHeight: 288 },
-  diffDisclosure: { minHeight: 36, flexDirection: "row", alignItems: "center", gap: spacing.xs, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
-  diffDisclosureText: { color: colors.textSecondary, fontFamily: font.regular, fontSize: 11 },
+  diffDisclosure: {
+    minHeight: 36,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.xs,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.border,
+  },
+  diffDisclosureText: {
+    color: colors.textSecondary,
+    fontFamily: font.regular,
+    fontSize: 11,
+  },
   diffAdd: {
     color: "#10B981",
     fontFamily: type.mono,

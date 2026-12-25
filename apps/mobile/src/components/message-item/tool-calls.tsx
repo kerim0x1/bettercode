@@ -97,7 +97,10 @@ function ToolRow({ tool }: { tool: ToolCall }) {
   // whole, exactly as the desktop row does.
   const detail = presentation.path
     ? lastPathSegment(presentation.path)
-    : (presentation.pattern ?? presentation.command ?? presentation.detail ?? "")
+    : (presentation.pattern ??
+      presentation.command ??
+      presentation.detail ??
+      "")
   const preview = toolPreview(tool)
   const Icon = toolStepIcon(tool.name, presentation.action)
   const isError = tool.state === "output-error"
@@ -115,10 +118,7 @@ function ToolRow({ tool }: { tool: ToolCall }) {
           pressed && preview ? styles.pressed : null,
         ]}
       >
-        <Icon
-          size={13}
-          color={isError ? colors.danger : colors.textMuted}
-        />
+        <Icon size={13} color={isError ? colors.danger : colors.textMuted} />
         <Text
           style={[styles.toolSummary, isError && styles.toolSummaryError]}
           numberOfLines={1}
