@@ -607,12 +607,17 @@ export function registerThreadsRoutes(api: Hono, state: AppState): void {
   })
 
   // The whole output of a tool activity whose payload carries a cut copy
-  // (`outputTruncated`), read back from the provider runtime journal while
-  // the journal still retains the event. `truncated` means the journal had
-  // to bound the event itself, so even this copy is incomplete.
+  // (`outputTruncated`), read back from the provider runtime journal, or
+  // from the row or the turn's message when one of them has it whole after
+  // the journal dropped the event. `truncated` means the journal had to
+  // bound the event itself, so even this copy is incomplete.
   api.get("/threads/:id/activities/:activityId/output", (c) => {
     const result = readThreadActivityFullOutput(
-      { activities: state.threadActivities, events: state.eventStore },
+      {
+        activities: state.threadActivities,
+        events: state.eventStore,
+        messages: state.threads,
+      },
       c.req.param("id"),
       c.req.param("activityId")
     )

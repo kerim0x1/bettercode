@@ -1,9 +1,17 @@
-import { scopedToolActivityId } from "@betterc0de/schema/activity-tools"
+import {
+  providerToolId,
+  scopedToolActivityId,
+} from "@betterc0de/schema/activity-tools"
 import { isRecord } from "@betterc0de/schema"
 import type { EventStore } from "../../persistence/eventStore"
-import type { ThreadActivityProjectionQuery } from "../../persistence/projections"
+import type {
+  ThreadActivityProjection,
+  ThreadActivityProjectionQuery,
+} from "../../persistence/projections"
+import type { ThreadService } from "../../services/threads"
 import {
   decorateLegacyViewWithTruncation,
+  JOURNAL_PAYLOAD_TRUNCATED_KEY,
   legacyViewOf,
 } from "../runtime/journalEntry"
 import { parsePersistedProviderRuntimeEvent } from "../runtime/ProviderRuntimeJournalReplayer"
@@ -13,7 +21,11 @@ import { primaryToolActivityOutput, toolOutputByteSize } from "./output-bounds"
 export interface ThreadActivityFullOutputDeps {
   readonly activities: Pick<ThreadActivityProjectionQuery, "findById">
   readonly events: Pick<EventStore, "readProviderRuntimeByStreamVersion">
+  readonly messages: Pick<ThreadService, "listTurnToolOutputs">
 }
+
+/** How much of its end a copy must share with the cut output it stands for. */
+const COPY_ENDING_CHARS = 64
 
 export type ThreadActivityFullOutput =
   | {
@@ -32,7 +44,10 @@ export type ThreadActivityFullOutput =
   | { readonly status: "not_found" }
   /** The activity is not a tool call, or the call has no output. */
   | { readonly status: "no_output" }
-  /** The journal no longer holds the event (retention) or never did. */
+  /**
+   * Only a cut copy is left: the journal no longer holds the event
+   * (retention) or never did, and neither the row nor the message is whole.
+   */
   | { readonly status: "not_retained" }
 
 /**
@@ -44,8 +59,9 @@ export type ThreadActivityFullOutput =
  * projects with, and startup replay projects a row with its stream version.
  * The row is decoded and projected again exactly as ingestion did, only
  * without the bound, and the copy whose activity id matches is the one the
- * stored activity came from. Journal retention (30 days, 50,000 projected
- * events) decides how long this works.
+ * stored activity came from. Once journal retention (30 days, 50,000
+ * projected events) has removed the event, a whole copy elsewhere in the
+ * database answers (`readStoredFullOutput`).
  */
 export function readThreadActivityFullOutput(
   deps: ThreadActivityFullOutputDeps,
@@ -61,7 +77,7 @@ export function readThreadActivityFullOutput(
     !Number.isSafeInteger(sequence) ||
     sequence <= 0
   ) {
-    return { status: "not_retained" }
+    return readStoredFullOutput(deps, activity)
   }
 
   const rows = deps.events.readProviderRuntimeByStreamVersion(
@@ -113,5 +129,46 @@ export function readThreadActivityFullOutput(
       truncated: journalTruncated,
     }
   }
-  return { status: "not_retained" }
+  return readStoredFullOutput(deps, activity)
+}
+
+/**
+ * The output from the stored row when it was never cut (rows from before the
+ * bound are only cut on their way out), else from the turn's message, which
+ * keeps more of a single value than a row that shares its budget with the
+ * call's input. A message cuts long values as well, so its copy counts only
+ * with the recorded size and the ending of the original.
+ */
+function readStoredFullOutput(
+  deps: ThreadActivityFullOutputDeps,
+  activity: ThreadActivityProjection
+): ThreadActivityFullOutput {
+  const payload = isRecord(activity.payload) ? activity.payload : {}
+  const stored = primaryToolActivityOutput(payload)
+  if (!stored) return { status: "not_retained" }
+  let output = stored.value
+  if (payload.outputTruncated === true) {
+    const toolId = providerToolId(payload)
+    if (!toolId || !activity.turn_id) return { status: "not_retained" }
+    const ending = outputText(stored.value).slice(-COPY_ENDING_CHARS)
+    output = deps.messages
+      .listTurnToolOutputs(activity.thread_id, activity.turn_id, toolId)
+      .find(
+        (copy) =>
+          toolOutputByteSize(copy) === payload.outputBytes &&
+          outputText(copy).endsWith(ending)
+      )
+    if (output === undefined) return { status: "not_retained" }
+  }
+  return {
+    status: "found",
+    activityId: activity.activity_id,
+    output,
+    bytes: toolOutputByteSize(output),
+    truncated: payload[JOURNAL_PAYLOAD_TRUNCATED_KEY] === true,
+  }
+}
+
+function outputText(value: unknown): string {
+  return typeof value === "string" ? value : JSON.stringify(value)
 }

@@ -50,6 +50,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 - Remote Access closes a file of the web app again when a device asks only for its headers or disconnects before the download starts.
 - Saved Codex replies count the model requests in the current turn. Claude's reported USD amounts appear in usage statistics. Replies keep the original provider, model and elapsed time after a reload.
 - On Windows, closing an idle Codex chat or refreshing its model list gives short-lived helpers time to exit cleanly.
+- **Show full output** on a tool step in an older chat also works after its event record has expired, as long as the chat itself still holds the whole output.
 - **Agents and providers.**
   - The next message after Stop tells the provider that the previous turn was interrupted and includes available partial context. This also works when the next message changes the task or switches provider.
   - Claude API, OpenAI, OpenRouter, Grok API and LM Studio accept an approval or Stop as soon as a tool prompt appears. The legacy Claude SDK path releases pending approvals before waiting for the SDK to stop. Direct API dispatches report timeouts at the deadline and hold the workspace lease until the adapter has stopped.

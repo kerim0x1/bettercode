@@ -2,6 +2,7 @@ import type { Db } from "../../persistence/db"
 import { prepareThreadStatements, type ThreadStatements } from "./statements"
 import type { HistoryMessage } from "../../provider/types"
 import {
+  isRecord,
   normalizeProviderGoal,
   threadAutonomySchema,
   threadGoalSchema,
@@ -1673,6 +1674,29 @@ export class ThreadService {
       | undefined
     if (!row) return null
     return { ...hydrateMessageRow(row), sequence: row.sequence }
+  }
+
+  /** The outputs the turn's messages keep for one of its tool calls. */
+  listTurnToolOutputs(
+    threadId: string,
+    turnId: string,
+    toolId: string
+  ): unknown[] {
+    const rows = this.stmts.listTurnAssistantContentStmt.all(
+      turnId,
+      threadId
+    ) as Array<{ content_json: string }>
+    return rows.flatMap((row) => {
+      const { toolCalls } = parseStoredMessage(row.content_json, {
+        threadId,
+      }).extra
+      if (!Array.isArray(toolCalls)) return []
+      return toolCalls.flatMap((call: unknown) =>
+        isRecord(call) && call.id === toolId && call.output != null
+          ? [call.output]
+          : []
+      )
+    })
   }
 
   /**
