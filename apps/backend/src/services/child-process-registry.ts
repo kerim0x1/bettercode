@@ -74,11 +74,10 @@ const PIDFILE_WRITE_DELAY_MS = 250
 const START_TIME_TOLERANCE_MS = 3_000
 const EXIT_TASKKILL_TIMEOUT_MS = 3_000
 /**
- * Windows starts PowerShell and CIM for this query, which can take more than
- * 5 s while the machine is busy starting the app. Reaping runs in the
- * background, so a longer wait delays nothing.
+ * Windows starts PowerShell for this query, which can take more than 15 s on a
+ * busy machine. Reaping runs in the background, so a longer wait delays nothing.
  */
-const IDENTITY_QUERY_TIMEOUT_MS = 15_000
+const IDENTITY_QUERY_TIMEOUT_MS = 30_000
 
 const entries = new Map<number, RegistryEntry>()
 /** Trees of a previous backend that were not confirmed gone yet. */
@@ -359,8 +358,8 @@ function isProcessAlive(pid: number): boolean {
 
 /**
  * Epoch start time (ms) of each listed process that still exists. Windows
- * asks CIM for `CreationDate`; POSIX reads elapsed time from `ps`, which has
- * one-second resolution.
+ * asks `Get-Process`, which unlike CIM needs no service; POSIX reads elapsed
+ * time from `ps`, which has one-second resolution.
  */
 async function queryProcessStartTimes(
   pids: readonly number[]
@@ -368,10 +367,11 @@ async function queryProcessStartTimes(
   const unique = [...new Set(pids)].filter((pid) => Number.isSafeInteger(pid))
   if (unique.length === 0) return new Map()
   if (process.platform === "win32") {
-    const filter = unique.map((pid) => `ProcessId=${pid}`).join(" OR ")
+    // Without `-Id`, which fails for a process that has ended. The start time
+    // of another user's process is empty, and that one is not ours.
     const script = [
       "$ErrorActionPreference='Stop'",
-      `@(Get-CimInstance Win32_Process -Filter '${filter}' | ForEach-Object { [pscustomobject]@{ pid = [int]$_.ProcessId; created = $_.CreationDate.ToUniversalTime().ToString('o') } }) | ConvertTo-Json -Compress`,
+      `Get-Process | Where-Object { @(${unique.join(",")}) -contains $_.Id -and $_.StartTime } | ForEach-Object { "$($_.Id) $($_.StartTime.ToUniversalTime().ToString('o'))" }`,
     ].join("; ")
     const output = await captureOutput(windowsPowerShellPath(), [
       "-NoProfile",
@@ -380,15 +380,10 @@ async function queryProcessStartTimes(
       script,
     ])
     const result = new Map<number, number>()
-    if (!output.trim()) return result
-    const parsed = JSON.parse(output) as unknown
-    for (const row of Array.isArray(parsed) ? parsed : [parsed]) {
-      const record = row as { pid?: unknown; created?: unknown } | null
-      const created =
-        typeof record?.created === "string" ? Date.parse(record.created) : NaN
-      if (typeof record?.pid === "number" && Number.isFinite(created)) {
-        result.set(record.pid, created)
-      }
+    for (const line of output.split(/\r?\n/)) {
+      const [pid, created] = line.trim().split(" ")
+      const startedAt = Date.parse(created ?? "")
+      if (Number.isFinite(startedAt)) result.set(Number(pid), startedAt)
     }
     return result
   }
