@@ -309,6 +309,16 @@ test("finds no failures in a run that passed", () => {
   }
 })
 
+test("knows no failures when Maestro ended before it wrote a report", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "betterc0de-maestro-"))
+  try {
+    // The caller then keeps Maestro's own error.
+    assert.deepEqual(maestroFailures(dir), [])
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test("reads the Xcode version", () => {
   assert.equal(parseXcodeMajor("Xcode 26.0.1\nBuild version 17A400\n"), 26)
   assert.equal(parseXcodeMajor("Xcode 16.4\nBuild version 16F6\n"), 16)
