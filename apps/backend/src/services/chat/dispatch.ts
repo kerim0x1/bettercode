@@ -14,6 +14,7 @@ import {
   threadId as toThreadId,
   type ProviderKind,
 } from "../../provider/runtime"
+import { canonicalProviderKindAlias } from "../../provider/runtime/providerKindAliases"
 import { isHubProviderKind } from "../../provider/runtime/providerDrivers"
 import { normalizeChatMode } from "../../provider/shared/chat-mode-tools"
 import type {
@@ -92,7 +93,9 @@ function inFlightAdmissionKey(threadId: string, dispatchId: string): string {
 export function asHubProviderKind(raw: string): ProviderKind | null {
   const normalized = raw.trim().toLowerCase()
   if (isHubProviderKind(normalized)) return normalized
-  return null
+  // Extra instances arrive under their settings driver (`grok-cli`).
+  const canonical = canonicalProviderKindAlias(normalized)
+  return canonical && isHubProviderKind(canonical) ? canonical : null
 }
 
 export function resolveHubInstanceId(input: {
