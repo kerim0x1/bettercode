@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import { createServer } from "node:http"
+import { logger } from "../../observability/logger"
 import type { AddressInfo } from "node:net"
 import type {
   PortableMcpServer,
@@ -178,6 +179,7 @@ describe("DirectMcpToolSession", () => {
   })
 
   it("closes failed discoveries and every successful connection", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined)
     const failed = fakeClient({
       listError: new Error("stderr contained SECRET_VALUE"),
     })
@@ -195,6 +197,11 @@ describe("DirectMcpToolSession", () => {
     })
 
     expect(session.definitions()).toHaveLength(1)
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      { serverId: "bad", transport: "stdio" },
+      "MCP server unavailable for this turn"
+    )
+    warn.mockRestore()
     expect(failed.close).toHaveBeenCalledTimes(1)
     expect(successful.close).not.toHaveBeenCalled()
     await session.close()

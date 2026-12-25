@@ -6,6 +6,7 @@ import type {
 } from "../runtime/acp/AcpMcpServers"
 import type { ToolExecLimits, ToolExecResult } from "./tool-executor"
 import type { ShellCommandRunner } from "../../services/shell"
+import { logger } from "../../observability/logger"
 import { normalizeLevel } from "../permissions"
 import { normalizeChatMode } from "../shared/chat-mode-tools"
 
@@ -133,6 +134,11 @@ export class DirectMcpToolSession {
             tools: listed.tools.slice(0, MAX_MCP_TOOLS_PER_SERVER),
           }
         } catch {
+          // Without the error: its text may hold credentials.
+          logger.warn(
+            { serverId: server.id, transport: server.transport },
+            "MCP server unavailable for this turn"
+          )
           await client?.close().catch(() => undefined)
           return null
         }
