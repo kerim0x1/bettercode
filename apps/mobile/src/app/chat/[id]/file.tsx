@@ -55,7 +55,6 @@ export default function FileScreen() {
     if (!api || !root || !absolutePath) return
     setLoading(true)
     setError(null)
-    setBinary(false)
     try {
       relativePathWithinRoot(root, absolutePath)
     } catch (caught) {
@@ -179,7 +178,7 @@ export default function FileScreen() {
           actionLabel="Back"
           onAction={() => router.back()}
         />
-      ) : loading ? (
+      ) : loading && content === null ? (
         <StateView
           loading
           title="Loading file"

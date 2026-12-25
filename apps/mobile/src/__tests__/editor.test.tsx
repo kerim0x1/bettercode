@@ -198,6 +198,27 @@ describe("the editor", () => {
   )
 
   it(
+    "leaves the viewer where it was while the file is read again",
+    async () => {
+      await openTheme()
+      const api = demoApi()
+      const read = api.readFile.bind(api)
+      let answer!: () => void
+      jest.spyOn(api, "readFile").mockImplementation(async (...args) => {
+        await new Promise<void>((resolve) => (answer = resolve))
+        return read(...args)
+      })
+      await fireEvent.press(screen.getByLabelText("Back"))
+      await waitFor(() => expect(api.readFile).toHaveBeenCalled())
+      expect(screen.getByText(/export const dark/)).toBeTruthy()
+      expect(screen.queryByText("Loading file")).toBeNull()
+      await act(async () => answer())
+      expect(screen.getByText(/export const dark/)).toBeTruthy()
+    },
+    FLOW_TIMEOUT_MS
+  )
+
+  it(
     "compares, takes the desktop's version or overwrites it when the file changed meanwhile",
     async () => {
       await openTheme()
