@@ -209,6 +209,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 - A finished title, commit message or summary is no longer replaced by an error when only the clean-up after it failed.
 - Summaries with Claude use the chosen **Extra High** effort. They ran at **Max**, which takes longer and uses more of the plan.
 - Turning pull request wake-ups off while a check is running no longer sends one more message to the chat.
+- A repository no longer counts as one without a GitHub remote for a minute because Git was too busy to answer.
 - **Every setting does what it says.** Each settings row has an icon and a description of what it changes; settings without an effect are gone.
   - **Chat → Text:** Message Text Size now sizes the messages themselves; before, it only changed the space around them, so its 14px default never showed. The default stays at the 13px messages had, and a size you picked carries over. Compact Messages, moved here from Layout, now tightens the space between messages. Reasoning Summaries is disabled while Thinking Blocks is off.
   - **Layout:** Workspace Sidebar, Terminal, Chat UI Style, Chat Width and Chat Scale are removed; none of them changed anything. Sidebar Width now sets the real sidebar width, the same one dragging its edge changes. Files View and Review / Diff follow the mode: the right panel in Agent, the left sidebar in Editor and Canvas. In Agent mode, Review / Diff opens the right panel's Diff view and shows whether it is open; before, it switched an inline panel that never appeared.
