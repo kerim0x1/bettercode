@@ -14,8 +14,8 @@ type FrameListener = (frame: unknown) => boolean
 
 let channel: RemoteChannel | null = null
 const listeners = new Set<FrameListener>()
-/** Workspace → the terminal the phone left running there. */
-const leftRunning = new Map<string, string>()
+/** Workspace → the terminal the phone left running there, or still opening. */
+const leftRunning = new Map<string, string | Promise<string | null>>()
 
 const TERMINAL_FRAME_CHANNELS = new Set<unknown>(
   Object.values(TERMINAL_CHANNELS)
@@ -34,14 +34,16 @@ export function setTerminalChannel(next: RemoteChannel | null): void {
  */
 export function rememberTerminal(
   root: string,
-  terminalId: string | null
+  terminalId: string | Promise<string | null> | null
 ): void {
   if (terminalId) leftRunning.set(root, terminalId)
   else leftRunning.delete(root)
 }
 
-export function rememberedTerminal(root: string): string | undefined {
-  return leftRunning.get(root)
+export async function rememberedTerminal(
+  root: string
+): Promise<string | null> {
+  return (await leftRunning.get(root)) ?? null
 }
 
 export function terminalCall(

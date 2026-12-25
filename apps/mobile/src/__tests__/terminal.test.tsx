@@ -4,8 +4,10 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react-native"
 import { renderRouter } from "expo-router/testing-library"
 import { AccessibilityInfo } from "react-native"
 import { REMOTE_FEATURES } from "@betterc0de/schema/remote-protocol"
+import { TERMINAL_METHODS } from "@betterc0de/schema/remote-terminal"
 import { useAppStore } from "@/store/app-store"
 import { useSessionStore } from "@/store/session-store"
+import { DemoBackend } from "@/transport/demo"
 
 // The terminal against the demo desktop's pretend shell, through the app's
 // real routes. The WebView cannot run here: a stand-in speaks the terminal
@@ -172,6 +174,45 @@ describe("the terminal", () => {
       await waitFor(() => expect(mockPage.shown).toContain("\r\ndemo\r\n"))
       expect(mockPage.shown.match(/it runs nothing/g)).toHaveLength(1)
       expect(mockPage.commands.length).toBeGreaterThan(opened)
+    },
+    FLOW_TIMEOUT_MS
+  )
+
+  it(
+    "takes up the terminal it left while that was still opening",
+    async () => {
+      const call = DemoBackend.prototype.call
+      const answers: Array<() => void> = []
+      const desktop = jest
+        .spyOn(DemoBackend.prototype, "call")
+        .mockImplementation(async function (this: DemoBackend, method, params) {
+          const result = await call.call(this, method, params)
+          if (method === TERMINAL_METHODS.open)
+            await new Promise<void>((resolve) => answers.push(resolve))
+          return result
+        })
+      try {
+        await renderRouter(APP_DIRECTORY, { initialUrl: "/demo?speed=instant" })
+        await fireEvent.press(
+          await screen.findByTestId("thread-row-demo-dark-mode")
+        )
+        const show = async () => {
+          await fireEvent.press(await screen.findByTestId("chat-actions"))
+          await fireEvent.press(await screen.findByTestId("chat-terminal"))
+          expect(await screen.findByText(/OPENING/)).toBeTruthy()
+        }
+        await show()
+        await waitFor(() => expect(answers).toHaveLength(1))
+        await fireEvent.press(screen.getByLabelText("Back"))
+        await show()
+        await act(async () => answers.forEach((answer) => answer()))
+        await waitFor(() =>
+          expect(mockPage.shown).toMatch(/weather-app.* % $/)
+        )
+        expect(answers).toHaveLength(1)
+      } finally {
+        desktop.mockRestore()
+      }
     },
     FLOW_TIMEOUT_MS
   )
