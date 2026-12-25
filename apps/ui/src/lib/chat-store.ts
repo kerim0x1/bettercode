@@ -671,6 +671,11 @@ let pendingNeighbourPrefetchTimer: ReturnType<typeof setTimeout> | null = null
 const NEIGHBOUR_PREFETCH_DELAY_MS = 80
 const threadPinCounts = new Map<string, number>()
 const activityHydrationInFlight = new Map<string, Promise<void>>()
+/**
+ * Threads whose last activity read failed. They count as loaded, so nothing
+ * waits for them, but the next opening reads them again.
+ */
+const failedActivityReads = new Set<string>()
 const forcedMessageHydrationQueued = new Map<string, Promise<void>>()
 const forcedActivityHydrationQueued = new Map<string, Promise<void>>()
 
@@ -778,7 +783,8 @@ function hydrateThreadAtomic(
   const needMessages =
     !s.messagesLoadedByThread[threadId] ||
     Boolean(s.messageHydrationErrorsByThread[threadId])
-  const needActivities = !s.activitiesLoadedByThread[threadId]
+  const needActivities =
+    !s.activitiesLoadedByThread[threadId] || failedActivityReads.has(threadId)
   if (!needMessages && !needActivities) return null
 
   if (
@@ -825,7 +831,10 @@ function hydrateThreadAtomic(
           activitiesResult.status === "fulfilled"
             ? activitiesResult.value
             : null
-        if (activitiesResult.status === "rejected") {
+        if (activitiesResult.status === "fulfilled") {
+          failedActivityReads.delete(threadId)
+        } else {
+          failedActivityReads.add(threadId)
           log.error(
             "[chat-store] Failed to hydrate thread activities",
             threadId,
@@ -1281,7 +1290,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   hydrateThreadActivities: async (threadId, force = false) => {
     const s = get()
-    if (s.activitiesLoadedByThread[threadId] && !force) return
+    if (
+      s.activitiesLoadedByThread[threadId] &&
+      !failedActivityReads.has(threadId) &&
+      !force
+    )
+      return
     const existing = activityHydrationInFlight.get(threadId)
     if (existing) {
       if (!force) return existing
@@ -1293,9 +1307,14 @@ export const useChatStore = create<ChatState>((set, get) => ({
       )
     }
 
+    const listed = s.threads.some((thread) => thread.id === threadId)
+    const deletedMeanwhile = () =>
+      listed && !get().threads.some((thread) => thread.id === threadId)
     const promise = (async () => {
       try {
         const activities = await loadThreadActivities(threadId)
+        if (deletedMeanwhile()) return
+        failedActivityReads.delete(threadId)
         set((state) => ({
           activitiesByThread: {
             ...state.activitiesByThread,
@@ -1315,6 +1334,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
           },
         }))
       } catch (err) {
+        if (deletedMeanwhile()) return
+        failedActivityReads.add(threadId)
         log.error(
           "[chat-store] Failed to hydrate thread activities",
           threadId,
@@ -2330,6 +2351,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
           delete restSettings[threadId]
           unsyncedMessageIds.delete(threadId)
           awaitingServerMessages.delete(threadId)
+          failedActivityReads.delete(threadId)
           persistThreadSettings(
             restSettings as Record<string, Record<string, unknown>>
           )

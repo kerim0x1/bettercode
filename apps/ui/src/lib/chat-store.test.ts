@@ -1667,6 +1667,59 @@ describe("chat-store", () => {
       ).toEqual([recovered])
     })
 
+    it("reads the activities again on the next opening after a failed read", async () => {
+      const other = useChatStore.getState().createThread("Other", "p")
+      const id = useChatStore.getState().createThread("T", "p")
+      useChatStore.setState({
+        activeThreadId: other,
+        messagesLoadedByThread: { [other]: true },
+        activitiesLoadedByThread: { [other]: true },
+      })
+      const activity = makeActivity({ id: "tool", threadId: id })
+      vi.mocked(loadThreadActivities)
+        .mockRejectedValueOnce(new Error("backend busy"))
+        .mockRejectedValueOnce(new Error("backend busy"))
+        .mockResolvedValueOnce([activity])
+
+      // Together with the messages, then on its own.
+      for (let opening = 1; opening <= 3; opening += 1) {
+        useChatStore.getState().setActiveThread(id)
+        await vi.waitFor(() =>
+          expect(loadThreadActivities).toHaveBeenCalledTimes(opening)
+        )
+        await vi.waitFor(() =>
+          expect(useChatStore.getState().activitiesLoadedByThread[id]).toBe(
+            true
+          )
+        )
+        useChatStore.getState().setActiveThread(other)
+      }
+      expect(useChatStore.getState().activitiesByThread[id]).toEqual([activity])
+
+      useChatStore.getState().setActiveThread(id)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(loadThreadActivities).toHaveBeenCalledTimes(3)
+    })
+
+    it("does not keep the activities of a chat deleted while they were read", async () => {
+      const id = useChatStore.getState().createThread("T", "p")
+      let finishRead!: (activities: ThreadActivity[]) => void
+      vi.mocked(loadThreadActivities).mockImplementationOnce(
+        () =>
+          new Promise<ThreadActivity[]>((resolve) => {
+            finishRead = resolve
+          })
+      )
+      const read = useChatStore.getState().hydrateThreadActivities(id)
+      await useChatStore.getState().deleteThread(id)
+      finishRead([makeActivity({ threadId: id })])
+      await read
+      expect(useChatStore.getState().activitiesByThread).not.toHaveProperty(id)
+      expect(
+        useChatStore.getState().activitiesLoadedByThread
+      ).not.toHaveProperty(id)
+    })
+
     it("keeps a forced reload requested during a queued chat refresh", async () => {
       const id = useChatStore.getState().createThread("T", "p")
       let messages!: (rows: ChatMessage[]) => void
