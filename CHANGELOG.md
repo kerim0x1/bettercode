@@ -170,6 +170,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 - The usage page no longer shows a Codex limit as 0 % used when Codex did not say how much is used.
 - The usage page names the real reason when Codex's token split does not cover every token: session logs that are missing, unreadable or too large to unpack.
 - The usage page reads Claude Code's and Codex's data from the folders named by `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, like chats and the import do. It showed no usage when they were set.
+- Forked Claude chats no longer count twice on the usage page. A fork starts with a copy of the earlier replies, and both files were added up. The page reads the transcripts anew once after the update.
 - Claude is greyed out with a lock in the model menu when Claude Code is not installed or not signed in. Without a `claude` of its own the desktop app falls back to the Agent SDK's bundled binary, which starts but has no login, and BetterC0de took that as a ready provider. The hover hint now says to install Claude Code or run `claude auth login`.
 - Gemini 4 Neon and other Antigravity models can now lead orchestrated chats. Choose Claude Code, Codex and Grok CLI subagents together or separately. BetterC0de remembers all three selections when you reopen the chat.
 - Grok CLI models now work as orchestration workers. The worker catalog missed the runtime's `grok-cli` driver spelling, so every orchestrated turn with Grok selected failed with “No available Grok worker models” even though Grok worked as the main model.
