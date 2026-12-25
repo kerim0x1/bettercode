@@ -23,6 +23,7 @@ import {
   detectCliAsync,
   detectCodexCliAsync,
   isClaudeCliAuthenticatedAsync,
+  isCodexCliAuthenticatedAsync,
 } from "./detect";
 
 const tempRoots: string[] = [];
@@ -69,6 +70,8 @@ process.exit(0);
 }
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
   await __flushCliVersionCacheForTests();
   __resetCliDetectionCachesForTests();
   process.env.PATH = originalPath;
@@ -128,6 +131,48 @@ describe("detectCliAsync", () => {
 
     await expect(isClaudeCliAuthenticatedAsync()).resolves.toBe(true);
   });
+
+  it("looks for a saved login in the configured CLI home", async () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "");
+    vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "");
+    const claude = makeTempDir("betterc0de-claude-home-");
+    const codex = makeTempDir("betterc0de-codex-home-");
+    vi.stubEnv("CLAUDE_CONFIG_DIR", claude);
+    vi.stubEnv("CODEX_HOME", codex);
+    fs.writeFileSync(path.join(claude, ".credentials.json"), "{}");
+    fs.writeFileSync(path.join(codex, "auth.json"), "{}");
+    const access = vi.spyOn(fs.promises, "access");
+
+    await expect(isClaudeCliAuthenticatedAsync()).resolves.toBe(true);
+    await expect(isCodexCliAuthenticatedAsync()).resolves.toBe(true);
+
+    const folders = access.mock.calls.map(([file]) =>
+      path.dirname(String(file)),
+    );
+    expect(new Set(folders)).toEqual(new Set([claude, codex]));
+  });
+
+  it.runIf(process.platform === "win32")(
+    "finds Claude where its own Windows installer puts it",
+    async () => {
+      const home = makeTempDir("betterc0de-win-home-");
+      vi.stubEnv("USERPROFILE", home);
+      vi.stubEnv("LOCALAPPDATA", path.join(home, "Local"));
+      vi.stubEnv("APPDATA", path.join(home, "Roaming"));
+      process.env.PATH = path.join(process.env.SystemRoot!, "System32");
+      const binaryPath = path.join(home, ".local", "bin", "claude.exe");
+      fs.mkdirSync(path.dirname(binaryPath), { recursive: true });
+      fs.copyFileSync(process.execPath, binaryPath);
+
+      await expect(
+        detectCliAsync("claude", { refresh: true }),
+      ).resolves.toMatchObject({
+        installed: true,
+        binaryPath: fs.realpathSync.native(binaryPath),
+        version: process.versions.node,
+      });
+    },
+  );
 
   it("does not interpolate configured binary names into a login shell", async () => {
     const marker = path.join(makeTempDir("betterc0de-cli-injection-"), "owned");

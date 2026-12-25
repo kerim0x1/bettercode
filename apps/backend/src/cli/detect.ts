@@ -142,6 +142,7 @@ function windowsKnownPathsFor(bin: string): string[] {
   const appData =
     process.env.APPDATA || path.join(userProfile, "AppData", "Roaming")
   return [
+    path.join(userProfile, ".local", "bin", `${bin}.exe`),
     path.join(localAppData, "Programs", "Anthropic", "claude", `${bin}.exe`),
     path.join(localAppData, "Programs", bin, `${bin}.exe`),
     path.join(appData, "npm", `${bin}.cmd`),
@@ -360,7 +361,8 @@ export async function isClaudeCliAuthenticatedAsync(): Promise<boolean> {
   ) {
     return true
   }
-  const claudeDir = path.join(HOME, ".claude")
+  const claudeDir =
+    process.env.CLAUDE_CONFIG_DIR?.trim() || path.join(HOME, ".claude")
   const credentialFiles = await Promise.all(
     ["credentials.json", "auth.json", ".credentials.json"].map((name) =>
       fs.promises
@@ -401,26 +403,23 @@ export async function isClaudeCliAuthenticatedAsync(): Promise<boolean> {
 }
 
 export async function isCodexCliAuthenticatedAsync(): Promise<boolean> {
+  const codexDir = process.env.CODEX_HOME?.trim() || path.join(HOME, ".codex")
   try {
-    await fs.promises.access(path.join(HOME, ".codex", "auth.json"))
+    await fs.promises.access(path.join(codexDir, "auth.json"))
     return true
   } catch {
     // On macOS Codex may keep the credential exclusively in Keychain.
   }
   if (process.platform !== "darwin") return false
   return cachedCredentialStoreProbe("codex:darwin", async () => {
-    const probes = await Promise.all(
-      ["codex-credentials", "OpenAI Codex"].map((service) =>
-        runProbe(
-          "security",
-          ["find-generic-password", "-s", service, "-w"],
-          2_000
-        )
-      )
+    // Without -w: Codex owns this entry, and reading its secret would make
+    // macOS ask the user for permission.
+    const probe = await runProbe(
+      "security",
+      ["find-generic-password", "-s", "Codex Auth"],
+      2_000
     )
-    return probes.some(
-      (probe) => probe.status === 0 && probe.stdout.trim().length > 0
-    )
+    return probe.status === 0
   })
 }
 
