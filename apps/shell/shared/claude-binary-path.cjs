@@ -183,6 +183,8 @@ function tryBundledSdk() {
 // Called again on every backend restart, so the answer is memoized per
 // PATH/override snapshot — if macOS login-shell PATH enrichment changes PATH,
 // the cache automatically re-resolves instead of keeping a stale lookup.
+// Only an installed `claude` that still exists is reused: after the user
+// installs, moves or removes it, "Restart backend" must find the new state.
 let cachedBinaryPath;
 let cachedEnvKey = null;
 let pendingResolution = null;
@@ -198,30 +200,28 @@ function currentEnvKey() {
 
 function resolveClaudeCodeBinaryPath() {
   const key = currentEnvKey();
-  if (cachedBinaryPath === undefined || cachedEnvKey !== key) {
-    cachedBinaryPath = tryEnvOverride() ?? trySystemClaude() ?? tryBundledSdk();
-    cachedEnvKey = key;
+  if (cachedBinaryPath && cachedEnvKey === key && isRunnableFileSync(cachedBinaryPath)) {
+    return cachedBinaryPath;
   }
-  return cachedBinaryPath;
+  cachedBinaryPath = tryEnvOverride() ?? trySystemClaude();
+  cachedEnvKey = key;
+  return cachedBinaryPath ?? tryBundledSdk();
 }
 
 function resolveClaudeCodeBinaryPathAsync() {
   const key = currentEnvKey();
-  if (cachedBinaryPath !== undefined && cachedEnvKey === key) {
-    return Promise.resolve(cachedBinaryPath);
-  }
   if (pendingResolution && pendingEnvKey === key) {
     return pendingResolution;
   }
   pendingEnvKey = key;
   const run = (async () => {
-    const resolved =
-      (await tryEnvOverrideAsync()) ?? (await trySystemClaudeAsync()) ?? tryBundledSdk();
-    if (cachedBinaryPath === undefined || cachedEnvKey !== key) {
-      cachedBinaryPath = resolved;
-      cachedEnvKey = key;
+    if (cachedBinaryPath && cachedEnvKey === key && (await isRunnableFile(cachedBinaryPath))) {
+      return cachedBinaryPath;
     }
-    return cachedBinaryPath;
+    const installed = (await tryEnvOverrideAsync()) ?? (await trySystemClaudeAsync());
+    cachedBinaryPath = installed;
+    cachedEnvKey = key;
+    return installed ?? tryBundledSdk();
   })().finally(() => {
     if (pendingResolution === run) {
       pendingResolution = null;

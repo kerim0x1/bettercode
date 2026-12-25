@@ -27,6 +27,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 - **Provider event traces hide more credentials.** The optional trace now removes GitHub and Google keys, passwords in URLs and `password=` or `token=` values, like the app log, and no longer leaves out repeated parts of an event.
 - **Outdated approval and question cards close.** A card left over from a restart or a stopped turn came back after every answer.
 - **Closing a question lets the agent continue.** The X on a question card from Codex, Cursor or Claude only hid it, and the turn kept waiting. The agent is now told that there is no answer.
+- **A newly installed, moved or removed CLI is noticed without restarting the app.**
 - **CLIs started by the app use your own configuration folders, proxy and certificates.** With `CLAUDE_CONFIG_DIR` or `CODEX_HOME` set, plugins were changed in one folder and listed from another.
 - **Codex agents keep their instructions on import.** Instructions, names and descriptions written with single quotes or on one line were dropped.
 - **Claude settings no longer show up as broken MCP servers.** Account, project and hook entries of the Claude configuration were listed as servers that could not be imported.

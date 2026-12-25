@@ -272,7 +272,8 @@ function knownBinaryCandidates(bin) {
 
 /**
  * Resolve a CLI binary ("claude" | "codex" | "npx" | ...) to a spawnable
- * path, or null when not installed. Result cached for 5 minutes.
+ * path, or null when not installed. A found path is cached for 5 minutes; a
+ * missing CLI is looked up again, so one installed meanwhile is found.
  */
 function resolveCliBinary(bin) {
   if (typeof bin !== "string" || !/^[A-Za-z0-9._-]+$/.test(bin)) {
@@ -287,7 +288,6 @@ function resolveCliBinary(bin) {
   const separator = isWindows ? ";" : ":"
   const explicitExtension = path.extname(bin).toLowerCase()
   if (isWindows && explicitExtension && !WINDOWS_RUNNABLE_EXTENSIONS.includes(explicitExtension)) {
-    binaryCache.set(bin, { path: null, at: Date.now() })
     return null
   }
   // PATHEXT order decides between foo.cmd and foo.exe in one directory, but
@@ -337,7 +337,7 @@ function resolveCliBinary(bin) {
       }
     }
   }
-  binaryCache.set(bin, { path: resolved, at: Date.now() })
+  if (resolved) binaryCache.set(bin, { path: resolved, at: Date.now() })
   return resolved
 }
 
