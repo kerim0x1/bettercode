@@ -101,18 +101,23 @@ export function FileMentionMenu({
   const handleSelect = useCallback(
     (file: FileEntry) => {
       if (setInputText) {
-        // Replace the @query with @filepath in the input
+        // Replace the @query before the caret with @filepath in the input
         const ta = findComposerTextarea(threadId)
         if (ta) {
           const val = ta.value || ""
-          const atIdx = val.lastIndexOf("@")
+          const caret = ta.selectionStart
+          const atIdx = val.slice(0, caret).lastIndexOf("@")
           if (atIdx >= 0) {
-            const newVal = val.slice(0, atIdx) + `@${file.path} `
+            const before = `${val.slice(0, atIdx)}@${file.path} `
+            const after = val.slice(caret)
+            const newVal =
+              before + (after.startsWith(" ") ? after.slice(1) : after)
             const nativeSet = Object.getOwnPropertyDescriptor(
               HTMLTextAreaElement.prototype,
               "value"
             )?.set
             nativeSet?.call(ta, newVal)
+            ta.setSelectionRange(before.length, before.length)
             ta.dispatchEvent(new Event("input", { bubbles: true }))
             ta.focus()
           }

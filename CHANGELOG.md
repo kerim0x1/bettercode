@@ -271,6 +271,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 - An MCP server that was added and then removed can be added again without reopening the page.
 - The “Pull request created” panel stays open when the dialog was opened from the chat header.
 - Colours in the browser preview's style panel: opening the picker no longer changes a black, grey or unset colour, and it no longer flickers until it is closed. The marker shows the current colour.
+- “@” file mentions work anywhere in a message, and choosing a file no longer deletes the text after it. E-mail addresses do not open the file menu any more.
 - **Cursor CLI detection and models.** Native Windows installs are found without adding the CLI to `PATH`. Cursor's available models and options come from its signed-in ACP session, with account-specific cached results; provider refresh rechecks them. Model selection uses the exact ACP value, and stable CLI channels are no longer rejected by a fixed gate.
 - **Slow Cursor ACP starts no longer immediately disable the provider.** Cursor and Grok ACP session starts and stops use longer bounded deadlines, and stopping a provider cancels a session that is still starting before it can leave a late process behind.
 - With a tag or a single commit checked out, new worktrees and automations start from it instead of failing with "thread worktree create failed", and the branch list no longer shows "(HEAD detached at …)" as a branch.

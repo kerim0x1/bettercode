@@ -54,6 +54,7 @@ import {
 } from "@/components/ai-elements/prompt-input"
 import { handleError } from "@/lib/errors/handle"
 import { useChatStore } from "@/lib/chat-store"
+import { useComposerMenuStore } from "@/lib/composer-menu-store"
 import { useSettingsStore } from "@/lib/settings-store"
 import {
   alternateDelivery,
@@ -105,6 +106,12 @@ const CARET_NAVIGATION_KEYS = new Set([
   "ArrowUp",
   "ArrowDown",
 ])
+
+/** An open file menu follows the caret; walking through a mention opens none. */
+function followMentionCaret({ value, selectionStart }: HTMLTextAreaElement) {
+  const { mentionActive, checkMention } = useComposerMenuStore.getState()
+  if (mentionActive) checkMention(value, selectionStart)
+}
 
 export function ChatComposer(props: ChatComposerProps) {
   const sampleTab = useContext(SampleTabContext)
@@ -256,16 +263,18 @@ export function ChatComposer(props: ChatComposerProps) {
       )}
       onChange={(e) => {
         checkSlash(e.target.value, e.target.selectionStart)
-        checkMention(e.target.value)
+        checkMention(e.target.value, e.target.selectionStart)
       }}
       onClick={(e) => {
         checkSlash(e.currentTarget.value, e.currentTarget.selectionStart)
+        followMentionCaret(e.currentTarget)
       }}
       onKeyUp={(e) => {
         // Text changes already run onChange. Recheck only caret navigation,
         // so Escape and a completed selection stay dismissed on key release.
         if (!CARET_NAVIGATION_KEYS.has(e.key)) return
         checkSlash(e.currentTarget.value, e.currentTarget.selectionStart)
+        followMentionCaret(e.currentTarget)
       }}
       onKeyDown={(e) => {
         // Idle, Ctrl+Enter keeps inserting a line and Cmd+Enter sends.

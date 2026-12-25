@@ -89,8 +89,8 @@ export interface ChatComposerProps extends ComposerFooterProps {
   minimalChat: boolean
   /** Slash-command detection for the textarea (text, caret position). */
   checkSlash: (text: string, cursor?: number) => void
-  /** File-mention detection for the textarea. */
-  checkMention: (text: string) => void
+  /** File-mention detection for the textarea (text, caret position). */
+  checkMention: (text: string, cursor?: number) => void
   activeProjectPath?: string | null
   /**
    * Sends to the chat the payload's `threadId` names, past this column's
