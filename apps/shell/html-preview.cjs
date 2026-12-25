@@ -50,9 +50,9 @@ function inside(root, file) {
 }
 
 function publicAsset(relative) {
-  // Only browser assets in the chosen project, never dotfiles or dependency stores.
+  // Only browser assets in the chosen project, never dotfiles or node_modules.
   return relative.split(/[\\/]/).every((part) =>
-    part && !part.startsWith(".") && !["node_modules", "vendor"].includes(part.toLowerCase())
+    part && !part.startsWith(".") && part.toLowerCase() !== "node_modules"
   ) && MIME.has(path.extname(relative).toLowerCase())
 }
 

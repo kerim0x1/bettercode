@@ -65,6 +65,21 @@ test("HTML previews reject non-HTML entries, hidden files, traversal and symlink
   } finally { await rm(parent, { recursive: true, force: true }) }
 })
 
+test("HTML previews serve a vendor folder but no node_modules, dotfiles or other file types from it", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "betterc0de-html-vendor-"))
+  try {
+    await mkdir(path.join(root, "vendor", "node_modules"), { recursive: true })
+    await writeFile(path.join(root, "index.html"), "ok")
+    const files = { "style.css": 200, "autoload.php": 403, ".hidden.css": 403, "node_modules/x.js": 403 }
+    for (const name of Object.keys(files)) await writeFile(path.join(root, "vendor", name), "ok")
+    const registry = createHtmlPreviewRegistry()
+    const grant = await registry.open(1, root, "index.html")
+    for (const [name, status] of Object.entries(files)) {
+      assert.equal((await registry.handle(new Request(new URL(`vendor/${name}`, grant.url)))).status, status, name)
+    }
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
 test("HTML preview assets stream with byte ranges and HEAD sends no body", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "betterc0de-html-range-"))
   try {
