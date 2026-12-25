@@ -86,6 +86,7 @@ backend/src/
 │   └── permissions.ts, agent-permission-*.ts, project-tool-policy.ts
 ├── persistence/               SQLite: db.ts, migrations, projections, eventStore
 ├── remote/                    Pairing, sessions, LAN/tailnet policy, Tailscale
+│   ├── compression.ts         brotli/gzip for paired devices and web files
 │   ├── http.ts                Identity, transport predicates, pairing limiter
 │   ├── privateNetwork.ts      `isPrivateLanAddress`, `forwardedClientAddress`
 │   └── service.ts  tailscale.ts  web.ts  terminalGrant.ts

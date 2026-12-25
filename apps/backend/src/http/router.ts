@@ -65,6 +65,7 @@ import {
   resolveRequestIdentity,
   type RemoteRoutesOptions,
 } from "../remote/http"
+import { remoteJsonCompression } from "../remote/compression"
 import { API_BODY_LIMIT_BYTES } from "../remote/protocol"
 import { registerRemoteWebRoutes } from "../remote/web"
 
@@ -429,6 +430,13 @@ export function buildApp(
       )
     return next()
   })
+
+  app.use(
+    "/api/*",
+    remoteJsonCompression(
+      (c) => requestIdentity(c, config, state)?.kind === "remote"
+    )
+  )
 
   /* ── HTTP request/response logging (after auth, skips OPTIONS) ── */
   app.use("/api/*", async (c, next) => {
