@@ -179,6 +179,49 @@ describe("assistant replies under memory pressure", () => {
     })
   })
 
+  it("counts exactly the serialized size of the tool calls it holds", () => {
+    // Small enough that the oldest calls are dropped along the way.
+    const assistantTranscriptMaxBytes = 24_000
+    const f = fixture({ assistantTranscriptMaxBytes })
+    const sizes: number[] = []
+    const emit = (type: string, payload: Record<string, unknown> = {}) => {
+      f.emit("a", type, payload)
+      const [transcript] = f.memory().bufferedAssistantTranscripts.values()
+      const { toolCalls, toolCallsBytes } = transcript as {
+        toolCalls: unknown[]
+        toolCallsBytes: number
+      }
+      expect(toolCallsBytes).toBe(
+        toolCalls.length === 0
+          ? 0
+          : Buffer.byteLength(JSON.stringify(toolCalls), "utf8")
+      )
+      sizes.push(toolCalls.length)
+    }
+    f.emit("a", "turn_started")
+    for (let index = 0; index < 140; index += 1) {
+      const tool = { tool_id: `tool-${index}`, tool_name: "Bash" }
+      emit("tool_call", { ...tool, input: { command: `echo "${index}"` } })
+      emit("tool_call_delta", { ...tool, output_delta: "one\n" })
+      emit("tool_call_delta", { ...tool, output_delta: "zwei \u00fc\n" })
+      // Every seventh call stays open, some finish twice.
+      if (index % 7 === 0) continue
+      emit("tool_result", {
+        ...tool,
+        output: '{"a":"\ud83d\ude00\\"}\n'.repeat(index % 40),
+      })
+      if (index % 5 === 0) emit("tool_result", { ...tool, output: "again" })
+    }
+    // Calls were added, and old ones were dropped by the size limit.
+    expect(Math.max(...sizes)).toBeGreaterThan(20)
+    expect(sizes.at(-1)).toBeLessThan(140)
+    f.emit("a", "turn_interrupted")
+    expect(f.store.reply("a")?.extra.toolCalls).toContainEqual(
+      expect.objectContaining({ outcomeUnknown: true })
+    )
+    expect(f.memory().bufferedAssistantTranscriptBytes).toBe(0)
+  })
+
   it("reads a moved-out reply back once for a burst of text", () => {
     vi.useFakeTimers()
     const f = fixture({ bufferedAssistantTranscriptsMaxBytes: 30 })

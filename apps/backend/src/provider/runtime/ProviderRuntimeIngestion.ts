@@ -3768,15 +3768,35 @@ function persistedTranscriptToolCalls(
   return calls
 }
 
+/**
+ * Serialized size per call. Every tool event measures the whole list, and only
+ * the call it belongs to is new. A call that was measured must be replaced
+ * instead of changed.
+ */
+const transcriptToolCallBytes = new WeakMap<
+  BufferedTranscriptToolCall,
+  number
+>()
+
 function transcriptToolCallsBytes(
   calls: ReadonlyArray<BufferedTranscriptToolCall>
 ): number {
   if (calls.length === 0) return 0
+  // The brackets, and a comma between two calls.
+  let total = 2 + calls.length - 1
   try {
-    return Buffer.byteLength(JSON.stringify(calls), "utf8")
+    for (const call of calls) {
+      let bytes = transcriptToolCallBytes.get(call)
+      if (bytes === undefined) {
+        bytes = Buffer.byteLength(JSON.stringify(call), "utf8")
+        transcriptToolCallBytes.set(call, bytes)
+      }
+      total += bytes
+    }
   } catch {
     return Number.MAX_SAFE_INTEGER
   }
+  return total
 }
 
 function providerTranscriptText(
