@@ -551,6 +551,10 @@ export async function writeFile(
         // remove the exclusive temporary file without touching a replacement.
         temporaryIdentity = workspacePathIdentity(await handle.stat())
         await handle.writeFile(contents, "utf8")
+        // The umask narrowed the mode given to open().
+        if (targetState.kind === "present") {
+          await handle.chmod(targetState.identity.mode & 0o777)
+        }
         await handle.sync()
         const stat = await handle.stat()
         if (!stat.isFile()) {

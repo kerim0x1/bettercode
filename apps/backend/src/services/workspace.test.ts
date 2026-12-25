@@ -627,7 +627,15 @@ describe("workspace file operations", () => {
     const root = await makeWorkspace()
 
     await writeFile(root, "src/note.txt", "first")
+    if (process.platform !== "win32") {
+      // Wider than the usual umask of 022 lets a new file be.
+      await fs.chmod(path.join(root, "src/note.txt"), 0o664)
+    }
     await writeFile(root, "src/note.txt", "second")
+    if (process.platform !== "win32") {
+      const { mode } = await fs.stat(path.join(root, "src/note.txt"))
+      expect(mode & 0o777).toBe(0o664)
+    }
 
     await expect(
       fs.readFile(path.join(root, "src", "note.txt"), "utf8")
