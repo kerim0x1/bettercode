@@ -44,6 +44,9 @@ concurrency:
 env:
   BETTERC0DE_DISABLE_PING: "1"
   BETTERC0DE_DISABLE_CRASH_REPORTS: "1"
+  # onnxruntime-node comes with the speech models, which run in the browser.
+  # Its install script would load 236 MB of Nvidia files on Linux x64.
+  ONNXRUNTIME_NODE_INSTALL: "skip"
 
 permissions:
   contents: read
