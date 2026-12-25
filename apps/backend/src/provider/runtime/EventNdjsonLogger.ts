@@ -239,28 +239,25 @@ function sensitiveLogReplacer(): (key: string, value: unknown) => unknown {
 function isSensitiveLogField(key: string): boolean {
   const normalized = key.replace(/[^a-z0-9]/gi, "").toLowerCase()
   return (
-    SENSITIVE_FIELD_NAMES.has(normalized)
-    || normalized.endsWith("password")
-    || normalized.endsWith("passphrase")
-    || normalized.endsWith("secret")
-    || normalized.endsWith("credential")
-    || normalized.endsWith("privatekey")
-    || normalized.endsWith("apikey")
-    || normalized.endsWith("accesstoken")
-    || normalized.endsWith("refreshtoken")
-    || normalized.endsWith("idtoken")
-    || normalized.endsWith("authtoken")
-    || normalized === "token"
-    || (normalized.endsWith("token") && !normalized.endsWith("tokens"))
+    SENSITIVE_FIELD_NAMES.has(normalized) ||
+    normalized.endsWith("password") ||
+    normalized.endsWith("passphrase") ||
+    normalized.endsWith("secret") ||
+    normalized.endsWith("credential") ||
+    normalized.endsWith("privatekey") ||
+    normalized.endsWith("apikey") ||
+    normalized.endsWith("accesstoken") ||
+    normalized.endsWith("refreshtoken") ||
+    normalized.endsWith("idtoken") ||
+    normalized.endsWith("authtoken") ||
+    normalized === "token" ||
+    (normalized.endsWith("token") && !normalized.endsWith("tokens"))
   )
 }
 
 function redactSensitiveLogString(value: string): string {
   return value
-    .replace(
-      /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi,
-      "$1 [REDACTED]"
-    )
+    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [REDACTED]")
     .replace(/\bsk-[A-Za-z0-9_-]{12,}\b/g, "sk-[REDACTED]")
     .replace(/\bxox[a-z]-[A-Za-z0-9-]{12,}\b/gi, "xox-[REDACTED]")
     .replace(

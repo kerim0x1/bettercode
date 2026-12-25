@@ -62,9 +62,9 @@ describe("EventNdjsonLogger", () => {
 
       eventLogger?.write({ text: "must remain ephemeral" }, "thread-private")
       await eventLogger?.flush()
-      expect(fs.readdirSync(dir).filter((entry) => entry.endsWith(".log"))).toEqual(
-        []
-      )
+      expect(
+        fs.readdirSync(dir).filter((entry) => entry.endsWith(".log"))
+      ).toEqual([])
 
       enabled = true
       eventLogger?.write({ text: "allowed after enabling" }, "thread-private")
@@ -163,9 +163,9 @@ describe("EventNdjsonLogger", () => {
       expect(content).not.toContain("session-token-secret")
       expect(content).toContain("[REDACTED]")
       if (process.platform !== "win32") {
-        expect(fs.statSync(findThreadLog(dir, "thread-secret")).mode & 0o777).toBe(
-          0o600
-        )
+        expect(
+          fs.statSync(findThreadLog(dir, "thread-secret")).mode & 0o777
+        ).toBe(0o600)
       }
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
@@ -202,9 +202,7 @@ describe("EventNdjsonLogger", () => {
       expect(lines[0]?.payload).toBe('{"id":"evt-no-thread"}')
       expect(invalidThreadLines).toHaveLength(1)
       expect(invalidThreadLines[0]?.stream).toBe("CANON")
-      expect(invalidThreadLines[0]?.payload).toBe(
-        '{"id":"evt-invalid-thread"}'
-      )
+      expect(invalidThreadLines[0]?.payload).toBe('{"id":"evt-invalid-thread"}')
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
@@ -358,16 +356,22 @@ describe("EventNdjsonLogger", () => {
 
   it("contains directory-budget failures and continues later writes", async () => {
     const dir = tempDir()
-    const eventLogger = makeEventNdjsonLogger(path.join(dir, "native.ndjson"), { stream: "native" })!
-    const readDirectory = vi.spyOn(fs.promises, "readdir")
-      .mockRejectedValueOnce(Object.assign(new Error("permission denied"), { code: "EACCES" }))
+    const eventLogger = makeEventNdjsonLogger(path.join(dir, "native.ndjson"), {
+      stream: "native",
+    })!
+    const readDirectory = vi
+      .spyOn(fs.promises, "readdir")
+      .mockRejectedValueOnce(
+        Object.assign(new Error("permission denied"), { code: "EACCES" })
+      )
     try {
       eventLogger.write({ id: "first" }, "thread-budget-error")
       await expect(eventLogger.flush()).resolves.toBeUndefined()
       eventLogger.write({ id: "second" }, "thread-budget-error")
       await expect(eventLogger.flush()).resolves.toBeUndefined()
-      expect(fs.readFileSync(findThreadLog(dir, "thread-budget-error"), "utf8"))
-        .toContain('"id":"second"')
+      expect(
+        fs.readFileSync(findThreadLog(dir, "thread-budget-error"), "utf8")
+      ).toContain('"id":"second"')
     } finally {
       readDirectory.mockRestore()
       eventLogger.close()
