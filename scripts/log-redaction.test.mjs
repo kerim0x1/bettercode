@@ -46,6 +46,21 @@ test("redacts credential-named values in key=value, header and JSON forms", () =
   assert.equal(linux("password=hunter2"), "password=[REDACTED]")
 })
 
+test("finds a credential name wherever a run of key characters starts", () => {
+  assert.equal(linux('data"token"=abc'), 'data"token"=[REDACTED]')
+  assert.equal(linux("é_token=abc"), "é_token=[REDACTED]")
+  assert.equal(linux("token='a'secret=b;-.pwd: c\n"), "token='[REDACTED]'secret=[REDACTED];-.pwd: [REDACTED]\n")
+})
+
+test("a long text without spaces is redacted in linear time", () => {
+  const run = "x".repeat(128_000)
+  const started = process.cpuUsage()
+  assert.equal(linux(`${run} token=abc`), `${run} token=[REDACTED]`)
+  const { user, system } = process.cpuUsage(started)
+  // About 1 ms; trying a key at every character took several seconds.
+  assert.ok(user + system < 1_000_000, `${(user + system) / 1000} ms CPU`)
+})
+
 test("leaves token counts and ordinary prose alone", () => {
   for (const line of [
     "usage max_tokens=4096 input_tokens: 12 tokenCount=3",
