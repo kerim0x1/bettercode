@@ -720,6 +720,53 @@ describe("ChatBridgeService & ChatBridgeMcpHarness", () => {
     ).rejects.toThrow(/untrusted workspace/i)
   })
 
+  it("finds words with umlauts in any case, branch names and matches behind other rows", () => {
+    const f = createFixture()
+    f.seedMessage(
+      "thread-vps",
+      "assistant",
+      "Übersicht der Änderungen: zwei Dateien. MÜLLER prüft.",
+      {},
+      "2026-12-10T00:00:00.000Z"
+    )
+    const search = (query: string, limit?: number) =>
+      f.service.searchChats("thread-codex", { query, limit })
+    for (const query of ["übersicht", "ÜBERSICHT änderungen", "Müller"])
+      expect(search(query).hits.map((hit) => hit.threadId)).toEqual([
+        "thread-vps",
+      ])
+
+    f.seedThread({
+      id: "thread-branch",
+      title: "Speed work",
+      projectPath: f.repoB,
+      branch: "perf/Schnelle-Übergabe",
+    })
+    expect(search("schnelle-übergabe speed").hits).toMatchObject([
+      { threadId: "thread-branch", matchKind: "title" },
+    ])
+
+    // Newer rows with only the longest word, and rows of the asking chat.
+    for (let index = 0; index < 30; index += 1) {
+      f.seedMessage("thread-vps", "user", `deployment number ${index}`)
+      f.seedMessage("thread-codex", "user", `deployment on tuesday ${index}`)
+    }
+    f.seedMessage(
+      "thread-vps",
+      "assistant",
+      "The deployment runs on tuesday.",
+      {},
+      "2026-12-09T00:00:00.000Z"
+    )
+    const older = search("deployment tuesday", 5)
+    expect(older.hits.map((hit) => hit.snippet)).toEqual([
+      "The deployment runs on tuesday.",
+    ])
+    expect(older.truncated).toBe(false)
+    expect(search("deployment number", 5)).toMatchObject({ truncated: true })
+    expect(search("deployment number", 5).hits).toHaveLength(5)
+  })
+
   it("serves all 5 tools over authenticated loopback Streamable HTTP MCP and revokes immediately when disabled", async () => {
     const f = createFixture()
     const server = await f.harness.resolveServer(f.repoA, "thread-codex")

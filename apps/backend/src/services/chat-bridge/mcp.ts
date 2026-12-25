@@ -411,7 +411,7 @@ export class ChatBridgeMcpHarness {
       "search_chats",
       {
         description:
-          "Search across BetterC0de chats (titles and visible user/assistant messages) to find facts, decisions, file paths, or discussions from other chats. Returns ranked snippets with threadId and message sequence.",
+          "Search across BetterC0de chats (titles, project folders, branches and visible user/assistant messages) to find facts, decisions, file paths, or discussions from other chats. A hit contains all words of the query (the first six count), so use a few distinctive ones. Returns matching chats, then the newest matching messages, as snippets with threadId and message sequence; truncated: true means there may be more.",
         inputSchema: searchChatsInputSchema,
         outputSchema: searchChatsOutputSchema,
         annotations: { readOnlyHint: true },

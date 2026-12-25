@@ -78,6 +78,7 @@ interface StoredSearchMessageRow {
   title: string
   project_id: string
   project_path: string
+  updated_at: string
   message_id: string
   role: string
   sequence: number
@@ -192,6 +193,22 @@ function extractCenteredSnippet(
   const prefix = start > 0 ? "…" : ""
   const suffix = end < collapsed.length ? "…" : ""
   return `${prefix}${collapsed.slice(start, end)}${suffix}`
+}
+
+/**
+ * LIKE patterns for a lower-case search word. LIKE ignores the case of ASCII
+ * letters only, so a word with others gets a second one: "übersicht" also as
+ * "Übersicht", "größe" also as "GRÖSSE".
+ */
+function searchPatterns(word: string): string[] {
+  const first = word.charAt(0)
+  const spellings = !/[^ -~]/.test(word)
+    ? [word]
+    : [
+        word,
+        first > "~" ? first.toUpperCase() + word.slice(1) : word.toUpperCase(),
+      ]
+  return spellings.map((spelling) => `%${spelling.replace(/[\\%_]/g, "\\$&")}%`)
 }
 
 function parseJsonRecord(
@@ -522,8 +539,6 @@ export class ChatBridgeService {
   private readonly getThreadStmt
   private readonly readMessagesStmt
   private readonly latestPlanStmt
-  private readonly searchTitlesStmt
-  private readonly searchMessagesStmt
   private readonly inboxActivitiesStmt
   private readonly unreadIncomingStmt
   private readonly latestAssistantAfterStmt
@@ -676,45 +691,6 @@ export class ChatBridgeService {
       LIMIT 1
     `)
 
-    this.searchTitlesStmt = db.prepare(`
-      SELECT
-        thread_id,
-        project_id,
-        title,
-        project_path,
-        updated_at
-      FROM projection_threads
-      WHERE status = 'active'
-        AND (? IS NULL OR thread_id = ?)
-        AND INSTR(LOWER(title || ' ' || COALESCE(project_path, '') || ' ' || COALESCE(branch, '')), ?) > 0
-      ORDER BY updated_at DESC
-      LIMIT ?
-    `)
-
-    this.searchMessagesStmt = db.prepare(`
-      SELECT
-        t.thread_id,
-        t.title,
-        t.project_id,
-        t.project_path,
-        m.message_id,
-        m.role,
-        m.sequence,
-        m.created_at,
-        json_extract(m.content_json, '$.text') AS text
-      FROM projection_messages AS m
-      JOIN projection_threads AS t ON t.thread_id = m.thread_id
-      WHERE t.status = 'active'
-        AND m.role IN ('user', 'assistant')
-        AND json_valid(m.content_json)
-        AND COALESCE(json_extract(m.content_json, '$.extra.internalContext'), '') <> 'provider-handoff'
-        AND (? IS NULL OR m.thread_id = ?)
-        AND typeof(json_extract(m.content_json, '$.text')) = 'text'
-        AND INSTR(LOWER(json_extract(m.content_json, '$.text')), ?) > 0
-      ORDER BY m.created_at DESC, m.sequence DESC
-      LIMIT ?
-    `)
-
     this.inboxActivitiesStmt = db.prepare(`
       SELECT activity_id, thread_id, payload_json, created_at
       FROM projection_thread_activities
@@ -856,102 +832,126 @@ export class ChatBridgeService {
     if (tokens.length === 0) {
       return { query, hits: [], truncated: false }
     }
-    // Pre-filter in SQL on the longest token for highest selectivity.
-    const anchor = [...tokens].sort((a, b) => b.length - a.length)[0]!
     const threadFilter = input.threadId?.trim() || null
-    const includeCurrent =
-      input.includeCurrent === true || threadFilter === callerThreadId
-    const projectFilter = input.projectPath?.trim()
-      ? normalizePathKey(input.projectPath.trim())
-      : null
+    const params: string[] = []
+    const scope = ["t.status = 'active'"]
+    if (threadFilter) {
+      scope.push("t.thread_id = ?")
+      params.push(threadFilter)
+    }
+    if (input.includeCurrent !== true && threadFilter !== callerThreadId) {
+      scope.push("t.thread_id <> ?")
+      params.push(callerThreadId)
+    }
+    if (input.projectPath?.trim()) {
+      const project = normalizePathKey(input.projectPath.trim())
+      const paths = (
+        this.deps.db
+          .prepare("SELECT DISTINCT project_path FROM projection_threads")
+          .pluck()
+          .all() as string[]
+      ).filter((stored) => stored && normalizePathKey(stored) === project)
+      scope.push(`t.project_path IN (${paths.map(() => "?").join(", ")})`)
+      params.push(...paths)
+    }
+    const contains = (column: string, word: string, bound: string[]) => {
+      const patterns = searchPatterns(word)
+      bound.push(...patterns)
+      return `(${patterns.map(() => `${column} LIKE ? ESCAPE '\\'`).join(" OR ")})`
+    }
 
-    const hits: SearchChatsOutput["hits"] = []
-    const seenTitleThreads = new Set<string>()
-    let truncated = false
-
-    const titleRows = this.searchTitlesStmt.all(
-      threadFilter,
-      threadFilter,
-      anchor,
-      limit * 3
-    ) as Array<{
+    const titleParams = [...params]
+    const titleText =
+      "(t.title || ' ' || COALESCE(t.project_path, '') || ' ' || COALESCE(t.branch, ''))"
+    const titleRows = this.deps.db
+      .prepare(
+        `SELECT t.thread_id, t.project_id, t.title, t.project_path, t.updated_at
+         FROM projection_threads AS t
+         WHERE ${scope.join(" AND ")}
+           AND ${tokens.map((word) => contains(titleText, word, titleParams)).join(" AND ")}
+         ORDER BY t.updated_at DESC, t.thread_id DESC
+         LIMIT ?`
+      )
+      .all(...titleParams, limit) as Array<{
       thread_id: string
       project_id: string
       title: string
       project_path: string
       updated_at: string
     }>
+    const hits: SearchChatsOutput["hits"] = titleRows.map((row) => ({
+      threadId: row.thread_id,
+      title: row.title || "Untitled chat",
+      projectName: projectDisplayName(row.project_id, row.project_path),
+      projectPath: row.project_path || "",
+      matchKind: "title",
+      messageId: null,
+      role: null,
+      sequence: null,
+      createdAt: row.updated_at,
+      snippet: row.title || "Untitled chat",
+    }))
+    // The messages are not searched when the chats alone fill the answer.
+    const room = limit - hits.length
+    if (room === 0) return { query, hits, truncated: true }
 
-    for (const row of titleRows) {
-      if (!includeCurrent && row.thread_id === callerThreadId) continue
-      if (projectFilter) {
-        const candidate = row.project_path?.trim()
-          ? normalizePathKey(row.project_path)
-          : ""
-        if (candidate !== projectFilter) continue
-      }
-      const haystack = `${row.title} ${row.project_path}`.toLowerCase()
-      if (!tokens.every((token) => haystack.includes(token))) continue
-      if (hits.length >= limit) {
-        truncated = true
-        break
-      }
-      seenTitleThreads.add(row.thread_id)
+    // The longest word has to be in the message, the others may be in the
+    // chat's title. LIKE comes before the other checks: it leaves few rows.
+    const [anchor, ...rest] = [...tokens].sort((a, b) => b.length - a.length)
+    const text = "json_extract(m.content_json, '$.text')"
+    const words = [
+      contains(text, anchor!, params),
+      ...rest.map(
+        (word) =>
+          `(${contains(text, word, params)} OR ${contains("t.title", word, params)})`
+      ),
+    ]
+    const rows = this.deps.db
+      .prepare(
+        `SELECT
+           t.thread_id, t.title, t.project_id, t.project_path, t.updated_at,
+           m.message_id, m.role, m.sequence, m.created_at, ${text} AS text
+         FROM projection_threads AS t
+         JOIN projection_messages AS m ON m.thread_id = t.thread_id
+         WHERE ${scope.join(" AND ")}
+           AND m.role IN ('user', 'assistant')
+           AND json_valid(m.content_json)
+           AND ${words.join(" AND ")}
+           AND typeof(${text}) = 'text'
+           AND COALESCE(json_extract(m.content_json, '$.extra.internalContext'), '') <> 'provider-handoff'
+         ORDER BY t.updated_at DESC, t.thread_id DESC`
+      )
+      .iterate(...params) as IterableIterator<StoredSearchMessageRow>
+
+    // Newest messages first, and one more than fits to know about the rest.
+    // Chats come newest first: one last used before the oldest message kept
+    // here cannot have a newer one, so the older chats need not be read.
+    const found: StoredSearchMessageRow[] = []
+    for (const row of rows) {
+      const oldest = found[room]
+      if (oldest && row.updated_at < oldest.created_at) break
+      found.push(row)
+      found.sort(
+        (a, b) =>
+          b.created_at.localeCompare(a.created_at) || b.sequence - a.sequence
+      )
+      found.length = Math.min(found.length, room + 1)
+    }
+    for (const row of found.slice(0, room)) {
       hits.push({
         threadId: row.thread_id,
         title: row.title || "Untitled chat",
         projectName: projectDisplayName(row.project_id, row.project_path),
         projectPath: row.project_path || "",
-        matchKind: "title",
-        messageId: null,
-        role: null,
-        sequence: null,
-        createdAt: row.updated_at,
-        snippet: row.title || "Untitled chat",
+        matchKind: "message",
+        messageId: row.message_id,
+        role: row.role,
+        sequence: Number(row.sequence),
+        createdAt: row.created_at,
+        snippet: extractCenteredSnippet(row.text ?? "", tokens),
       })
     }
-
-    if (hits.length < limit) {
-      const msgRows = this.searchMessagesStmt.all(
-        threadFilter,
-        threadFilter,
-        anchor,
-        limit * 5
-      ) as StoredSearchMessageRow[]
-
-      for (const row of msgRows) {
-        if (!includeCurrent && row.thread_id === callerThreadId) continue
-        if (!row.text) continue
-        if (projectFilter) {
-          const candidate = row.project_path?.trim()
-            ? normalizePathKey(row.project_path)
-            : ""
-          if (candidate !== projectFilter) continue
-        }
-        const lowerText = row.text.toLowerCase()
-        const lowerCombined = `${row.title} ${lowerText}`.toLowerCase()
-        if (!tokens.every((token) => lowerCombined.includes(token))) continue
-        if (hits.length >= limit) {
-          truncated = true
-          break
-        }
-        hits.push({
-          threadId: row.thread_id,
-          title: row.title || "Untitled chat",
-          projectName: projectDisplayName(row.project_id, row.project_path),
-          projectPath: row.project_path || "",
-          matchKind: "message",
-          messageId: row.message_id,
-          role: row.role,
-          sequence: Number(row.sequence),
-          createdAt: row.created_at,
-          snippet: extractCenteredSnippet(row.text, tokens),
-        })
-      }
-    }
-
-    void seenTitleThreads
-    return { query, hits, truncated }
+    return { query, hits, truncated: found.length > room }
   }
 
   readChat(_callerThreadId: string, input: ReadChatInput): ReadChatOutput {

@@ -56,7 +56,7 @@ export function isChatBridgeWriteToolName(toolName: string): boolean {
 export const CHAT_BRIDGE_SYSTEM_HINT = `## Cross-chat tools (betterc0de_chats)
 You have live access to other chats in BetterC0de through the \`betterc0de_chats\` MCP tools:
 - \`list_chats\`: see other BetterC0de chats across projects (titles, folders, branches, models, live running state, latest preview).
-- \`search_chats\`: search across all chats (titles and messages) when the user references another chat or topic.
+- \`search_chats\`: search across all chats (titles, folders, branches and messages) when the user references another chat or topic.
 - \`read_chat\`: read visible messages and any proposed plan from a specific chat.
 - \`chat_inbox\`: check cross-chat notes sent to or from this chat.
 - \`send_to_chat\`: contact or reply to an agent in another chat (wakes the target chat's agent by default so it responds right away; set \`isReply: true, wakeAgent: false\` when replying back to an agent who just contacted you so your answer appears visibly in their chat and reaches its agent with the next turn, without looping; set \`waitForReply: true\` to wait for its answer).
