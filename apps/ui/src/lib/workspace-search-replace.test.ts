@@ -6,12 +6,14 @@ import { replaceWorkspaceSearchResults } from "@/lib/workspace-search-replace"
 
 const backendState = vi.hoisted(() => ({
   files: new Map<string, string>(),
+  notUtf8: new Set<string>(),
 }))
 
 vi.mock("@/services/backend/workspaceApi", () => ({
   readFile: vi.fn(async (filePath: string) => ({
     path: filePath,
     content: backendState.files.get(filePath) ?? "",
+    isUtf8: !backendState.notUtf8.has(filePath),
   })),
   writeFile: vi.fn(
     async (cwd: string, relativePath: string, contents: string) => {
@@ -25,6 +27,7 @@ const writeFileMock = vi.mocked(writeFile)
 
 beforeEach(() => {
   backendState.files.clear()
+  backendState.notUtf8.clear()
   readFileMock.mockClear()
   writeFileMock.mockClear()
   useEditorStore.setState({
@@ -67,7 +70,7 @@ describe("replaceWorkspaceSearchResults", () => {
       ],
     })
 
-    expect(outcome).toEqual({ changedFiles: 2, replacements: 3 })
+    expect(outcome).toEqual({ changedFiles: 2, replacements: 3, notUtf8: [] })
     expect(writeFileMock).toHaveBeenCalledWith("/repo", "src/a.ts", "bar bar")
     expect(writeFileMock).toHaveBeenCalledWith("/repo", "src/b.ts", "bar")
     expect(useEditorStore.getState().tabs[0]).toMatchObject({
@@ -77,6 +80,36 @@ describe("replaceWorkspaceSearchResults", () => {
       aiBaselineContent: null,
       isDirty: false,
     })
+  })
+
+  it("leaves a file that is not UTF-8 alone and names it", async () => {
+    backendState.files.set("/repo/src/a.ts", "foo")
+    // What the backend decodes from a Windows-1252 file with umlauts.
+    backendState.files.set("/repo/src/legacy.c", "gr\uFFFD\uFFFDe foo")
+    backendState.notUtf8.add("/repo/src/legacy.c")
+
+    const outcome = await replaceWorkspaceSearchResults({
+      projectPath: "/repo",
+      query: "foo",
+      replacement: "bar",
+      caseSensitive: false,
+      wholeWord: false,
+      regex: false,
+      preserveCase: false,
+      results: [
+        searchResult("src/legacy.c", "legacy.c"),
+        searchResult("src/a.ts", "a.ts"),
+      ],
+    })
+
+    expect(outcome).toEqual({
+      changedFiles: 1,
+      replacements: 1,
+      notUtf8: ["src/legacy.c"],
+    })
+    expect(writeFileMock.mock.calls.map((call) => call[1])).toEqual([
+      "src/a.ts",
+    ])
   })
 
   it("blocks replacement when a target file has unsaved editor changes", async () => {

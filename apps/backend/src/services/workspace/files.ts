@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto"
 import fsSync, { type Stats } from "node:fs"
 import fs from "node:fs/promises"
 import path from "node:path"
+import { HttpError } from "../../errors"
 
 /**
  * Ensures `relative` resolves inside `cwd`. Rejects absolute paths, path-
@@ -528,6 +529,7 @@ export async function writeFile(
       targetState,
       options.expectedContentHash
     )
+    await assertNoUndecodedBytesLost(target, targetState, contents)
     const temporaryPath = path.join(
       parent.path,
       `.betterc0de-write-${process.pid}-${randomUUID()}.tmp`
@@ -605,6 +607,27 @@ export async function writeFile(
       }
     }
   })
+}
+
+/**
+ * Text read from a file that is not UTF-8 has U+FFFD wherever a byte could
+ * not be decoded. Writing it back would put that mark into the file for good,
+ * also far away from what the user changed.
+ */
+async function assertNoUndecodedBytesLost(
+  target: string,
+  targetState: WorkspaceTargetState,
+  contents: string
+): Promise<void> {
+  if (!contents.includes("\uFFFD")) return
+  if (targetState.kind !== "present" || targetState.identity.kind !== "file")
+    return
+  if (isUtf8(await fs.readFile(target))) return
+  throw new HttpError(
+    422,
+    "The file is not UTF-8 text. Saving it here would destroy characters.",
+    "WORKSPACE_FILE_NOT_UTF8"
+  )
 }
 
 async function assertExpectedWorkspaceFileHash(

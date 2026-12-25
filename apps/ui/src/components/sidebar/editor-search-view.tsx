@@ -208,7 +208,11 @@ export function EditorSearchSidebarView({
           preserveCase,
         })
         setReplaceStatus(
-          `Replaced ${outcome.replacements.toLocaleString()} match${outcome.replacements === 1 ? "" : "es"} in ${outcome.changedFiles.toLocaleString()} file${outcome.changedFiles === 1 ? "" : "s"}.`
+          `Replaced ${outcome.replacements.toLocaleString()} match${outcome.replacements === 1 ? "" : "es"} in ${outcome.changedFiles.toLocaleString()} file${outcome.changedFiles === 1 ? "" : "s"}.${
+            outcome.notUtf8.length > 0
+              ? ` Not changed, because the text is not UTF-8: ${outcome.notUtf8.join(", ")}.`
+              : ""
+          }`
         )
         const next = await searchContentDetailed(
           projectPath,
