@@ -327,4 +327,16 @@ describe("rateLimitsOf", () => {
       },
     ])
   })
+
+  it("leaves out a window that does not say how much is used", () => {
+    const window = { window_minutes: 300, resets_at: FUTURE }
+    const { limits } = rateLimitsOf({
+      primary: window,
+      secondary: { ...window, used_percent: null },
+    })
+    expect(limits).toEqual([])
+    expect(
+      rateLimitsOf({ primary: { ...window, used_percent: 0 } }).limits
+    ).toMatchObject([{ id: "primary", usedPercent: 0 }])
+  })
 })

@@ -198,8 +198,10 @@ export function rateLimitsOf(
   for (const key of ["primary", "secondary"] as const) {
     const window = record(block[key])
     if (!window) continue
-    const usedPercent = numberValue(window.used_percent)
-    if (!Number.isFinite(usedPercent)) continue
+    const usedPercent = window.used_percent
+    if (typeof usedPercent !== "number" || !Number.isFinite(usedPercent)) {
+      continue
+    }
     const resetsAtSeconds = numberValue(window.resets_at)
     if (resetsAtSeconds > 0 && resetsAtSeconds * 1000 <= now) continue
     const resetsAt =
