@@ -694,6 +694,45 @@ describe("ClaudeAdapter plan mode", () => {
     }
   )
 
+  it.each(["AskUserQuestion", "ExitPlanMode", "Bash"])(
+    "closes the open %s request when Claude Code withdraws it",
+    async (tool) => {
+      queryMock.mockReturnValueOnce(
+        makeQuery([{ type: "result", subtype: "success" }])
+      )
+      const adapter = new ClaudeAdapter()
+      const threadId = `withdrawn-${tool}` as ThreadId
+      const events: ProviderRuntimeEvent[] = []
+      adapter.subscribe((event) => events.push(event))
+      await adapter.sendTurn({
+        threadId,
+        message: "hello",
+        modelId: "claude-opus-4-7",
+        history: [],
+        permissionLevel: "default",
+      })
+      try {
+        const request = new AbortController()
+        const result = queryMock.mock.calls[0]?.[0]?.options.canUseTool(
+          tool,
+          { plan: "# Plan", questions: [{ id: "scope", question: "Scope?" }] },
+          { signal: request.signal }
+        )
+        const opened = events.find((event) => event.type === "request.opened")
+        expect(opened).toBeDefined()
+        request.abort()
+        await vi.waitFor(() =>
+          expect(
+            events.filter((event) => event.type === "request.resolved")
+          ).toMatchObject([{ requestId: opened?.requestId }])
+        )
+        await expect(result).resolves.toMatchObject({ behavior: "deny" })
+      } finally {
+        await adapter.stopAll()
+      }
+    }
+  )
+
   it("tells Claude that a dismissed question was not answered", async () => {
     queryMock.mockReturnValueOnce(
       makeQuery([{ type: "result", subtype: "success" }])

@@ -2741,15 +2741,20 @@ export class ClaudeAdapter implements ProviderAdapterShape {
       const cancelled = () =>
         loopAbort.signal.aborted || ctx.sessionExited || ctx.abort !== loopAbort
       const interrupted = { behavior: "deny" as const, message: "Interrupted" }
-      if (cancelled()) return interrupted
+      if (cancelled() || opts?.signal?.aborted) return interrupted
+      // Claude Code withdraws a request on its own signal, for example when a
+      // hook decided it or the sub-agent that asked has ended.
+      const waitSignal = opts?.signal
+        ? AbortSignal.any([loopAbort.signal, opts.signal])
+        : loopAbort.signal
       if (toolName === "AskUserQuestion") {
         const requestId = randomUUID()
         const questions = normalizeClaudeUserInputQuestions(toolInput)
         const answers = await awaitPendingClaudeRequest<UserInputAnswers>(
           ctx.pendingUserInputs,
           requestId,
-          loopAbort.signal,
-          {},
+          waitSignal,
+          null,
           () =>
             this.emitEvent({
               ...eventBase(key),
@@ -2814,7 +2819,7 @@ export class ClaudeAdapter implements ProviderAdapterShape {
           await awaitPendingClaudeRequest<PlanApprovalResolution>(
             ctx.pendingPlanApprovals,
             requestId,
-            loopAbort.signal,
+            waitSignal,
             { decision: "deny", message: "Interrupted" },
             () =>
               this.emitEvent({
@@ -3025,7 +3030,7 @@ export class ClaudeAdapter implements ProviderAdapterShape {
         await awaitPendingClaudeRequest<ToolApprovalResolution>(
           ctx.pendingApprovals,
           requestId,
-          loopAbort.signal,
+          waitSignal,
           { decision: "deny", message: "Interrupted" },
           () =>
             this.emitEvent({
@@ -5228,7 +5233,8 @@ function normalizeExactClaudeConfigDir(configDir: string): string {
  * is deliberately no timer: a request must never resolve on its own (a timed
  * out question used to count as answered with `{}` and a plan as rejected).
  * It settles only on the user response, or with `fallback` when the turn is
- * interrupted or the session stops, which the caller reports as interrupted.
+ * interrupted or the session stops, which the caller reports as interrupted,
+ * or when Claude Code withdraws the request, which closes it as denied.
  */
 function awaitPendingClaudeRequest<T>(
   pending: Map<string, (value: T) => void>,
