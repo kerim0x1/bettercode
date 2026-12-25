@@ -86,6 +86,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
   - When an agent asks another chat, the answer sent back now reaches that agent too, with its next turn. Before, only you could see it in the chat.
   - A single 429 or 529 from an API key is retried with backoff before the turn fails. A rate-limited key is set aside for at most 5 minutes, and **Retry now** in the key settings clears the wait.
   - With several accounts of one provider, a chat that waits for a usage limit resumes when its own account resets, not another one.
+  - A chat that starts while all API keys wait after a rate limit now names that limit and its end, so it can resume by itself like the chat that ran into the limit.
   - Claude Code installed through npm on Windows works again: turns no longer fail with `EINVAL` while the provider status looks healthy.
   - An Autonomous Work run pauses when the provider's usage or rate limit ends one of its turns, instead of sending its remaining follow-ups into the limit. Resume it after the reset.
   - An agent that writes to another chat, stops waiting and tries again no longer starts a second turn there.

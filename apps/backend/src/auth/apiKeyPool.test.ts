@@ -193,6 +193,34 @@ describe("API key recovery", () => {
       .catch((error: unknown) => error)
     expect((outage as ApiKeyRequestError).limit).toBeNull()
   })
+  it("names the rate limit to a chat that finds every key waiting", async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(1_000_000)
+    const { pool } = fixture()
+    pool.add("grok", "Later", "synthetic-key-1")
+    pool.add("grok", "Sooner", "synthetic-key-2")
+    const retryAfter = ["240", "120"]
+    await pool
+      .snapshot("grok")
+      .run(async () => {
+        throw {
+          status: 429,
+          headers: new Headers({ "retry-after": retryAfter.shift()! }),
+        }
+      })
+      .catch(() => undefined)
+    const operation = vi.fn()
+    const failure = await pool
+      .snapshot("grok")
+      .run(operation)
+      .catch((error: unknown) => error)
+    expect(operation).not.toHaveBeenCalled()
+    expect(failure).toBeInstanceOf(ApiKeyRequestError)
+    expect((failure as ApiKeyRequestError).limit).toEqual({
+      kind: "rate",
+      resetAt: 1_120_000,
+    })
+  })
   it("lets a user reset end an active cooldown", async () => {
     vi.useFakeTimers()
     vi.setSystemTime(1_000_000)

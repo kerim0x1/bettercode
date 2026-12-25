@@ -21,6 +21,7 @@ type Health = {
   message: string | null
   retryAt: number | null
   checkedAt: number
+  rateLimited?: boolean
 }
 export interface ApiKeyFailure {
   readonly kind: "invalid" | "quota" | "cooldown" | "request"
@@ -287,6 +288,15 @@ export class ApiKeyPool {
     )
   }
 
+  /** When a key that waits after a rate limit may be used again. */
+  rateLimitedUntil(
+    provider: ApiKeyProvider,
+    credential: ApiKeyCredential
+  ): number | null {
+    const health = this.health.get(this.identity(provider, credential))
+    return health?.rateLimited ? health.retryAt : null
+  }
+
   isReady(provider: ApiKeyProvider): boolean {
     return this.credentials(provider).some(
       (key) => this.enabled(provider, key) && this.eligible(provider, key)
@@ -377,6 +387,7 @@ export class ApiKeyPool {
           message: failure.message,
           retryAt: failure.retryAt,
           checkedAt: Date.now(),
+          rateLimited: failure.rateLimited,
         },
         version
       )
@@ -533,10 +544,15 @@ export class ApiKeySession {
     signal?: AbortSignal
   ): Promise<T> {
     let failure: ApiKeyFailure | undefined
+    let resetAt: number | null = null
     for (let index = this.current; index < this.keys.length; index++) {
       signal?.throwIfAborted()
       const key = this.keys[index]
-      if (!this.pool.eligible(this.provider, key)) continue
+      if (!this.pool.eligible(this.provider, key)) {
+        const until = this.pool.rateLimitedUntil(this.provider, key)
+        if (until !== null) resetAt = Math.min(resetAt ?? until, until)
+        continue
+      }
       let started = false
       const version = this.pool.version(this.provider, key)
       try {
@@ -554,6 +570,11 @@ export class ApiKeySession {
           throw new ApiKeyRequestError(failure.message, rateLimitOf(failure))
       }
     }
+    if (!failure && resetAt !== null)
+      throw new ApiKeyRequestError(
+        "Rate limited. Waiting before using the API keys again.",
+        { kind: "rate", resetAt }
+      )
     throw new ApiKeyRequestError(
       failure?.message ??
         "No API key is available. Check enabled keys, billing, and retry delays in Settings → Providers.",
