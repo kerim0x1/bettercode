@@ -717,7 +717,9 @@ export async function buildPreparedTurnInstruction(
  */
 export async function runMessageSendHooks(
   state: PreparationState & Pick<AppState, "shellSessions">,
-  request: PreparedTurnRequest
+  request: PreparedTurnRequest,
+  /** Throws to refuse the message once it is known that a hook would run. */
+  beforeFirstHook?: () => void
 ): Promise<void> {
   const home = runtimeHomeOf(state.config)
   if (!home) return
@@ -756,6 +758,7 @@ export async function runMessageSendHooks(
     projectPath: request.project_path ?? undefined,
   }
   const store = desktopConfigStoreFor(state.config)
+  beforeFirstHook?.()
   for (const hook of hooks) {
     let failure: string | null = null
     let exitCode: number | null = null

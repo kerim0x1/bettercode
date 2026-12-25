@@ -60,6 +60,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
   - Agent CLIs keep your non-secret environment (SSH agent, locale, proxy and Windows system variables) while credentials of other tools are removed. On Windows the agent's Bash tool uses Git Bash when it is installed and rejects multi-line commands under `cmd.exe` instead of running only the first line. Stop and timeouts end the whole process tree.
   - On macOS, apps launched from Finder or the Dock find tools installed with Homebrew, nvm or volta.
   - Claude Terminal finds its transcript on Windows and for project paths with special characters, and trims history so the command line stays within OS limits.
+  - “On message send” hooks no longer run for a message that is refused because its chat is still busy. A queued message ran them again on every try.
   - Idle agent processes are released after 10 minutes, with at most 4 kept warm per provider instance. The provider status warns about an outdated Codex CLI.
 - **App lifecycle.**
   - The backend restarts itself after a crash; after repeated crashes a banner offers **Restart backend**. A crashed window reloads, and a hung window offers **Wait** or **Reload** instead of a blocking error box.

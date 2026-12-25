@@ -160,6 +160,28 @@ function clearPendingSourceProposedPlanImplementation(
 
 const FINALIZING_TURN_WAIT_TIMEOUT_MS = 10_000
 
+function turnActiveError(threadId: string): HttpError {
+  return new HttpError(
+    409,
+    `Thread '${threadId}' already has active provider work.`,
+    "turn_active"
+  )
+}
+
+/**
+ * Refuses a message that `reserveDispatchTurn` would refuse, before the
+ * user's hooks run for it: a queued message is sent again until its chat is
+ * free. Without a hook to run, that reservation alone decides.
+ */
+function assertNoRunningTurn(state: AppState, threadId: string): void {
+  const coordinator = state.threadTurnCoordinator
+  if (
+    coordinator.activeOwner(threadId) !== null &&
+    !coordinator.isTurnFinalizing(threadId)
+  )
+    throw turnActiveError(threadId)
+}
+
 async function reserveDispatchTurn(
   state: AppState,
   threadId: string,
@@ -177,13 +199,7 @@ async function reserveDispatchTurn(
     )
     token = coordinator.reserveTurn(threadId, owner)
   }
-  if (!token) {
-    throw new HttpError(
-      409,
-      `Thread '${threadId}' already has active provider work.`,
-      "turn_active"
-    )
-  }
+  if (!token) throw turnActiveError(threadId)
   return token
 }
 
@@ -415,7 +431,9 @@ export async function dispatchChatTurn(
         // sends `prepareTurn`) gets its system instruction built here.
         const prepared = body.prepare_turn === true
         if (!goalHooks && options.messageHooks !== false)
-          await runMessageSendHooks(state, body)
+          await runMessageSendHooks(state, body, () =>
+            assertNoRunningTurn(state, body.thread_id)
+          )
         // Codex loads its own AGENTS.md, skills, and MCP servers natively via
         // `codex app-server` and never reads `systemInstruction`. Skipping the
         // workspace rules/skills/agents disk crawl saves ~200–450ms per turn.

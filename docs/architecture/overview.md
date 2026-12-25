@@ -153,8 +153,9 @@ HTTP and WebSocket handlers delegate into shared TypeScript services:
   `on_message_send` hooks in order (a goal or an Autonomous Work run runs
   them once for the command that sets it going, not for each of its turns);
   one that fails refuses the message (422 `message_hook_failed`) and each run is
-  recorded in `hooks.json`. Identical in-flight sends with the same message ID
-  in a thread share the hook run and admission result. An unreadable
+  recorded in `hooks.json`. A chat whose turn still runs refuses the message
+  (409 `turn_active`) before a hook runs. Identical in-flight sends with the
+  same message ID in a thread share the hook run and admission result. An unreadable
   `hooks.json` or an enabled hook without a valid approval marker refuses
   the message. A request with `prepareTurn`, which the desktop, the
   remote web UI and the phone all send, also gets its system instruction
