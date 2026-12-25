@@ -43,6 +43,8 @@ interface CachedBinaryImage {
   readonly src: string
   readonly bytes: number
   readonly objectUrl: boolean
+  /** Mounted images that show it. Its URL is freed after the last one. */
+  users: number
 }
 
 const MAX_IMAGE_CACHE_ENTRIES = 96
@@ -51,7 +53,33 @@ const inFlightImageLoads = new Map<string, Promise<CachedBinaryImage>>()
 let fileChangeListenerInstalled = false
 
 function cacheKeyForPath(resolvedPath: string): string {
-  return resolvedPath.replace(/\\/g, "/").toLowerCase()
+  const path = resolvedPath.replace(/\\/g, "/")
+  // Windows paths (C:/ and //server) ignore case, A.png and a.png on Linux don't.
+  return /^([a-z]:|\/\/)/i.test(path) ? path.toLowerCase() : path
+}
+
+function freeImage(entry: CachedBinaryImage): void {
+  if (entry.objectUrl && typeof URL.revokeObjectURL === "function") {
+    URL.revokeObjectURL(entry.src)
+  }
+}
+
+function dropCachedImage(key: string): void {
+  const entry = resolvedImageCache.get(key)
+  if (!entry) return
+  resolvedImageCache.delete(key)
+  if (entry.users === 0) freeImage(entry)
+}
+
+/** Keeps the picture's URL valid until the returned function is called. */
+function holdImage(key: string, entry: CachedBinaryImage): () => void {
+  entry.users += 1
+  return () => {
+    entry.users -= 1
+    if (entry.users === 0 && resolvedImageCache.get(key) !== entry) {
+      freeImage(entry)
+    }
+  }
 }
 
 function installFileChangeInvalidation(): void {
@@ -59,15 +87,7 @@ function installFileChangeInvalidation(): void {
   fileChangeListenerInstalled = true
   window.addEventListener("betterc0de:file-changed", (event: Event) => {
     const detail = (event as CustomEvent<{ path?: string }>).detail
-    if (!detail?.path) return
-    const key = cacheKeyForPath(detail.path)
-    const cached = resolvedImageCache.get(key)
-    if (cached) {
-      if (cached.objectUrl && typeof URL.revokeObjectURL === "function") {
-        URL.revokeObjectURL(cached.src)
-      }
-      resolvedImageCache.delete(key)
-    }
+    if (detail?.path) dropCachedImage(cacheKeyForPath(detail.path))
   })
 }
 
@@ -79,11 +99,7 @@ function putCachedImage(key: string, value: CachedBinaryImage): void {
   while (resolvedImageCache.size > MAX_IMAGE_CACHE_ENTRIES) {
     const oldestKey = resolvedImageCache.keys().next().value
     if (!oldestKey) break
-    const oldest = resolvedImageCache.get(oldestKey)
-    resolvedImageCache.delete(oldestKey)
-    if (oldest?.objectUrl && typeof URL.revokeObjectURL === "function") {
-      URL.revokeObjectURL(oldest.src)
-    }
+    dropCachedImage(oldestKey)
   }
 }
 
@@ -144,6 +160,7 @@ async function loadLocalImageBinary(
         src,
         bytes: result.size,
         objectUrl,
+        users: 0,
       }
       putCachedImage(key, entry)
       return entry
@@ -222,20 +239,23 @@ function useResolvedChatImage(
       setState({ status: "error", src: null })
       return
     }
-    const cached = resolvedImageCache.get(cacheKeyForPath(resolvedDisk))
+    const key = cacheKeyForPath(resolvedDisk)
+    const cached = resolvedImageCache.get(key)
     if (cached) {
       setState({
         status: "ready",
         src: cached.src,
         bytes: item.bytes ?? cached.bytes,
       })
-      return
+      return holdImage(key, cached)
     }
     let cancelled = false
+    let release: (() => void) | undefined
     setState({ status: "loading", src: null })
     void loadLocalImageBinary(resolvedDisk, mimeType)
       .then((loaded) => {
         if (!cancelled) {
+          release = holdImage(key, loaded)
           setState({
             status: "ready",
             src: loaded.src,
@@ -250,6 +270,7 @@ function useResolvedChatImage(
       })
     return () => {
       cancelled = true
+      release?.()
     }
   }, [directUrl, item.bytes, item.generating, mimeType, resolvedDisk, attempt])
 
@@ -258,11 +279,7 @@ function useResolvedChatImage(
     // Don't hand the same failed blob back to the next attempt.
     if (resolvedDisk) {
       const key = cacheKeyForPath(resolvedDisk)
-      const entry = resolvedImageCache.get(key)
-      if (entry && entry.src === state.src) {
-        resolvedImageCache.delete(key)
-        if (entry.objectUrl) URL.revokeObjectURL(entry.src)
-      }
+      if (resolvedImageCache.get(key)?.src === state.src) dropCachedImage(key)
     }
     setState({ status: "error", src: null })
   }

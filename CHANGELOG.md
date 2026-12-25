@@ -152,6 +152,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
   - In development (`npm run dev`), a rebuilt shared schema package restarts the backend too, so a new setting is no longer rejected as invalid until the whole app is restarted.
 - **Chats, memory and performance.**
   - Opening a chat no longer downloads every diff and inline attachment; diffs load when expanded and attachments when shown. Very large tool output keeps its first and last part with the original size, and **Show full output** loads the rest while the backend still keeps it.
+  - Pictures in a chat stay downloadable after the agent changes their file, and also when many are open. On Linux, two pictures whose names differ only in case are no longer mixed up.
   - An image in an answer that can't be loaded shows **Image unavailable** with **Retry** instead of a broken picture.
   - After you open a subagent from the sidebar, the chat scrolls to it once. Every later tool event opened its group and scrolled back again.
   - A Codex subagent, or a Claude agent started in the background, shows **Working** until its task ends. It showed Done right after the launch.
