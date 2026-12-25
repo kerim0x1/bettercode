@@ -38,6 +38,8 @@ Use `npm run check:contributor-contract` for a quick check of the guidance and t
 | `apps/backend/src` | `@typescript-eslint/no-floating-promises` | A promise that is not awaited, returned, caught or explicitly `void`ed; in the backend it ends in the fatal-shutdown path |
 | `apps/shell/**/*.cjs`, `scripts/**/*.cjs`, `scripts/**/*.mjs` | ESLint's recommended core rules | `no-undef`, `no-unused-vars` and the rest, for Node code that was linted only for imports |
 
+`npm run lint` keeps a cache in `node_modules/.cache/eslint/` and checks again only the files whose content changed, or all of them after a change of the rules, ESLint or Node. `npm ci` deletes the cache, so CI and `release:check` always check every file. The cache has one gap: `no-floating-promises` looks at types, and when a function in one file becomes async, an unchanged file that calls it keeps its old result. It is a warning today; before it becomes an error, lint `apps/backend/src` without the cache.
+
 The rule that guards the frozen legacy provider stack is an error: no backend module may import `provider/adapter.ts`, `adapters/`, `registry.ts` or `service.ts`, statically, dynamically or as a type, except the files in its allowlist in `eslint.config.js`. Shrink that list; do not grow it.
 
 Two tests hold contracts in place:

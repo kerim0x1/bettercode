@@ -43,7 +43,7 @@
     "release:check": "node scripts/release-check.mjs",
     "release:assemble": "node scripts/assemble-release.mjs",
     "clean:release": "node -e \"require('fs').rmSync('release',{recursive:true,force:true})\"",
-    "lint": "eslint .",
+    "lint": "eslint . --cache --cache-strategy content --cache-location node_modules/.cache/eslint/",
     "format": "prettier --write \"**/*.{ts,tsx}\"",
     "format:check": "node scripts/check-format.mjs",
     "format:changed": "node scripts/check-format.mjs --write",
