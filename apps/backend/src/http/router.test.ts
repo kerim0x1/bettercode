@@ -4035,9 +4035,22 @@ describe("thread recovery fencing and pagination", () => {
       beforeThreadId: "thread-b",
     })
 
+    listThreadsPage.mockReturnValueOnce({ items: [], next: null })
     expect(
-      (await app.request("/api/v1/threads?limit=0", { headers })).status
-    ).toBe(400)
+      (await app.request("/api/v1/threads?limit=1000", { headers })).status
+    ).toBe(200)
+    expect(listThreadsPage).toHaveBeenNthCalledWith(3, {
+      limit: 1000,
+      beforeUpdatedAt: undefined,
+      beforeThreadId: undefined,
+    })
+
+    for (const limit of ["0", "1001", "1.5"]) {
+      expect(
+        (await app.request(`/api/v1/threads?limit=${limit}`, { headers }))
+          .status
+      ).toBe(400)
+    }
     expect(
       (
         await app.request("/api/v1/threads?cursor=not-base64-json", {
@@ -4045,7 +4058,7 @@ describe("thread recovery fencing and pagination", () => {
         })
       ).status
     ).toBe(400)
-    expect(listThreadsPage).toHaveBeenCalledTimes(2)
+    expect(listThreadsPage).toHaveBeenCalledTimes(3)
   })
 
   it("paginates thread activities with an opaque compound cursor", async () => {

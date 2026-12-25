@@ -13,6 +13,7 @@ import type {
   ThreadRestorePoint,
   ThreadUsageStats,
 } from "@betterc0de/schema/http-contracts"
+import { HttpError } from "@/lib/errors"
 import { invokeContract } from "./contracts"
 import { getConfig } from "./runtime"
 
@@ -221,31 +222,44 @@ export const resetThreadWorktree = (
 ): Promise<ThreadWorktreeCreateResult> =>
   invokeContract("resetThreadWorktree", { id: threadId, body: input })
 
-/** The sidebar, folders and Agents share the same summary index. The endpoint
- * returns the newest 100 by default. Keep the opaque cursor out of UI state
- * and never request an individual transcript to find an older chat. */
+/** The sidebar, folders and Agents share the same summary index. The list shows
+ * only once it is complete, so large pages save round trips. Keep the opaque
+ * cursor out of UI state and never request an individual transcript to find an
+ * older chat. */
 export async function loadThreads(signal?: AbortSignal): Promise<ChatThread[]> {
   const threads = new Map<string, ChatThread>()
   const cursors = new Set<string>()
+  let limit = 1_000
   let cursor: string | null = null
   for (;;) {
     signal?.throwIfAborted()
-    const query: string = cursor
-      ? "?limit=200&cursor=" + encodeURIComponent(cursor)
-      : ""
-    cursor = null
-    const page = await invokeContract("listThreads", {
-      query,
-      signal,
-      onNextCursor: (next) => {
-        cursor = next
-      },
-    })
+    const query: string =
+      `?limit=${limit}` +
+      (cursor ? "&cursor=" + encodeURIComponent(cursor) : "")
+    let next: string | null = null
+    let page: ChatThread[]
+    try {
+      page = await invokeContract("listThreads", {
+        query,
+        signal,
+        onNextCursor: (value) => {
+          next = value
+        },
+      })
+    } catch (error) {
+      // An older backend refuses more than 200 chats per page.
+      if (limit > 200 && error instanceof HttpError && error.status === 400) {
+        limit = 200
+        continue
+      }
+      throw error
+    }
     for (const thread of page) {
       if (!threads.has(thread.id)) threads.set(thread.id, thread)
     }
-    if (!cursor || !page.length || cursors.has(cursor)) break
-    cursors.add(cursor)
+    if (!next || !page.length || cursors.has(next)) break
+    cursors.add(next)
+    cursor = next
   }
   return [...threads.values()]
 }

@@ -781,6 +781,29 @@ describe("ThreadService thread list query plan", () => {
     expect(second.next).toBeNull()
   })
 
+  it("lists up to 1,000 chats in one page", () => {
+    db.transaction(() => {
+      for (let index = 0; index < 1_002; index += 1) {
+        svc.upsertThreadMeta({
+          ...saveRequest([]),
+          thread_id: `thread-${String(index).padStart(4, "0")}`,
+        })
+      }
+    })()
+
+    const first = svc.listThreadsPage({ limit: 1_000 })
+    expect(first.items).toHaveLength(1_000)
+    const second = svc.listThreadsPage({
+      limit: 1_000,
+      beforeUpdatedAt: first.next!.updatedAt,
+      beforeThreadId: first.next!.threadId,
+    })
+    expect(second.items).toHaveLength(2)
+    expect(second.next).toBeNull()
+    expect(svc.listThreadsPage({ limit: 5_000 }).items).toHaveLength(1_000)
+    expect(svc.listThreadsPage().items).toHaveLength(100)
+  })
+
   it("returns one thread exactly as the list does, and nothing for unknown or archived ids", () => {
     for (const [threadId, updatedAt] of [
       ["thread-a", "2026-01-01T00:00:02.000Z"],

@@ -237,7 +237,7 @@ export function registerThreadsRoutes(api: Hono, state: AppState): void {
     const limit = optionalThreadPageLimit(c.req.query("limit"))
     if (limit === false) {
       return c.json(
-        { error: "thread pagination limit must be an integer from 1 to 200" },
+        { error: "thread pagination limit must be an integer from 1 to 1000" },
         400
       )
     }
@@ -1061,7 +1061,7 @@ function optionalThreadPageLimit(
 ): number | undefined | false {
   if (raw === undefined || raw.trim() === "") return undefined
   const value = Number(raw)
-  return Number.isSafeInteger(value) && value >= 1 && value <= 200
+  return Number.isSafeInteger(value) && value >= 1 && value <= 1_000
     ? value
     : false
 }

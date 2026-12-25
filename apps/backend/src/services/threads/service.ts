@@ -1473,7 +1473,7 @@ export class ThreadService {
     items: unknown[]
     next: { updatedAt: string; threadId: string } | null
   } {
-    const limit = Math.min(200, Math.max(1, Math.floor(options.limit ?? 100)))
+    const limit = Math.min(1_000, Math.max(1, Math.floor(options.limit ?? 100)))
     const beforeUpdatedAt =
       typeof options.beforeUpdatedAt === "string" &&
       options.beforeUpdatedAt.length > 0
