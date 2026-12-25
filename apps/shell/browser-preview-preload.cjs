@@ -234,11 +234,6 @@ document.addEventListener("keydown", (e) => {
       case "=": case "+": shortcut = "zoom-in"; break;
       case "-": shortcut = "zoom-out"; break;
       case "0": shortcut = "zoom-reset"; break;
-      case "z": shortcut = "undo"; break;
-      case "a": shortcut = "select-all"; break;
-      case "c": shortcut = "copy"; break;
-      case "v": shortcut = "paste"; break;
-      case "x": shortcut = "cut"; break;
       case "[": shortcut = "navigate-back"; break;
       case "]": shortcut = "navigate-forward"; break;
     }
@@ -249,7 +244,6 @@ document.addEventListener("keydown", (e) => {
     switch (key) {
       case "i": shortcut = "open-devtools"; break;
       case "j": shortcut = "toggle-preview"; break;
-      case "z": shortcut = "redo"; break;
     }
   }
 
