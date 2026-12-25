@@ -114,7 +114,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
           threadId: "provider-thread-1",
           turnId: "turn-1",
           message: "Select repository",
-          requestedSchema: {
+          requestedSchema: process.env.FAKE_CODEX_FORM ? JSON.parse(process.env.FAKE_CODEX_FORM) : {
             type: "object",
             properties: {
               repo: {
@@ -1000,6 +1000,102 @@ describe("CodexSessionRuntime", () => {
           },
         ])
       )
+    } finally {
+      await runtime.close().catch(() => {})
+      await fs.promises.rm(fake.dir, {
+        recursive: true,
+        force: true,
+        maxRetries: 20,
+        retryDelay: 50,
+      })
+    }
+  })
+
+  it("answers an MCP form with the values its schema asks for", async () => {
+    const fake = makeFakeCodexBinary()
+    const runtime = new CodexSessionRuntime({
+      binaryPath: fake.binaryPath,
+      cwd: fake.dir,
+      env: {
+        FAKE_CODEX_LOG: fake.logPath,
+        FAKE_CODEX_REQUEST_KIND: "elicitation",
+        // One property per McpElicitationPrimitiveSchema variant (codex 0.179.0).
+        FAKE_CODEX_FORM: JSON.stringify({
+          type: "object",
+          properties: {
+            region: {
+              type: "string",
+              oneOf: [
+                { const: "eu-1", title: "Europe" },
+                { const: "us-1", title: "America" },
+              ],
+            },
+            tags: {
+              type: "array",
+              items: { type: "string", enum: ["a", "b"] },
+            },
+            teams: {
+              type: "array",
+              items: { anyOf: [{ const: "t1", title: "Core" }] },
+            },
+            confirm: { type: "boolean" },
+            force: { type: "boolean" },
+            count: { type: "integer" },
+            ratio: { type: "number" },
+            zip: { type: "string" },
+            size: { type: "integer" },
+          },
+        }),
+      },
+    })
+    let requestId: string | undefined
+    runtime.on("event", (event: { method?: string; requestId?: string }) => {
+      if (event.method === "mcpServer/elicitation/request")
+        requestId = event.requestId
+    })
+
+    try {
+      await runtime.start({
+        cwd: fake.dir,
+        clientInfo: { name: "test", title: "Test", version: "0.0.0" },
+      })
+      await runtime.sendTurn({ message: "Ask MCP" })
+      runtime.respondToRequest(requestId!, {
+        kind: "user_input",
+        answers: {
+          region: "America",
+          tags: ["a", "b"],
+          teams: "Core",
+          confirm: "Yes",
+          force: "false",
+          count: "3",
+          ratio: "0.5",
+          zip: "01234",
+          size: "large",
+        },
+      })
+      const rpcLog = await waitForRpcLog(
+        fake.logPath,
+        (entry) => entry.method === "server-elicitation-response"
+      )
+      expect(
+        rpcLog.find((entry) => entry.method === "server-elicitation-response")
+          ?.params
+      ).toEqual({
+        action: "accept",
+        content: {
+          region: "us-1",
+          tags: ["a", "b"],
+          teams: ["t1"],
+          confirm: true,
+          force: false,
+          count: 3,
+          ratio: 0.5,
+          zip: "01234",
+          // Not a number: the server gets it as typed and can say so.
+          size: "large",
+        },
+      })
     } finally {
       await runtime.close().catch(() => {})
       await fs.promises.rm(fake.dir, {

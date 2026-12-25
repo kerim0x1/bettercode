@@ -21,6 +21,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 ### Fixed
 
 - **Cursor receives the answer you picked.** Questions from Cursor were asked a second time as an approval, and approving it chose the first option. A typed answer now reaches the model too, and dismissing a question tells Cursor it was cancelled.
+- **Forms from MCP servers work in Codex.** Titled choices, yes/no fields, numbers and lists were sent back as plain text, which a server that checks its form refused. Lists and yes/no fields now also show their choices.
 - **Codex and Claude cost estimates.** Usage now accounts for model changes, service tiers and prompt size when recorded. Older Codex requests with no recorded tier use Standard rates. The report shows how much usage relies on that assumption.
 - **Desktop connection.** Running a development build or a startup test alongside the installed app no longer diverts its chat and Git requests to the wrong backend on Windows.
 - **Lower memory and CPU usage.** Chat updates reuse unchanged tool results and skip inactive conversations. CLI discovery and agent history keep smaller previews, the desktop and backend share validation rules, and Git counters request line counts without downloading full patches.

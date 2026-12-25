@@ -1011,6 +1011,35 @@ describe("translateCodexEvent", () => {
     })
   })
 
+  it("offers the choices of multi-select and boolean MCP form fields", () => {
+    const [event] = translate({
+      kind: "server-request",
+      method: "mcpServer/elicitation/request",
+      requestId: "elicitation-1",
+      params: {
+        mode: "form",
+        serverName: "github",
+        message: "Release",
+        requestedSchema: {
+          type: "object",
+          properties: {
+            tags: {
+              type: "array",
+              items: { type: "string", enum: ["a", "b"] },
+            },
+            confirm: { type: "boolean" },
+          },
+        },
+      },
+    })
+    expect(event).toMatchObject({
+      questions: [
+        { id: "tags", options: ["a", "b"], multiSelect: true },
+        { id: "confirm", options: ["Yes", "No"] },
+      ],
+    })
+  })
+
   it("reads the app-server's total/last token usage breakdown", () => {
     const breakdown = (totalTokens: number, inputTokens: number) => ({
       totalTokens,
