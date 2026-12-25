@@ -357,6 +357,13 @@ describe("OpenAiCompatAdapter agent loop", () => {
     })
     const finalText = events.find((e) => e.event_type === "content_delta")
     expect(finalText?.payload).toMatchObject({ delta: "The version is 1.0." })
+    // Billed tokens add up; the context is what the last request held.
+    expect(
+      events.filter((e) => e.event_type === "token_usage").map((e) => e.payload)
+    ).toEqual([
+      { usage: { inputTokens: 10, outputTokens: 5, usedTokens: 15 } },
+      { usage: { inputTokens: 18, outputTokens: 9, usedTokens: 12 } },
+    ])
   })
 
   it("projects direct file mutations as canonical structured diffs", async () => {

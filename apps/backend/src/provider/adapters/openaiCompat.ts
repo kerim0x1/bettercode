@@ -537,7 +537,9 @@ export class OpenAiCompatAdapter extends BaseProviderAdapter {
               usage: {
                 inputTokens: cumInput,
                 outputTokens: cumOutput,
-                usedTokens: cumInput + cumOutput,
+                // Every request repeats the conversation, so the context in
+                // use is what the last one held, not the sum.
+                usedTokens: usage.inputTokens + usage.outputTokens,
               },
             },
           })

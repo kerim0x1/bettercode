@@ -76,6 +76,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 - On Windows, closing an idle Codex chat or refreshing its model list gives short-lived helpers time to exit cleanly.
 - **Show full output** on a tool step in an older chat also works after its event record has expired, as long as the chat itself still holds the whole output.
 - **Agents and providers.**
+  - The context display of Claude API and OpenAI-compatible chats shows the size of the last request. It added up every request of a turn, so a turn with several tool calls looked far too full.
   - On API providers, Read, Write and Edit say why they failed (file not found, too large, not a regular file, not UTF-8), and a file change that finished just before Stop or a time limit is no longer reported as failed.
   - On API providers, the Edit tool now works on several lines at once in files with Windows line endings, and keeps those endings.
   - The next message after Stop tells the provider that the previous turn was interrupted and includes available partial context. This also works when the next message changes the task or switches provider.

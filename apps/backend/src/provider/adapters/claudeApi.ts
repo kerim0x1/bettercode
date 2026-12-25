@@ -489,8 +489,14 @@ export class ClaudeApiAdapter extends BaseProviderAdapter {
               usage: {
                 inputTokens: cumInput,
                 outputTokens: cumOutput,
+                // Every request repeats the conversation, so the context in
+                // use is what the last one held, not the sum. input_tokens
+                // leaves the cached part out.
                 usedTokens:
-                  cumInput + cumOutput + cumCacheCreate + cumCacheRead,
+                  (u.input_tokens ?? 0) +
+                  (u.output_tokens ?? 0) +
+                  (u.cache_creation_input_tokens ?? 0) +
+                  (u.cache_read_input_tokens ?? 0),
                 cacheCreationTokens: cumCacheCreate,
                 cacheReadTokens: cumCacheRead,
               },

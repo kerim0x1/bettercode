@@ -324,6 +324,62 @@ describe("ClaudeApiAdapter agent loop", () => {
     expect(toolResultMsg).toBeTruthy()
   })
 
+  it("reports billed tokens as a sum and context use of the last request", async () => {
+    streamMock
+      .mockReturnValueOnce(
+        makeStream({
+          content: [{ type: "tool_use", id: "tu_1", name: "Read", input: {} }],
+          usage: {
+            input_tokens: 100,
+            output_tokens: 20,
+            cache_creation_input_tokens: 1_000,
+          },
+        })
+      )
+      .mockReturnValueOnce(
+        makeStream({
+          content: [{ type: "text", text: "done" }],
+          usage: {
+            input_tokens: 50,
+            output_tokens: 30,
+            cache_creation_input_tokens: 70,
+            cache_read_input_tokens: 1_000,
+          },
+        })
+      )
+    const adapter = new ClaudeApiAdapter("sk-test")
+    const events: LegacyProviderEvent[] = []
+    adapter
+      .subscribeEvents()
+      .on("event", (e: LegacyProviderEvent) => events.push(e))
+
+    await adapter.sendMessage(baseInput())
+
+    const usage = events
+      .filter((e) => e.event_type === "token_usage")
+      .map((e) => e.payload)
+    expect(usage).toEqual([
+      {
+        usage: {
+          inputTokens: 100,
+          outputTokens: 20,
+          usedTokens: 1_120,
+          cacheCreationTokens: 1_000,
+          cacheReadTokens: 0,
+        },
+      },
+      {
+        usage: {
+          inputTokens: 150,
+          outputTokens: 50,
+          usedTokens: 1_150,
+          cacheCreationTokens: 1_070,
+          cacheReadTokens: 1_000,
+        },
+      },
+    ])
+  })
+
   it("advances the prompt-cache breakpoint onto the newest tool_result", async () => {
     streamMock
       .mockReturnValueOnce(
