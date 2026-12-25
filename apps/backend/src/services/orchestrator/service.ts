@@ -844,7 +844,9 @@ export class OrchestratorService {
     if (session && !(session.mode === "chat" && session.status === "stopped"))
       this.assertReady(session)
     const owner = this.owners.get(threadId)
-    if (owner) {
+    // A finished worker's chat is an ordinary chat: only the team's own
+    // dispatch and a live task are held to the team's state.
+    if (owner && (this.admissions.has(threadId) || !terminal(owner.job))) {
       this.assertReady(owner.session)
       if (owner.dispatchPermission)
         assertWorkerPermission(owner.permission, owner.dispatchPermission)

@@ -1777,6 +1777,20 @@ describe("experimental orchestrator", () => {
     expect(f.dispatch).toHaveBeenCalledTimes(1)
   })
 
+  it("lets the user continue in a finished worker's chat, also once the team stopped", async () => {
+    const f = await fixture()
+    f.prepare()
+    const job = f.service.spawn(f.session.threadId, "grok", "One", "one")
+    await flush()
+    f.complete(job.threadId)
+    const followUp = { ...f.message(), thread_id: job.threadId }
+    await expect(f.service.prepareForTurn(followUp)).resolves.toBe(followUp)
+    expect(() => f.service.assertDispatchAllowed(job.threadId)).not.toThrow()
+    await f.service.stop(f.session.threadId)
+    expect(() => f.service.assertDispatchAllowed(job.threadId)).not.toThrow()
+    expect(f.service.canUseTools(job.threadId, f.root)).toBe(false)
+  })
+
   it("captures bounded assistant output, marks failed turns honestly and does not replay work after restart", async () => {
     const f = await fixture()
     f.prepare()
