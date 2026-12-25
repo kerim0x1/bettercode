@@ -17,6 +17,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 - **Privacy by default.** Automatic crash reports and the usage ping are off unless turned on in Settings → Privacy & Diagnostics. When enabled, uploads and logs are redacted, the ping is sent once per start, and the installation ID is deleted while the ping is off.
 - `full` and `full-access` permission levels now mean allow-edits for every provider; only an explicit Bypass grants bypass, and a session without a stored mode no longer falls back to bypass. Image generation asks for approval except at Bypass and runs without network or shared temporary-folder access.
 - The unused **Sign in with ChatGPT** option was removed, and leftover ChatGPT tokens (`auth.json`) are deleted at startup.
+- **The Marketplace only offers MCP servers their vendor publishes.** Ten entries started npm packages that do not exist, whose names anyone could have taken, and the GitHub entry an archived package without security fixes. Context7 and Notion now use the vendors' packages; the other entries are gone. Servers you installed from the old entries stay in your list: remove those that never started.
 
 ### Fixed
 

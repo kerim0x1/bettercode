@@ -112,9 +112,11 @@ const catalog = {
       args: ["-y", "@modelcontextprotocol/server-github"],
       enabled: false,
     },
+    { id: "mcp-notion", name: "Notion", enabled: true },
   ],
   busy: new Set<string>(),
-  isInstalled: (item: MarketplaceItem) => item.id === "mcp-github",
+  isInstalled: (item: MarketplaceItem) =>
+    ["mcp-github", "mcp-notion"].includes(item.id),
   install: () => {},
   removeServer: () => {},
   setServerEnabled: async () => {},

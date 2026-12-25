@@ -146,15 +146,15 @@ describe("Workspace data", () => {
       "integrations",
       {
         ...catalog,
-        servers: [{ id: "mcp-supabase", source: "claude", name: "Supabase" }],
+        servers: [{ id: "mcp-notion", source: "claude", name: "Notion" }],
       },
       codex,
       project
     )
-    const supabase = rows.find((row) => row.name === "Supabase")
-    expect(supabase?.item?.id).toBe("mcp-supabase")
-    expect(supabase?.enabled).toBeUndefined()
-    expect(supabase?.server).toBeUndefined()
+    const notion = rows.find((row) => row.name === "Notion")
+    expect(notion?.item?.id).toBe("mcp-notion")
+    expect(notion?.enabled).toBeUndefined()
+    expect(notion?.server).toBeUndefined()
   })
   it("isolates custom CLI homes while keeping workspace servers available", () => {
     const items = directoryItems(
