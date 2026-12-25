@@ -120,6 +120,47 @@ describe("replaceLiteralInContent", () => {
     })
   })
 
+  it("matches a regex in each line, like the search that listed the hits", () => {
+    const replace = (query: string, replacement: string) =>
+      replaceLiteralInContent("foo; \r\nfoo;\nfoo;  ", query, replacement, {
+        regex: true,
+      })
+    expect(replace("^foo", "bar")).toEqual({
+      content: "bar; \r\nbar;\nbar;  ",
+      count: 3,
+    })
+    expect(replace(";$", "")).toEqual({
+      content: "foo; \r\nfoo\nfoo;  ",
+      count: 1,
+    })
+    // White space at the end of a line does not include the line break.
+    expect(replace("\\s+$", "")).toEqual({
+      content: "foo;\r\nfoo;\nfoo;",
+      count: 2,
+    })
+  })
+
+  it("expands the replacement like String.replace", () => {
+    for (const replacement of [
+      "$&-$$-$1",
+      "[$`|$']",
+      "$2$12$01$0",
+      "$<word>",
+      "$3",
+    ]) {
+      expect(
+        replaceLiteralInContent("a foo:12 b", "(\\w+):(\\d+)", replacement, {
+          regex: true,
+        }).content
+      ).toBe("a foo:12 b".replace(/(\w+):(\d+)/gi, replacement))
+    }
+    expect(
+      replaceLiteralInContent("foo", "(?<word>f)(x)?", "$<word>$2-", {
+        regex: true,
+      }).content
+    ).toBe("f-oo")
+  })
+
   it("supports whole-word regex replace", () => {
     const result = replaceLiteralInContent(
       "cat cater bobcat cat",

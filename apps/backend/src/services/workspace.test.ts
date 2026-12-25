@@ -4,6 +4,7 @@ import path from "node:path"
 import { createHash } from "node:crypto"
 import { setTimeout as delay } from "node:timers/promises"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { findLineMatches } from "@betterc0de/schema/search-text"
 import {
   createDirectory,
   deletePath,
@@ -6074,6 +6075,35 @@ describe("workspace content search", () => {
     expect(result?.matches).toEqual([
       expect.objectContaining({ column: 10, length: 3, previewColumn: 10 }),
     ])
+  })
+
+  it("lists the regex matches that a replace changes", async () => {
+    const root = await makeWorkspace()
+    const text = "foo; \r\nFoo foobar;\nx foo;  \n"
+    await fs.writeFile(path.join(root, "a.ts"), text, "utf8")
+
+    // Replace uses the shared matcher, the search a copy in its worker.
+    for (const query of ["^foo", ";$", "\\s+$", "fo*", "r;|x"]) {
+      for (const wholeWord of [false, true]) {
+        const [result] = await searchContent(root, query, {
+          regex: true,
+          wholeWord,
+        })
+        const listed = (result?.matches ?? []).map((match) => [
+          match.line,
+          match.column,
+          match.length,
+        ])
+        const replaced = text
+          .split(/\r\n|\r|\n/)
+          .flatMap((line, index) =>
+            findLineMatches(line, new RegExp(query, "gi"), { wholeWord }).map(
+              (match) => [index + 1, match.index + 1, match[0].length]
+            )
+          )
+        expect(listed, query).toEqual(replaced)
+      }
+    }
   })
 
   it("supports case-sensitive search", async () => {
