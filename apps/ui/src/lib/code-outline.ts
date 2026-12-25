@@ -35,7 +35,7 @@ export function buildCodeOutline(input: {
   for (let index = 0; index < lines.length; index += 1) {
     const lineNumber = index + 1
     const raw = lines[index] ?? ""
-    const parsed = parseLine(raw, lineNumber, language)
+    const parsed = parseLine(raw, lineNumber, language, lines[index + 1])
     if (!parsed) continue
     items.push(parsed)
     if (items.length >= MAX_OUTLINE_ITEMS) break
@@ -65,7 +65,8 @@ export function selectCurrentOutlinePath(
 function parseLine(
   raw: string,
   line: number,
-  language: string
+  language: string,
+  nextRaw = ""
 ): CodeOutlineItem | null {
   const text = raw.trim()
   if (!text || isCommentOnly(text, language)) return null
@@ -78,10 +79,14 @@ function parseLine(
     return parseCssLine(raw, line)
   }
   if (language === "json") return parseJsonLine(raw, line)
-  return parseJsLikeLine(raw, line)
+  return parseJsLikeLine(raw, line, nextRaw)
 }
 
-function parseJsLikeLine(raw: string, line: number): CodeOutlineItem | null {
+function parseJsLikeLine(
+  raw: string,
+  line: number,
+  nextRaw: string
+): CodeOutlineItem | null {
   const text = raw.trim()
   const depth = indentationDepth(raw)
   const column = raw.indexOf(text) + 1
@@ -139,9 +144,13 @@ function parseJsLikeLine(raw: string, line: number): CodeOutlineItem | null {
   }
 
   const methodMatch = text.match(
-    /^(?:(?:public|private|protected|static|async|override|readonly|get|set)\s+)*([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*(?::[^{]+)?\{?$/
+    /^(?:(?:public|private|protected|static|async|override|readonly|get|set)\s+)*([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*(:[^{]+)?(\{?)$/
   )
-  if (methodMatch && !isControlKeyword(methodMatch[1]!)) {
+  // Without a return type or a body the line is a call: `save(value)`.
+  const declaresMethod =
+    methodMatch &&
+    (methodMatch[2] || methodMatch[3] || nextRaw.trimStart().startsWith("{"))
+  if (declaresMethod && !isControlKeyword(methodMatch[1]!)) {
     return item(
       "method",
       methodMatch[1]!,

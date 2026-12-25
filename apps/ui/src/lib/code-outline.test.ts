@@ -31,6 +31,34 @@ describe("buildCodeOutline", () => {
     ])
   })
 
+  it("does not list calls without a semicolon as methods", () => {
+    const outline = buildCodeOutline({
+      language: "typescript",
+      content: [
+        "persistThread(threadId)",
+        "class Store {",
+        "  save(value: string) {",
+        "    markUnsynced(threadId, value)",
+        "    super(value)",
+        "  }",
+        "  load(): Promise<void>",
+        "  private reset()",
+        "  {",
+        "  }",
+        "}",
+        "function persistThread(threadId: string) {",
+      ].join("\n"),
+    })
+
+    expect(outline.map((item) => [item.kind, item.name, item.line])).toEqual([
+      ["class", "Store", 2],
+      ["method", "save", 3],
+      ["method", "load", 7],
+      ["method", "reset", 8],
+      ["function", "persistThread", 12],
+    ])
+  })
+
   it("extracts markdown headings with nested depth", () => {
     const outline = buildCodeOutline({
       language: "markdown",
