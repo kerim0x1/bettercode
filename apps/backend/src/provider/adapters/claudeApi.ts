@@ -419,16 +419,6 @@ export class ClaudeApiAdapter extends BaseProviderAdapter {
               })
             }
           })
-          stream.on("contentBlock", (block) => {
-            started()
-            if (block.type === "thinking") {
-              this.emit({
-                event_type: "reasoning_replace",
-                thread_id: input.thread_id,
-                payload: { text: block.thinking ?? "" },
-              })
-            }
-          })
           stream.on("streamEvent", (event) => {
             started()
             if (event.type !== "content_block_delta") return

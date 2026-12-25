@@ -53,6 +53,14 @@ function makeStream(message: {
         .map((b) => b.text as string)
         .join("")
       if (text) for (const cb of handlers.text ?? []) cb(text)
+      for (const block of message.content) {
+        if (block.type !== "thinking") continue
+        const delta = { type: "thinking_delta", thinking: block.thinking }
+        for (const cb of handlers.streamEvent ?? []) {
+          cb({ type: "content_block_delta", delta })
+        }
+        for (const cb of handlers.contentBlock ?? []) cb(block)
+      }
       return message
     },
   }
@@ -378,6 +386,40 @@ describe("ClaudeApiAdapter agent loop", () => {
         },
       },
     ])
+  })
+
+  it("keeps the thinking of every step of a turn", async () => {
+    streamMock
+      .mockReturnValueOnce(
+        makeStream({
+          content: [
+            { type: "thinking", thinking: "First look. ", signature: "s1" },
+            { type: "tool_use", id: "tu_1", name: "Read", input: {} },
+          ],
+          usage: USAGE,
+        })
+      )
+      .mockReturnValueOnce(
+        makeStream({
+          content: [
+            { type: "thinking", thinking: "Now answer.", signature: "s2" },
+            { type: "text", text: "done" },
+          ],
+          usage: USAGE,
+        })
+      )
+    const adapter = new ClaudeApiAdapter("sk-test")
+    // What a reader of the events holds: a replacement covers the whole turn.
+    let reasoning = ""
+    adapter.subscribeEvents().on("event", (e: LegacyProviderEvent) => {
+      const payload = e.payload as { delta?: string; text?: string }
+      if (e.event_type === "reasoning_delta") reasoning += payload.delta
+      if (e.event_type === "reasoning_replace") reasoning = payload.text ?? ""
+    })
+
+    await adapter.sendMessage(baseInput())
+
+    expect(reasoning).toBe("First look. Now answer.")
   })
 
   it("advances the prompt-cache breakpoint onto the newest tool_result", async () => {
