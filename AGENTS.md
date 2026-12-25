@@ -12,4 +12,6 @@ Read the relevant source files before changing a visual component. The desktop t
 
 Use semantic colors and existing components for new UI. Check light, dark, system, and imported themes where the change applies. Keep keyboard focus, readable contrast, and reduced-motion behavior. Update the design documentation when changing a token or shared visual pattern.
 
+When several agents work on one machine, set `VITEST_MAX_WORKERS=2` for your test runs.
+
 Follow the user's instructions about local verification. Report exactly which checks ran and which were left to CI. Do not claim that a build or platform check passed without its result.

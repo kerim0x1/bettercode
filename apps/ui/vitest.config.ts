@@ -10,6 +10,11 @@ export default defineConfig({
     // information is visible at all rather than hover-only.
     include: ["src/**/*.test.{ts,tsx}"],
     environment: "node",
+    // The default is one worker less than the machine has threads. On 8 cores
+    // with 16 threads, 8 workers finish as fast as 15, need less memory and
+    // leave room for another run. VITEST_MAX_WORKERS overrides this. CI has
+    // the machine to itself and keeps the default.
+    maxWorkers: process.env.CI ? undefined : "50%",
     globals: true,
     // Opt-in: `npm run test:coverage` (needs @vitest/coverage-v8). No
     // thresholds yet; the report establishes the baseline to ratchet from.

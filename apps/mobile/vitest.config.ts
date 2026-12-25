@@ -9,6 +9,8 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    // Same limit as in apps/ui/vitest.config.ts, for the same reason.
+    maxWorkers: process.env.CI ? undefined : "50%",
     include: ["src/**/*.test.ts"],
   },
 })
