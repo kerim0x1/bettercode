@@ -1056,8 +1056,12 @@ export class OrchestratorService {
         if (!terminal(job)) this.finish(session, job, "cancelled")
       } catch (error) {
         if (!terminal(job)) {
-          job.status = "running"
+          job.status = this.owners.get(job.threadId)?.requests.size
+            ? "waiting"
+            : "running"
           job.error = "Cancellation failed. Retry stopping this task."
+          // The timer is gone when the time limit started this cancellation.
+          if (!this.timers.has(job.threadId)) this.armTimeout(session, job)
           this.saveSession(session)
         }
         throw error
@@ -1199,6 +1203,15 @@ export class OrchestratorService {
     if (failed?.status === "rejected") throw failed.reason
   }
 
+  private armTimeout(session: OrchestratorSession, job: OrchestratorJob): void {
+    const timer = setTimeout(() => {
+      this.timers.delete(job.threadId)
+      this.track(this.cancelTask(session.threadId, job.id))
+    }, TASK_TIMEOUT_MS)
+    timer.unref()
+    this.timers.set(job.threadId, timer)
+  }
+
   private drain(): void {
     if (this.closed || !this.deps.settings().orchestrator_enabled) return
     const inFlight = (job: OrchestratorJob) =>
@@ -1239,12 +1252,7 @@ export class OrchestratorService {
               const member = session.team.members.find(
                 (candidate) => candidate.id === job.memberId
               )!
-              const timer = setTimeout(
-                () => this.track(this.cancelTask(session.threadId, job.id)),
-                TASK_TIMEOUT_MS
-              )
-              timer.unref()
-              this.timers.set(job.threadId, timer)
+              this.armTimeout(session, job)
               // Last guard for team mode and reloaded sessions, which skip
               // configureForTurn: a worker never runs in Ultracode, which
               // would start its own multi-agent run.

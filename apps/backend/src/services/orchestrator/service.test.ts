@@ -1882,6 +1882,35 @@ describe("experimental orchestrator", () => {
     expect(f.service.canUseTools(f.session.threadId, f.root)).toBe(true)
   })
 
+  it("keeps a waiting worker waiting, and its time limit, when stopping it fails", async () => {
+    const interrupt = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue(undefined)
+    const f = await fixture({ interrupt })
+    f.prepare()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const job = f.service.spawn(f.session.threadId, "grok", "One", "one")
+    await flush()
+    f.service.onEvent(
+      providerRuntimeEventSchema.parse({
+        type: "request.opened",
+        eventId: crypto.randomUUID(),
+        threadId: job.threadId,
+        at: Date.now(),
+        requestId: "input",
+        kind: "user_input",
+      })
+    )
+    await vi.advanceTimersByTimeAsync(15 * 60_000)
+    expect(f.service.task(f.session.threadId, "one")).toMatchObject({
+      status: "waiting",
+      error: expect.stringContaining("Cancellation failed"),
+    })
+    await vi.advanceTimersByTimeAsync(15 * 60_000)
+    expect(f.service.task(f.session.threadId, "one").status).toBe("cancelled")
+  })
+
   it("times out tasks after fifteen minutes and quiesces dependent jobs before thread teardown", async () => {
     const f = await fixture()
     f.prepare()
