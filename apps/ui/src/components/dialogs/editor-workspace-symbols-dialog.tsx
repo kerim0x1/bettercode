@@ -17,6 +17,7 @@ import { Input } from "@/components/ui/input"
 import { getFileIconUrl } from "@/lib/file-icons"
 import { useEditorStore, type EditorTab } from "@/lib/editor-store"
 import { openSourceTarget } from "@/lib/source-opener"
+import { useSelectedOptionInView } from "@/hooks/use-selected-option-in-view"
 import { cn } from "@/lib/utils"
 import {
   buildOpenEditorWorkspaceSymbolSourcesFromTabs,
@@ -126,6 +127,8 @@ export function EditorWorkspaceSymbolsDialog({
     )
   }
 
+  const listRef = useSelectedOptionInView<HTMLDivElement>(selectedIndex)
+
   const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "ArrowDown") {
       event.preventDefault()
@@ -218,6 +221,7 @@ export function EditorWorkspaceSymbolsDialog({
           </div>
         ) : (
           <div
+            ref={listRef}
             className="max-h-[420px] overflow-y-auto p-1.5"
             role="listbox"
             aria-label="Workspace symbols"
@@ -228,7 +232,7 @@ export function EditorWorkspaceSymbolsDialog({
                 type="button"
                 role="option"
                 aria-selected={index === selectedIndex}
-                onMouseEnter={() => setSelectedIndex(index)}
+                onMouseMove={() => setSelectedIndex(index)}
                 onClick={() => void openSymbol(symbol)}
                 className={cn(
                   "flex w-full items-center gap-2 rounded-2xl px-3 py-2 text-left text-sm transition-colors outline-none",

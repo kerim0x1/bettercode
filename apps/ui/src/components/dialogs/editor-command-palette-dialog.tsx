@@ -57,6 +57,7 @@ import {
   usePreferencesStore,
   type EditorSidebarView,
 } from "@/lib/preferences-store"
+import { useSelectedOptionInView } from "@/hooks/use-selected-option-in-view"
 import { cn } from "@/lib/utils"
 
 interface EditorCommandPaletteDialogProps {
@@ -937,6 +938,8 @@ export function EditorCommandPaletteDialog({
     })
   }, [selectableCommands.length])
 
+  const listRef = useSelectedOptionInView<HTMLDivElement>(selectedIndex)
+
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.key === "ArrowDown") {
       event.preventDefault()
@@ -1002,6 +1005,7 @@ export function EditorCommandPaletteDialog({
           </div>
         </div>
         <div
+          ref={listRef}
           id="command-palette-results"
           className="max-h-80 overflow-y-auto p-1.5"
           role="listbox"
@@ -1029,7 +1033,7 @@ export function EditorCommandPaletteDialog({
                         role="option"
                         aria-selected={isSelected}
                         disabled={command.disabled}
-                        onMouseEnter={() => {
+                        onMouseMove={() => {
                           const nextIndex = selectableCommands.findIndex(
                             (item) => item.id === command.id
                           )
