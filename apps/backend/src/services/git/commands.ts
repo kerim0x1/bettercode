@@ -313,7 +313,7 @@ export async function log(cwd: string, count: number) {
       "log",
       `-n`,
       String(count),
-      "--pretty=format:%H\t%s\t%an\t%ad",
+      "--pretty=format:%H%x00%s%x00%an%x00%ad",
       "--date=iso",
     ],
     READ_ONLY_GIT_OPTS
@@ -322,7 +322,7 @@ export async function log(cwd: string, count: number) {
     .split("\n")
     .filter(Boolean)
     .map((line) => {
-      const [hash, message, author, date] = line.split("\t")
+      const [hash, message, author, date] = line.split("\0")
       return { hash, message, author, date }
     })
   return { commits }

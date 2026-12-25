@@ -15,6 +15,7 @@ import {
   diffStaged,
   hasCheckpointRef,
   invalidateStatusCache,
+  log,
   parseCheckpointNumstatSummary,
   parsePorcelainV2Status,
   pruneRestoreSafetyRefs,
@@ -470,6 +471,17 @@ describe("git checkpoint refs", () => {
     await expect(commit(cwd, "nothing changed")).rejects.toThrow(
       /nothing to commit|working tree clean/i
     )
+  })
+
+  it("keeps author and date in place when a commit title contains a tab", async () => {
+    const cwd = createRepo()
+    runGit(cwd, ["commit", "--allow-empty", "-m", "Align\tcolumns"])
+    const { commits } = await log(cwd, 2)
+    expect(commits.map(({ message, author }) => [message, author])).toEqual([
+      ["Align\tcolumns", "Test User"],
+      ["Initial", "Test User"],
+    ])
+    expect(commits[0]!.date).toMatch(/^\d{4}-\d{2}-\d{2} /)
   })
 
   it("answers a commit of nothing with a 400 in the desktop's words", async () => {
