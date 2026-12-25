@@ -224,7 +224,6 @@ async function releaseRendererShellResources(clientInstanceId, reason, { isQuitt
  *
  * @param {object} deps
  * @param {{ app: any, BrowserWindow: any, clipboard: any, dialog: any, shell: any }} [deps.electron]
- * @param {() => any} deps.getMainWindow
  * @param {(options: { mode?: string, cwd?: string }) => unknown} deps.openSecondaryWindow
  * @param {() => boolean} deps.areRendererDevToolsAllowed
  * @param {() => boolean} deps.getSecretsEncryptionAvailable
@@ -246,7 +245,6 @@ async function releaseRendererShellResources(clientInstanceId, reason, { isQuitt
 function registerAppIpcHandlers(deps) {
   const {
     electron = require("electron"),
-    getMainWindow,
     openSecondaryWindow,
     areRendererDevToolsAllowed,
     getSecretsEncryptionAvailable,
@@ -352,11 +350,10 @@ function registerAppIpcHandlers(deps) {
     }
   })
 
-  registerHandler(IpcChannel.PickFolder, async () => {
-    const result = await dialog.showOpenDialog(getMainWindow(), {
-      properties: ["openDirectory"],
-      title: "Select Project Folder",
-    })
+  registerHandler(IpcChannel.PickFolder, async (event) => {
+    const owner = BrowserWindow.fromWebContents(event.sender)
+    const options = { properties: ["openDirectory"], title: "Select Project Folder" }
+    const result = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options)
     return result.canceled ? null : result.filePaths[0] || null
   })
 
