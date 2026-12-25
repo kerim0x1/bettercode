@@ -57,22 +57,18 @@ function nothingToCommit(): Error {
 }
 
 export async function commit(cwd: string, message: string) {
-  let result: { stdout: string; stderr: string }
+  let result: { stdout: string }
   try {
     result = await gitRun(cwd, ["commit", "-F", "-"], { input: message })
   } catch (error) {
-    // Git exits with status 1 when there is nothing to commit, so gitRun
-    // rejects before the check below can see the output.
+    // Git exits with status 1 when there is nothing to commit. Look only
+    // here: the output of a finished commit contains its title.
     const failed = error as { stdout?: string; stderr?: string }
     const output = `${failed.stdout ?? ""}\n${failed.stderr ?? ""}`
     if (NO_COMMIT_PATTERNS.some((re) => re.test(output))) {
       throw nothingToCommit()
     }
     throw error
-  }
-  const combined = `${result.stdout}\n${result.stderr}`
-  if (NO_COMMIT_PATTERNS.some((re) => re.test(combined))) {
-    throw nothingToCommit()
   }
   await invalidateStatusCache(cwd)
   return { output: result.stdout }

@@ -453,6 +453,18 @@ describe("git checkpoint refs", () => {
     })
   })
 
+  it("does not take the title of a finished commit for a refusal", async () => {
+    const cwd = createRepo()
+    fs.writeFileSync(path.join(cwd, "README.md"), "changed\n", "utf8")
+    await stageAll(cwd)
+    await expect(
+      commit(cwd, "Handle the nothing to commit case")
+    ).resolves.toMatchObject({
+      output: expect.stringContaining("nothing to commit"),
+    })
+    expect(await status(cwd)).toMatchObject({ is_clean: true })
+  })
+
   it("rejects option-like branch names before invoking checkout", async () => {
     const cwd = createRepo()
     await expect(checkout(cwd, "--orphan", false)).rejects.toMatchObject({
