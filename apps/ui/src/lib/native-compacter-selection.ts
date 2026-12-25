@@ -152,9 +152,9 @@ function normalizeNativeCompacterEffort(
   const key = compactProviderKey(value)
   if (!key || key === "off" || key === "none") return null
   if (key === "low" || key === "medium" || key === "high") return key
+  // The backend raises it for Claude models without this level.
+  if (key === "xhigh" || key === "extrahigh") return "xhigh"
   if (
-    key === "xhigh" ||
-    key === "extrahigh" ||
     key === "max" ||
     key === "ultra" ||
     key === "ultrathink" ||

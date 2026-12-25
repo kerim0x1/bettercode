@@ -1022,7 +1022,7 @@ function resolveOptions(
   return out
 }
 
-function mapAdaptiveEffort(
+export function mapAdaptiveEffort(
   raw: string | null | undefined,
   modelId: string
 ): ClaudeAgentSdk.EffortLevel | undefined {

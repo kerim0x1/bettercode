@@ -11,6 +11,7 @@ import type { Settings } from "../settings/schema"
 import { resolveAnthropicKey, resolveOpenAiKey } from "../auth/keyResolution"
 import type { ApiKeyPool } from "../auth/apiKeyPool"
 import { deriveProviderInstanceConfigs } from "../provider/runtime/ProviderInstanceManager"
+import { mapAdaptiveEffort } from "../provider/runtime/claude/ClaudeAdapter"
 import {
   buildBranchNamePrompt,
   buildPrContentPrompt,
@@ -664,7 +665,11 @@ function normalizeThreadContextCompactionSelection(
     selection.model
   )
   const options = provider
-    ? normalizeThreadContextCompactionOptions(provider, selection.options)
+    ? normalizeThreadContextCompactionOptions(
+        provider,
+        selection.options,
+        model
+      )
     : undefined
   return {
     instanceId: config.instanceId,
@@ -675,12 +680,14 @@ function normalizeThreadContextCompactionSelection(
 
 function normalizeThreadContextCompactionOptions(
   provider: "codex" | "claude",
-  options: ModelSelection["options"]
+  options: ModelSelection["options"],
+  model: string
 ): ModelSelection["options"] | undefined {
   const effort = normalizeTextGenerationEffortForNativeProvider(
     provider,
     readSelectionStringOption(options, "reasoningEffort") ??
-      readSelectionStringOption(options, "effort")
+      readSelectionStringOption(options, "effort"),
+    model
   )
   const fastMode = readSelectionBooleanOption(options, "fastMode")
   const normalized: NonNullable<ModelSelection["options"]> = []
@@ -811,7 +818,8 @@ function normalizeTextGenerationModelForNativeDriver(
 
 function normalizeTextGenerationEffortForNativeProvider(
   provider: "codex" | "claude",
-  raw: string | undefined
+  raw: string | undefined,
+  model: string
 ): string | null {
   const key = (raw ?? "")
     .trim()
@@ -827,7 +835,9 @@ function normalizeTextGenerationEffortForNativeProvider(
     key === "ultrathink" ||
     key === "maxultrathink"
   ) {
-    return provider === "codex" ? "xhigh" : "max"
+    return provider === "codex"
+      ? "xhigh"
+      : (mapAdaptiveEffort(key, model) ?? "max")
   }
   return null
 }

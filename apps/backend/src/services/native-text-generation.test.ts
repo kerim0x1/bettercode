@@ -913,7 +913,7 @@ describe("native provider text generation", () => {
         "--model",
         "claude-opus-4-7",
         "--effort",
-        "max",
+        "xhigh",
         "--tools",
         "",
         "--disallowedTools",

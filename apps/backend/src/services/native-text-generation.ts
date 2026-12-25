@@ -20,6 +20,7 @@ import {
   codexBinaryPath,
   codexProcessEnvironment,
 } from "../provider/runtime/codex/CodexBinaryPath"
+import { mapAdaptiveEffort } from "../provider/runtime/claude/ClaudeAdapter"
 import {
   isClaudeSdkScriptPath,
   resolveClaudeSdkExecutable,
@@ -801,9 +802,10 @@ export class NativeTextGenerationService {
             [cli.pathToClaudeCodeExecutable],
           ]
         : [cli.pathToClaudeCodeExecutable, []]
-      const effort = normalizeClaudeCliEffort(
+      const effort = mapAdaptiveEffort(
         getModelSelectionStringOptionValue(modelSelection, "effort") ??
-          getModelSelectionStringOptionValue(modelSelection, "reasoningEffort")
+          getModelSelectionStringOptionValue(modelSelection, "reasoningEffort"),
+        modelSelection.model
       )
       const args = [
         ...scriptArgs,
@@ -2021,27 +2023,6 @@ function normalizeNativeDriver(
     return "claude"
   }
   return driver
-}
-
-function normalizeClaudeCliEffort(
-  raw: string | null | undefined
-): string | null {
-  if (!raw) return null
-  const key = raw
-    .trim()
-    .toLowerCase()
-    .replace(/[\s_-]+/g, "")
-  if (key === "low" || key === "medium" || key === "high") return key
-  if (
-    key === "xhigh" ||
-    key === "extrahigh" ||
-    key === "max" ||
-    key === "ultra" ||
-    key === "ultrathink"
-  ) {
-    return "max"
-  }
-  return null
 }
 
 function extractClaudeStructuredOutput(stdout: string): string {
