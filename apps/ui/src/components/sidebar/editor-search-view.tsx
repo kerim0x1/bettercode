@@ -27,8 +27,12 @@ import { SearchTruncationNotice } from "@/components/search-truncation-notice"
 import {
   buildOpenEditorContentSearch,
   mergeContentSearchResultsWithOpenEditors,
-  type OpenEditorContentSearch,
 } from "@/lib/editor-content-search"
+import {
+  NO_OPEN_EDITOR_SEARCH,
+  useOpenEditorRegexSearch,
+  type OpenEditorSearchState,
+} from "@/hooks/use-open-editor-regex-search"
 import { useEditorStore } from "@/lib/editor-store"
 import { getFileIconUrl } from "@/lib/file-icons"
 import { replaceWorkspaceSearchResults } from "@/lib/workspace-search-replace"
@@ -69,7 +73,7 @@ export function EditorSearchSidebarView({
     truncated: boolean
     reason?: string
   }>({ truncated: false })
-  const [loading, setLoading] = useState(false)
+  const [diskLoading, setLoading] = useState(false)
   const [replacing, setReplacing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [replaceStatus, setReplaceStatus] = useState<string | null>(null)
@@ -85,32 +89,28 @@ export function EditorSearchSidebarView({
     }),
     [caseSensitive, excludePattern, includePattern, regexSearch, wholeWord]
   )
-  const openEditorSearch = useMemo<{
-    data: OpenEditorContentSearch
-    error: string | null
-  }>(() => {
-    const empty: OpenEditorContentSearch = {
-      results: [],
-      searchedPathKeys: new Set(),
+  const literalEditorSearch = useMemo<OpenEditorSearchState>(() => {
+    if (regexSearch || trimmedQuery.length < 2) return NO_OPEN_EDITOR_SEARCH
+    return {
+      data: buildOpenEditorContentSearch({
+        projectPath,
+        tabs,
+        query: trimmedQuery,
+        options: searchOptions,
+      }),
+      error: null,
+      pending: false,
     }
-    if (trimmedQuery.length < 2) return { data: empty, error: null }
-    try {
-      return {
-        data: buildOpenEditorContentSearch({
-          projectPath,
-          tabs,
-          query: trimmedQuery,
-          options: searchOptions,
-        }),
-        error: null,
-      }
-    } catch (err) {
-      return {
-        data: empty,
-        error: err instanceof Error ? err.message : String(err),
-      }
-    }
-  }, [projectPath, searchOptions, tabs, trimmedQuery])
+  }, [projectPath, regexSearch, searchOptions, tabs, trimmedQuery])
+  const regexEditorSearch = useOpenEditorRegexSearch({
+    enabled: regexSearch && trimmedQuery.length >= 2,
+    projectPath,
+    tabs,
+    query: trimmedQuery,
+    options: searchOptions,
+  })
+  const openEditorSearch = regexSearch ? regexEditorSearch : literalEditorSearch
+  const loading = diskLoading || openEditorSearch.pending
   const results = useMemo(
     () =>
       mergeContentSearchResultsWithOpenEditors({

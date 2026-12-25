@@ -14,12 +14,19 @@ export interface OpenEditorContentSearch {
   searchedPathKeys: Set<string>
 }
 
-export function buildOpenEditorContentSearch(input: {
+export interface OpenEditorContentSearchInput {
   projectPath: string
-  tabs: readonly EditorTab[]
+  tabs: readonly Pick<
+    EditorTab,
+    "filePath" | "fileName" | "content" | "diff" | "fileKind" | "isLoading"
+  >[]
   query: string
   options?: WorkspaceContentSearchOptions
-}): OpenEditorContentSearch {
+}
+
+export function buildOpenEditorContentSearch(
+  input: OpenEditorContentSearchInput
+): OpenEditorContentSearch {
   const query = input.query.trim()
   const searchedPathKeys = new Set<string>()
   if (!query) return { results: [], searchedPathKeys }
