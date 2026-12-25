@@ -12,7 +12,7 @@
  *
  * Detection NEVER spawns the target apps or a shell. Known absolute install
  * paths and bounded PATH candidates are checked through asynchronous
- * filesystem APIs. Results cache for 5 minutes; explicit refreshes are
+ * filesystem APIs. Complete results cache for 5 minutes; explicit refreshes are
  * single-flighted, deadline-bounded, and rate-limited.
  */
 
@@ -497,53 +497,48 @@ async function defaultLookupPathNames(
 ): Promise<Map<string, string>> {
   const out = new Map<string, string>()
   if (names.length === 0) return out
-  try {
-    if (IS_WIN) {
-      const directories = (process.env.PATH ?? "")
+  const directories = [
+    ...new Set(
+      (process.env.PATH ?? "")
         .split(path.delimiter)
-        .map((entry) => entry.trim().replace(/^"(.*)"$/, "$1"))
+        .map((entry) => entry.trim())
+        .map((entry) => (IS_WIN ? entry.replace(/^"(.*)"$/, "$1") : entry))
         .filter((entry) => path.isAbsolute(entry))
         .slice(0, 256)
-      const extensions = (process.env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD")
+    ),
+  ]
+  const extensions = IS_WIN
+    ? (process.env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD")
         .split(";")
         .map((entry) => entry.trim())
         .filter((entry) => /^\.[A-Za-z0-9]+$/.test(entry))
         .slice(0, 16)
-      for (const name of [...new Set(names)].slice(0, 32)) {
-        if (!/^[A-Za-z0-9._-]+$/.test(name)) continue
-        const candidateExtensions = path.extname(name) ? [""] : extensions
-        findWindows: for (const directory of directories) {
-          for (const extension of candidateExtensions) {
-            throwIfDetectionAborted(signal)
-            const candidate = path.join(directory, `${name}${extension}`)
-            if (await isUsablePathExecutable(candidate, signal)) {
-              out.set(name.toLowerCase(), candidate)
-              break findWindows
-            }
-          }
-        }
-      }
-    } else {
-      const directories = (process.env.PATH ?? "")
-        .split(path.delimiter)
-        .map((entry) => entry.trim())
-        .filter((entry) => path.isAbsolute(entry))
-        .slice(0, 256)
-      for (const name of [...new Set(names)].slice(0, 32)) {
-        if (!/^[A-Za-z0-9._-]+$/.test(name)) continue
-        for (const directory of directories) {
-          throwIfDetectionAborted(signal)
-          const candidate = path.join(directory, name)
-          if (await isUsablePathExecutable(candidate, signal)) {
-            out.set(name.toLowerCase(), candidate)
-            break
-          }
-        }
+    : [""]
+  const fileKey = (file: string) => (IS_WIN ? file.toLowerCase() : file)
+  // One listing per folder instead of a stat for every name and extension.
+  const listings = await Promise.all(
+    directories.map(async (directory) => {
+      const files = await abortableDetection(
+        fs.promises.readdir(directory),
+        signal
+      ).catch(() => [])
+      return { directory, files: new Set(files.map(fileKey)) }
+    })
+  )
+  for (const name of [...new Set(names)].slice(0, 32)) {
+    if (!/^[A-Za-z0-9._-]+$/.test(name)) continue
+    const candidates = listings.flatMap(({ directory, files }) =>
+      (path.extname(name) ? [""] : extensions)
+        .map((extension) => `${name}${extension}`)
+        .filter((file) => files.has(fileKey(file)))
+        .map((file) => path.join(directory, file))
+    )
+    for (const candidate of candidates) {
+      if (await isUsablePathExecutable(candidate, signal)) {
+        out.set(name.toLowerCase(), candidate)
+        break
       }
     }
-  } catch (error) {
-    if (signal.aborted) throw error
-    /* PATH lookup is best-effort */
   }
   return out
 }
@@ -555,11 +550,18 @@ const DEFAULT_DEPS: DetectDeps = {
 }
 
 const CACHE_TTL_MS = 5 * 60 * 1000
+/** A scan cut off by its deadline has not looked everywhere yet. */
+const PARTIAL_CACHE_TTL_MS = 5 * 1000
 const REFRESH_RATE_LIMIT_MS = 30 * 1000
 const DETECTION_DEADLINE_MS = 2 * 1000
 
+interface DetectionResult {
+  readonly resolved: Map<string, string | null>
+  readonly complete: boolean
+}
+
 interface DetectionState {
-  cache: { ts: number; resolved: Map<string, string | null> } | null
+  cache: { expiresAt: number; resolved: Map<string, string | null> } | null
   inFlight: Promise<Map<string, string | null>> | null
   lastExplicitRefreshAt: number | null
 }
@@ -607,29 +609,28 @@ async function runDetection(
   const resolved = new Map<string, string | null>()
   const pending: Array<{ id: string; names: string[] }> = []
 
-  for (const def of TARGETS) {
-    if (!def.platforms.includes(deps.platform)) continue
-    resolved.set(def.id, null)
-    const known = def.knownPaths?.() ?? []
-    let hit: string | null = null
-    for (const candidate of known) {
-      try {
-        if (
-          await abortableDetection(deps.pathExists(candidate, signal), signal)
-        ) {
-          hit = candidate
-          break
+  await Promise.all(
+    TARGETS.map(async (def) => {
+      if (!def.platforms.includes(deps.platform)) return
+      resolved.set(def.id, null)
+      for (const candidate of def.knownPaths?.() ?? []) {
+        try {
+          if (
+            await abortableDetection(deps.pathExists(candidate, signal), signal)
+          ) {
+            resolved.set(def.id, candidate)
+            return
+          }
+        } catch {
+          if (signal.aborted) return
         }
-      } catch {
-        if (signal.aborted) return resolved
       }
-    }
-    if (hit) {
-      resolved.set(def.id, hit)
-    } else if (def.pathNames && def.pathNames.length > 0) {
-      pending.push({ id: def.id, names: def.pathNames })
-    }
-  }
+      if (def.pathNames && def.pathNames.length > 0) {
+        pending.push({ id: def.id, names: def.pathNames })
+      }
+    })
+  )
+  if (signal.aborted) return resolved
 
   if (pending.length > 0) {
     let found: Map<string, string>
@@ -659,7 +660,7 @@ async function runDetection(
 
 async function runDetectionWithDeadline(
   deps: DetectDeps
-): Promise<Map<string, string | null>> {
+): Promise<DetectionResult> {
   const controller = new AbortController()
   const deadline = setTimeout(
     () => controller.abort(detectionAbortError()),
@@ -667,7 +668,8 @@ async function runDetectionWithDeadline(
   )
   deadline.unref?.()
   try {
-    return await runDetection(deps, controller.signal)
+    const resolved = await runDetection(deps, controller.signal)
+    return { resolved, complete: !controller.signal.aborted }
   } finally {
     clearTimeout(deadline)
     controller.abort(detectionAbortError())
@@ -679,9 +681,16 @@ function beginDetection(
   state: DetectionState
 ): Promise<Map<string, string | null>> {
   const flight = runDetectionWithDeadline(deps)
-    .catch(() => unresolvedTargets(deps.platform))
-    .then((resolved) => {
-      state.cache = { ts: detectionNow(deps), resolved }
+    .catch(() => ({
+      resolved: unresolvedTargets(deps.platform),
+      complete: false,
+    }))
+    .then(({ resolved, complete }) => {
+      state.cache = {
+        expiresAt:
+          detectionNow(deps) + (complete ? CACHE_TTL_MS : PARTIAL_CACHE_TTL_MS),
+        resolved,
+      }
       return resolved
     })
     .finally(() => {
@@ -697,17 +706,17 @@ async function resolvedTargets(
 ): Promise<Map<string, string | null>> {
   const state = detectionStateFor(deps)
   const now = detectionNow(deps)
-  if (!opts.refresh && state.cache && now - state.cache.ts < CACHE_TTL_MS) {
-    return state.cache.resolved
-  }
+  const cached =
+    state.cache && now < state.cache.expiresAt ? state.cache.resolved : null
+  if (!opts.refresh && cached) return cached
   if (opts.refresh && state.inFlight) return await state.inFlight
   if (
     opts.refresh &&
-    state.cache &&
+    cached &&
     state.lastExplicitRefreshAt !== null &&
     now - state.lastExplicitRefreshAt < REFRESH_RATE_LIMIT_MS
   ) {
-    return state.cache.resolved
+    return cached
   }
   if (opts.refresh) state.lastExplicitRefreshAt = now
   if (state.inFlight) return await state.inFlight
