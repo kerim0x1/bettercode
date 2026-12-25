@@ -3,6 +3,7 @@ import {
   formatBytes,
   formatDateTime,
   formatDay,
+  formatDuration,
   formatShortDateTime,
   formatTime,
 } from "./format"
@@ -32,5 +33,15 @@ describe("formatting in the device's locale", () => {
     expect(formatBytes(50_000)).toBe("49 KB")
     expect(formatBytes(3 * 1024 ** 2)).toBe("3.0 MB")
     expect(formatBytes(null)).toBe("")
+  })
+
+  it("shows durations as the desktop does", () => {
+    expect(formatDuration(812)).toBe("812ms")
+    expect(formatDuration(8_100)).toBe("8.1s")
+    expect(formatDuration(59_600)).toBe("1m")
+    expect(formatDuration(95_000)).toBe("1m 35s")
+    expect(formatDuration(119_700)).toBe("2m")
+    expect(formatDuration(3_600_000)).toBe("1h")
+    expect(formatDuration(3_900_000)).toBe("1h 5m")
   })
 })

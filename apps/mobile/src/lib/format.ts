@@ -72,3 +72,20 @@ export function formatBytes(size: number | null | undefined): string {
   if (size < 1024 ** 3) return `${(size / 1024 ** 2).toFixed(1)} MB`
   return `${(size / 1024 ** 3).toFixed(1)} GB`
 }
+
+/** As the desktop's: "812ms", "8.1s", "1m 35s", "1h 5m". */
+export function formatDuration(ms: number): string {
+  const safeMs = Number.isFinite(ms) ? Math.max(0, ms) : 0
+  if (safeMs < 1000) return `${Math.round(safeMs)}ms`
+  const seconds = safeMs / 1000
+  if (seconds < 10) return `${seconds.toFixed(1)}s`
+  const wholeSeconds = Math.round(seconds)
+  if (wholeSeconds < 60) return `${wholeSeconds}s`
+  const minutes = Math.floor(wholeSeconds / 60)
+  const restSeconds = wholeSeconds % 60
+  if (minutes < 60)
+    return restSeconds === 0 ? `${minutes}m` : `${minutes}m ${restSeconds}s`
+  const hours = Math.floor(minutes / 60)
+  const restMinutes = minutes % 60
+  return restMinutes === 0 ? `${hours}h` : `${hours}h ${restMinutes}m`
+}
