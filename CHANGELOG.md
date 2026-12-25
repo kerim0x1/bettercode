@@ -21,6 +21,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 
 ### Fixed
 
+- Opening or leaving a chat with many agents no longer draws every agent row in the sidebar again.
 - **Cursor receives the answer you picked.** Questions from Cursor were asked a second time as an approval, and approving it chose the first option. A typed answer now reaches the model too, and dismissing a question tells Cursor it was cancelled.
 - **Forms from MCP servers work in Codex.** Titled choices, yes/no fields, numbers and lists were sent back as plain text, which a server that checks its form refused. Lists and yes/no fields now also show their choices.
 - **Two Cursor accounts work side by side.** A second account was shown as broken and without models whenever both were checked at the same time.
