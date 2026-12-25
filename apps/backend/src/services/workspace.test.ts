@@ -3165,7 +3165,7 @@ describe("workspace BetterC0de execution config", () => {
       stagedConfig: string | null
     }
     expect(path.basename(observed.staged)).toMatch(
-      /^\.betterc0de-format-[0-9a-f-]+\.ts$/i
+      /^\.betterc0de-format-[0-9a-f-]+\.component\.ts$/i
     )
     expect(await fs.realpath(path.dirname(observed.staged))).toBe(
       await fs.realpath(nested)
@@ -3948,13 +3948,11 @@ describe("workspace BetterC0de execution config", () => {
       process.platform === "win32"
         ? [
             "@echo off",
-            `"${process.execPath}" -e "const fs=require('node:fs');const file=process.argv.at(-1);fs.appendFileSync(file,'\\n// prettier\\n')" -- %*`,
+            `"${process.execPath}" -e "process.stdin.on('end',()=>console.log('// prettier')).pipe(process.stdout)" -- %*`,
           ].join("\r\n")
         : [
             "#!/bin/sh",
-            'last=""',
-            'for arg do last="$arg"; done',
-            'printf "\\n// prettier\\n" >> "$last"',
+            `"${process.execPath}" -e "process.stdin.on('end',()=>console.log('// prettier')).pipe(process.stdout)" -- "$@"`,
           ].join("\n"),
       "utf8"
     )
@@ -4620,7 +4618,9 @@ describe("workspace BetterC0de project config summary", () => {
       relativePath: "note.txt",
     })
     expect(refused.formatted).toBe(false)
-    expect(refused.skippedReason).toContain("No enabled BetterC0de formatter")
+    expect(refused.skippedReason).toBe(
+      "Trust this workspace to run its formatters."
+    )
 
     const allowed = await formatProjectFile({
       allowWorkspaceCommands: true,

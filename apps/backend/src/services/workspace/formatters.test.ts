@@ -1,10 +1,13 @@
+import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import fsPromises from "node:fs/promises"
+import { createRequire } from "node:module"
 import os from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { buildWindowsCmdArgs } from "../../security/windowsCommandLine"
 import { sanitizedShellEnvironment } from "../../security/childEnvironment"
+import { logger } from "../../observability/logger"
 import {
   buildProjectFormatterSpawn,
   formatProjectFile,
@@ -268,6 +271,94 @@ describe("formatter trust and staging cleanup", () => {
     ).toBe(true)
     expect(fs.existsSync(marker)).toBe(true)
     expect(fs.readFileSync(path.join(root, "note.R"), "utf8")).toBe("formatted")
+  })
+
+  describe("built-in prettier", () => {
+    const cli = createRequire(__filename).resolve("prettier/bin/prettier.cjs")
+    const manifest =
+      '{"name":"x","files":["a","b"],"devDependencies":{"prettier":"^3.0.0"}}'
+
+    function configurePrettier() {
+      const binDir = path.join(root, "node_modules", ".bin")
+      fs.mkdirSync(binDir, { recursive: true })
+      fs.writeFileSync(
+        path.join(
+          binDir,
+          process.platform === "win32" ? "prettier.cmd" : "prettier"
+        ),
+        process.platform === "win32"
+          ? `@echo off\r\n"${process.execPath}" "${cli}" %*\r\n`
+          : `#!/bin/sh\nexec '${process.execPath}' '${cli}' "$@"\n`,
+        { mode: 0o700 }
+      )
+      fs.writeFileSync(path.join(root, "betterc0de.json"), '{"formatter":true}')
+      fs.writeFileSync(path.join(root, "package.json"), manifest)
+      fs.writeFileSync(path.join(root, ".prettierignore"), "ignored.ts\n")
+      fs.writeFileSync(
+        path.join(root, ".prettierrc"),
+        JSON.stringify({
+          overrides: [
+            { files: "own-rule.ts", options: { semi: false } },
+            { files: "*.component.html", options: { parser: "angular" } },
+          ],
+        })
+      )
+    }
+    const format = (relativePath: string) =>
+      formatProjectFile({
+        cwd: root,
+        relativePath,
+        formatterId: "prettier",
+        allowWorkspaceCommands: true,
+      })
+
+    it.each([
+      ["package.json", manifest],
+      ["own-rule.ts", "const a = 'x';\n"],
+      ["page.component.html", "<p>\n@if (a) {<b>x</b>}</p>\n"],
+      ["plain.ts", "const ü  =  'x'\r\n\r\n\r\n"],
+    ])("writes to %s what prettier prints for it", async (name, source) => {
+      configurePrettier()
+      fs.writeFileSync(path.join(root, name), source)
+      const printed = execFileSync(process.execPath, [cli, name], {
+        cwd: root,
+        encoding: "utf8",
+      })
+      expect(printed).not.toBe(source)
+      const result = await format(name)
+      expect(fs.readFileSync(path.join(root, name), "utf8")).toBe(printed)
+      expect(result.results).toMatchObject([{ success: true, stdout: "" }])
+    })
+
+    it.each([
+      ["an ignored", "ignored.ts", "const a  = 'x'\n"],
+      ["a formatted", "done.ts", 'const a = "x";\n'],
+    ])("does not touch %s file", async (_kind, name, source) => {
+      configurePrettier()
+      const file = path.join(root, name)
+      fs.writeFileSync(file, source)
+      fs.utimesSync(file, 1_000, 1_000)
+      const result = await format(name)
+      expect(fs.readFileSync(file, "utf8")).toBe(source)
+      expect(fs.statSync(file).mtimeMs).toBe(1_000_000)
+      expect(result.results).toMatchObject([{ success: true, unchanged: true }])
+    })
+
+    it("asks once for trust instead of saying that no formatter matches", async () => {
+      configurePrettier()
+      fs.writeFileSync(path.join(root, "plain.ts"), "let a  = 1\n")
+      const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined)
+      const input = { cwd: root, relativePath: "plain.ts" }
+      expect(await formatProjectFile(input)).toMatchObject({
+        formatted: false,
+        skippedReason: "Trust this workspace to run its formatters.",
+      })
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(
+        (await formatProjectFile({ ...input, formatterId: "gofmt" }))
+          .skippedReason
+      ).toContain("No enabled BetterC0de formatter")
+    })
   })
 
   it("preserves a colliding candidate that exclusive creation did not own", async () => {

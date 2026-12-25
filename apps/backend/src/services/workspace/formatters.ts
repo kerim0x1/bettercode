@@ -181,10 +181,13 @@ async function createWorkspaceFormatterCandidateDestination(
 ): Promise<FormatterStagingDestination> {
   await assertWorkspaceDirectoryUnchanged(root, rootIdentity)
   await assertWorkspaceDirectoryUnchanged(root, parentIdentity)
-  const extension = path.extname(originalFile)
+  // The whole suffix, so that rules for names like *.component.html apply.
+  const suffix = path.basename(originalFile).replace(/^\.?[^.]*/, "")
   const destination = path.join(
     parentIdentity.path,
-    `.betterc0de-format-${randomUUID()}${extension}`
+    `.betterc0de-format-${randomUUID()}${
+      suffix.length <= 100 ? suffix : path.extname(originalFile)
+    }`
   )
   if (destination === originalFile) {
     throw new Error("formatter candidate path collided with its target")
@@ -476,6 +479,8 @@ export interface ProjectFormatRunTemplate {
   stdout: string
   stderr: string
   timedOut: boolean
+  /** The formatter had nothing to change, or its ignore file names the file. */
+  unchanged?: boolean
   skippedReason?: string
 }
 
@@ -573,24 +578,32 @@ export async function formatProjectFile(input: {
     path.dirname(file)
   )
 
-  const formatters = (await listProjectFormatters(root)).filter((formatter) => {
-    if (input.allowWorkspaceCommands === true) return true
-    if (!formatter.workspaceControlled && !formatter.builtin) return true
-    logger.warn(
-      { sourcePath: formatter.sourcePath },
-      "ignoring formatter command because the workspace is not explicitly trusted"
-    )
-    return false
-  })
-  const candidates = selectProjectFormattersForFile(
-    formatters,
+  const matching = selectProjectFormattersForFile(
+    await listProjectFormatters(root),
     file,
     input.formatterId
   )
+  const candidates =
+    input.allowWorkspaceCommands === true
+      ? matching
+      : matching.filter(
+          (formatter) => !formatter.workspaceControlled && !formatter.builtin
+        )
+  const untrusted = matching.filter(
+    (formatter) => formatter.available && !candidates.includes(formatter)
+  )
+  if (untrusted.length > 0) {
+    logger.warn(
+      { sourcePaths: untrusted.map((formatter) => formatter.sourcePath) },
+      "ignoring formatter commands because the workspace is not explicitly trusted"
+    )
+  }
   if (candidates.length === 0) {
-    const skippedReason = input.formatterId?.trim()
-      ? `No enabled BetterC0de formatter named "${input.formatterId}" matches ${path.basename(file)}.`
-      : `No enabled BetterC0de formatter matches ${path.basename(file)}.`
+    const skippedReason = untrusted.length
+      ? "Trust this workspace to run its formatters."
+      : input.formatterId?.trim()
+        ? `No enabled BetterC0de formatter named "${input.formatterId}" matches ${path.basename(file)}.`
+        : `No enabled BetterC0de formatter matches ${path.basename(file)}.`
     return {
       file: path.relative(root, file) || path.basename(file),
       formatted: false,
@@ -738,6 +751,9 @@ export async function formatProjectFile(input: {
               ),
               PROJECT_FORMATTER_OUTPUT_BUDGET
             )
+            if (accepted.digest === working.digest) {
+              result = { ...result, unchanged: true }
+            }
             await removeStagedFormatterFile(working)
             working = accepted
           } catch (error) {
@@ -762,7 +778,7 @@ export async function formatProjectFile(input: {
       }
     }
 
-    if (results.some((result) => result.success)) {
+    if (working.digest !== originalDigest) {
       await commitStagedFormatterFile({
         root,
         relativePath: input.relativePath,
@@ -870,7 +886,7 @@ const OPEN_CODE_BUILTIN_FORMATTERS: BuiltinFormatterDefinition[] = [
     "prettier",
     OPEN_CODE_PRETTIER_EXTENSIONS,
     "prettier",
-    ["--write", "$FILE"],
+    ["--stdin-filepath", "$FILE"],
     { BUN_BE_BUN: "1" },
     (workspaceRoot, filePath) =>
       packageJsonHasDependency(workspaceRoot, filePath, "prettier")
@@ -1272,6 +1288,38 @@ async function commitStagedFormatterFile(input: {
   })
 }
 
+async function readStagedFormatterFile(
+  staged: StagedFormatterFile
+): Promise<Buffer> {
+  const chunks: Buffer[] = []
+  await streamVerifiedRegularFile(
+    staged.path,
+    staged.snapshot,
+    async (chunk) => void chunks.push(Buffer.from(chunk))
+  )
+  return Buffer.concat(chunks)
+}
+
+async function replaceStagedFormatterFile(
+  staged: StagedFormatterFile,
+  contents: string
+): Promise<void> {
+  const handle = await fs.open(
+    staged.path,
+    fsSync.constants.O_WRONLY | NO_FOLLOW_FLAG
+  )
+  try {
+    const identity = workspacePathIdentity(await handle.stat())
+    if (!sameWorkspacePathIdentity(staged.snapshot.identity, identity)) {
+      throw workspacePathChanged("formatter staging path changed")
+    }
+    await handle.truncate(0)
+    await writeAllToFileHandle(handle, Buffer.from(contents, "utf8"))
+  } finally {
+    await handle.close()
+  }
+}
+
 async function runProjectFormatter(
   cwd: string,
   formatter: ProjectFormatterTemplate,
@@ -1280,8 +1328,17 @@ async function runProjectFormatter(
   relativePath: string,
   expectedTarget: WorkspaceRegularFileSnapshot
 ): Promise<ProjectFormatRunTemplate> {
-  const { command, args } = buildProjectFormatterCommand(formatter, staged.path)
+  // Prettier picks its rules by the file's name and folder. It gets the real
+  // name and prints the result, instead of writing to the staged copy.
+  const printsResult =
+    formatter.builtin && formatter.args.includes("--stdin-filepath")
+  const outputLimitBytes = printsResult
+    ? PROJECT_FORMATTER_ACCEPTED_OUTPUT_LIMIT_BYTES
+    : PROJECT_FORMATTER_OUTPUT_LIMIT
   const reported = buildProjectFormatterCommand(formatter, originalFile)
+  const { command, args } = printsResult
+    ? reported
+    : buildProjectFormatterCommand(formatter, staged.path)
   const spawnSpec = buildProjectFormatterSpawn(command, args)
   const result = await runBoundedWorkspaceCommand({
     command: spawnSpec.command,
@@ -1289,8 +1346,9 @@ async function runProjectFormatter(
     windowsVerbatimArguments: spawnSpec.windowsVerbatimArguments,
     cwd,
     env: buildProjectFormatterEnv(formatter.env),
+    ...(printsResult ? { stdin: await readStagedFormatterFile(staged) } : {}),
     timeoutMs: PROJECT_FORMATTER_TIMEOUT_MS,
-    outputLimitBytes: PROJECT_FORMATTER_OUTPUT_LIMIT,
+    outputLimitBytes,
     label: `formatter:${formatter.id}`,
     beforeSpawn: async () => {
       await workspaceMutationTestHook?.("format:before-spawn", {
@@ -1311,27 +1369,31 @@ async function runProjectFormatter(
       parentChain: staged.parentChain,
     },
   })
+  const success =
+    result.exitCode === 0 &&
+    !result.failure &&
+    !result.timedOut &&
+    !result.outputExceeded &&
+    !result.fileOutputExceeded &&
+    !result.watchedFileError &&
+    !result.treeError
+  if (printsResult && success) {
+    await replaceStagedFormatterFile(staged, result.stdout)
+  }
   return {
     id: formatter.id,
     name: formatter.name,
     sourcePath: formatter.sourcePath,
     command: reported.command,
     args: reported.args,
-    success:
-      result.exitCode === 0 &&
-      !result.failure &&
-      !result.timedOut &&
-      !result.outputExceeded &&
-      !result.fileOutputExceeded &&
-      !result.watchedFileError &&
-      !result.treeError,
+    success,
     exitCode: result.exitCode,
     signal: result.signal ?? undefined,
-    stdout: result.stdout,
+    stdout: printsResult ? "" : result.stdout,
     stderr: [
       result.stderr,
       result.outputExceeded
-        ? `Formatter output exceeded ${PROJECT_FORMATTER_OUTPUT_LIMIT} bytes.`
+        ? `Formatter output exceeded ${outputLimitBytes} bytes.`
         : "",
       result.fileOutputExceeded
         ? `Formatter file output exceeded ${PROJECT_FORMATTER_ACCEPTED_OUTPUT_LIMIT_BYTES} bytes.`
