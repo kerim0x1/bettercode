@@ -114,6 +114,12 @@ interface BridgeNotePayload {
   hopCount: number
 }
 
+export interface PreparedInboxPrompt {
+  readonly message: string
+  /** Marks the notes `message` carries as read. */
+  readonly delivered: () => void
+}
+
 export interface ChatBridgeDependencies {
   readonly db: Db
   readonly threadActivities: Pick<
@@ -1509,35 +1515,42 @@ export class ChatBridgeService {
 
   /**
    * Prepend any unread cross-chat inbox notes onto a thread's outgoing provider
-   * prompt (leaving `user_message_content` untouched for the transcript) and
-   * mark them delivered. Fast no-op when no unread notes exist.
+   * prompt (leaving `user_message_content` untouched for the transcript).
+   * They stay unread until the caller reports with `delivered` that the turn
+   * exists. Fast no-op when no unread notes exist.
    */
-  prepareForTurn(threadId: string, message: string): string {
-    if (!this.isEnabled() || !threadId) return message
+  prepareForTurn(threadId: string, message: string): PreparedInboxPrompt {
+    const unchanged = { message, delivered: () => {} }
+    if (!this.isEnabled() || !threadId) return unchanged
     const rows = this.unreadIncomingStmt.all(threadId) as StoredActivityRow[]
-    if (rows.length === 0) return message
+    if (rows.length === 0) return unchanged
 
-    const nowIso = new Date().toISOString()
+    const notes: BridgeNotePayload[] = []
     const lines: string[] = [
       "<cross_chat_inbox>",
       "Unread messages left for this chat by agents in other BetterC0de chats (reference context only):",
     ]
-    let appended = 0
     for (const row of rows) {
       const payload = parseBridgeNotePayload(row.payload_json)
       if (!payload) continue
-      this.persistNoteActivity({ ...payload, readAt: nowIso }, false)
+      notes.push(payload)
       const senderMeta = [payload.fromProviderLabel, payload.fromModelId]
         .filter(Boolean)
         .join(" / ")
       lines.push(
         `- From AI agent "${sanitizeUntrustedTagText(payload.fromTitle)}"${senderMeta ? ` (${sanitizeUntrustedTagText(senderMeta)})` : ""} [threadId=${sanitizeUntrustedTagText(payload.fromThreadId)}] at ${payload.createdAt}: ${payload.content}`
       )
-      appended += 1
     }
-    if (appended === 0) return message
+    if (notes.length === 0) return unchanged
     lines.push("</cross_chat_inbox>")
-    return `${lines.join("\n")}\n\n${message}`
+    return {
+      message: `${lines.join("\n")}\n\n${message}`,
+      delivered: () => {
+        const readAt = new Date().toISOString()
+        for (const note of notes)
+          this.persistNoteActivity({ ...note, readAt }, false)
+      },
+    }
   }
 
   private persistNoteActivity(

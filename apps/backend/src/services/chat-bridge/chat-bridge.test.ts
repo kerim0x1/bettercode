@@ -507,12 +507,21 @@ describe("ChatBridgeService & ChatBridgeMcpHarness", () => {
       "thread-vps",
       "Check bitte den Port."
     )
-    expect(augmented).toContain("<cross_chat_inbox>")
-    expect(augmented).toContain("Deployment Port wurde auf 8081 geändert.")
-    expect(augmented).toContain("Check bitte den Port.")
+    expect(augmented.message).toContain("<cross_chat_inbox>")
+    expect(augmented.message).toContain(
+      "Deployment Port wurde auf 8081 geändert."
+    )
+    expect(augmented.message).toContain("Check bitte den Port.")
+
+    // The turn did not start: the note goes to the next one.
+    const retried = f.service.prepareForTurn("thread-vps", "Noch einmal")
+    expect(retried.message).toContain(
+      "Deployment Port wurde auf 8081 geändert."
+    )
+    retried.delivered()
 
     // Second turn gets no duplicate injection.
-    expect(f.service.prepareForTurn("thread-vps", "Noch etwas")).toBe(
+    expect(f.service.prepareForTurn("thread-vps", "Noch etwas").message).toBe(
       "Noch etwas"
     )
   })

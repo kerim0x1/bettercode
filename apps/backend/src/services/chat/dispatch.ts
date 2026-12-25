@@ -531,12 +531,11 @@ export async function dispatchChatTurn(
           const providerMessageBase = interruptionContext
             ? `${interruptionContext}\n\n${orchestrated.message}`
             : orchestrated.message
-          const providerMessage = state.chatBridge
-            ? state.chatBridge.prepareForTurn(
-                body.thread_id,
-                providerMessageBase
-              )
-            : providerMessageBase
+          const inbox = state.chatBridge?.prepareForTurn(
+            body.thread_id,
+            providerMessageBase
+          )
+          const providerMessage = inbox?.message ?? providerMessageBase
           goalHooks?.guard()
           state.orchestrator.assertDispatchAllowed(body.thread_id)
           const nativeLevel = nativePermissionLevel(state, body, legacyKind)
@@ -671,6 +670,7 @@ export async function dispatchChatTurn(
                 providerTurnId: turn.turnId,
                 providerInstanceId: durableProviderInstanceId,
               })
+              inbox?.delivered()
               await ownerAttachment
               return {
                 status: "streaming",
@@ -791,6 +791,7 @@ export async function dispatchChatTurn(
               providerTurnId: turn.turnId,
               providerInstanceId: body.provider_instance_id,
             })
+            inbox?.delivered()
             await ownerAttachment
             return {
               status: "streaming",

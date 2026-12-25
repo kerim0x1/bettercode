@@ -19,6 +19,7 @@ import {
   ChatDispatchStore,
   recoverChatDispatchesAfterRestart,
 } from "../services/chat-dispatch-store"
+import { ChatBridgeService } from "../services/chat-bridge/service"
 import { ThreadService } from "../services/threads"
 import { OrchestratorService } from "../services/orchestrator/service"
 import { observeChatInterruption } from "../services/chat/interruption-context"
@@ -29,6 +30,7 @@ import { RemoteProviderTurnOwnership } from "../remote/providerTurnOwnership"
 import { ThreadTurnCoordinator } from "../provider/threadTurnCoordinator"
 import {
   browserElementAttachment,
+  defaultSettings,
   providerRuntimeEventSchema,
   withBrowserElementContext,
 } from "@betterc0de/schema"
@@ -395,6 +397,73 @@ describe("durable chat dispatch HTTP lifecycle", () => {
     expect(await retry.json()).toMatchObject({ code: "dispatch_failed" })
     expect(startTurn).toHaveBeenCalledTimes(1)
     expect(dispatches.get("message-1")).toMatchObject({ status: "failed" })
+  })
+
+  it("keeps an inbox note unread until a turn that carries it has started", async () => {
+    for (const id of ["thread-1", "thread-2"]) {
+      threads.upsertThreadMeta({
+        thread_id: id,
+        title: id,
+        project_name: "project",
+        project_path: "",
+        created_at: "2026-01-01T00:00:00.000Z",
+        updated_at: "2026-01-01T00:00:00.000Z",
+        codex_thread_id: null,
+      })
+    }
+    const threadActivities = new ThreadActivityProjectionQuery(db)
+    const chatBridge = new ChatBridgeService({
+      db,
+      threadActivities,
+      settings: () => ({ ...defaultSettings(), cross_chat_enabled: true }),
+      isWorkspaceAllowed: () => true,
+      isThreadRunning: () => false,
+      resolvePermissionLevel: () => "allow-edits",
+      dispatchTurn: vi.fn(),
+      broadcastActivity: vi.fn(),
+    })
+    await chatBridge.sendToChat("thread-2", {
+      targetThreadId: "thread-1",
+      message: "The port is 8081 now.",
+      wakeAgent: false,
+    })
+    const startTurn = vi.fn(
+      (_provider: string, _input: unknown, options: AcceptedOptions) => {
+        const turnId = `turn-${startTurn.mock.calls.length}`
+        options.onAccepted?.(turnId)
+        return testTurnHandle(turnId, Promise.resolve())
+      }
+    )
+    startTurn.mockImplementationOnce(() => {
+      throw new Error("no free turn")
+    })
+    const app = new Hono()
+    registerChatRoutes(
+      app,
+      state({
+        chatBridge,
+        threadActivities,
+        providerHub: {
+          has: vi.fn(() => true),
+          assertCanStartTurn: vi.fn(),
+          startTurn,
+        },
+      })
+    )
+    const sendAs = (userMessageId: string) =>
+      send(app, { ...requestBody(), userMessageId })
+
+    expect((await sendAs("message-1")).status).toBe(500)
+    expect((await sendAs("message-2")).status).toBe(200)
+    expect((await sendAs("message-3")).status).toBe(200)
+    const prompts = startTurn.mock.calls.map(
+      ([, input]) => (input as { message: string }).message
+    )
+    expect(prompts).toEqual([
+      expect.stringContaining("The port is 8081 now."),
+      expect.stringContaining("The port is 8081 now."),
+      expect.not.stringContaining("The port is 8081 now."),
+    ])
   })
 
   it("records a late Hub rejection after admission", async () => {
