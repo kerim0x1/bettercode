@@ -43,6 +43,8 @@ Use npm only, and commit intentional dependency changes together with `package-l
 
 Fix failing tests at their cause. Do not skip, delete or loosen a test to get a green run. If a test is wrong, explain why in the pull request when you change it. Platform-conditional tests (`it.skipIf(process.platform ...)`) are for behavior that only exists on one OS; the CI matrix runs every platform's variant.
 
+Backend tests log warnings and errors only. Set the environment variable `LOG_LEVEL=info` (or `debug`) to see the rest while you look into a failure.
+
 ### Git hooks
 
 `npm ci` installs a husky `pre-push` hook. Branch pushes are not affected. Pushing a release tag (`v<version>`) runs `npm run release:check` and blocks the push if it fails; see [Releases](#releases). If hooks are not wanted, `HUSKY=0` disables them for a command, but CI and the Release workflow run the same checks regardless.

@@ -4,6 +4,11 @@ export default defineConfig({
   test: {
     include: ["src/**/*.test.ts"],
     environment: "node",
+    // At the default level a full run prints about 2.5 MB of `info` lines,
+    // most of them "Running migration", and failures drown in them. Warnings
+    // stay because they often explain a failure. Set LOG_LEVEL=info to get the
+    // rest back.
+    env: { LOG_LEVEL: process.env.LOG_LEVEL || "warn" },
     // Tests open real SQLite files in temp dirs — parallelism is fine, but
     // keep the fork pool so each worker has its own better-sqlite3 binding
     // (avoids "database is locked" flakes from shared WAL handles).
