@@ -71,6 +71,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 - Public Thinking summaries now keep distinct steps through corrections and reloads. Failed and interrupted replies keep their status, and long source lists expand within the chat.
 - Deepgram, provider and code search credentials survive a restart and unrelated settings edits. Failed saves leave the replacement available to retry. You can remove a saved Deepgram key from voice setup.
 - Desktop dictation now works with Deepgram keys that can transcribe speech but cannot issue temporary tokens. The saved key stays in the backend.
+- Dictation on this device no longer ends with an error, and loses your sentence, when you speak again after five minutes of silence.
 - Voice setup releases the microphone even if permission arrives after closing the dialog or the level meter fails to start.
 - Remote Access closes a file of the web app again when a device asks only for its headers or disconnects before the download starts.
 - Saved Codex replies count the model requests in the current turn. Claude's reported USD amounts appear in usage statistics. Replies keep the original provider, model and elapsed time after a reload.

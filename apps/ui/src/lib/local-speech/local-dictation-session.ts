@@ -39,7 +39,6 @@ export class LocalDictationSession {
   private phase: DictationPhase = "connecting"
   private ended = false
   private capture: MicCapture | null = null
-  private model: Promise<void> = Promise.resolve()
   private queue: Promise<void> = Promise.resolve()
   /** Bumped by every commit, so a late interim never overwrites a final. */
   private utterance = 0
@@ -54,8 +53,7 @@ export class LocalDictationSession {
   async start(): Promise<void> {
     if (this.ended) return
     this.options.onPhase("connecting")
-    this.model = prepareSpeechModel(this.options.modelId)
-    this.model.catch((error: unknown) =>
+    prepareSpeechModel(this.options.modelId).catch((error: unknown) =>
       this.fail(
         error instanceof Error
           ? error.message
@@ -150,7 +148,8 @@ export class LocalDictationSession {
   }
 
   private async transcribe(audio: Float32Array): Promise<string> {
-    await this.model
+    // A long silence unloads the model and a download replaces it.
+    await prepareSpeechModel(this.options.modelId)
     return transcribeSpeech(this.options.modelId, audio, this.options.language)
   }
 
