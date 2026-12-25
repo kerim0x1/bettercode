@@ -54,4 +54,17 @@ describe("RenameSheet", () => {
     expect(onSave).not.toHaveBeenCalled()
     expect(screen.getByText("Name already taken")).toBeTruthy()
   })
+
+  it("keeps what is typed when the chat gets a title meanwhile", async () => {
+    const onSave = jest.fn(async (_name: string) => {})
+    const sheet = (title: string) => (
+      <RenameSheet visible title={title} onCancel={() => {}} onSave={onSave} />
+    )
+    await render(sheet("New Chat"))
+    await fireEvent.changeText(screen.getByTestId("rename-input"), "Release")
+    await screen.rerender(sheet("Draft the release notes"))
+    expect(screen.getByTestId("rename-input").props.value).toBe("Release")
+    await fireEvent.press(screen.getByTestId("rename-save"))
+    expect(onSave).toHaveBeenCalledWith("Release")
+  })
 })
