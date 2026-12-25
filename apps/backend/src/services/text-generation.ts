@@ -1,5 +1,11 @@
-import { branchFragment as sanitizeBranchFragment, featureBranchName as sanitizeFeatureBranchName } from "./git-branch-name"
-export { branchFragment as sanitizeBranchFragment, featureBranchName as sanitizeFeatureBranchName } from "./git-branch-name"
+import {
+  branchFragment as sanitizeBranchFragment,
+  featureBranchName as sanitizeFeatureBranchName,
+} from "./git-branch-name"
+export {
+  branchFragment as sanitizeBranchFragment,
+  featureBranchName as sanitizeFeatureBranchName,
+} from "./git-branch-name"
 import type { ModelSelection } from "@betterc0de/schema"
 import { HttpError } from "../errors"
 
@@ -97,7 +103,9 @@ interface GenerationDocument {
   task: string
   keys: readonly string[]
   rules: readonly string[]
-  sections: ReadonlyArray<readonly [label: string, text: string, limit: number, inline?: boolean]>
+  sections: ReadonlyArray<
+    readonly [label: string, text: string, limit: number, inline?: boolean]
+  >
   instructions?: string
 }
 
@@ -106,13 +114,20 @@ function generationDocument(document: GenerationDocument): string {
     document.task,
     "Return a JSON object with keys: " + document.keys.join(", ") + ".",
     "Rules:",
-    ...document.rules.map(rule => "- " + rule),
+    ...document.rules.map((rule) => "- " + rule),
   ]
   if (document.instructions?.trim()) {
-    output.push("", "Additional instructions:", limitSection(document.instructions.trim(), 4_000))
+    output.push(
+      "",
+      "Additional instructions:",
+      limitSection(document.instructions.trim(), 4_000)
+    )
   }
   for (const [label, text, limit, inline] of document.sections) {
-    output.push("", label + ":" + (inline ? " " : "\n") + limitSection(text, limit))
+    output.push(
+      "",
+      label + ":" + (inline ? " " : "\n") + limitSection(text, limit)
+    )
   }
   return output.join("\n")
 }
@@ -132,18 +147,27 @@ export function buildCommitMessagePrompt(input: CommitMessagePromptInput): {
   ]
   if (input.includeBranch) {
     keys.push("branch")
-    rules.push("branch must be a short semantic git branch fragment for this change")
+    rules.push(
+      "branch must be a short semantic git branch fragment for this change"
+    )
   }
   const prompt = generationDocument({
     task: "Draft a commit message summarizing the supplied changes for the next commit.",
-    keys, rules, instructions: input.policy?.commitInstructions,
+    keys,
+    rules,
+    instructions: input.policy?.commitInstructions,
     sections: [
       ["Branch", input.branch ?? "(detached)", Infinity, true],
       ["Staged files", input.stagedSummary, 6_000],
       ["Staged patch", compactCommitPatch(input.stagedPatch), Infinity],
     ],
   })
-  return { schemaName: input.includeBranch ? "commitMessageWithBranch" : "commitMessage", prompt }
+  return {
+    schemaName: input.includeBranch
+      ? "commitMessageWithBranch"
+      : "commitMessage",
+    prompt,
+  }
 }
 
 /** Keep evidence from later files when a generated file dominates a large diff. */
@@ -152,11 +176,21 @@ export function compactCommitPatch(patch: string, maxChars = 60_000): string {
   const sections = patch.split(/(?=^diff --git )/m).filter(Boolean)
   const kept = sections.slice(0, Math.max(1, Math.floor(maxChars / 200)))
   const notice = `\n[Patch excerpts; ${sections.length - kept.length} additional file patches omitted.]`
-  const budget = Math.max(0, Math.floor((maxChars - notice.length) / kept.length) - 1)
-  return kept.map(section => limitSection(section, Math.max(0, budget - 14))).join("\n") + notice
+  const budget = Math.max(
+    0,
+    Math.floor((maxChars - notice.length) / kept.length) - 1
+  )
+  return (
+    kept
+      .map((section) => limitSection(section, Math.max(0, budget - 14)))
+      .join("\n") + notice
+  )
 }
 
-export function buildPrContentPrompt(input: PrContentPromptInput): { prompt: string; schemaName: "prContent" } {
+export function buildPrContentPrompt(input: PrContentPromptInput): {
+  prompt: string
+  schemaName: "prContent"
+} {
   return {
     schemaName: "prContent",
     prompt: generationDocument({
@@ -190,11 +224,21 @@ interface PromptFromMessageInput {
 }
 
 function buildPromptFromMessage(input: PromptFromMessageInput): string {
-  const metadata = (input.attachments ?? []).map(file =>
-    "- " + file.name + " (" + file.mimeType + ", " + file.sizeBytes + " bytes)",
+  const metadata = (input.attachments ?? []).map(
+    (file) =>
+      "- " +
+      file.name +
+      " (" +
+      file.mimeType +
+      ", " +
+      file.sizeBytes +
+      " bytes)"
   )
-  const sections: GenerationDocument["sections"][number][] = [["User message", input.message, 8_000]]
-  if (metadata.length) sections.push(["Attachment metadata", metadata.join("\n"), 4_000])
+  const sections: GenerationDocument["sections"][number][] = [
+    ["User message", input.message, 8_000],
+  ]
+  if (metadata.length)
+    sections.push(["Attachment metadata", metadata.join("\n"), 4_000])
   return generationDocument({
     task: input.instruction,
     keys: [input.responseShape],
@@ -204,7 +248,10 @@ function buildPromptFromMessage(input: PromptFromMessageInput): string {
   })
 }
 
-export function buildBranchNamePrompt(input: BranchNamePromptInput): { prompt: string; schemaName: "branchName" } {
+export function buildBranchNamePrompt(input: BranchNamePromptInput): {
+  prompt: string
+  schemaName: "branchName"
+} {
   return {
     schemaName: "branchName",
     prompt: buildPromptFromMessage({
@@ -221,7 +268,10 @@ export function buildBranchNamePrompt(input: BranchNamePromptInput): { prompt: s
   }
 }
 
-export function buildThreadTitlePrompt(input: ThreadTitlePromptInput): { prompt: string; schemaName: "threadTitle" } {
+export function buildThreadTitlePrompt(input: ThreadTitlePromptInput): {
+  prompt: string
+  schemaName: "threadTitle"
+} {
   return {
     schemaName: "threadTitle",
     prompt: buildPromptFromMessage({
@@ -292,11 +342,14 @@ export function sanitizeThreadTitle(raw: string): string {
   const line = firstGeneratedLine(raw)
   let start = 0
   let end = line.length
-  const quote = (character: string) => character === "'" || character === '"' || character.charCodeAt(0) === 96
+  const quote = (character: string) =>
+    character === "'" || character === '"' || character.charCodeAt(0) === 96
   while (start < end && quote(line[start]!)) start++
   while (end > start && quote(line[end - 1]!)) end--
   const title = (line.substring(start, end).match(/\S+/g) ?? []).join(" ")
-  return title.length > 50 ? title.substring(0, 47).trimEnd() + "..." : title || "New thread"
+  return title.length > 50
+    ? title.substring(0, 47).trimEnd() + "..."
+    : title || "New thread"
 }
 
 export function stripFences(value: string): string {
@@ -327,7 +380,8 @@ export function extractJsonObject(raw: string): string {
   let nesting = 0
   for (const match of candidate.matchAll(tokens)) {
     if (match[0] === "{") nesting++
-    if (match[0] === "}" && --nesting === 0) return candidate.substring(0, match.index + 1)
+    if (match[0] === "}" && --nesting === 0)
+      return candidate.substring(0, match.index + 1)
   }
   return candidate
 }
@@ -344,19 +398,34 @@ export function normalizeGeneratedCommitMessage(
   raw: string | null,
   input: { readonly includeBranch: boolean }
 ): CommitMessageGenerationResult {
-  if (!raw?.trim()) throw new HttpError(422,
-    "No commit summary was returned. Check that your text-generation provider is enabled and signed in, then try Generate again.",
-    "commit_generation_unavailable")
+  if (!raw?.trim())
+    throw new HttpError(
+      422,
+      "No commit summary was returned. Check that your text-generation provider is enabled and signed in, then try Generate again.",
+      "commit_generation_unavailable"
+    )
   const parsed = parseJsonObject(raw)
   const text = stripFences(raw).replace(/\r\n?/g, "\n").trim()
   // Some providers return a normal subject + body despite the JSON instruction.
   const plainText = !parsed && !text.startsWith("{") && !text.startsWith("[")
-  const subjectText = (stringField(parsed, "subject") ?? (plainText ? text.split("\n")[0] : "")).trim()
-  const body = (stringField(parsed, "body") ?? (plainText ? text.split("\n").slice(1).join("\n") : "")).trim()
-  if (!subjectText || !body || /^(?:[-*]\s|diff --git )/.test(subjectText) || /^(?:[AMUDR?]\s+)?\S+[\\/]\S+$/.test(subjectText)) {
-    throw new HttpError(422,
+  const subjectText = (
+    stringField(parsed, "subject") ?? (plainText ? text.split("\n")[0] : "")
+  ).trim()
+  const body = (
+    stringField(parsed, "body") ??
+    (plainText ? text.split("\n").slice(1).join("\n") : "")
+  ).trim()
+  if (
+    !subjectText ||
+    !body ||
+    /^(?:[-*]\s|diff --git )/.test(subjectText) ||
+    /^(?:[AMUDR?]\s+)?\S+[\\/]\S+$/.test(subjectText)
+  ) {
+    throw new HttpError(
+      422,
       "The provider returned an incomplete commit summary. Generate again to get a subject and a description of the changes. Your existing message has been kept.",
-      "commit_generation_invalid")
+      "commit_generation_invalid"
+    )
   }
   const subject = sanitizeCommitSubject(subjectText)
   return {
