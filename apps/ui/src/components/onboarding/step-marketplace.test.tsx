@@ -23,9 +23,14 @@ afterEach(() => {
 })
 
 it("installs a server and lists only what it can install", async () => {
-  const mcpInstall = vi.fn().mockResolvedValue({ ok: true })
+  const installed: { id: string }[] = []
+  const mcpInstall = vi.fn(async (server: { id: string }) => {
+    installed.push(server)
+    return { ok: true }
+  })
   vi.mocked(getElectronApi).mockReturnValue({
     mcpInstall,
+    mcpList: async () => [...installed],
   } as unknown as ReturnType<typeof getElectronApi>)
   await act(async () => root.render(<MarketplaceStep />))
   expect(host.textContent).not.toContain("PlanetScale")
