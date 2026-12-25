@@ -351,7 +351,7 @@ export const sendChatMessage = async (
   const desktopBridge = getElectronApi()
   const plugin =
     !orchestrationPrompt && desktopBridge?.pluginSend
-      ? await findProviderPlugin(providerKind, modelId)
+      ? await findProviderPlugin(providerKind)
       : undefined
   // Set when a plugin's turn was prepared but the plugin failed: the
   // backend already ran this message's hooks, and the fallback send below
@@ -502,39 +502,13 @@ export const sendChatMessage = async (
   return result
 }
 
-/** Provider kinds the backend serves itself, never a plugin by model id. */
-const BUILTIN_PROVIDER_KINDS = new Set([
-  "openai",
-  "openai-api",
-  "openai_api",
-  "openai-oauth",
-  "openai_oauth",
-  "openai-cli",
-  "openai_cli",
-  "codexcli",
-  "codex-cli",
-  "anthropic",
-  "claude",
-  "anthropic_cli",
-  "google",
-  "grok",
-  "grok_cli",
-  "grok-cli",
-  "grokcli",
-  "antigravity",
-  "antigravity-cli",
-  "antigravity_cli",
-  "agy",
-  "openrouter",
-  "lmstudio",
-])
-
 /**
- * The enabled provider plugin that serves this provider kind (or, for a
- * kind the backend does not serve, this model), if any. A plugin store that
+ * The enabled provider plugin the user selected, if any: the model picker
+ * lists a plugin under its own id. A model id is no evidence, a gateway
+ * plugin offers the same ones as the built-in providers. A plugin store that
  * cannot be read means none: the turn goes to the backend.
  */
-async function findProviderPlugin(providerKind: string, modelId: string) {
+async function findProviderPlugin(providerKind: string) {
   try {
     const { usePluginStore } = await import("@/lib/plugin-store")
     const plugins = usePluginStore
@@ -543,17 +517,11 @@ async function findProviderPlugin(providerKind: string, modelId: string) {
         (plugin) => plugin.enabled && plugin.manifest.type === "provider"
       )
     const providerKey = providerKind.trim().toLowerCase()
-    const directPlugin = plugins.find(
+    return plugins.find(
       (plugin) =>
         plugin.manifest.id === providerKind ||
         plugin.manifest.id === providerKey
     )
-    const fallbackByModel = !BUILTIN_PROVIDER_KINDS.has(providerKey)
-      ? plugins.find((plugin) =>
-          plugin.manifest.models.some((model) => model.id === modelId)
-        )
-      : undefined
-    return directPlugin ?? fallbackByModel
   } catch {
     return undefined
   }

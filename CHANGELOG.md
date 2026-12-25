@@ -69,6 +69,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
   - Claude Code installed through npm on Windows works again: turns no longer fail with `EINVAL` while the provider status looks healthy.
   - An Autonomous Work run pauses when the provider's usage or rate limit ends one of its turns, instead of sending its remaining follow-ups into the limit. Resume it after the reset.
   - Image attachments reach Claude Code and Grok or Cursor agents that accept images; other attachments show a notice instead of being dropped silently.
+  - A provider plugin that offers a model of the same name no longer takes over Codex or Cursor chats. **Stop** did not reach the plugin there.
   - **Stop** works reliably on Grok and Cursor and right after sending on Codex, and one very large protocol message no longer ends a Codex, Grok or Cursor session.
   - A note that an agent in another chat left stays unread when the message that would deliver it cannot start, and goes out with the next one.
   - After **Edit and resend** or a revert, Cursor, Grok and Antigravity no longer remember the messages you removed. The next message starts a new session with the chat as it is now.
