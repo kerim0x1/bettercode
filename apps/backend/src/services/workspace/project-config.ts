@@ -627,10 +627,7 @@ async function readBetterC0deProjectConfigsUncached(
   }
   const pluginRuntimeFlags: Record<string, unknown> = {}
   if (isBetterC0dePureMode()) pluginRuntimeFlags["runtime.pure"] = true
-  if (
-    parseBooleanScalar(process.env.BetterC0de_DISABLE_DEFAULT_PLUGINS ?? "") ===
-    true
-  ) {
+  if (parseBooleanScalar(pluginEnv("DISABLE_DEFAULT_PLUGINS") ?? "") === true) {
     pluginRuntimeFlags["runtime.disableDefaultPlugins"] = true
   }
   if (Object.keys(pluginRuntimeFlags).length > 0) {
@@ -1293,8 +1290,15 @@ export function isBetterC0deProjectConfigDisabled(): boolean {
   )
 }
 
+/** The app shows the upper-case names; the others are kept for old setups. */
+export function pluginEnv(
+  name: "PURE" | "DISABLE_DEFAULT_PLUGINS" | "PLUGIN_META_FILE"
+): string | undefined {
+  return process.env[`BETTERC0DE_${name}`] ?? process.env[`BetterC0de_${name}`]
+}
+
 export function isBetterC0dePureMode(): boolean {
-  return parseBooleanScalar(process.env.BetterC0de_PURE ?? "") === true
+  return parseBooleanScalar(pluginEnv("PURE") ?? "") === true
 }
 
 export function isBetterC0deClaudeCodeSkillsDisabled(): boolean {

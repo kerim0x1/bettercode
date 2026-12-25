@@ -50,6 +50,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 - **Faster CLI selection on desktop.** Recently verified models are available while BetterC0de checks installed CLIs in the background. Opening a chat no longer loads a closed terminal or probes unused local speech models.
 - **Faster chats on the phone and in the browser.** Paired devices receive long chats, diffs and the web app compressed, which cuts the download of a long chat to a small part of its size. The desktop window is unchanged.
 - **More installed CLIs and logins are recognized.** Setup, settings and image generation find Claude Code from its own Windows installer, a Codex login in the macOS keychain, and logins in a folder set with `CODEX_HOME` or `CLAUDE_CONFIG_DIR`.
+- **Plugin switches work on macOS and Linux.** `BETTERC0DE_PURE`, `BETTERC0DE_DISABLE_DEFAULT_PLUGINS` and `BETTERC0DE_PLUGIN_META_FILE` were shown as active but had no effect there.
 - **CLIs installed with volta, mise or snap** show their real version on macOS and Linux, and image generation works with such a Codex.
 - **Long Antigravity tasks.** A delegated task can wait longer for its workers. A stalled session closes before retrying and repeated timeout messages collapse into one.
 - **Git and commit drafts.** Git refreshes recover after a backend restart and share slow status checks. Generate uses currently available CLI models and preserves your draft when generation fails.

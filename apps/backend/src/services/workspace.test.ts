@@ -34,6 +34,7 @@ import {
   workspaceMap,
   WorkspaceProcessService,
 } from "./workspace"
+import { readBetterC0deProjectConfigs } from "./workspace/project-config"
 import { sanitizedShellEnvironment } from "../security/childEnvironment"
 import { __setWorkspaceMutationTestHookForTests } from "./workspace/files"
 import { __setRemoteProjectFetchDependenciesForTests } from "./workspace/resources"
@@ -5702,6 +5703,54 @@ describe("workspace BetterC0de project plugins", () => {
     )
   })
 
+  it("follows the plugin switches in the spelling that the app shows", async () => {
+    const root = await makeWorkspace()
+    await fs.writeFile(
+      path.join(root, "BetterC0de.jsonc"),
+      JSON.stringify({ plugin: ["acme-plugin"] }),
+      "utf8"
+    )
+    const metaPath = path.join(root, "plugin-meta.json")
+    await fs.writeFile(
+      metaPath,
+      JSON.stringify({
+        "acme-plugin": {
+          id: "acme-plugin",
+          source: "npm",
+          spec: "acme-plugin",
+          target: "acme-plugin",
+          version: "1.2.3",
+        },
+      }),
+      "utf8"
+    )
+    const environment = process.env
+    // A copy tells upper and lower case apart, as macOS and Linux do.
+    process.env = {
+      ...environment,
+      BETTERC0DE_PURE: "1",
+      BETTERC0DE_DISABLE_DEFAULT_PLUGINS: "1",
+      BETTERC0DE_PLUGIN_META_FILE: metaPath,
+    }
+    try {
+      await expect(listProjectPlugins(root)).resolves.toEqual([
+        expect.objectContaining({
+          id: "acme-plugin",
+          skipped: true,
+          skippedReason: "Skipped by BETTERC0DE_PURE",
+          metaVersion: "1.2.3",
+        }),
+      ])
+      const configs = await readBetterC0deProjectConfigs(root)
+      expect(configs.map(({ config }) => config)).toContainEqual({
+        "runtime.pure": true,
+        "runtime.disableDefaultPlugins": true,
+      })
+    } finally {
+      process.env = environment
+    }
+  })
+
   it("marks project plugin specs as skipped in BetterC0de pure mode", async () => {
     const root = await makeWorkspace()
     await fs.mkdir(path.join(root, ".BetterC0de", "plugin"), {
@@ -5726,12 +5775,12 @@ describe("workspace BetterC0de project plugins", () => {
         expect.objectContaining({
           id: "acme-plugin",
           skipped: true,
-          skippedReason: "Skipped by BetterC0de_PURE",
+          skippedReason: "Skipped by BETTERC0DE_PURE",
         }),
         expect.objectContaining({
           id: "./.BetterC0de/plugin/auto.js",
           skipped: true,
-          skippedReason: "Skipped by BetterC0de_PURE",
+          skippedReason: "Skipped by BETTERC0DE_PURE",
         }),
       ])
     )
