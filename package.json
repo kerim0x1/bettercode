@@ -69,6 +69,7 @@
     "test:backend": "vitest run --root apps/backend --config vitest.config.ts",
     "test:gates": "vitest run --root apps/backend --config vitest.config.ts structure.test.ts remote-contract-snapshot.test.ts DependencyBoundary.test.ts",
     "test:coverage": "vitest run --root apps/ui --config vitest.config.ts --coverage && vitest run --root apps/backend --config vitest.config.ts --coverage",
+    "check:changed": "node scripts/check-changed.mjs",
     "check:versions": "node scripts/check-workspace-versions.mjs",
     "check:contributor-contract": "node scripts/check-contributor-contract.mjs",
     "verify:source": "npm run check:contributor-contract && npm run check:versions && npm run test:gates && npm run build:backend && npm run typecheck && npm run typecheck:backend && npm run typecheck:shell && npm run typecheck:mobile && npm run typecheck:remotion && npm run format:check && npm run lint && npm run test:packaging && npm test && npm run test:backend && npm run test:mobile && npm run test:e2e:remote",

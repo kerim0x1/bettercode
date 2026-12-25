@@ -73,6 +73,10 @@ The source gate checks workspace versions, builds the backend and shared schema,
 
 `--list`, `--until <step>`, `--from <step>`, `--mobile <auto|android|ios|all|none>`, `--scope <static|tests|platform>`, `--skip-install` and `--installer-smoke` control a run; see `npm run release:check -- --help`. The scripts live in `scripts/release-check.mjs`, `scripts/packaged-startup-smoke.mjs` and `scripts/installer-smoke.mjs`; the phone app's in `scripts/mobile-android.mjs` and `scripts/mobile-ios.mjs` ([mobile.md](mobile.md)).
 
+While you work, `npm run check:changed` checks only what your change can break: format and lint of the changed files, the types of their projects and the tests nearest to them, usually in about a minute. `npm run check:changed <file>…` limits it to some files, `npm run check:changed all-tests` runs every test that reaches the change. It ends with a list of what it left to the full gate.
+
+One test file of any app runs with `npx vitest run <path>` in the repository root; a phone component test (`.test.tsx`) with `npm run test:components -w @betterc0de/mobile src/__tests__/<name>.test.tsx`.
+
 For a focused edit, use the relevant scripts: `npm test`, `npm run test:backend`, `npm run test:mobile`, `npm run test:e2e:remote` (the phone app's network client against a real backend), or `npm run test:packaging`. The optional local video compositions have a separate `npm run typecheck:remotion` check; it skips cleanly when the ignored `remotion/` directory is absent.
 
 ## Build desktop packages

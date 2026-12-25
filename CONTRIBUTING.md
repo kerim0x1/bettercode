@@ -20,7 +20,7 @@ Check [license status](docs/open-source-readiness.md) before contributing or red
 
 1. Create a branch for one change. Keep changes focused and preserve existing behavior outside the task.
 2. Add or update tests when behavior changes. Use the existing suite for the affected area: `apps/ui` and `apps/backend` use Vitest, `scripts/*.test.mjs` use `node:test`.
-3. Before pushing, run the fast gate:
+3. While you work, `npm run check:changed` checks what your change can break. Before pushing, run the fast gate:
 
    ```sh
    npm run verify:source
