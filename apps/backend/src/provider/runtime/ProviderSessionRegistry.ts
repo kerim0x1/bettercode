@@ -796,6 +796,14 @@ export class ProviderSessionRegistry {
   ): void {
     if (!bindings) return
     for (const binding of bindings.list()) {
+      // Writing a session sets its time stamp, which decides what the latest
+      // session of a chat is.
+      if (
+        (binding.status === "stopped" || binding.status === "closed") &&
+        !binding.activeTurnId
+      ) {
+        continue
+      }
       const instance = this.host.getInstance(binding.providerInstanceId)
       const stopFailure = instance
         ? stopFailureByAdapter.get(instance.adapter)
