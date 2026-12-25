@@ -1,8 +1,9 @@
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest"
 import { useChatStore } from "@/lib/chat-store"
-import { sendChatMessage } from "@/lib/chat/send-message"
+import { interruptTurn, sendChatMessage } from "@/lib/chat/send-message"
 import { useMultiAgentStore } from "@/lib/multi-agent-store"
 import { usePreferencesStore } from "@/lib/preferences-store"
+import { createThreadWorktree } from "@/services/backend/coreApi"
 
 vi.hoisted(() => {
   vi.stubGlobal("localStorage", {
@@ -11,17 +12,20 @@ vi.hoisted(() => {
     removeItem: vi.fn(),
   })
 })
-vi.mock("@/lib/chat/send-message", () => ({ sendChatMessage: vi.fn() }))
+vi.mock("@/lib/chat/send-message", () => ({
+  interruptTurn: vi.fn().mockResolvedValue(undefined),
+  sendChatMessage: vi.fn(),
+}))
 vi.mock("@/services/backend/coreApi", () => ({
   upsertThreadMeta: vi.fn().mockResolvedValue(undefined),
   saveThreadMessage: vi.fn().mockResolvedValue(undefined),
   updateThreadSettings: vi.fn().mockResolvedValue(undefined),
   loadMessages: vi.fn().mockResolvedValue([]),
-  createThreadWorktree: async (id: string) => ({
+  createThreadWorktree: vi.fn(async (id: string) => ({
     worktreePath: `/workspace/${id}`,
     branch: id,
     baseBranch: "main",
-  }),
+  })),
 }))
 vi.mock("@/services/backend/chatApi", () => ({
   generateTitle: vi.fn().mockResolvedValue("Task"),
@@ -148,4 +152,69 @@ describe("multi-agent permission inheritance", () => {
       expect(calls[3][8]).toBe(expected)
     }
   )
+})
+
+describe("stopping and pausing a swarm", () => {
+  function configure(...models: string[]) {
+    useChatStore.getState().createThread("Source", "Project", "/project")
+    const swarm = useMultiAgentStore.getState()
+    swarm.openConfig()
+    swarm.setTask("Review the project")
+    for (const model of models) swarm.addAgent(model, "codex")
+    return swarm
+  }
+  function holdWorktree() {
+    let release!: () => void
+    vi.mocked(createThreadWorktree).mockImplementationOnce(
+      (id) =>
+        new Promise((resolve) => {
+          release = () =>
+            resolve({
+              worktreePath: `/workspace/${id}`,
+              branch: id,
+              baseBranch: "main",
+            } as Awaited<ReturnType<typeof createThreadWorktree>>)
+        })
+    )
+    return () => release()
+  }
+  const sends = vi.mocked(sendChatMessage).mock
+  const session = () => useMultiAgentStore.getState().session!
+
+  it("interrupts every agent that works, also after a pause", async () => {
+    const swarm = configure("gpt", "sol")
+    await swarm.startSession(resolveProvider, instruction)
+    swarm.pauseSession()
+    swarm.cancelSession()
+    expect(vi.mocked(interruptTurn).mock.calls.map(([id]) => id)).toEqual(
+      session().agents.map((agent) => agent.threadId)
+    )
+  })
+
+  it("sends nothing when it is stopped during the preparation", async () => {
+    const release = holdWorktree()
+    const swarm = configure("gpt")
+    const started = swarm.startSession(resolveProvider, instruction)
+    await vi.waitFor(() => expect(createThreadWorktree).toHaveBeenCalled())
+    swarm.cancelSession()
+    release()
+    await started
+    expect(sends.calls).toHaveLength(0)
+    expect(session().status).toBe("cancelled")
+  })
+
+  it("starts with the task when it was paused during the preparation", async () => {
+    const release = holdWorktree()
+    const swarm = configure("gpt")
+    const started = swarm.startSession(resolveProvider, instruction)
+    await vi.waitFor(() => expect(createThreadWorktree).toHaveBeenCalled())
+    swarm.pauseSession()
+    release()
+    await started
+    expect(sends.calls).toHaveLength(0)
+    swarm.resumeSession(resolveProvider, instruction)
+    await vi.waitFor(() => expect(sends.calls).toHaveLength(1))
+    expect(sends.calls[0]![1]).toContain("Review the project")
+    expect(sends.calls[0]![6]).toMatch(/^\/workspace\//)
+  })
 })

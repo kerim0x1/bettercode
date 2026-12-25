@@ -216,7 +216,7 @@ export async function previewRewind(
   }
 }
 
-async function stopRunningTurn(threadId: string): Promise<void> {
+export async function stopRunningTurn(threadId: string): Promise<void> {
   const state = useChatStore.getState()
   const thread = state.threads.find((candidate) => candidate.id === threadId)
   const activities = state.activitiesByThread[threadId] ?? []
