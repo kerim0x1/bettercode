@@ -100,6 +100,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
   - A message relayed from a chat with `]` in its title shows its card and title instead of the raw header line.
   - A chat's permission level, model selection and orchestration are stored with the chat in the backend, so they survive restarts, appear on other devices and update other open windows right away. The remote web UI's turns now include your skills, MCP servers, subagents and rules, prepared by the backend exactly like desktop turns.
   - Quitting the app no longer changes which session of a chat counts as the latest. In a chat that used two providers, approvals and checkpoints after a restart could refer to the one used earlier.
+  - **Goal** in the composer's add menu keeps the first word of a draft such as “Edit the README” or “Set the timeout”.
   - Phone plan approvals show the plan text, also when it arrives after the card opened.
   - The phone app says so when the desktop stops answering halfway through a download, instead of showing an empty list or “Invalid backend response”.
   - Desktop and phone derive open approvals and questions from one shared rule. A question or plan approval closed by a resolution of another kind (for example a question the provider cancelled) no longer stays open on the desktop, a question request without questions offers a free-text answer on both, and the phone lists requests in the desktop's order.

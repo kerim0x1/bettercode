@@ -139,6 +139,10 @@ function AttachDelegate({
   )
 }
 
+/** Drafts `/goal` would read as its own verb instead of the goal's text. */
+const GOAL_VERB =
+  /^(?:(?:edit|set)(?:\s|$)|(?:status|pause|resume|continue|clear)\s*$)/i
+
 export function ComposerAddMenu({
   newChat,
   activatePane,
@@ -252,7 +256,10 @@ export function ComposerAddMenu({
                   onSelect={() => {
                     const draft = textInput.value.trimStart()
                     insert(
-                      /^\/goal(?:\s|$)/i.test(draft) ? draft : "/goal " + draft
+                      /^\/goal(?:\s|$)/i.test(draft)
+                        ? draft
+                        : (GOAL_VERB.test(draft) ? "/goal set " : "/goal ") +
+                            draft
                     )
                   }}
                 >

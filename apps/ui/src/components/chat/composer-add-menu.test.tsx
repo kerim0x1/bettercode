@@ -2,6 +2,7 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { parseGoalCommand } from "@betterc0de/schema"
 import { ConfirmProvider } from "@/components/dialogs/confirm-provider"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { useChatStore } from "@/lib/chat-store"
@@ -245,6 +246,27 @@ describe.each([true, false])("Add menu (minimal=%s)", (minimalChat) => {
     expect(submit).not.toHaveBeenCalled()
   })
 })
+
+it.each(["Edit the README", "Set the timeout to 5s", "pause"])(
+  "makes the whole draft %j the goal",
+  async (draft) => {
+    await render()
+    const editor = host.querySelector("textarea")!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value"
+      )!.set!.call(editor, draft)
+      editor.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+    await open()
+    await select("Goal")
+    expect(parseGoalCommand(editor.value)).toEqual({
+      action: "set",
+      objective: draft,
+    })
+  }
+)
 
 it("omits unconfigured delegates and hands focus to the project picker", async () => {
   await render({ providers: [] })
