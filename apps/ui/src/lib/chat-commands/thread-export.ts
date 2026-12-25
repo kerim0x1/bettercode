@@ -6,6 +6,7 @@ import {
   type ChatThread,
 } from "@/lib/chat-store"
 import { stringifyCliArgs } from "@/lib/cli-parse"
+import { countDiffTotals } from "@/lib/diff-totals"
 import { resolveThreadRuntimePath } from "@/lib/thread-context"
 import { buildThreadShareMarkdown, markThreadShared } from "@/lib/thread-share"
 import {
@@ -552,15 +553,12 @@ export function countUnifiedDiffStats(text: string): {
   insertions: number
   deletions: number
 } {
-  let filesChanged = 0
-  let insertions = 0
-  let deletions = 0
-  for (const line of text.split(/\r?\n/)) {
-    if (line.startsWith("diff --git ")) filesChanged += 1
-    if (line.startsWith("+") && !line.startsWith("+++")) insertions += 1
-    if (line.startsWith("-") && !line.startsWith("---")) deletions += 1
+  const { additions, deletions } = countDiffTotals(text)
+  return {
+    filesChanged: text.match(/^diff --git /gm)?.length ?? 0,
+    insertions: additions,
+    deletions,
   }
-  return { filesChanged, insertions, deletions }
 }
 
 function shortCheckpointRef(value: string): string {

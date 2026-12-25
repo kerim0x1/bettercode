@@ -106,6 +106,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
   - Streaming no longer re-renders the composer, sidebars, title bar or right panel, and providers are polled once per window instead of once per pane.
   - `/undo` no longer downloads every diff of the thread, and Git status no longer blocks the backend with synchronous `git config` calls.
   - A checkpoint restore that is refused because a file Git ignores is in the way no longer locks the chat and the project. The message names the file.
+  - Changed SQL and Lua comment lines and other lines that start with `--` or `++` count in the change map, `/diff` and the exported statistics.
   - Rules, skills, MCP servers and hooks are kept in one place owned by the backend, with locked, atomic saves; older values from `settings.json` are moved there automatically without losing anything. A custom data folder no longer loses hooks, skills or rules, the prompt names exactly the MCP servers a turn attaches, and Settings → Hooks shows the last run of message hooks again. A paired browser on a full session shows your global rules read-only in Settings → Rules; read-only sessions are told why they're hidden.
   - One rule file with a long list of file patterns no longer switches off all rules of the project, including `AGENTS.md`.
   - Settings → Skills → **Sync from CLI** no longer erases your MCP servers or imported Claude plugins, and no longer counts project skills it doesn't import; onboarding import adds to the existing list.
