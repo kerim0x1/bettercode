@@ -144,6 +144,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
   - The phone app says so when the desktop stops answering halfway through a download, instead of showing an empty list or “Invalid backend response”.
   - A forked chat keeps which provider wrote each reply and the note on a shortened one, also after a restart.
   - A chat no longer gets a piece of JSON as its title when the model's answer is cut off.
+  - The phone's file list no longer jumps back to an older search or folder when that answer arrives late.
   - On the phone, leaving the terminal while it opens and coming back shows that same terminal instead of starting a second one.
   - On a slow connection the phone no longer drops a finished reply, or a chat you just created, when an older answer from the desktop arrives late.
   - Opening a chat on the phone selects the model of its last reply again. A message sent from there ran on the provider's first model.

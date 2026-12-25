@@ -1,6 +1,6 @@
 import path from "node:path"
 import { afterEach, describe, expect, it, jest } from "@jest/globals"
-import { fireEvent, screen, waitFor } from "@testing-library/react-native"
+import { act, fireEvent, screen, waitFor } from "@testing-library/react-native"
 import { renderRouter } from "expo-router/testing-library"
 import { Alert, type AlertButton } from "react-native"
 import FilesScreen from "@/app/chat/[id]/files"
@@ -124,6 +124,35 @@ describe("a chat's files", () => {
     },
     FLOW_TIMEOUT_MS
   )
+
+  it("keeps the folder opened while a search was still running", async () => {
+    let answer!: () => void
+    const transport = pairWithTestDesktop({
+      api: (demo) => ({
+        searchContent: async (...args) => {
+          const result = await demo.searchContent(...args)
+          await new Promise<void>((resolve) => (answer = resolve))
+          return result
+        },
+      }),
+    })
+    await useAppStore.getState().refreshThreads(transport.api)
+    await renderRouter(
+      { "chat/[id]/files": FilesScreen },
+      { initialUrl: "/chat/demo-dark-mode/files" }
+    )
+    await screen.findByTestId("file-row-src")
+    await fireEvent.press(screen.getByTestId("files-mode-contents"))
+    const search = screen.getByTestId("files-search")
+    await fireEvent.changeText(search, "background")
+    await fireEvent(search, "submitEditing")
+    await fireEvent.press(screen.getByTestId("file-row-src"))
+    expect(await screen.findByTestId("file-row-theme.ts")).toBeTruthy()
+
+    await act(async () => answer())
+    expect(screen.getByTestId("file-row-theme.ts")).toBeTruthy()
+    expect(screen.queryByText(/matches in/)).toBeNull()
+  })
 
   it("offers nothing to change to a phone that can only watch", async () => {
     const transport = pairWithTestDesktop({ accessLevel: "read_only" })
