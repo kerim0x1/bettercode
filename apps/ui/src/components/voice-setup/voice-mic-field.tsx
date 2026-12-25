@@ -127,7 +127,8 @@ export function VoiceMicField({
   /** Listen for the meter; off while the dialog is closed. */
   active: boolean
 }) {
-  const { devices, loading, hasPermission, loadDevices } = useAudioDevices()
+  const { devices, error, loading, hasPermission, loadDevices } =
+    useAudioDevices()
   const asked = useRef(false)
 
   // Ask for the microphone once per opening; a refusal must not loop.
@@ -172,6 +173,11 @@ export function VoiceMicField({
               ))}
           </SelectContent>
         </Select>
+      )}
+      {error && (
+        <p role="alert" className="text-[11.5px] text-destructive">
+          {error}
+        </p>
       )}
       <LevelMeter deviceId={value} active={active && hasPermission} />
     </div>

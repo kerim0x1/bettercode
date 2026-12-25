@@ -27,6 +27,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 - **Provider event traces hide more credentials.** The optional trace now removes GitHub and Google keys, passwords in URLs and `password=` or `token=` values, like the app log, and no longer leaves out repeated parts of an event.
 - **Outdated approval and question cards close.** A card left over from a restart or a stopped turn came back after every answer.
 - **Closing a question lets the agent continue.** The X on a question card from Codex, Cursor or Claude only hid it, and the turn kept waiting. The agent is now told that there is no answer.
+- **The microphone settings open on pages without https.** They crashed there and now say what is missing. Plugging in a device no longer turns the microphone on for a moment.
 - **The folder picker opens on the window you used.** With several windows it always opened on the first one.
 - **HTML previews load files from a `vendor` folder.** Styles and scripts there were refused; `node_modules` and hidden files still are.
 - **A newly installed, moved or removed CLI is noticed without restarting the app.**
