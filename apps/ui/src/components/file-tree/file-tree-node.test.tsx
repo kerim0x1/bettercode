@@ -1,11 +1,16 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 import type { FileTreeDragState } from "@/hooks/use-file-tree-drag-drop"
+import type { ProjectTreeEntry } from "@/lib/project-file-tree-data"
 import { FileTreeNode } from "./file-tree-node"
 
 function renderTree(
   dragState?: FileTreeDragState,
-  moreDirectoryPaths?: ReadonlySet<string>
+  moreDirectoryPaths?: ReadonlySet<string>,
+  {
+    children = [{ name: "assets", path: "lib/assets", type: "folder" }],
+    loading = [],
+  }: { children?: ProjectTreeEntry[]; loading?: string[] } = {}
 ) {
   const noop = () => {}
   return renderToStaticMarkup(
@@ -14,11 +19,11 @@ function renderTree(
         name: "lib",
         path: "lib",
         type: "folder",
-        children: [{ name: "assets", path: "lib/assets", type: "folder" }],
+        children,
       }}
       depth={0}
       expandedPaths={new Set(["lib"])}
-      loadingDirectoryPaths={new Set()}
+      loadingDirectoryPaths={new Set(loading)}
       failedDirectoryPaths={new Set()}
       moreDirectoryPaths={moreDirectoryPaths}
       onLoadMore={noop}
@@ -38,6 +43,18 @@ function renderTree(
     />
   )
 }
+
+describe("folder loading line", () => {
+  it("shows only while a folder has no rows yet", () => {
+    const loading = ["lib"]
+    expect(
+      renderTree(undefined, undefined, { children: [], loading })
+    ).toContain("Loading folder")
+    const html = renderTree(undefined, new Set(["lib"]), { loading })
+    expect(html).not.toContain("Loading folder")
+    expect(html).toContain("Loading more files")
+  })
+})
 
 describe("file tree drop feedback", () => {
   it("offers a continuation inside an expanded large folder", () => {

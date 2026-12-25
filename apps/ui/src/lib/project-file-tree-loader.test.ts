@@ -163,4 +163,157 @@ describe("ProjectFileTreeLoader", () => {
     expect(read).toHaveBeenCalledTimes(1)
     expect(loader.getSnapshot().entries).toEqual([])
   })
+
+  describe("background refresh", () => {
+    /** `/repo` with folders `a` (1 file) and `b` (2 files), both loaded. */
+    async function openTree() {
+      const disk: Record<string, ListEntry[]> = {
+        "/repo": [entry("/repo/a", true), entry("/repo/b", true)],
+        "/repo/a": [entry("/repo/a/1.ts")],
+        "/repo/b": [entry("/repo/b/1.ts"), entry("/repo/b/2.ts")],
+      }
+      const gates = new Map<string, Promise<void>>()
+      const read = vi.fn(async (path: string) => {
+        await gates.get(path)
+        if (!disk[path]) throw new Error("gone")
+        return listing([...disk[path]])
+      })
+      const loader = new ProjectFileTreeLoader("/repo", read)
+      await loader.load("")
+      await loader.load("a")
+      await loader.load("b")
+      const publishes = vi.fn()
+      loader.subscribe(publishes)
+      return { disk, gates, loader, publishes }
+    }
+    const opened = new Set(["a", "b"])
+
+    it("does not touch the tree when nothing changed on disk", async () => {
+      const { loader, publishes } = await openTree()
+      const before = loader.getSnapshot()
+      await loader.refresh(opened)
+      expect(publishes).not.toHaveBeenCalled()
+      expect(loader.getSnapshot()).toBe(before)
+    })
+
+    it("never marks an open folder as loading, also when a sibling changes first", async () => {
+      const { disk, gates, loader, publishes } = await openTree()
+      const slow = deferred<void>()
+      gates.set("/repo/b", slow.promise)
+      disk["/repo/a"].push(entry("/repo/a/new.ts"))
+      const loading: string[] = []
+      loader.subscribe(() =>
+        loading.push(...loader.getSnapshot().loadingDirectoryPaths)
+      )
+      const refreshing = loader.refresh(opened)
+      await vi.waitFor(() => expect(publishes).toHaveBeenCalled())
+      slow.resolve()
+      await refreshing
+      expect(loader.getSnapshot().entries[0].children).toHaveLength(2)
+      expect(publishes).toHaveBeenCalledTimes(1)
+      expect(loading).toEqual([])
+      expect(loader.getSnapshot().loadingDirectoryPaths.size).toBe(0)
+    })
+
+    it("drops the files of a collapsed folder from the count", async () => {
+      const { loader, publishes } = await openTree()
+      expect(loader.getSnapshot().totalCount).toBe(5)
+      await loader.refresh(new Set(["a"]))
+      expect(loader.getSnapshot().totalCount).toBe(3)
+      expect(publishes).toHaveBeenCalledTimes(1)
+    })
+
+    it("keeps a folder that is expanded again during its refresh", async () => {
+      const { gates, loader } = await openTree()
+      const slow = deferred<void>()
+      gates.set("/repo/b", slow.promise)
+      const single = loader.load("b", { refresh: true })
+      await loader.refresh(new Set(["a"]))
+      const expanding = loader.load("b")
+      slow.resolve()
+      await Promise.all([single, expanding])
+      expect(loader.getSnapshot().entries[1].children).toHaveLength(2)
+    })
+
+    it("settles after an expanded folder was deleted on disk", async () => {
+      const { disk, loader, publishes } = await openTree()
+      disk["/repo"].pop()
+      delete disk["/repo/b"]
+      await loader.refresh(opened)
+      expect(loader.getSnapshot().entries.map((row) => row.name)).toEqual(["a"])
+      publishes.mockClear()
+      await loader.refresh(opened)
+      expect(publishes).not.toHaveBeenCalled()
+    })
+
+    it("reports a failed folder and clears the failure when it recovers", async () => {
+      const { disk, loader } = await openTree()
+      const files = disk["/repo/b"]
+      delete disk["/repo/b"]
+      await loader.refresh(opened)
+      expect([...loader.getSnapshot().failedDirectoryPaths]).toEqual(["b"])
+      expect(loader.getSnapshot().entries[1].children).toHaveLength(2)
+      disk["/repo/b"] = files
+      await loader.refresh(opened)
+      expect(loader.getSnapshot().failedDirectoryPaths.size).toBe(0)
+    })
+
+    it("shows that the project is read again after the root failed", async () => {
+      const slow = deferred<ListResult>()
+      const read = vi
+        .fn()
+        .mockRejectedValueOnce(new Error("offline"))
+        .mockImplementationOnce(() => slow.promise)
+      const loader = new ProjectFileTreeLoader("/repo", read)
+      await loader.load("")
+      expect(loader.getSnapshot().loadError).toBe(true)
+      const retry = loader.refresh(new Set())
+      expect(loader.getSnapshot().loadError).toBe(false)
+      expect(loader.getSnapshot().loadingDirectoryPaths.has("")).toBe(true)
+      slow.resolve(listing([entry("/repo/a.ts")]))
+      await retry
+      expect(loader.getSnapshot().entries).toHaveLength(1)
+    })
+
+    it("loads the next page when asked during a refresh, unless the project was left", async () => {
+      const gates: Array<() => void> = []
+      const read = vi.fn(
+        async (_path: string, options?: { offset?: number }) => {
+          if (gates.length || read.mock.calls.length > 1)
+            await new Promise<void>((done) => gates.push(done))
+          return options?.offset
+            ? listing([entry("/repo/z.ts")])
+            : listing([entry("/repo/a.ts")], 5000)
+        }
+      )
+      const loader = new ProjectFileTreeLoader("/repo", read)
+      await loader.load("")
+
+      const refreshing = loader.refresh(new Set())
+      const more = loader.load("", { more: true })
+      gates.shift()!()
+      await refreshing
+      await vi.waitFor(() => expect(gates).toHaveLength(1))
+      expect(loader.getSnapshot().loadingDirectoryPaths.has("")).toBe(true)
+      gates.shift()!()
+      await more
+      expect(loader.getSnapshot().entries.map((row) => row.name)).toEqual([
+        "a.ts",
+        "z.ts",
+      ])
+
+      const reads = read.mock.calls.length
+      const left = new ProjectFileTreeLoader("/repo", read)
+      const first = left.load("")
+      await vi.waitFor(() => expect(gates).toHaveLength(1))
+      gates.shift()!()
+      await first
+      void left.refresh(new Set())
+      const lateMore = left.load("", { more: true })
+      left.cancel()
+      gates.shift()!()
+      await lateMore
+      expect(read).toHaveBeenCalledTimes(reads + 2)
+    })
+  })
 })
