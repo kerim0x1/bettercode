@@ -503,7 +503,8 @@ export function normalizeGeneratedThreadContextSummary(
 function firstNonEmptyLine(value: string | null): string | null {
   if (!value) return null
   const firstLine = stripFences(value).split(/\r?\n/g)[0]?.trim()
-  return firstLine && firstLine.length > 0 ? firstLine : null
+  // JSON that reached this point was cut off or has other keys.
+  return firstLine && !/^[{[]/.test(firstLine) ? firstLine : null
 }
 
 function firstNonEmptyMarkdownBlock(value: string | null): string | null {

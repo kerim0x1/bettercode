@@ -253,6 +253,24 @@ describe("text generation output normalization", () => {
     ).toEqual({ summary: "Keep terminal state" })
   })
 
+  it.each([
+    ["cut off by the output limit", '{"title": "Fix the login'],
+    ["with another key", '{\n  "name": "Fix the login"\n}'],
+    ["fenced and cut off", '```json\n{"title": "Fix the login'],
+  ])("never uses JSON as a thread title: %s", (_case, raw) => {
+    expect(
+      normalizeGeneratedThreadTitle(raw, { fallbackSeed: "Login is broken" })
+    ).toEqual({ title: "Login is broken" })
+  })
+
+  it("accepts a thread title in plain text", () => {
+    expect(
+      normalizeGeneratedThreadTitle("Fix the login\n", {
+        fallbackSeed: "Login is broken",
+      })
+    ).toEqual({ title: "Fix the login" })
+  })
+
   it("normalizes generated JSON from surrounding markdown without swallowing later braces", () => {
     expect(
       normalizeGeneratedBranchName(
