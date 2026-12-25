@@ -30,6 +30,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
 - **Codex and Claude cost estimates.** Usage now accounts for model changes, service tiers and prompt size when recorded. Older Codex requests with no recorded tier use Standard rates. The report shows how much usage relies on that assumption.
 - **Desktop connection.** Running a development build or a startup test alongside the installed app no longer diverts its chat and Git requests to the wrong backend on Windows.
 - **Lower memory and CPU usage.** Chat updates reuse unchanged tool results and skip inactive conversations. CLI discovery and agent history keep smaller previews, the desktop and backend share validation rules, and Git counters request line counts without downloading full patches.
+- **Faster file list for code search.** The `file_map` tool answers in about half the time in a project with 3,000 files.
 - **Faster CLI selection on desktop.** Recently verified models are available while BetterC0de checks installed CLIs in the background. Opening a chat no longer loads a closed terminal or probes unused local speech models.
 - **Faster chats on the phone and in the browser.** Paired devices receive long chats, diffs and the web app compressed, which cuts the download of a long chat to a small part of its size. The desktop window is unchanged.
 - **Long Antigravity tasks.** A delegated task can wait longer for its workers. A stalled session closes before retrying and repeated timeout messages collapse into one.

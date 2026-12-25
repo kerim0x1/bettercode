@@ -184,12 +184,20 @@ export async function collectWorkspaceData(input: {
   }
   await walk("", 0)
   coverage.eligibleFiles = files.length
+  if (!input.search) {
+    return {
+      files: files.sort(),
+      candidates: [],
+      lexicalMatchCount: 0,
+      uniqueMatchCount: 0,
+      coverage,
+    }
+  }
   files.sort(
     (a, b) =>
       pathRelevance(b, terms) - pathRelevance(a, terms) || a.localeCompare(b)
   )
 
-  const validFiles: string[] = []
   const features: NonNullable<ReturnType<typeof analyzeCandidate>>[] = []
   let nextFile = 0
   let reservedBytes = coverage.readBytes
@@ -202,10 +210,6 @@ export async function collectWorkspaceData(input: {
           throw new Error("Workspace root changed")
         const stat = await fs.lstat(target.target)
         if (!stat.isFile()) throw new Error("File changed")
-        if (!input.search) {
-          validFiles.push(name)
-          continue
-        }
         if (terms.length === 0) continue
         if (stat.size > SEARCH_LIMITS.fileBytes) {
           coverage.skippedFiles++
@@ -255,9 +259,8 @@ export async function collectWorkspaceData(input: {
     if (worker.status === "rejected") throw worker.reason
   const selected = selectCandidates(features, terms)
   coverage.duplicateFiles = selected.duplicateFiles
-  validFiles.sort()
   return {
-    files: validFiles,
+    files: [],
     candidates: selected.candidates,
     lexicalMatchCount: features.length,
     uniqueMatchCount: selected.uniqueMatchCount,
