@@ -222,6 +222,27 @@ describe("Autonomous Work scheduler", () => {
     expect(f.current()?.stopReason).toBe("completion-signal")
   })
 
+  it("keeps working when a reply says that one of several tasks is done", async () => {
+    const f = setup()
+    f.replies.push("Task completed: tests added.", "[TASK_DONE:tests]")
+    await f.start(
+      "Task completed: parser written. Next I will add tests.\n[TASK_DONE:parser]"
+    )
+    await f.idleDelay()
+    await f.idleDelay()
+    expect(f.current()?.status).toBe("working")
+    expect(f.turns.map((turn) => turn.prompt.content)).toEqual([
+      expect.stringContaining("Iteration 1/5."),
+      expect.stringContaining("Iteration 2/5."),
+    ])
+    await f.idleDelay()
+    expect(f.current()).toMatchObject({
+      status: "completed",
+      stopReason: "completion-signal",
+      tasks: [{ done: true }, { done: true }],
+    })
+  })
+
   it("refreshes the plan every fourth iteration and when the replies stop changing", async () => {
     const f = setup()
     f.replies.push("A", "B", "C", "D", "D", "D")
@@ -428,9 +449,29 @@ describe("Autonomous Work rules", () => {
     expect(autonomyStopReason(run, "Aufgabe abgeschlossen.", 0)).toBe(
       "completion-signal"
     )
+    expect(autonomyStopReason(run, "Not all done yet.", 0)).toBeNull()
     expect(
       autonomyStopReason({ ...run, tasks: [] }, "Keep going.", 0)
     ).toBeNull()
+  })
+
+  it.each([
+    ["Task completed: parser written. Next I will add tests.", null],
+    ["Not all done yet, two tasks remain.", null],
+    ["The parser implementation is complete.", null],
+    ["I haven't completed all tasks yet.", null],
+    ["I will report back once all tasks are complete.", null],
+    ["Noch nicht alles erledigt.", null],
+    ["All tasks are complete.", "completion-signal"],
+    ["Two tests were not needed. I completed all tasks.", "completion-signal"],
+    ["Alles erledigt.", "completion-signal"],
+  ])("reads %j in a run with several tasks as %s", (reply, expected) => {
+    const tasks = ["a", "b", "c"].map((id) => ({
+      id,
+      text: id,
+      done: id === "a",
+    }))
+    expect(autonomyStopReason({ ...run, tasks }, reply, 0)).toBe(expected)
   })
 
   it("names an empty task and falls back to the assigned work", () => {
