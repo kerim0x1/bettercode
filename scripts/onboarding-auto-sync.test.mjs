@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import fs from "node:fs"
+import { createRequire } from "node:module"
 import { runInNewContext } from "node:vm"
 import { test } from "node:test"
 
@@ -144,6 +145,52 @@ test("auto-sync deduplicates new MCP identities and transports within the same s
   const result = await sync()
   assert.deepEqual(Array.from(persisted, entry => entry.id), ["same-id", "unique"])
   assert.equal(result.imported.mcpServers, 2)
+})
+
+test("one server BetterC0de refuses is reported and does not stop the import", async () => {
+  const { normalizeMcpConfig } = createRequire(import.meta.url)("../apps/shell/mcp-ipc.cjs")
+  const servers = [
+    { id: "unsafe", name: "Unsafe", source: "claude", command: "node", env: { NODE_OPTIONS: "--x" }, scope: "user" },
+    { id: "long", name: "Long", source: "claude", command: "node", args: Array(33).fill("a"), scope: "user" },
+    { id: "good", name: "Good", source: "claude", command: "node", args: ["good.js"], scope: "user" },
+  ]
+  let persisted
+  const importedSkills = []
+  const sync = loadCliAutoSync({
+    scanCliAssets: () => ({
+      claude: { mcpServers: servers, skills: [{ id: "skill", name: "Skill", scope: "user" }] },
+      codex: {},
+      projectScope: {},
+    }),
+    updateMcps: fakeUpdateMcps([[], []], (entries) => { persisted = entries }),
+    normalizeMcpConfig,
+    slugify: (value) => value,
+    listSkillDirs: async () => [],
+    listSubagentDirs: async () => [],
+    importScannedSkills: async (skills) => { importedSkills.push(...skills) },
+  })
+  const result = plain(await sync())
+  assert.deepEqual(plain(persisted.map((entry) => entry.id)), ["good"])
+  assert.deepEqual(importedSkills.map((skill) => skill.id), ["skill"])
+  assert.equal(result.imported.mcpServers, 1)
+  assert.deepEqual(result.skippedMcpServers, [
+    { id: "unsafe", name: "Unsafe", source: "claude", reason: "Unsafe MCP environment key: NODE_OPTIONS" },
+    { id: "long", name: "Long", source: "claude", reason: "MCP args exceed 32 entries" },
+  ])
+
+  // The onboarding import stores the selected servers it can store.
+  persisted = null
+  const importMcp = loadOnboardingFunction("importOnboardingMcpServers", {
+    console: { warn() {} },
+    containsMcpSecretPlaceholder: () => false,
+    withoutApprovalMarker: (entry) => entry,
+    normalizeMcpConfig,
+    readMcps: () => [],
+    updateMcps: fakeUpdateMcps([], (entries) => { persisted = entries }),
+    approveMcpLaunches: async (list) => list.map(() => null),
+  })
+  assert.deepEqual(plain(await importMcp(servers)), { imported: 1, declined: 0 })
+  assert.deepEqual(plain(persisted.map((entry) => entry.id)), ["good"])
 })
 
 test("auto-sync recomputes the new MCP servers against the list stored at write time", async () => {
