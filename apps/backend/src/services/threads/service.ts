@@ -15,6 +15,7 @@ import {
 } from "@betterc0de/schema"
 import {
   CHAT_HISTORY_MAX_BYTES,
+  newestChatHistory,
   withBrowserElementContext,
 } from "@betterc0de/schema"
 import {
@@ -71,7 +72,6 @@ const PROVIDER_HISTORY_MAX_TOOL_CALL_SCAN = 512
 const PROVIDER_HISTORY_MAX_CONTENT_CHARS = 10_000
 const PROVIDER_HISTORY_SCAN_MULTIPLIER = 4
 const COMPACTED_CONTEXT_HEADING = "# Compacted Session Context"
-const utf8Encoder = new TextEncoder()
 
 export interface ThreadStats {
   totalSessions: number
@@ -1863,7 +1863,10 @@ export class ThreadService {
       groups.push(group)
     }
 
-    return newestProviderHistoryGroups(groups, maxBytes)
+    return newestChatHistory(groups, {
+      maxBytes,
+      maxMessages: PROVIDER_HISTORY_MAX_WIRE_MESSAGES,
+    })
   }
 
   stats(options: ThreadStatsOptions = {}): ThreadStats {
@@ -2433,8 +2436,7 @@ function validatedProviderToolCalls(
   if (!Array.isArray(raw)) return []
   const validated: ValidatedProviderToolCall[] = []
   const seenIds = new Set<string>()
-  for (const value of raw.slice(0, PROVIDER_HISTORY_MAX_TOOL_CALL_SCAN)) {
-    if (validated.length >= PROVIDER_HISTORY_MAX_TOOL_CALLS) break
+  for (const value of raw.slice(-PROVIDER_HISTORY_MAX_TOOL_CALL_SCAN)) {
     if (!value || typeof value !== "object" || Array.isArray(value)) continue
     const toolCall = value as Record<string, unknown>
     if (
@@ -2461,9 +2463,9 @@ function validatedProviderToolCalls(
         typeof toolCall.startedAt === "string" ? toolCall.startedAt : "",
     })
   }
-  return validated.sort((left, right) =>
-    left.startedAt.localeCompare(right.startedAt)
-  )
+  return validated
+    .slice(-PROVIDER_HISTORY_MAX_TOOL_CALLS)
+    .sort((left, right) => left.startedAt.localeCompare(right.startedAt))
 }
 
 function isProviderHistoryCandidate(message: DurableProviderMessage): boolean {
@@ -2520,38 +2522,6 @@ function clipProviderHistoryText(
   return text.length > maxContentChars
     ? `${text.slice(0, maxContentChars)}\n\n[…truncated for transport…]`
     : text
-}
-
-function newestProviderHistoryGroups(
-  groups: ReadonlyArray<ReadonlyArray<HistoryMessage>>,
-  maxBytes: number
-): HistoryMessage[] {
-  const selected: HistoryMessage[][] = []
-  let selectedMessages = 0
-  let serializedBytes = 2
-
-  for (let index = groups.length - 1; index >= 0; index -= 1) {
-    const group = groups[index]
-    if (!group || group.length === 0) continue
-    if (selectedMessages + group.length > PROVIDER_HISTORY_MAX_WIRE_MESSAGES) {
-      break
-    }
-    const groupBytes = group.reduce(
-      (total, message, messageIndex) =>
-        total +
-        (messageIndex > 0 ? 1 : 0) +
-        utf8Encoder.encode(JSON.stringify(message)).byteLength,
-      0
-    )
-    const separatorBytes = selectedMessages > 0 ? 1 : 0
-    if (serializedBytes + separatorBytes + groupBytes > maxBytes) break
-
-    selected.unshift([...group])
-    selectedMessages += group.length
-    serializedBytes += separatorBytes + groupBytes
-  }
-
-  return selected.flat()
 }
 
 function normalizedIntegerLimit(

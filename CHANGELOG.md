@@ -83,6 +83,7 @@ A `v<version>` tag can only be released when this file has a `## [<version>]` se
   - Late provider approvals and Codex completion events stay with their original turn. Chat sends reach a healthy instance when the first instance is quarantined, and Stop works on live sessions without reopening saved ones.
   - Worktree reset and removal require confirmed provider cleanup. Approval replies stay with the session that asked, and Cursor and Grok become available again after a delayed stop is confirmed. Sending in one chat reads session bindings for that chat only.
   - Agents that read another chat see the right provider when that chat uses a CLI instance with its own name.
+  - A turn with a very large amount of tool output no longer makes the agent forget the chat. When its history is handed to a new session or an API provider, the oldest tool output is shortened first, and the request, the answers and the latest tool calls stay.
   - Slow Codex startup has its own deadline and closes the agent process if startup times out. A slow session configuration check no longer blocks other providers, and concurrent retries of a chat message share the same hook run.
   - On the Claude API and OpenAI-compatible providers, a Write or Edit cut off by the output limit is never run, so it can no longer empty a file. Tool turns get a larger output allowance.
   - Stopping a chat on an API-key provider while a slow command runs no longer blocks every chat of that provider until the app restarts. New messages work again once the command has ended.

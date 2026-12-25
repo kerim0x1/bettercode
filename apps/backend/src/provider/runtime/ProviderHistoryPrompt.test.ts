@@ -37,6 +37,45 @@ describe("provider history prompt", () => {
     expect(prefix).toContain('"tool_call_id":"call-1"')
   })
 
+  it("keeps the request and the answer when escaping pushes the newest turn over the budget", () => {
+    const calls = Array.from({ length: 50 }, (_, index) => ({
+      id: `call-${index}`,
+      name: "Write",
+      input: { path: `src/${index}.html`, contents: "<".repeat(5_000) },
+    }))
+    const prefix = buildProviderHistoryPrefix([
+      { role: "user", content: "rewrite the pages" },
+      { role: "assistant", content: "all rewritten", tool_calls: calls },
+      ...calls.map((call) => ({
+        role: "tool",
+        tool_call_id: call.id,
+        content: ">".repeat(5_000),
+      })),
+    ])
+
+    const payload = prefix.split("\n")[1]!
+    expect(Buffer.byteLength(payload, "utf8")).toBeLessThanOrEqual(512 * 1024)
+    const [request, answer, ...results] = JSON.parse(payload)
+    expect(request).toEqual({ role: "user", content: "rewrite the pages" })
+    expect(answer.content).toBe("all rewritten")
+    expect(answer.tool_calls).toHaveLength(50)
+    expect(answer.tool_calls[0].input.path).toBe("src/0.html")
+    expect(answer.tool_calls[0].input.contents.length).toBeLessThan(300)
+    expect(answer.tool_calls[49]).toEqual(calls[49])
+    expect(results).toHaveLength(50)
+    expect(results[49].content).toBe(">".repeat(5_000))
+  })
+
+  it("falls back to the text of an answer whose tool calls cannot fit", () => {
+    const answer = { role: "assistant", content: "done" }
+    const prefix = buildProviderHistoryPrefix(
+      [{ ...answer, tool_calls: toolGroup[0]!.tool_calls }, toolGroup[1]!],
+      Buffer.byteLength(JSON.stringify([answer]), "utf8")
+    )
+
+    expect(JSON.parse(prefix.split("\n")[1]!)).toEqual([answer])
+  })
+
   it("does not duplicate local history when a native session resumes", () => {
     expect(
       prependProviderHistoryForFreshSession({

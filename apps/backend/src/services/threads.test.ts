@@ -690,6 +690,78 @@ describe("ThreadService round-trip", () => {
     ).toBeLessThanOrEqual(maxBytes)
   })
 
+  it("cuts the oldest tool output when the newest answer alone is over the budget", () => {
+    const maxBytes = 512 * 1024
+    svc.save(parseThreadSaveRequest(sampleThreadBody()))
+    svc.upsertMessage({
+      thread_id: "thread-1",
+      message: {
+        message_id: "large-turn-assistant",
+        turn_id: "large-turn",
+        role: "assistant",
+        content: "read every file",
+        created_at: "2026-01-01T00:00:03.000Z",
+        extra: {
+          toolCalls: Array.from({ length: 60 }, (_, index) => ({
+            id: `read-${index}`,
+            name: "Read",
+            input: { path: `src/file-${index}.ts` },
+            output: String(index % 10).repeat(10_000),
+          })),
+        },
+      },
+    })
+
+    const history = svc.buildProviderHistory("thread-1")
+
+    expect(history.slice(0, 2)).toEqual([
+      { role: "user", content: "hello" },
+      expect.objectContaining({ role: "assistant", content: "world" }),
+    ])
+    const answer = history.findIndex((entry) => entry.tool_calls?.length === 60)
+    expect(history[answer]?.content).toBe("read every file")
+    const results = history.slice(answer + 1)
+    expect(results).toHaveLength(60)
+    expect(results.at(-1)?.content).toBe("9".repeat(10_000))
+    expect(results[0]?.content).toMatch(/^0{200}\n\n\[…truncated/)
+    const firstWhole = results.findIndex(
+      (entry) => entry.content.length >= 10_000
+    )
+    expect(
+      results.slice(firstWhole).every((entry) => entry.content.length >= 10_000)
+    ).toBe(true)
+    const bytes = new TextEncoder().encode(JSON.stringify(history)).byteLength
+    expect(bytes).toBeLessThanOrEqual(maxBytes)
+    expect(bytes).toBeGreaterThan(maxBytes * 0.9)
+  })
+
+  it("keeps the latest tool calls of an answer that made too many", () => {
+    svc.save(parseThreadSaveRequest(sampleThreadBody()))
+    svc.upsertMessage({
+      thread_id: "thread-1",
+      message: {
+        message_id: "many-calls-assistant",
+        turn_id: "many-calls-turn",
+        role: "assistant",
+        content: "",
+        created_at: "2026-01-01T00:00:03.000Z",
+        extra: {
+          toolCalls: Array.from({ length: 156 }, (_, index) => ({
+            id: `call-${index}`,
+            name: "Read",
+            input: {},
+            output: "ok",
+          })),
+        },
+      },
+    })
+
+    const calls = svc.buildProviderHistory("thread-1").at(-129)?.tool_calls
+    expect(calls).toHaveLength(128)
+    expect(calls?.[0]?.id).toBe("call-28")
+    expect(calls?.at(-1)?.id).toBe("call-155")
+  })
+
   it("limits valid unique tool calls after discarding malformed entries", () => {
     svc.save(parseThreadSaveRequest(sampleThreadBody()))
     svc.upsertMessage({
